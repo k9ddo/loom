@@ -1438,12 +1438,12 @@ async def _held_keys(
     """Every (agent, user, session, key) of `keys` the namespace holds or has held, a
     deleted one included, each with whether its latest version is a namespace
     definition: the import only adds keys, so it never revises a fact written there, nor
-    brings back one its owners deleted. Under the Postgres authority its heads count too,
-    and answer last: one committed since its last publication to ClickHouse is there
-    only."""
+    brings back one its owners deleted. Under the Postgres authority a key a write is held
+    to counts, as the write would once committed, and the heads count too, and answer
+    last: one committed since its last publication to ClickHouse is there only."""
     from server.core import pg
     from server.core.ch_params import chunks
-    from server.memory.store import pg_memory
+    from server.memory.store import pg_held, pg_memory
 
     sql = (
         "SELECT agent, user_id, session_id, memory_key, "
@@ -1456,6 +1456,8 @@ async def _held_keys(
         for r in await ch.query_all(sql, params={"org": org, "ns": namespace, "keys": part}):
             held[key_in_namespace(r)] = is_namespace_definition(r)
     if pg.enabled():
+        for r in await pg_held.writes_held_to(org, namespace, keys):
+            held[key_in_namespace(r)] = is_namespace_definition(r)
         after = None
         while True:
             page = await pg_memory.held_in(org, namespace, after=after, limit=PG_PAGE, keys=keys)

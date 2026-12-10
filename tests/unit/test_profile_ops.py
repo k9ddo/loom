@@ -98,6 +98,37 @@ async def test_profile_append_exhausts_retries() -> None:
 
 
 @pytest.mark.asyncio
+async def test_profile_append_answers_a_held_write_without_retrying(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A write held to the section answers 409 `held_write`, which is not the hash mismatch
+    the loop retries: one write, and the reason reaches the caller."""
+    from server.core.errors import PreconditionFailedError
+    from server.memory.app import held_writes
+
+    async def held(_row: object) -> bool:
+        return True
+
+    async def refused(mset: object) -> None:
+        await held_writes.refuse_condition_over_held(mset)
+
+    monkeypatch.setattr(held_writes, "has_held_write", held)
+    inp = ProfileAppendInput(org="o", namespace="n", agent="a", label="persona", addition="more")
+    get_mock = AsyncMock(
+        return_value=_fake_memory_get_output(value="seed", char_limit=2048, sha="sha1")
+    )
+    set_mock = AsyncMock(side_effect=refused)
+    with (
+        patch("server.memory.app.handlers.handle_memory_get", get_mock),
+        patch("server.memory.app.write.handle_memory_set", set_mock),
+    ):
+        with pytest.raises(PreconditionFailedError) as excinfo:
+            await handle_profile_append(inp)
+    assert excinfo.value.to_detail()["reason"] == "held_write"
+    assert set_mock.await_count == 1
+
+
+@pytest.mark.asyncio
 async def test_profile_append_does_not_retry_on_422() -> None:
     """422 is a caller bug → fail fast, no retry."""
     inp = ProfileAppendInput(

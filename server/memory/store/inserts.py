@@ -44,6 +44,7 @@ async def insert_memory_versions(
     on_send: Callable[[], None] | None = None,
     on_inserted: Callable[[], None] | None = None,
     refuse_values: bool = False,
+    supersedes_held: Sequence[IdentityKey] = (),
 ) -> int:
     """The one loom.memory write: every row is checked against
     MEMORY_PERSISTED_COLS before the insert (see `check_memory_rows`), and
@@ -57,6 +58,7 @@ async def insert_memory_versions(
     them before inserting.
     `on_send` marks a direct ClickHouse insert that passed admission and may land.
     `on_inserted` marks its successful answer before holder cleanup can be cancelled.
+    `supersedes_held`: the keys whose held writes the commit supersedes (`pg_publish.commit`).
     Returns the row count; an empty batch writes nothing."""
     if not rows:
         return 0
@@ -73,10 +75,18 @@ async def insert_memory_versions(
         try:
             if publish_now:
                 await pg_publish.commit_and_publish(
-                    rows, admission=admission, refuse_values=refuse_values
+                    rows,
+                    admission=admission,
+                    refuse_values=refuse_values,
+                    supersedes_held=supersedes_held,
                 )
             else:
-                await pg_publish.commit(rows, admission=admission, refuse_values=refuse_values)
+                await pg_publish.commit(
+                    rows,
+                    admission=admission,
+                    refuse_values=refuse_values,
+                    supersedes_held=supersedes_held,
+                )
         except pg_memory.AdmissionMoved:
             raise pg_memory.AdmissionContendedError(
                 "the write policy changed while it was checked"

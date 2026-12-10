@@ -5557,6 +5557,7 @@ export interface ErasureExportOutput {
   conversation_threads: ErasureExportSection;
   agent_events: ErasureExportSection;
   audit_log: ErasureExportSection;
+  held_writes?: ErasureExportSection | null;
 }
 
 export interface ErasureListInput {

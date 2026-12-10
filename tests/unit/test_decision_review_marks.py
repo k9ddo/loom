@@ -258,6 +258,29 @@ async def test_a_lock_refusing_a_delete_refuses_the_mark_before_any_record(
     assert e.value.status_code == 423 and m.op.world.records == [] and m.status_writes == []
 
 
+@pytest.mark.parametrize("action", ["confirm", "reject", "correct"])
+async def test_a_write_held_to_the_decision_refuses_its_review_before_any_record(
+    m: _Marks, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    asked: list[str] = []
+
+    async def held(row: MemoryRow) -> bool:
+        asked.append(str(row.memory_id))
+        return True
+
+    monkeypatch.setattr(dr.held_writes, "has_held_write", held)
+    with pytest.raises(PreconditionFailedError) as e:
+        if action == "confirm":
+            await _review(BEN)
+        elif action == "reject":
+            await _mark()
+        else:
+            await _correct(outcome="Keep both")
+    assert e.value.to_detail()["reason"] == "held_write" and asked == [str(MID)]
+    assert m.op.world.records == [] and m.status_writes == [] and m.rewrites == []
+    assert m.op.writes == []
+
+
 async def test_a_lock_landing_after_the_record_withdraws_the_mark(m: _Marks) -> None:
     m.fail_status = [HTTPException(423, detail={"code": "LOCKED"})]
     with pytest.raises(HTTPException):

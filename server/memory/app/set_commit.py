@@ -50,7 +50,7 @@ from server.memory.domain.conflicts import conflict_date
 from server.memory.domain.embed_text import embedding_texts
 from server.memory.domain.memory_types import judged_alone
 from server.memory.domain.webhook_events import EventType
-from server.memory.store import pg_publish
+from server.memory.store import pg_held_admission, pg_publish
 from server.memory.store.inserts import insert_memory_versions
 from server.memory.store.lifecycle import finish_followups
 from server.memory.store.pg_memory import (
@@ -337,10 +337,14 @@ async def commit_set_rows(
     verdict was reached at. When they
     moved, the commits in between are added to the verdict's peer rows and
     VerdictStale sends the write back to its verdict. What the head recheck holds the
-    write to: `pg_memory.write_recheck`."""
-    held = write_recheck(
-        w.head, rows[0], compare=bool(w.input.if_match_sha256), restates=w.restated
-    )
+    write to: `pg_memory.write_recheck`. The write supersedes the writes held to its key,
+    which it would have overwritten, unless it is conditional or a proposal, which carries
+    them: one held after a conditional write's check commits over it
+    (`held_writes.refuse_condition_over_held`), and any held to a proposal's key commits over
+    the proposal, as a write sent after it would."""
+    conditional = bool(w.input.if_match_sha256)
+    carries = conditional or w.input.proposed
+    held = write_recheck(w.head, rows[0], compare=conditional, restates=w.restated)
     admission = Admission(
         generations=dict(w.generations),
         # One key: the memory.set's own.
@@ -363,6 +367,8 @@ async def commit_set_rows(
             admission=admission,
             idempotent=True,
             documents=documents or (),
+            carry_held=carries,
+            supersedes_held=[] if carries else [identity_key(w.memory_row)],
         )
     except AdmissionMoved as moved:
         pg_admission.restart_on_policy(moved.generations)
@@ -1035,7 +1041,10 @@ async def _set_merge(
         )
     # Auto-reinforce: bump evidence_count on the existing row when the
     # namespace policy is "auto_reinforce". Fire-and-forget.
-    if merged_into_id:  # never a row outside the read scope
+    if merged_into_id and pg_held_admission.unrecorded_ticket() is not None:
+        # A held write's replay: its admission reinforces once the verdict is recorded.
+        pg_held_admission.owe_reinforcement(input, merged_into_id, _cfg)
+    elif merged_into_id:  # never a row outside the read scope
         await _cf.auto_reinforce_peer(input, merged_into_id, ch=ch, cfg=_cfg)
     if input.relations and own_row is not None:
         # The row keeps its value, so it dropped no fact: nothing to reconcile.

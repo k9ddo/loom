@@ -1370,6 +1370,47 @@ def test_a_blacklisted_realized_outcome_refuses_the_outcome(env) -> None:
     assert (len(calls["record"]), len(calls["set"])) == written
 
 
+def test_an_outcome_over_a_write_held_to_the_decision_answers_the_held_write(
+    env, monkeypatch
+) -> None:
+    """A write held to the decision's key refuses the outcome's conditional rewrite: the
+    caller gets that 409 with its reason, not the decision having changed."""
+    from server.core.errors import PreconditionFailedError
+    from server.memory.api.models_decision import DecisionOutcomeInput
+    from server.memory.app import held_writes
+    from server.memory.app import write as write_mod
+
+    _, calls, h = env
+    d = asyncio.run(h.handle_decision_record(record_input()))
+    unconditional = write_mod.handle_memory_set
+
+    async def set_over_held(inp):
+        if inp.if_match_sha256:
+            await held_writes.refuse_condition_over_held(inp)
+        return await unconditional(inp)
+
+    async def held(_row):
+        return True
+
+    monkeypatch.setattr(held_writes, "has_held_write", held)
+    monkeypatch.setattr(write_mod, "handle_memory_set", set_over_held)
+    written = len(calls["set"])
+    with pytest.raises(PreconditionFailedError) as e:
+        asyncio.run(
+            h.handle_decision_outcome(
+                DecisionOutcomeInput(
+                    org="o",
+                    namespace="n",
+                    memory_key=d.memory_key,
+                    realized_outcome="rollback took 90s; no user impact",
+                    success=True,
+                )
+            )
+        )
+    assert e.value.to_detail()["reason"] == "held_write"
+    assert len(calls["set"]) == written
+
+
 def test_an_attribute_anywhere_in_a_long_decision_is_labelled(monkeypatch, env) -> None:
     from server.memory.domain.sensitivity import ATTRIBUTE_TAG_PREFIX
     from server.settings import settings

@@ -615,9 +615,13 @@ def _cmd_reseal(args: argparse.Namespace) -> int:
                 f"resealed; the last lapses at {_utc(lapse)}"
             )
         for where, keys in lost.items():
-            # Nothing to enter again for a held write: a build that admits held writes
-            # refuses it, and its writer sends it again (this build admits none).
-            advice = "refused at admission" if where == HELD_WRITES else "enter it again"
+            # Nothing to enter again for a held write: while auth is required, the admission
+            # refuses it, and its writer sends it again.
+            advice = (
+                "refused at admission while auth is required"
+                if where == HELD_WRITES
+                else "enter it again"
+            )
             print(f"! {where}: opens with neither root, {advice}: {', '.join(keys)}")
         if lost and not checked:
             print("✗ no recorded root to check LOOM_JWT_SECRET_PREVIOUS against", file=sys.stderr)

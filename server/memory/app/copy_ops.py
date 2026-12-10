@@ -36,6 +36,7 @@ from server.memory.domain.delete_marks import copied_trace, copy_rule_of, set_as
 from server.memory.domain.embed_text import embedding_texts
 from server.memory.domain.grounding import CITED
 from server.memory.domain.memory_types import is_embedded
+from server.memory.store import pg_held
 from server.memory.store.lifecycle import hear_new_rows
 from server.memory.store.rows import ROW_SIGNALS, next_version, search_document_row, version_over
 
@@ -218,8 +219,9 @@ async def copy_one(
     text, is excluded or that `selects` no longer selects is `refused: changed`. The
     head at the copy's identity is read with sequential consistency and judged again
     (`destination_outcome`), and the insert holds the key to that head, so two runs at
-    once write one copy. The destination's blacklist, a lock on a row the copy would
-    replace and the fences of the insert funnel refuse by raising."""
+    once write one copy. A write held to the key refuses the run as a live row there
+    does, since it is its writer's once committed. The destination's blacklist, a lock on
+    a row the copy would replace and the fences of the insert funnel refuse by raising."""
     import server.memory.store as memory_repo
     from server.memory.app.blacklist_guard import enforce_on_insert
     from server.memory.app.embed_queue import queue_written
@@ -248,6 +250,8 @@ async def copy_one(
     outcome = destination_outcome(src, [head.model_dump()] if head is not None else [])
     if outcome.status != "would_apply":
         return outcome
+    if pg.enabled() and await pg_held.held_keys(key[:5], [src.memory_key]):
+        return Outcome("refused", "collision", outcome.target_memory_id)
     value = json.dumps(src.value)
     await enforce_on_insert(org=src.org, namespace=namespace, value=value)
     # A live head the copy replaces is this source's undecided or rejected copy: the
@@ -273,8 +277,9 @@ async def copy_one(
         origin=origin,
     )
     # `exact`: the key is held to the head read, under the fences every memory insert
-    # takes (a deleted value's refusal, an unfinished erasure, the review fence).
-    await memory_repo.insert_versions_over_heads([row], [head], ch=ch, exact=True)
+    # takes (a deleted value's refusal, an unfinished erasure, the review fence). A write
+    # held to the key since the check above commits over the copy.
+    await memory_repo.insert_versions_over_heads([row], [head], ch=ch, exact=True, carry_held=True)
     # The copy is stored without a vector: its stub queues it for the embedding worker.
     await queue_written([row], ch=ch)
     await audit.emit(

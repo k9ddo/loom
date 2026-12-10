@@ -23,7 +23,7 @@ from fastapi import HTTPException
 
 import server.memory.app.handlers as mem_handlers
 import server.memory.app.move as mv
-from server.core.errors import LoomServerError
+from server.core.errors import LoomServerError, PreconditionFailedError
 from server.core.hashing import served_content_sha256, sha256_value, sha256_value_json
 from server.identity.domain.read_scope import WHOLE_NAMESPACE, ReadFilters
 from server.memory import store as memory_repo
@@ -621,6 +621,27 @@ def test_hash_precondition_is_409_on_mismatch_and_passes_on_the_current_hash(
 
     out = _move(_inp(if_match_sha256=sha256_value_json(json.dumps(_OLD_VALUE))))
     assert out.redirected is True and len(h.set_inputs) == 1
+
+
+def test_a_conditional_move_of_a_source_a_write_is_held_to_is_409(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under Postgres a write held to the source could fail the move's condition once
+    committed: the move answers 409 `held_write` and writes nothing."""
+    h = _Harness(monkeypatch, source=_source())
+    asked: list[Any] = []
+
+    async def _held_keys(identity: Any, keys: list[str]) -> set[str]:
+        asked.append((identity, keys))
+        return set(keys)
+
+    monkeypatch.setattr(mv.held_writes, "pg", SimpleNamespace(enabled=lambda: True))
+    monkeypatch.setattr(mv.held_writes.pg_held, "held_keys", _held_keys)
+    with pytest.raises(PreconditionFailedError) as refused:
+        _move(_inp(if_match_sha256=sha256_value_json(json.dumps(_OLD_VALUE))))
+    assert refused.value.extra["reason"] == "held_write"
+    assert asked == [(("test", "ops-alerts", "sre", "-", "-"), [_FROM])]
+    assert h.set_inputs == [] and h.ch.inserts == []
 
 
 @pytest.mark.parametrize("dry_run", [False, True])

@@ -256,11 +256,11 @@ class ErasureRequestOutput(BaseModel):
     # For a `user_id` erasure, the memories the user wrote under their own account (as a
     # person, a service account whose subject is one of the user's spellings, or a token
     # the person made, directly or below a token of theirs, revoked or expired ones
-    # included), deleted ones included, and filed under
-    # another user id, usually '-', by namespace, at most 100: outside the scope, so the
-    # erasure left them; a namespace erasure removes them. `[]` for none or another scope,
-    # `None` when it could not be read. Read at the call, less the namespaces the caller
-    # may not read; no part of the receipt.
+    # included), deleted ones and writes held for a later admission included, and filed
+    # under another user id, usually '-', by namespace, at most 100: outside the scope, so
+    # the erasure left them; a namespace erasure removes them. `[]` for none or another
+    # scope, `None` when it could not be read. Read at the call, less the namespaces the
+    # caller may not read; no part of the receipt.
     memories_written_left: list[MemoriesWrittenLeft] | None = Field(default_factory=list)
     # True when more namespaces hold such memories than the list names.
     memories_written_left_truncated: bool = False
@@ -346,11 +346,11 @@ class ErasureStatusOutput(BaseModel):
     # For a `user_id` erasure, the memories the user wrote under their own account (as a
     # person, a service account whose subject is one of the user's spellings, or a token
     # the person made, directly or below a token of theirs, revoked or expired ones
-    # included), deleted ones included, and filed under
-    # another user id, usually '-', by namespace, at most 100: outside the scope, so the
-    # erasure left them; a namespace erasure removes them. `[]` for none or another scope,
-    # `None` when it could not be read. Read at the call, less the namespaces the caller
-    # may not read; no part of the receipt.
+    # included), deleted ones and writes held for a later admission included, and filed
+    # under another user id, usually '-', by namespace, at most 100: outside the scope, so
+    # the erasure left them; a namespace erasure removes them. `[]` for none or another
+    # scope, `None` when it could not be read. Read at the call, less the namespaces the
+    # caller may not read; no part of the receipt.
     memories_written_left: list[MemoriesWrittenLeft] | None = Field(default_factory=list)
     # True when more namespaces hold such memories than the list names.
     memories_written_left_truncated: bool = False
@@ -444,8 +444,8 @@ class ErasureExportOutput(BaseModel):
     # Echo of who asked for the export.
     requester: str
     # Rows returned per section (`memory`, `knowledge`, `conversations`,
-    # `conversation_threads`, `agent_events`, `audit_log`): at most `section_limit`, and
-    # the section's `truncated` says more exist.
+    # `conversation_threads`, `agent_events`, `audit_log`, `held_writes`): at most
+    # `section_limit`, and the section's `truncated` says more exist.
     counts: dict[str, int]
     # `loom.memory` rows in scope (under the Postgres authority, its heads); tombstoned rows
     # too when `include_tombstoned`.
@@ -464,6 +464,10 @@ class ErasureExportOutput(BaseModel):
     agent_events: ErasureExportSection
     # Audit rows in scope; for `user_id`, rows whose subject mentions the user id.
     audit_log: ErasureExportSection
+    # Under the Postgres authority, the writes held in scope for a later admission, oldest
+    # first, and the verdicts kept of those decided: a held one with its `request`, the
+    # value it would write. Empty under ClickHouse; absent from an older build's answer.
+    held_writes: ErasureExportSection | None = None
 
 
 class ErasureListInput(BaseModel):

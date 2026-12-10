@@ -636,11 +636,19 @@ function ScopeDialog({
 // erasure.export's default `section_limit`.
 const SECTION_LIMIT = 10_000;
 
-const SECTIONS = ["memory", "knowledge", "conversations", "conversation_threads", "agent_events", "audit_log"] as const;
+const SECTIONS = [
+  "memory",
+  "knowledge",
+  "conversations",
+  "conversation_threads",
+  "agent_events",
+  "audit_log",
+  "held_writes",
+] as const;
 
 /** The sections the export cut at their limit. */
 function truncatedSections(data: ErasureExport): string[] {
-  return SECTIONS.filter((s) => data[s].truncated).map((s) => s.replaceAll("_", " "));
+  return SECTIONS.filter((s) => data[s]?.truncated).map((s) => s.replaceAll("_", " "));
 }
 
 /** One saga's state from erasure.status: where it stands and what the final census found.

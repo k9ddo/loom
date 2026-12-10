@@ -17,6 +17,7 @@ from typing import Any, Literal, NamedTuple
 from fastapi import HTTPException
 
 from server.auth.authz import row_in_scope
+from server.core import pg
 from server.core.ch import get_client
 from server.core.datetimes import naive_utc_now
 from server.core.errors import LoomServerError, wire_code
@@ -49,7 +50,7 @@ from server.memory.domain import fact_scope
 from server.memory.domain import user_corrections as uc
 from server.memory.domain.temporal_sql import served_statuses
 from server.memory.domain.trust import row_content_sha256
-from server.memory.store import reads
+from server.memory.store import pg_held, reads
 from server.memory.store import user_corrections as store
 from server.memory.store.rows import MemoryRow, version_time
 from server.observability import audit, degradations
@@ -532,20 +533,24 @@ async def _write_team(
     value = f"{offer.instruction} (the user corrected this in {offer.n} sessions: {dates})"
     async with pg_validation.published_reads(input.org, [input.namespace]):
         rows = await reads.rows_at_keys(input.org, input.namespace, [key])
-    held = [r for r in rows if r["tombstoned_at"] is None]
-    if any(r["content_sha256"] != served_content_sha256(value) for r in held) or (
-        held and held[0]["status"] not in _RETRIED
+    live = [r for r in rows if r["tombstoned_at"] is None]
+    # A write held to the key, under any identity, takes it as that write committed would.
+    waiting = pg.enabled() and bool(await pg_held.writes_held_to(input.org, input.namespace, [key]))
+    if (
+        waiting
+        or any(r["content_sha256"] != served_content_sha256(value) for r in live)
+        or (live and live[0]["status"] not in _RETRIED)
     ):
         return UserCorrectionsAcceptOutput(
             memory_key=key,
             reason="team_key_held",
             says=_SAYS["team_key_held"].format(key=key),
         )
-    if held:
+    if live:
         # A retry: answered as the write that stored the row would have been, so a
         # duplicate pins the row it repeats.
         stored = MemorySetOutput(
-            version=0, status=str(held[0]["status"]), duplicate_of=str(held[0]["duplicate_of"])
+            version=0, status=str(live[0]["status"]), duplicate_of=str(live[0]["duplicate_of"])
         )
         return await _settled(input, key, stored, owner)
     out = await handle_memory_set(

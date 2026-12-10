@@ -567,6 +567,52 @@ async def test_a_key_its_owner_corrected_is_left_corrected(harness) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("own_session", [False, True])
+async def test_a_key_a_write_is_held_to_is_left_as_that_write_committed_would_leave_it(
+    harness, monkeypatch: pytest.MonkeyPatch, own_session: bool
+) -> None:
+    """Under the Postgres authority a key with no version that a write of the import's agent
+    and user is held to, in a session the call reads, answers as the newest such write
+    committed would: `unchanged` when it holds the item's text, else `revised`. A write held
+    under another agent or user leaves the key, and a key with a version is not read."""
+    from server.identity.domain.read_scope import ReadFilters
+
+    same, other, free, stored = "Dog is Biscuit.", "Cat is Tom.", "Bird is Kiwi.", "Fish is Nemo."
+    mine = {k: _IDENT[k] for k in ("agent", "user_id", "session_id")}
+    asked: list[Any] = []
+
+    async def _writes_held_to(org: str, namespace: str, keys: list[str]) -> list[dict[str, Any]]:
+        asked.append((org, namespace, keys))
+        return [  # oldest first: the item's text, then other text in another session
+            mine | {"memory_key": import_key(other), "content_sha256": sha256_value(other)},
+            mine | {"memory_key": import_key(same), "content_sha256": sha256_value(same)},
+            mine
+            | {"session_id": "s9", "memory_key": import_key(other), "content_sha256": "f" * 64},
+            mine | {"agent": "other", "memory_key": import_key(free), "content_sha256": "f" * 64},
+            mine | {"user_id": "u2", "memory_key": import_key(free), "content_sha256": "f" * 64},
+        ]
+
+    ch = _StoreCH([_row(memory_key=import_key(stored), value="Fish is Dory.")])
+    harness(ch)
+    monkeypatch.setattr(_import_mod, "pg", SimpleNamespace(enabled=lambda: True))
+    monkeypatch.setattr(_import_mod.pg_held, "writes_held_to", _writes_held_to)
+    if own_session:  # the write held in s9 is out of the call's reach
+        bound = ReadFilters(scope="own_session", user_id="u", session_id="s")
+        monkeypatch.setattr(_import_mod, "request_scope", lambda: bound)
+    entries = [{"value": v} for v in (same, other, free, stored)]
+    out = await handle_memory_import(_input(*entries))
+    assert _outcomes(out) == [
+        ("skipped", "unchanged"),
+        ("skipped", "unchanged" if own_session else "revised"),
+        ("written", ""),
+        ("skipped", "revised"),
+    ]
+    keys = [import_key(v) for v in (same, other, free)]
+    assert asked == [(_IDENT["org"], _IDENT["namespace"], keys)]
+    assert [r["memory_key"] for r in ch.rows_for("loom.memory")] == [import_key(free)]
+
+
+@pytest.mark.asyncio
 async def test_a_key_restored_after_its_delete_is_unchanged(harness) -> None:
     ch = _StoreCH()
     harness(ch)

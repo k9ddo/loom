@@ -280,6 +280,14 @@ An omitted or empty precondition keeps unconditional set behavior. The absence v
 also reaches `memory.pin` and `profile.set` through their `memory.set` write path;
 `memory.update`, `memory.update_by_id` and `memory.move` require a content hash.
 
+Under the Postgres authority a conditional write also answers 409 `PRECONDITION_FAILED`,
+with `reason: "held_write"`, while a write held to the key under the identity it writes
+waits for its admission ([held
+writes](../../architecture/storage-authority.md#held-writes)): that write could fail the
+condition once committed. Retry once `memory.get` of the key, as the user the message names,
+answers no `held_version`. A proposal is refused for its condition as any write is; one
+with no condition is not, and a write held to its key commits over it once admitted.
+
 ```python
 from loom import Agent
 from loom.errors import PreconditionFailed
@@ -294,7 +302,7 @@ async with Agent(org="acme", namespace="support", agent="triage-bot") as agent:
             if_match_sha256=row["content_sha256"],
         )
     except PreconditionFailed:
-        ...  # re-read (the error carries current_sha256), decide, retry
+        ...  # held_write: wait as above; else re-read (current_sha256), decide, retry
 ```
 
 The 409 of a row graded `high` carries an empty `current_sha256`, whichever op took the
@@ -561,10 +569,13 @@ extraction path (`LOOM_MEMORY_EXTRACT_VALUE_UPDATES`) never runs for an import.
   `memory.proposal_decide` moves a fact out of its trial. A live key holding other text was
   corrected (`memory.set`, `memory.update_by_id`, a pin) or anonymized by an expiry
   (`on_expire=anonymize`) and comes back `skipped` (`revised`), before the bulk write's own
-  pin and lock guards. A status the import does not recognise leaves the key as it is too,
-  as `skipped` (`unknown`). The read and the write are not atomic: a delete that lands
-  between them must still pass the committed write's policy checks. Refused content is
-  blocked under another key too; ordinary retirement does not record permanent refusal.
+  pin and lock guards. Under the Postgres memory authority a key with no version that a
+  write of the identity is held to answers as that write committed would: `skipped`
+  (`unchanged`) when it holds the item's text, else `skipped` (`revised`). A status the
+  import does not recognise leaves the key as it is too, as `skipped` (`unknown`). The read
+  and the write are not atomic: a delete that lands between them must still pass the
+  committed write's policy checks. Refused content is blocked under another key too;
+  ordinary retirement does not record permanent refusal.
 - **Import does not reverse a tombstone:** explicit deletion and clearing also refuse
   the removed content. `memory.restore` can reverse an automatic tombstone within
   14 days when no refusal exists. Erasure preserves consent fingerprints,

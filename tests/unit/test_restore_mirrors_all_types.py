@@ -241,6 +241,44 @@ async def test_a_by_id_tombstones_restore_serves_its_search_row_at_the_status_be
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("postgres", [True, False])
+async def test_a_restore_leaves_a_deleted_key_a_write_is_held_to_alone(
+    monkeypatch: pytest.MonkeyPatch, postgres: bool
+) -> None:
+    """Under Postgres a write held to the deleted key counts as written: the restore answers
+    as over a live key and writes nothing. On ClickHouse nothing is read and the restore
+    lands; its commit carries the held writes (`carry_held`), so under Postgres one held
+    since the read lands over the restored row."""
+    existing = _row("semantic", tombstoned_at=_NOW - timedelta(days=2))
+    ch = _CH([_EMBEDDED_ROW])
+    _wire(monkeypatch, existing, ch)
+    asked: list[Any] = []
+    carried: list[bool] = []
+
+    async def _held_keys(identity: Any, keys: list[str]) -> set[str]:
+        asked.append((identity, keys))
+        return set(keys)
+
+    insert = memory_repo.insert_versions_over_heads
+
+    async def _insert(*args: Any, carry_held: bool = False, **kw: Any) -> Any:
+        carried.append(carry_held)
+        return await insert(*args, carry_held=carry_held, **kw)
+
+    monkeypatch.setattr(restore_mod.held_writes.pg_held, "held_keys", _held_keys)
+    monkeypatch.setattr(memory_repo, "insert_versions_over_heads", _insert)
+    if postgres:
+        monkeypatch.setattr(restore_mod.held_writes, "pg", SimpleNamespace(enabled=lambda: True))
+    out = await restore_mod.handle_memory_restore(_restore_input())
+    if postgres:
+        assert (out.restored, out.memory_id, out.version) == (False, existing.memory_id, 100)
+        assert asked == [(("ops-org", "ops-alerts", "sre-agent", "-", "-"), [existing.memory_key])]
+        assert ch.inserts == [] and carried == []
+    else:
+        assert out.restored and asked == [] and carried == [True]
+
+
+@pytest.mark.asyncio
 async def test_restore_announces_its_row_when_the_high_fence_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

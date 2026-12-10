@@ -198,6 +198,19 @@ def _ch_row(
     return {**row, "completed_at": completed, "abandoned_at": abandoned}
 
 
+async def _stored(admin: Any, erasure_id: uuid.UUID) -> dict[str, Any]:
+    """The ledger row, less `end_recorded_at`, which its trigger sets on Postgres's clock
+    when the row ends and clears when it is reopened: checked here against the row's end."""
+    got = dict(
+        await admin.fetchrow(
+            "SELECT * FROM loom.erasure_ledger WHERE org = $1 AND id = $2", ORG, erasure_id
+        )
+    )
+    ended = got["completed_at"] is not None or got["abandoned_at"] is not None
+    assert (got.pop("end_recorded_at") is not None) == ended
+    return got
+
+
 async def test_a_running_saga_reopens_each_abandonment_and_its_completion_lands(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -213,7 +226,6 @@ async def test_a_running_saga_reopens_each_abandonment_and_its_completion_lands(
     }
     abandoned_at = requested + timedelta(minutes=5)
     completed_at = requested + timedelta(minutes=9)
-    sql = "SELECT * FROM loom.erasure_ledger WHERE org = $1 AND id = $2"
     ch = _ClickHouse()
     monkeypatch.setattr(pg_ledger, "_cursor", None)
 
@@ -228,7 +240,7 @@ async def test_a_running_saga_reopens_each_abandonment_and_its_completion_lands(
         await pg_ledger.abandon(ORG, erasure_id, abandoned_at)
         ch.rows = [_ch_row(row, abandoned=abandoned_at)]
         await pg_ledger.backfill(100, ch=ch)  # type: ignore[arg-type]
-        assert dict(await admin.fetchrow(sql, ORG, row["id"])) == {
+        assert await _stored(admin, row["id"]) == {
             **stored,
             "abandoned_at": abandoned_at,
         }
@@ -240,7 +252,7 @@ async def test_a_running_saga_reopens_each_abandonment_and_its_completion_lands(
         ch.rows = [_ch_row(row)]
         await pg_ledger.reopen(ORG, erasure_id)
         await pg_ledger.backfill(100, ch=ch)  # type: ignore[arg-type]
-        assert dict(await admin.fetchrow(sql, ORG, row["id"])) == stored
+        assert await _stored(admin, row["id"]) == stored
         assert await fenced()
 
         # A step outlasts the recovery pass's stale threshold, which abandons the saga
@@ -257,7 +269,7 @@ async def test_a_running_saga_reopens_each_abandonment_and_its_completion_lands(
         await pg_ledger.reopen(ORG, erasure_id)  # a completed row stays completed
         await pg_ledger.record(row)
         done = {**stored, "completed_at": completed_at}
-        assert dict(await admin.fetchrow(sql, ORG, row["id"])) == done
+        assert await _stored(admin, row["id"]) == done
         assert [r["id"] for r in await pg_ledger.completed_since(requested)] == [row["id"]]
 
         # A completion the saga could not record over an abandonment: the next pass copies
@@ -267,12 +279,12 @@ async def test_a_running_saga_reopens_each_abandonment_and_its_completion_lands(
         await pg_ledger.abandon(ORG, str(other["id"]), abandoned_at)
         ch.rows = [_ch_row(row, completed=completed_at), _ch_row(other, completed=completed_at)]
         await pg_ledger.backfill(100, ch=ch)  # type: ignore[arg-type]
-        assert dict(await admin.fetchrow(sql, ORG, other["id"])) == {
+        assert await _stored(admin, other["id"]) == {
             **stored,
             **other,
             "completed_at": completed_at,
         }
-        assert dict(await admin.fetchrow(sql, ORG, row["id"])) == done
+        assert await _stored(admin, row["id"]) == done
 
 
 async def test_the_sweep_keeps_an_unfinished_row_while_clickhouse_keeps_it(

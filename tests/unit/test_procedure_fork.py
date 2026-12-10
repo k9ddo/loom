@@ -190,6 +190,44 @@ def test_fork_refuses_to_overwrite_an_existing_target(monkeypatch: pytest.Monkey
         )
 
 
+@pytest.mark.parametrize(
+    "user_id, session_id, procedure, refused",
+    [("-", "-", True, True), ("u2", "s1", True, True), ("-", "-", False, False)],
+    ids=["a procedure", "another user's, in a session", "no procedure"],
+)
+def test_fork_refuses_a_target_key_a_procedure_is_held_to(
+    monkeypatch: pytest.MonkeyPatch, user_id: str, session_id: str, procedure: bool, refused: bool
+) -> None:
+    """Under the Postgres authority a procedure held to the target key, under any user and
+    session, is refused as a committed one is, since the fork's read finds one under any; a
+    held value with no steps is no procedure, as the read takes it."""
+    from server.memory.api.models_procedure import ProcedureForkInput
+    from server.memory.app import procedure_evolve
+    from server.memory.store import pg_held
+
+    rec = _wire(monkeypatch, auth=_auth(namespaces=("team", "library")))
+    asked: list[tuple[str, str, list[str]]] = []
+
+    async def writes_held_to(org: str, namespace: str, keys: list[str]) -> list[dict[str, Any]]:
+        asked.append((org, namespace, list(keys)))
+        return [{"user_id": user_id, "session_id": session_id, "procedure": procedure}]
+
+    monkeypatch.setattr(procedure_evolve, "pg", NS(enabled=lambda: True))
+    monkeypatch.setattr(pg_held, "writes_held_to", writes_held_to)
+    fork = procedure_evolve.handle_procedure_fork(
+        ProcedureForkInput(
+            org="o", namespace="team", from_namespace="library", memory_key="procedure_ship_it"
+        )
+    )
+    if refused:
+        with pytest.raises(ValidationError, match="already exists"):
+            asyncio.run(fork)
+    else:
+        asyncio.run(fork)
+    assert asked == [("o", "team", ["procedure_ship_it"])]
+    assert len(rec["sets"]) == (0 if refused else 1)
+
+
 def test_fork_source_read_is_authorised_like_cross_promote(monkeypatch: pytest.MonkeyPatch) -> None:
     from server.core.errors import AuthInsufficientError, ValidationError
     from server.memory.api.models_procedure import ProcedureForkInput

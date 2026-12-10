@@ -46,10 +46,20 @@ import weakref
 from collections.abc import AsyncIterator, Sequence, Set
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from server.core import governance_journal, mode_steps, org_names, pg, readiness
-from server.core.principals import ID_PATTERN, SERVICE_ACCOUNT, USER, org_of_end_user_revocation
+from server.core.principals import (
+    ID_PATTERN,
+    SERVICE_ACCOUNT,
+    USER,
+    end_user_revocation_subject,
+    org_of_end_user_revocation,
+    principal_id,
+)
+
+if TYPE_CHECKING:
+    from server.auth.jwt import AuthorizationClaims
 
 log = logging.getLogger(__name__)
 
@@ -898,6 +908,78 @@ async def scim_revocations(subjects: list[str], *, org: str = "") -> dict[str, d
     prefix = f"{ORG_SCIM_PREFIX}{org}/" if org else SCIM_PREFIX
     rows = await _read_revocations(sorted({prefix + s for s in subjects}))
     return {str(r["jti"]).removeprefix(prefix): r for r in rows}
+
+
+async def claims_revoked(claims: AuthorizationClaims) -> bool:
+    """Whether current storage revokes `claims`, stored to act on later (a source
+    registration's approval, a held write), as the verifier would revoke their token now: by
+    its token, sign-in session or a parent token, by the revocation of a holder of the token
+    (`claims_token`), its org's own SCIM's included (`_own_keys`), outright or by a cutoff
+    after the issue it is judged by, or by the removal of an org admin role in its org from
+    a holder (`jwt._check_org_admin_kept`). The subject an on-behalf call acts for is
+    refused only outright, as `authz.check_acted_for` refuses it: a cutoff ends that
+    subject's own tokens, not the trusted caller's."""
+    from server.auth.jwt import _holders
+
+    ids = [v for v in (claims.token_id, claims.session_id, *claims.parents) if v]
+    # The token's holders as the verifier reads them, each with the iat it is judged by.
+    holders = [(s, iat) for s, iat in _holders(claims_token(claims)) if s]
+    subjects = list(holders)
+    if claims.carries_org_admin:
+        subjects += [(org_admin_key(claims.org, s), iat) for s, iat in holders]
+    acted_for = [claims.subject] if _acts_for(claims) else []
+    found = await cutoffs([*ids, *(s for s, _ in subjects), *acted_for], org=claims.org)
+    return (
+        any(key in found for key in ids)
+        or any(
+            subject in found and (issued is None or kills(found[subject], issued))
+            for subject, issued in subjects
+        )
+        or any(subject in found and found[subject] is None for subject in acted_for)
+    )
+
+
+def check_snapshot(claims: AuthorizationClaims) -> None:
+    """Raise as the request verifier does when its revocation snapshot revokes `claims`
+    (`TokenError`, or `AuthUnavailable` while the snapshot is not loaded)."""
+    from server.auth.jwt import _check_not_revoked, _check_org_admin_kept, _check_org_scim
+
+    token = claims_token(claims)
+    _check_not_revoked(token)
+    if claims.carries_org_admin:
+        _check_org_admin_kept(token, claims.org)
+    _check_org_scim(token, claims.org)
+
+
+def claims_token(claims: AuthorizationClaims) -> dict[str, Any]:
+    """`claims` as the fields of the token the verifier checked: an on-behalf call's is its
+    trusted caller's, which the call moved to `impersonated_by`
+    (`gateway.effective_auth`)."""
+    holder = claims.impersonated_by if _acts_for(claims) else claims.subject
+    return {
+        "sub": _revoked_as(claims.org, holder),
+        "iat": claims.issued_at,
+        "jti": claims.token_id,
+        "sid": claims.session_id,
+        "parents": list(claims.parents),
+        "creator": claims.creator,
+        "parent_subjects": list(claims.parent_subjects),
+        "parent_iats": list(claims.parent_iats),
+    }
+
+
+def _acts_for(claims: AuthorizationClaims) -> bool:
+    """Whether `claims` are an on-behalf call's: an end user's own token names its issuer
+    in `impersonated_by`, and no call acts for an end user."""
+    return bool(claims.impersonated_by) and not principal_id(claims.subject, USER)
+
+
+def _revoked_as(org: str, subject: str) -> str:
+    """The subject a token of `subject` in `org` is revoked by: an end user's names its org
+    (`end_user_revocation_subject`), as the verifier checks it."""
+    if principal_id(subject, USER):
+        return end_user_revocation_subject(org, subject)
+    return subject
 
 
 def _keys_of(subjects: list[str], org: str = "") -> list[str]:

@@ -699,9 +699,17 @@ async def test_expiry_rechecks_every_authoritative_head_before_planning(
         return {identity_key(source): stored}
 
     async def insert(
-        rows: Any, reads: list[MemoryRow], *, ch: Any, exact: bool, on_commit: Any, landed: Any
+        rows: Any,
+        reads: list[MemoryRow],
+        *,
+        ch: Any,
+        exact: bool,
+        on_commit: Any,
+        landed: Any,
+        carry_held: bool,
     ) -> None:
-        assert exact
+        # Each action carries the base of a write held over the head, an anonymize too.
+        assert exact and carry_held
         check = pg_memory.heads_unchanged({identity_key(r): r for r in reads})
         for row in rows:
             check(identity_key(row), stored)

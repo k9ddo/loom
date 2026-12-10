@@ -992,6 +992,8 @@ export interface ErasureExport {
   conversation_threads: ErasureExportSection;
   agent_events: ErasureExportSection;
   audit_log: ErasureExportSection;
+  /** Empty under the ClickHouse authority; absent from an older build's answer. */
+  held_writes?: ErasureExportSection | null;
 }
 
 /** POST /v1/erasure.export: what Loom holds for the scope, as one JSON object. */

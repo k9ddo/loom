@@ -53,6 +53,7 @@ _SECTIONS: Final = (
     "conversation_threads",
     "agent_events",
     "audit_log",
+    "held_writes",
 )
 _SEP: Final = "  "
 _DOT: Final = " · "

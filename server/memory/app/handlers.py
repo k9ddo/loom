@@ -763,12 +763,18 @@ def _held_key(input: MemoryGetInput | MemoryDeleteInput) -> HeldKey:
     return HeldKey(input.org, input.namespace, input.memory_key, input.user_id, session)
 
 
-async def _forget_held_without_head(key: HeldKey) -> int:
-    """A delete that named no version and found no head forgets the writes held to its key
-    (`pg_held.forget`): how many."""
-    if not pg.enabled():
-        return 0
-    return await pg_held.forget(key, actor=_member_actor())
+async def _key_head(identity: Any, memory_key: str, scope: ReadFilters) -> Any:
+    """The key's live head under any agent of the deleter's user, in any session, or in the
+    session a delete under the `*` agent names; None for none."""
+    import server.memory.store as memory_repo
+
+    wide = identity
+    if identity.agent != "*":
+        wide = identity.model_copy(update={"agent": "*", "session_id": "*"})
+    head = await memory_repo.get_by_key(wide, memory_key, fresh=True, strong=True, scope=scope)
+    if head is not None and not same_user(head, identity):
+        return None  # '-' opens the wide form's user axis; another user's row is not ours
+    return head
 
 
 def _member_actor() -> str | None:
@@ -1112,25 +1118,18 @@ async def handle_memory_delete(
         # agent/session; a chat client deleting the key holds another), and an exact-identity
         # miss would read as success. Look namespace-wide.
         deletes_key = True
-        wide = memory_repo.Identity(
-            org=input.org,
-            namespace=input.namespace,
-            agent="*",
-            user_id=input.user_id,
-            session_id="*",
-        )
-        existing = await memory_repo.get_by_key(
-            wide, input.memory_key, fresh=True, strong=True, scope=delete_scope
-        )
-        if existing is not None and not same_user(existing, identity):
-            existing = None  # '-' opens the wide form's user axis; another user's row is not ours
+        existing = await _key_head(identity, input.memory_key, delete_scope)
+    elsewhere, withdrawn = "", 0
+    if existing is None and expected_version is None:
+        # Read first: a read that fails leaves the held writes for the retry to count.
+        elsewhere = await _held_by_another_user(identity, input.memory_key, strong=True)
+        if pg.enabled():
+            # No head: the writes held to the key go.
+            withdrawn = await pg_held.forget(key, actor=_member_actor())
+            # An admission may have committed a held write meanwhile: read the head again.
+            existing = await _key_head(identity, input.memory_key, delete_scope)
     if existing is None:
         # Idempotent: deleting a key with no live row is a no-op — and says so.
-        elsewhere, withdrawn = "", 0
-        if expected_version is None:  # a versioned delete names that row alone
-            # Read first: a read that fails leaves the held writes for the retry to count.
-            elsewhere = await _held_by_another_user(identity, input.memory_key, strong=True)
-            withdrawn = await _forget_held_without_head(key)
         return _nothing_deleted(input.user_id, elsewhere, key.session_id, withdrawn)
     if expected_version is not None:
         assert_head_at(existing, expected_version)
@@ -1268,6 +1267,9 @@ async def _delete_version_locked(
         try:
             if owed is None:
                 await memory_repo.record_delete_check(check, done=False)
+            # The write after the named version stays. The tombstone carries the base of the
+            # writes held to the key: a held memory.set stays held, and a held update_by_id
+            # of this memory, left nothing to revise, is superseded at its admission.
             await _write_tombstone_row(
                 existing,
                 version=version,
@@ -1922,7 +1924,9 @@ async def handle_memory_clear(input: MemoryClearInput) -> MemoryClearOutput:
     an axis; a scope-less clear is `erasure.request_namespace`'s job), and
     `confirm_subject` must match one (guard against UI-dropdown accidents).
 
-    Same tombstone semantics as `memory.delete`.
+    Same tombstone semantics as `memory.delete`. Under Postgres the writes held in the
+    scope are superseded first, in a transaction of their own: a clear whose tombstones
+    then fail answers the error and leaves them superseded, so the caller resends it.
     """
     import server.memory.store as memory_repo
 
@@ -1961,6 +1965,11 @@ async def handle_memory_clear(input: MemoryClearInput) -> MemoryClearOutput:
     async def announce_page(rows: list[dict[str, Any]]) -> None:
         await webhooks.announce([("memory.tombstoned", row) for row in rows])
 
+    if pg.enabled():
+        # The writes held in the cleared scope before it starts, a key with no head
+        # included, before its tombstones: one an admission commits before they reach its
+        # key is a head they tombstone.
+        await pg_held.clear(input.org, input.namespace, user_id, agent)
     # The tombstoned rows are read back only for a namespace with a webhook that takes them.
     subscribed = await webhooks.subscribers(input.org, input.namespace, "memory.tombstoned")
     # The record names the filter, not the rows: the clear tombstones what it finds. An

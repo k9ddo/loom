@@ -103,7 +103,7 @@ from server.code.domain.extract.lang_markdown import is_markdown_path
 from server.code.domain.index.repos import derived_once
 from server.core.background import TaskSet
 from server.core.ch import own_write_reads
-from server.core.errors import LoomServerError
+from server.core.errors import LoomServerError, PreconditionFailedError
 from server.core.listed_names import quoted_name
 from server.identity.domain.read_scope import WHOLE_NAMESPACE
 from server.knowledge.app import discussion_reads
@@ -2531,9 +2531,9 @@ async def _flag(rec: RecordReport, row: MemoryRow, dry_run: bool, repo_tag: str)
 async def _set_tags(row: MemoryRow, tags: list[str]) -> str:
     """Write a row's tags, tags only, so the pin and the value stay: '' when written,
     "deleted" or "rewritten" when the row was deleted or rewritten since the run read it (a
-    race). The write is a new version by the extractor: the row's actor and age move to
-    it. By its memory_id: memory.update reads a `-` user or session as any, so a key two
-    identities hold would be ambiguous there."""
+    race), or has a write held to it that would rewrite it. The write is a new version by
+    the extractor: the row's actor and age move to it. By its memory_id: memory.update reads
+    a `-` user or session as any, so a key two identities hold would be ambiguous there."""
     from server.memory.api.models_crud import MemoryUpdateByIdInput
     from server.memory.app.update import handle_memory_update_by_id
     from server.memory.app.write import served_sha256
@@ -2553,6 +2553,10 @@ async def _set_tags(row: MemoryRow, tags: list[str]) -> str:
     except HTTPException as e:
         # A hash mismatch carries the live hash; a busy key's refusal does not.
         if isinstance(e.detail, dict) and "current_sha256" in e.detail:
+            return "rewritten"
+        raise
+    except PreconditionFailedError as e:
+        if e.extra.get("reason") == "held_write":
             return "rewritten"
         raise
     return "" if out.updated else "deleted"

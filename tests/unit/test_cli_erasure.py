@@ -1274,9 +1274,16 @@ def test_export_writes_a_private_file_and_prints_its_counts(
     answer = {
         "scope_type": "user_id",
         "scope_value": "u-42",
-        "counts": {"memory": 3, "knowledge": 0, "conversations": 12, "audit_log": 1},
+        "counts": {
+            "memory": 3,
+            "knowledge": 0,
+            "conversations": 12,
+            "audit_log": 1,
+            "held_writes": 3,
+        },
         "memory": {"rows": [], "count": 3, "truncated": True},
         "conversations": {"rows": [], "count": 12, "truncated": False},
+        "held_writes": {"rows": [], "count": 3, "truncated": True},
     }
     wire = wired((200, answer))
     argv = ["export", "--user-id", "u-42", "--requester", "r", "--section-limit", "3"]
@@ -1293,8 +1300,8 @@ def test_export_writes_a_private_file_and_prints_its_counts(
     assert json.loads(out_file.read_text()) == answer
     assert out.splitlines() == [
         f"Exported to {out_file}: memory 3, knowledge 0, conversations 12, conversation "
-        "threads 0, agent events 0, audit log 1",
-        "Stopped at the limit in memory: raise --section-limit for the rest",
+        "threads 0, agent events 0, audit log 1, held writes 3",
+        "Stopped at the limit in memory, held writes: raise --section-limit for the rest",
     ]
 
 

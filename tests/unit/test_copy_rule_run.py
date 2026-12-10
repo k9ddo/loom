@@ -515,8 +515,9 @@ async def test_a_new_match_is_written_as_the_owners_proposal(one: Any) -> None:
     out = await one.copy()
     [(row, head, named)] = one.inserts
     assert (out.status, out.target_memory_id) == ("applied", row["memory_id"])
-    # The key is held to the head read, and the row's value is not recorded as refused.
-    assert (head, named) == (None, {"exact": True})
+    # The key is held to the head read, the row's value is not recorded as refused, and a
+    # write held to the key since the check commits over the copy.
+    assert (head, named) == (None, {"exact": True, "carry_held": True})
     assert (row["namespace"], row["agent"], row["user_id"], row["session_id"]) == (
         TEAM,
         "-",

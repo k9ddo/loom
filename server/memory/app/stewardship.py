@@ -69,7 +69,7 @@ from server.memory.api.models_stewardship import (
     StewardshipReviewOutput,
     StewardshipReviewRow,
 )
-from server.memory.app import decision_review
+from server.memory.app import decision_review, held_writes
 from server.memory.app.provenance import deciding_actor, label_actor
 from server.memory.app.search import pg_validation
 from server.memory.app.verify import current_content_sha256, handle_memory_verify
@@ -818,9 +818,10 @@ def _document_version(input: StewardshipReviewInput, live: rules.Head) -> int:
 async def _attest_or_revoke(input: StewardshipReviewInput, target: _Target) -> int:
     """Check the content the caller read against the live head, write the attestation a
     confirm makes or remove the one another result contradicts, and answer the memory
-    version that holds the reviewed content. The verify handler checks the hash again
-    under its own head fence, so an edit between this read and its write is refused
-    there and no review is recorded."""
+    version that holds the reviewed content. A review of a memory a write is held to is
+    refused before anything is recorded. The verify handler checks the hash again under its
+    own head fence, so an edit between this read and its write is refused there and no
+    review is recorded."""
     import server.memory.store as memory_repo
 
     _, key, agent = target
@@ -839,6 +840,7 @@ async def _attest_or_revoke(input: StewardshipReviewInput, target: _Target) -> i
             # A refusal leaves no audit row, so it carries no hash of a `high` row.
             current_sha256="" if row.sensitivity == "high" else sha,
         )
+    await held_writes.refuse_condition_over_held(row)
     repeat = False
     if row.memory_type == "decision" and await decision_review.review_fleet_ready():
         # The review's records, under the decision's review lease; the verify below writes

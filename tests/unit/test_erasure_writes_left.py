@@ -129,8 +129,9 @@ def test_the_read_lists_at_most_its_bound_and_says_more_exist(monkeypatch) -> No
 def test_under_postgres_the_read_counts_the_authoritys_heads(monkeypatch) -> None:
     """Under the Postgres authority the person's tokens are read first, each creator on the
     column the server lowers and each lineage lowered in Python, as lowerUTF8 lowers them,
-    then the heads are counted by the writer in their stored row, with the same visibility;
-    a user id Postgres cannot store sends nothing."""
+    then the heads are counted by the writer in their stored row, and the writes held for a
+    later admission by theirs, a key once, with the same visibility; a user id Postgres
+    cannot store sends nothing."""
     seen: list[tuple[str, tuple[object, ...]]] = []
     tokens = [
         {"sa_subject": "sa:mine", "created_by_folded": "bén@adm.test", "lineage": ["BÉN@adm.test"]},
@@ -173,6 +174,14 @@ def test_under_postgres_the_read_counts_the_authoritys_heads(monkeypatch) -> Non
         "lower(row->>'actor') IN (SELECT lower('process:' || s) FROM unnest($5::text[]) AS s)"
         in sql
     )
+    assert (
+        "UNION SELECT namespace, agent, user_id, session_id, memory_key "
+        "FROM loom.memory_held_writes WHERE org = $1 AND user_id <> $2 "
+        "AND (lower(regexp_replace(actor, '^(human:(user:)?|process:)', '')) = ANY($3) "
+        "OR lower(actor) IN (SELECT lower('process:' || s) FROM unnest($5::text[]) AS s)"
+    ) in sql
+    assert "AND verdict = 'held' AND NOT (namespace = ANY($6::text[]))" in sql
+    assert sql.count("NOT (namespace = ANY($6::text[]))") == 2
     assert args[:6] == (
         ORG,
         USER,

@@ -542,6 +542,7 @@ async def _set_check_if_match(w: _SetWrite) -> None:
     input, existing = w.input, w.existing
     if not input.if_match_sha256:
         return
+    await held_writes.refuse_condition_over_held(input)
     if input.if_match_sha256 == "absent":
         expires_at = getattr(existing, "expires_at", None)
         if existing is None or (expires_at is not None and expires_at <= naive_utc_now()):

@@ -62,7 +62,7 @@ from server.core.listed_names import quoted_name
 from server.identity.app.policy_gate import gate_row
 from server.identity.domain.read_scope import WHOLE_NAMESPACE
 from server.memory.api.models_crud import MemoryVerifyInput, MemoryVerifyOutput
-from server.memory.app import decision_review, id_namespace
+from server.memory.app import decision_review, held_writes, id_namespace
 from server.memory.app.provenance import deciding_actor
 from server.memory.domain import trust
 from server.memory.store.rows import identity_key, version_over
@@ -211,6 +211,8 @@ async def handle_memory_verify(input: MemoryVerifyInput) -> MemoryVerifyOutput:
     # By id the lookup noted the row's namespace; by key this pair was asked above.
     await gate_row("memory.verify")
 
+    if input.if_match_sha256:
+        await held_writes.refuse_condition_over_held(row)
     sha = _matched_sha(row, input.if_match_sha256)
     before = trust.verification_state(row.verified_by, row.verified_sha256, sha)
     # A decision's stored columns may be behind its records (a projection that failed
@@ -313,7 +315,11 @@ async def write_attestation(
         # agrees with the attestation (a row holding the DEFAULT reads '0').
         content_sha256=sha,
     )
-    await memory_repo.insert_versions_over_heads([new_row], [row], ch=get_client(), exact=True)
+    # An attestation keeps the value, whatever hash the head stored: the writes held over
+    # it keep their base.
+    await memory_repo.insert_versions_over_heads(
+        [new_row], [row], ch=get_client(), exact=True, carry_held=True
+    )
     # The caller waits for the durable attestation, not for the ranking signal. The
     # embeddings mirror (a FINAL read of the row's vector plus a second committed insert,
     # best-effort by contract) runs after this answer on the request's loop, and the next

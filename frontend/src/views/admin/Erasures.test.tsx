@@ -56,6 +56,7 @@ function exportOf(...cut: string[]) {
     conversation_threads: section("conversation_threads"),
     agent_events: section("agent_events"),
     audit_log: section("audit_log"),
+    held_writes: section("held_writes"),
   };
 }
 
@@ -493,6 +494,27 @@ describe("ErasuresPanel", () => {
     );
     expect(createUrl).toHaveBeenCalledTimes(1);
     expect(toast).toHaveBeenCalledWith("The export stopped at its limit in memory, conversation threads", "info");
+  });
+
+  it.each([
+    [
+      "names the held writes when the export cut them",
+      exportOf("held_writes"),
+      [["The export stopped at its limit in held writes", "info"]],
+    ],
+    ["reads an older build's export, which has no held writes", { ...exportOf(), held_writes: undefined }, []],
+  ])("%s", async (_name, answer, toasts) => {
+    signIn(["admin"]);
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.mocked(api.exportErasureScope).mockResolvedValueOnce(answer);
+    render(<ErasuresPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Export data" }));
+    const dialog = await screen.findByRole("dialog", { name: "Export data" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Download" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Export data" })).toBeNull());
+    expect(createUrl).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(toast).mock.calls).toEqual(toasts);
   });
 
   it("exports one user's data for an org admin", async () => {

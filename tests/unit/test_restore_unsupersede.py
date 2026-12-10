@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -280,6 +281,45 @@ async def test_an_undo_after_a_later_delete_leaves_the_delete(monkeypatch, delet
         assert (out.memory_id, out.version) == ("mid", 101)
     else:
         assert out.memory_id is None
+
+
+@pytest.mark.parametrize("guard", ["if_superseded_by", "only_if_superseded", ""])
+@pytest.mark.asyncio(loop_scope="function")
+async def test_an_undo_leaves_a_retired_key_a_write_is_held_to_alone(monkeypatch, guard):
+    # A write held to the key counts as written, as for a restore of a deleted key: the Undo
+    # answers not restored and writes nothing, as it would had the write committed.
+    from server.memory.api.models_crud import MemoryRestoreInput
+    from server.memory.app import held_writes
+    from server.memory.app import restore as restore_mod
+
+    asked: list[tuple[Any, list[str]]] = []
+
+    async def _held(identity: Any, keys: list[str]) -> set[str]:
+        asked.append((identity, keys))
+        return set(keys)
+
+    async def _get_by_key(*_: Any, **__: Any) -> MemoryRow | None:
+        return _superseded_row()
+
+    ch = _CH({"memory_id": "mid", "version": 100, "status": "superseded", "tombstoned_at": None})
+    monkeypatch.setattr(held_writes, "pg", SimpleNamespace(enabled=lambda: True))
+    monkeypatch.setattr(held_writes.pg_held, "held_keys", _held)
+    monkeypatch.setattr(restore_mod, "get_client", lambda: ch)
+    monkeypatch.setattr(memory_repo, "get_by_key", _get_by_key)
+    guards: dict[str, Any] = {"if_superseded_by": "keeper-id", "only_if_superseded": True}
+    out = await restore_mod.handle_memory_restore(
+        MemoryRestoreInput(
+            org="o",
+            namespace="n",
+            agent="a",
+            session_id="s1",
+            memory_key="k",
+            **({guard: guards[guard]} if guard else {}),
+        )
+    )
+    assert out.restored is False and ch.inserts == []
+    assert (out.memory_id, out.version) == ("mid", 100)
+    assert asked == [(("o", "n", "a", "-", "s1"), ["k"])]
 
 
 @pytest.mark.asyncio(loop_scope="function")

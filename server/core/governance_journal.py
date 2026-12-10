@@ -610,6 +610,7 @@ _PATHS: dict[str, PathRule] = {
                 "pg:loom.memory_journal",
                 "pg:loom.memory_redactions",
                 "pg:loom.memory_vector_stage",
+                "pg:loom.memory_held_writes",
                 "pg:loom.knowledge_deliveries",
                 "pg:loom.knowledge_jobs",
                 "pg:loom.knowledge_uploads",
@@ -623,9 +624,9 @@ _PATHS: dict[str, PathRule] = {
         "worker",
         reason=(
             "drops Postgres rows past their keep window: copies ClickHouse holds, settled "
-            "deliveries, finished jobs, expired replay keys, uploads and offload heads, and "
-            "conversation heads and ended tasks past their retention, which a restore brings "
-            "back past it again"
+            "deliveries, finished jobs, held writes' verdicts, expired replay keys, uploads and "
+            "offload heads, and conversation heads and ended tasks past their retention, which "
+            "a restore brings back past it again"
         ),
     ),
     "store.settled": PathRule(

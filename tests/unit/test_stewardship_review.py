@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -203,6 +204,40 @@ async def test_a_review_of_an_older_hash_is_refused_with_the_current_hash(
     assert memory.verification == "none"
     # The hash the 409 carried records the review of the content as it is now.
     assert (await _review(memory.sha)).state == "current"
+
+
+@pytest.mark.usefixtures("as_ana")
+@pytest.mark.parametrize("decision", [False, True])
+@pytest.mark.parametrize("result", ["confirmed", "correction_requested"])
+async def test_a_review_of_a_memory_a_write_is_held_to_is_refused_before_it_records(
+    world: _World, memory: _Memory, monkeypatch: pytest.MonkeyPatch, result: str, decision: bool
+) -> None:
+    """A write held to the memory's key could change the content the reviewer read: the
+    review answers 409 `held_write` before a decision's review records, an attestation or a
+    review row are written."""
+    from server.memory.app import held_writes
+
+    async def _held(identity: Any, keys: list[str]) -> set[str]:
+        return set(keys)
+
+    async def _ready() -> bool:
+        return True
+
+    async def _records(*args: Any, **kwargs: Any) -> bool:
+        raise AssertionError("the decision's review was recorded")
+
+    monkeypatch.setattr(held_writes, "pg", SimpleNamespace(enabled=lambda: True))
+    monkeypatch.setattr(held_writes.pg_held, "held_keys", _held)
+    monkeypatch.setattr(app.decision_review, "review_fleet_ready", _ready)
+    monkeypatch.setattr(app.decision_review, "on_stewardship", _records)
+    await _assign()
+    if decision:
+        assert memory.row is not None
+        memory.row = memory.row.model_copy(update={"memory_type": "decision"})
+    with pytest.raises(PreconditionFailedError) as refused:
+        await _review(memory.sha, result)
+    assert refused.value.extra["reason"] == "held_write"
+    assert memory.log == ["assign"] and _reviews(world) == []
 
 
 @pytest.mark.usefixtures("as_ana")

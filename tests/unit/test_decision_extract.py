@@ -2216,6 +2216,22 @@ async def test_a_flag_on_a_value_changed_since_the_read_is_a_race(monkeypatch) -
 
 
 @pytest.mark.asyncio
+async def test_a_flag_on_a_row_a_write_is_held_to_is_a_race(monkeypatch) -> None:
+    """A write held to the row would rewrite it: the tag write's 409 `held_write` is the race
+    a hash mismatch is once that write commits, not a refusal."""
+    from server.core.errors import PreconditionFailedError
+
+    c = _candidate()
+    world = _World(monkeypatch, [c])
+    world.record(_key(c), {**_same_fields(c), "reasoning": "We keep a hash set."}, pinned=True)
+    world.refuse_update = PreconditionFailedError("a write is held", reason="held_write")
+    report = await _run()
+    assert report.records == [] and report.dropped == [] and report.refused == []
+    assert report.races == [f"{_key(c)}: rewritten since the run read it"]
+    assert cli.exit_code(report) == 0
+
+
+@pytest.mark.asyncio
 async def test_each_write_leaves_the_audit_row_the_transport_would(monkeypatch) -> None:
     c = _candidate()
     world = _World(monkeypatch, [c])

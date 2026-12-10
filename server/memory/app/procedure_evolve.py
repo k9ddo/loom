@@ -8,6 +8,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from server.core import pg
 from server.core.errors import NotFoundError, PreconditionFailedError, ValidationError
 from server.core.listed_names import quoted_name, quoted_scope
 from server.memory.api.models_crud import MemorySetInput
@@ -21,6 +22,7 @@ from server.memory.api.models_procedure import (
 )
 from server.memory.app.procedure import _load_procedure_value, _procedure_memory_key
 from server.memory.domain.procedural_contract import PROCEDURAL_TYPE
+from server.memory.store import pg_held
 from server.memory.store.pg_memory import AdmissionContendedError, ContendedBeforeCommitError
 
 if TYPE_CHECKING:
@@ -823,9 +825,16 @@ async def handle_procedure_fork(input: ProcedureForkInput) -> ProcedureForkOutpu
             "-",
             target_key,
         )
+        exists = True
     except NotFoundError:
-        pass
-    else:
+        # A procedure held to the key under any user and session counts as existing, as the
+        # read above, which reads them all (the op serves no narrowed token), would find it
+        # once committed.
+        exists = pg.enabled() and any(
+            w["procedure"]
+            for w in await pg_held.writes_held_to(input.org, input.namespace, [target_key])
+        )
+    if exists:
         raise ValidationError(
             f"procedure {target_key!r} already exists in {input.namespace}; pass new_name"
         )

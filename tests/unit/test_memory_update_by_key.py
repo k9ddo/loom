@@ -8,6 +8,7 @@ takes the update_by_id write path, none answers not_found, several answer
 from __future__ import annotations
 
 import asyncio
+import types
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -15,6 +16,7 @@ import pytest
 from fastapi import HTTPException
 
 from server.core import pg_lease
+from server.core.errors import PreconditionFailedError
 from server.core.hashing import served_content_sha256
 from server.memory.api.models_crud import MemoryUpdateInput
 from server.memory.app import handlers as mem_handlers
@@ -836,3 +838,91 @@ async def test_a_pipeline_revision_under_a_keyed_request_names_no_key(wired, key
     assert out.updated and keyed["asked"] == []
     [written] = [r for table, rows in ch.inserts if table == "loom.memory" for r in rows]
     assert written["client_op_id"] == ""
+
+
+@pytest.mark.parametrize(
+    "op", ["memory.update_by_id", "memory.update", "pipeline", "tags", "conditional"]
+)
+async def test_a_revision_tells_its_landing_whether_it_overwrites_held_writes(
+    wired: Any, monkeypatch: pytest.MonkeyPatch, op: str
+) -> None:
+    """Under Postgres a caller's revision that sends a value with no condition supersedes
+    the writes held to its key; one of its tags alone, a conditional one and
+    `revise_as_pipeline`'s, which nobody asked for, carry them (`update._commit_revision`)."""
+    from server.memory.api.models_crud import MemoryUpdateByIdInput
+
+    land = update_mod._land_revision
+    landed: list[bool] = []
+
+    async def _land(*args: Any, overwrites_held: bool, **kw: Any) -> Any:
+        landed.append(overwrites_held)
+        return await land(*args, overwrites_held=overwrites_held, **kw)
+
+    monkeypatch.setattr(update_mod, "_land_revision", _land)
+    old, new = "Deploys happen on Tuesday", "Deploys happen on Thursday"
+    wired([_cand(_ID_A)], _row(value=old))
+    if op == "pipeline":
+        sha = served_content_sha256(old)
+        out = await update_mod.revise_as_pipeline(
+            "test", "personal", _ID_A, new, if_match_sha256=sha, if_match_files=[]
+        )
+    elif op == "memory.update":
+        out = await update_mod.handle_memory_update(
+            MemoryUpdateInput(org="test", namespace="personal", memory_key="deploy_day", value=new)
+        )
+    elif op == "tags":
+        out = await update_mod.handle_memory_update_by_id(
+            MemoryUpdateByIdInput(org="test", memory_id=_ID_A, tags=["deploys"])
+        )
+    elif op == "conditional":
+        out = await update_mod.handle_memory_update_by_id(
+            MemoryUpdateByIdInput(
+                org="test", memory_id=_ID_A, value=new, if_match_sha256=served_content_sha256(old)
+            )
+        )
+    else:
+        out = await update_mod.handle_memory_update_by_id(
+            MemoryUpdateByIdInput(org="test", memory_id=_ID_A, value=new)
+        )
+    assert out.updated
+    assert landed == [op in ("memory.update_by_id", "memory.update")]
+
+
+@pytest.mark.parametrize("pipeline", [True, False])
+async def test_a_pipeline_revision_carries_a_held_write_a_callers_conditional_one_answers_409(
+    wired: Any, monkeypatch: pytest.MonkeyPatch, pipeline: bool
+) -> None:
+    """While a write is held to the key, a caller's conditional revision answers 409
+    `held_write` (`held_writes.refuse_condition_over_held`); `revise_as_pipeline`'s, always
+    conditional, is Loom's own and lands, carrying the held write over it."""
+    from server.memory.api.models_crud import MemoryUpdateByIdInput
+    from server.memory.app import held_writes
+
+    async def _held(identity: Any, keys: list[str]) -> set[str]:
+        return set(keys)
+
+    land = update_mod._land_revision
+    landed: list[bool] = []
+
+    async def _land(*args: Any, overwrites_held: bool, **kw: Any) -> Any:
+        landed.append(overwrites_held)
+        return await land(*args, overwrites_held=overwrites_held, **kw)
+
+    monkeypatch.setattr(update_mod, "_land_revision", _land)
+    monkeypatch.setattr(held_writes, "pg", types.SimpleNamespace(enabled=lambda: True))
+    monkeypatch.setattr(held_writes.pg_held, "held_keys", _held)
+    old, new = "Deploys happen on Tuesday", "Deploys happen on Thursday"
+    sha = served_content_sha256(old)
+    wired([_cand(_ID_A)], _row(value=old))
+    if pipeline:
+        out = await update_mod.revise_as_pipeline(
+            "test", "personal", _ID_A, new, if_match_sha256=sha, if_match_files=[]
+        )
+        assert out.updated and landed == [False]
+        return
+    with pytest.raises(PreconditionFailedError) as refused:
+        await update_mod.handle_memory_update_by_id(
+            MemoryUpdateByIdInput(org="test", memory_id=_ID_A, value=new, if_match_sha256=sha)
+        )
+    assert refused.value.extra["reason"] == "held_write"
+    assert landed == []

@@ -442,6 +442,36 @@ async def test_a_refusal_on_a_high_row_carries_no_hash(monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
+async def test_the_live_hash_is_refused_while_a_write_is_held_to_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under Postgres a write held to the key could fail the condition once committed: the
+    attestation answers 409 `held_write` and writes nothing."""
+    from types import SimpleNamespace
+
+    row = _row()
+    ch = _wire(monkeypatch, row)
+    set_current_auth(_token("alice"))
+    asked: list[Any] = []
+
+    async def _held_keys(identity: Any, keys: list[str]) -> set[str]:
+        asked.append((identity, keys))
+        return set(keys)
+
+    monkeypatch.setattr(mv.held_writes, "pg", SimpleNamespace(enabled=lambda: True))
+    monkeypatch.setattr(mv.held_writes.pg_held, "held_keys", _held_keys)
+    with pytest.raises(PreconditionFailedError) as refused:
+        await mv.handle_memory_verify(
+            MemoryVerifyInput(
+                org="o", memory_id=row.memory_id, if_match_sha256=mv.current_content_sha256(row)
+            )
+        )
+    assert refused.value.extra["reason"] == "held_write"
+    assert asked == [(("o", "ns", "claude-code", "-", "-"), ["deploy_window"])]
+    assert ch.inserted == []
+
+
+@pytest.mark.asyncio
 async def test_the_live_hash_attests(monkeypatch: pytest.MonkeyPatch) -> None:
     row = _row()
     ch = _wire(monkeypatch, row)

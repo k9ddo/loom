@@ -55,6 +55,7 @@ from server.memory.domain.sensitivity import (
     sensitivity_tags,
     value_reads_high,
 )
+from server.memory.store import pg_held
 from server.memory.store import vector_index as memory_vector_index
 from server.memory.store.pg_memory import AdmissionContendedError, MemoryErased
 from server.memory.store.rows import next_version
@@ -673,7 +674,8 @@ class _Forgotten(_Unmerged):
 
 class _HeldSince(_Unmerged):
     """A row the merge reads or writes over is not its to take: a merged row changed,
-    pinned, locked, redacted, deleted or erased since the read."""
+    pinned, locked, redacted, deleted or erased since the read, or one a write is held
+    over."""
 
     drop, reason = "held_since_read", "a merged row changed since the read"
 
@@ -747,8 +749,9 @@ async def _summary_target(
     """The key the summary is written at, and the head read there: the model's key, or
     the cluster's own (`_cluster_key`) when another cluster of the pass claimed it or it
     holds a live row the merge never read. A merged row at the key must still be as the
-    merge read it (`_held_since`). A `high` summary never takes a merged row's key: that
-    row's vectors are retired with it rather than left for a fence to hide."""
+    merge read it (`_held_since`). A write held to the key counts as that write committed
+    would. A `high` summary never takes a merged row's key: that row's vectors are retired
+    with it rather than left for a fence to hide."""
     for key in (canonical_key, _cluster_key(canonical_key, cluster)):
         over = _canonical_member(cluster, key)
         if key in claimed or (high and over is not None):
@@ -769,11 +772,14 @@ async def _summary_target(
             include_tombstoned=True,  # a deleted head is written over, above it
         )
         live = head if head is not None and head.tombstoned_at is None else None
-        if over is None and live is not None:
+        at = (input.org, input.namespace, input.agent, input.user_id, _CANONICAL_SESSION)
+        held = pg.enabled() and bool(await pg_held.held_keys(at, [key]))
+        if over is None and (live is not None or held):
             claimed.discard(key)  # another cluster may own the row there
             continue
         if over is not None and (
-            live is None
+            held
+            or live is None
             or str(live.memory_id) != str(over["memory_id"])
             or _held_since(live, hash_text(over.get("content_sha256")))
         ):
@@ -876,6 +882,7 @@ async def _write_canonical(
                 live_sources=True,  # a merged row deleted or rewritten since refuses it too
                 policy=policy,
                 on_commit=answer.mark_committed,
+                carry_held=True,  # a write held to the key since `_summary_target` lands over it
             )
     except (AdmissionContendedError, MemoryErased) as e:
         raise _HeldSince(canonical_key) from e

@@ -35,7 +35,7 @@ from server.core.hashing import hash_text
 from server.core.repo_base import _CHClient, _default_client, query_all_sliced
 from server.insights.domain.audit_verify import REQUEUE_EVENT
 from server.memory.domain.record_kinds import KINDS
-from server.memory.store import pg_held, pg_memory, pg_records, review_gate
+from server.memory.store import pg_held, pg_held_admission, pg_memory, pg_records, review_gate
 from server.memory.store.inserts import insert_memory_versions
 from server.memory.store.pg_memory import (
     AUDIT_ROW,
@@ -45,7 +45,7 @@ from server.memory.store.pg_memory import (
     AdmissionMoved,
     Committed,
 )
-from server.memory.store.rows import identity_key
+from server.memory.store.rows import IdentityKey, identity_key
 from server.observability import pg_pipeline
 from server.settings import settings
 
@@ -155,6 +155,8 @@ async def commit(
     refuse_values: bool = False,
     caused: Sequence[jobs.Spec] = (),
     forget_held: pg_held.HeldForget | None = None,
+    carry_held: bool = False,
+    supersedes_held: Sequence[IdentityKey] = (),
 ) -> Committed:
     """The commit; the lanes publish it, and `publish` waits for them. `idempotent`: these
     are the op's own rows, which the request's idempotency key records as committed
@@ -169,7 +171,15 @@ async def commit(
     A batch the namespace review rule judges holds its organisation's policy generations
     from before the read of the rule to the commit. A rule turned on in between moves
     them: generations this function took answer 503 `ADMISSION_CONTENDED`, and ones the
-    caller captured go to the caller as `AdmissionMoved`."""
+    caller captured go to the caller as `AdmissionMoved`.
+
+    A commit to the key of the held write being admitted (`pg_held_admission.admitting`)
+    judges and records it, and the base of that key's newer held writes moves with the
+    record. `supersedes_held`: the keys whose held writes the commit supersedes, as its
+    caller's later write of each. `carry_held`: the commit lets the writes held to its keys
+    land over it, as writes sent after it would: every head it writes carries the held
+    writes' base, whatever the head it replaces held. Without it `pg_memory._carries`
+    decides."""
     from server.core import idempotency
 
     if _writer is None:
@@ -206,6 +216,9 @@ async def commit(
             refuse_values=refuse_values,
             caused=caused,
             forget_held=forget_held,
+            carry_held=carry_held,
+            admitting=pg_held_admission.unrecorded_ticket(),
+            supersedes_held=supersedes_held,
         )
     except AdmissionMoved as moved:
         # Generations the caller captured are the caller's to capture again.
@@ -214,6 +227,8 @@ async def commit(
                 "the review policy changed while the write was checked"
             ) from None
         raise
+    if done.admitted_held:
+        pg_held_admission.mark_recorded()
     watch = _watch.get()
     if watch is not None:
         watch.committed = True
@@ -565,8 +580,11 @@ async def commit_and_publish(
     *,
     admission: Admission | None = None,
     refuse_values: bool = False,
+    supersedes_held: Sequence[IdentityKey] = (),
 ) -> Committed:
     """`insert_memory_versions` under the Postgres authority, held to its admission."""
-    committed = await commit(rows, admission=admission, refuse_values=refuse_values)
+    committed = await commit(
+        rows, admission=admission, refuse_values=refuse_values, supersedes_held=supersedes_held
+    )
     await publish(committed)
     return committed

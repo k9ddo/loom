@@ -1536,14 +1536,10 @@ async def start_token_state() -> list[asyncio.Task[None]]:
     """Every process that verifies tokens loads the revocation snapshot, the
     signing keyring and the grant watermark at boot and re-reads them on their cadence.
     An issuer's keys are fetched at their first use (`server.auth.issuer_keys`)."""
-    from server.auth import keyring, revocation
     from server.core import grant_cache, pg, pg_listen
     from server.core.ch import query_tag
 
-    with query_tag("revocation.refresh"):
-        await revocation.load_at_boot()
-    with query_tag("auth.keyring_refresh"):
-        await keyring.refresh()
+    loops = await start_signing_state()
     # Under Postgres the grant watermark is the cache generations' listener.
     if pg.enabled():
         await pg_listen.poll()
@@ -1552,10 +1548,22 @@ async def start_token_state() -> list[asyncio.Task[None]]:
         with query_tag("grant_cache.poll"):
             await grant_cache.poll()
         watermark = grant_cache.start_poll_loop(settings.acl_watermark_poll_seconds)
+    return [*loops, watermark]
+
+
+async def start_signing_state() -> list[asyncio.Task[None]]:
+    """The revocation snapshot and the signing keyring, loaded now and re-read on their
+    cadence."""
+    from server.auth import keyring, revocation
+    from server.core.ch import query_tag
+
+    with query_tag("revocation.refresh"):
+        await revocation.load_at_boot()
+    with query_tag("auth.keyring_refresh"):
+        await keyring.refresh()
     return [
         revocation.start_refresh_loop(settings.jwt_revocation_cache_ttl_seconds),
         keyring.start_refresh_loop(),
-        watermark,
     ]
 
 

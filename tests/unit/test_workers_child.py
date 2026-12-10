@@ -608,6 +608,27 @@ async def test_the_child_adopts_the_runtime_overrides_before_its_workers_start(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("child_stubs")
+async def test_the_child_starts_the_signing_state_the_held_admission_reads(monkeypatch) -> None:
+    """The child's services include the revocation list and the keyring the held-write
+    admission's claims check reads, started where that worker runs
+    (`worker_main._start_signing_state`)."""
+    from server import worker_main
+
+    signing_state = asyncio.create_task(asyncio.sleep(3600), name="signing-state")
+
+    async def _start_signing_state() -> list[asyncio.Task[None]]:
+        return [signing_state]
+
+    monkeypatch.setattr(worker_main, "_start_signing_state", _start_signing_state)
+    tasks = await worker_main._start_services(object())
+    try:
+        assert signing_state in tasks
+    finally:
+        await _stop([*tasks, signing_state])
+
+
+@pytest.mark.asyncio
 async def test_the_child_tags_its_boot_reads_and_its_tracker_loop(monkeypatch, child_stubs) -> None:
     """Its boot reads and its tracker-registry loop run where no request or pass
     tag reaches; each carries its own, and the caller's context keeps none."""

@@ -366,6 +366,7 @@ def test_the_journal_files() -> None:
         "303_repo_documents_collection.sql",
         "304_source_lifecycle.sql",
         "305_attribution_opt_out.sql",
+        "306_memory_held_admission.sql",
     ]
 
 

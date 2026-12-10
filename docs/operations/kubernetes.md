@@ -340,12 +340,12 @@ the publish revision brings that strategy back too: follow it the same way. Then
   one does. Under the Postgres authority it waits the same way for the SSO sessions whose
   refresh token was issued before the new root was recorded, which lapse within 30 days. A
   value it lists as opening with neither root was lost before this rotation: enter it again.
-  A held write it lists as opening with neither root is refused at its admission, and its
-  writer sends it again. Without `secrets.jwtSecretPrevious`, the stored credentials stop
-  opening: enter them again. Neither the reseal nor its check reaches a tracker feed's token
-  or API key, which is kept in the team's own record database: a successful
-  `loom tracker-feed sync` turn seals it again, so let one finish for every feed repository
-  with a sealed credential before removing the previous root.
+  A held write it lists as opening with neither root is refused at its admission while auth
+  is required, and its writer sends it again. Without `secrets.jwtSecretPrevious`, the
+  stored credentials stop opening: enter them again. Neither the reseal nor its check
+  reaches a tracker feed's token or API key, which is kept in the team's own record
+  database: a successful `loom tracker-feed sync` turn seals it again, so let one finish for
+  every feed repository with a sealed credential before removing the previous root.
   If the old root leaked, also rotate the signing keys and retire the old kids
   ([tokens and grants](../guides/tokens-and-grants.md#revoke-and-rotate)).
 - **New embedding model:** run `loom reembed` in a pod

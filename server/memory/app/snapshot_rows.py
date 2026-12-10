@@ -241,7 +241,15 @@ async def insert_version_rows(
     for start in range(0, len(rows), step):
         batch = rows[start : start + step]
         try:
-            await store.insert_memory_versions(batch, ch=ch, publish_now=publish_now, policy=policy)
+            # Each row is the caller's write of its key, as a memory.set is: it supersedes
+            # the writes held to that key.
+            await store.insert_memory_versions(
+                batch,
+                ch=ch,
+                publish_now=publish_now,
+                policy=policy,
+                supersedes_held=[identity_key(r) for r in batch],
+            )
             if publish_now:
                 await queue_written(batch, ch=ch)
         except pg_lease.PublicationPending:

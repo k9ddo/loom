@@ -213,7 +213,7 @@ async def handle_memory_amend(input: MemoryAmendInput) -> MemoryAmendOutput:
     assert_own_row(head, op=_OP)
     _lock.assert_unlocked(head, "value", op=_OP)
     _refuse_expired(head)
-    check_update_precondition(input, head)
+    await check_update_precondition(input, head)
     start, end = _span(input, head)
     serialized = json.dumps(input.value)
     sha = sha256_value(input.value)

@@ -9,6 +9,7 @@ import inspect
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -626,6 +627,36 @@ async def test_team_accept_refuses_held_key(
     key = uc.team_key(GROUP)
     assert (out.reason, out.memory_key) == ("team_key_held", key)
     assert out.says.startswith(f"The team already has {key} with other text")
+    assert writes.sets == [] and table.inserted == []
+
+
+async def test_team_accept_refuses_a_key_a_write_is_held_to(
+    monkeypatch: pytest.MonkeyPatch, table: _Store, writes: _Writes
+) -> None:
+    """Under the Postgres authority a write held to the team key, under any identity, takes
+    it as that write committed would."""
+    from contextlib import asynccontextmanager
+
+    from server.memory.app.search import pg_validation
+
+    asked: list[Any] = []
+
+    @asynccontextmanager
+    async def published_reads(*_: Any, **__: Any) -> Any:
+        yield
+
+    async def writes_held_to(org: str, namespace: str, keys: list[str]) -> list[dict[str, Any]]:
+        asked.append((org, namespace, keys))
+        return [{"agent": "other", "user_id": "u9", "session_id": "-", "memory_key": keys[0]}]
+
+    monkeypatch.setattr(pg_validation, "published_reads", published_reads)
+    monkeypatch.setattr(ops, "pg", SimpleNamespace(enabled=lambda: True))
+    monkeypatch.setattr(ops.pg_held, "writes_held_to", writes_held_to)
+    _caller(monkeypatch)
+    table.groups[DANA] = [_group()]
+    out = await _accept("team")
+    assert (out.reason, out.memory_key) == ("team_key_held", uc.team_key(GROUP))
+    assert asked == [("o", "n", [uc.team_key(GROUP)])]
     assert writes.sets == [] and table.inserted == []
 
 
