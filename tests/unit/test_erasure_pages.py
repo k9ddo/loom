@@ -178,6 +178,12 @@ async def test_a_page_locks_its_markers_and_late_rows_before_it_deletes_the_jour
         async def transaction(self) -> AsyncIterator[None]:
             yield
 
+        async def cursor(self, sql: str, *args: Any) -> AsyncIterator[Any]:
+            """No held write in the scope (`steps_pg._erase_held_writes`)."""
+            sent.append(sql)
+            for row in ():
+                yield row
+
         async def execute(self, sql: str, *args: Any) -> None:
             sent.append(sql)
 

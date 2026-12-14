@@ -75,6 +75,7 @@ HANDLER_ASKS: frozenset[str] = frozenset(
         "memory.copy_to",
         "memory.cross_promote",
         "memory.get_by_id",
+        "memory.held_status",
         "memory.redact",
         "memory.update_by_id",
         "memory.verify",

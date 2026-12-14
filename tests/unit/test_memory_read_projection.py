@@ -74,6 +74,7 @@ _NOT_ON_A_PLAIN_READ = {
     "upstream_changes",
     "upstream_changes_more",
     *_UNSCOPED,
+    "held_version",
     *PAST_TIME_ITEM_FIELDS,
     *DECISION_TRUST_FIELDS,
     *DECISION_ROW_EXTRAS,

@@ -798,21 +798,22 @@ the source.
 
 ### Row-scoped operations
 
-An op addressed by an org-wide id alone (a `memory_id`, `erasure_id` or blacklist
-`pattern_id`), such as `memory.get_by_id`, gets no namespace check from the transport.
-It declares `row_scoped=True` on its `Operation`, and the transport admits a flat token
-on its own role and a namespace-scoped token on its best namespace role in the org.
+An op addressed by an org-wide id alone (a `memory_id`, `erasure_id`, held write's `held_id`
+or blacklist `pattern_id`), such as `memory.get_by_id`, gets no namespace check from the
+transport. It declares `row_scoped=True` on its `Operation`, and the transport admits a flat
+token on its own role and a namespace-scoped token on its best namespace role in the org.
 The handler authorizes the caller on the scope that holds the row, on one of two paths:
 
 - **Before the read.** `memory.get_by_id`, `memory.update_by_id` and `memory.verify`
   (by id) resolve the id to the namespaces that hold it (`id_namespace.namespace_for_id`),
   keep the ones the caller reaches (`authz.row_reach`), and read the row only when
   exactly one remains.
-- **After the read.** `memory.redact`, `erasure.status` and `blacklist.remove` fetch the
-  row and then check the caller on its scope: `authz.row_in_scope` for a row held in a
-  namespace. An erasure saga of a user needs the org-wide view, and a saga over several
-  namespaces needs flat membership of the org. An org blacklist pattern of the caller's
-  own org needs `ORG_ADMIN` and a global pattern needs `PLATFORM_ADMIN`.
+- **After the read.** `memory.redact`, `erasure.status`, `blacklist.remove` and
+  `memory.held_status` fetch the row and then check the caller on its scope:
+  `authz.row_in_scope` for a row held in a namespace. An erasure saga of a user needs the
+  org-wide view, and a saga over several namespaces needs flat membership of the org. An org
+  blacklist pattern of the caller's own org needs `ORG_ADMIN` and a global pattern needs
+  `PLATFORM_ADMIN`.
 
 Every refusal on these two paths answers as a missing row does, except those two
 blacklist cases, which refuse with 403 since neither pattern belongs to another tenant.

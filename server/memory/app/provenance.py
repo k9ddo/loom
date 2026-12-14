@@ -5,13 +5,19 @@ are server.memory.domain.provenance."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from server.memory.domain import trust
 from server.memory.domain.provenance import (
     pipeline_actor_var,
     pipeline_capture_origin_var,
     pipeline_session_owner_var,
+    source_class_for,
 )
 from server.settings import settings
+
+if TYPE_CHECKING:
+    from server.memory.api.models_crud import MemorySetInput
 
 
 def writer_actor(fallback: str = "") -> str:
@@ -124,3 +130,18 @@ def setter_actor() -> str:
     it exactly among the user's folded spellings
     (`server.erasure.store.predicates.label_actors`)."""
     return trust.fold_principal(writer_actor())
+
+
+def set_source_trace(input: MemorySetInput) -> str:
+    """The source trace a `memory.set` commit stores: the server's own trace
+    (`MemorySetInput._trace`) standing in for the caller's."""
+    return input._trace or input.source_trace
+
+
+def set_source_class(input: MemorySetInput) -> str:
+    """The source class a `memory.set` commit stamps: from the op and its source trace
+    (`set_source_trace`); the body may only downgrade it to derived, external or
+    imported."""
+    return source_class_for(
+        default="asserted", requested=input.source_class, source_trace=set_source_trace(input)
+    )

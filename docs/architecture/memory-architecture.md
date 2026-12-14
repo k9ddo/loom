@@ -3541,7 +3541,7 @@ both tables (`server/memory/app/webhook_boot.py`).
 - The memory ops addressed by an org-wide id answer a row the caller cannot reach as a
   missing row, never a 403: `memory.get_by_id`, `memory.update_by_id` and
   `memory.verify` (by id) resolve the id's namespace through `authz.row_reach` before the
-  read; `memory.redact` checks `authz.row_in_scope` after it
+  read; `memory.redact` and `memory.held_status` check `authz.row_in_scope` after it
   ([row-scoped operations](security.md#row-scoped-operations)).
 - A projection failure never fails the primary write.
 - Writes are not transactional across tables; bulk writes and cross-namespace promotion

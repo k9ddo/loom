@@ -1864,15 +1864,15 @@ verdict = await agent.policy.check(
 A call that names the namespace, to an op whose role gate checks the caller's role on it, is judged by that namespace's
 rules before its handler runs. A call addressed by a
 row's id (`memory.get_by_id`, `memory.update_by_id`, `memory.apply_everywhere` and `memory.verify` by `memory_id`,
-`memory.redact`, `decision.review`, `blacklist.remove` of a namespace's pattern, `erasure.status` of a namespace's or a
-session's erasure, sent with a token or with none) and a copy into the namespace (`memory.copy_to`,
-`memory.cross_promote`) are judged by the same rules once the handler has found the row and admitted the caller on its
-namespace (for a copy, on the namespace it writes to), before it writes or serves. An id the caller cannot read answers
-as a missing one, and no rule is read for it. `blacklist.sweep` with a namespace's pattern names a namespace, whose
-rules judge it before its handler runs, and tombstones rows in the pattern's namespace: where that is another one, its
-rules judge the sweep too, once the handler has admitted the caller as a writer there and before a row is tombstoned.
-The sweep is recorded under the namespace it names. A sweep with an org or a global pattern is judged by the rules of
-the namespace it names alone. A code read of a repository (`code.why`, `code.catch_up`,
+`memory.held_status` by `held_id`, `memory.redact`, `decision.review`, `blacklist.remove` of a namespace's pattern,
+`erasure.status` of a namespace's or a session's erasure, sent with a token or with none) and a copy into the namespace
+(`memory.copy_to`, `memory.cross_promote`) are judged by the same rules once the handler has found the row and admitted
+the caller on its namespace (for a copy, on the namespace it writes to), before it writes or serves. An id the caller
+cannot read answers as a missing one, and no rule is read for it. `blacklist.sweep` with a namespace's pattern names a
+namespace, whose rules judge it before its handler runs, and tombstones rows in the pattern's namespace: where that is
+another one, its rules judge the sweep too, once the handler has admitted the caller as a writer there and before a row
+is tombstoned. The sweep is recorded under the namespace it names. A sweep with an org or a global pattern is judged by
+the rules of the namespace it names alone. A code read of a repository (`code.why`, `code.catch_up`,
 `code.draft_targets`) is judged the same way by the rules of the code namespace it reads, once the handler has admitted
 the caller on it: the repository's trunk namespace, or for `code.why` and `code.catch_up` the branch namespace of that
 repository the call names. A repository the caller cannot read answers as an unknown one, and no rule is read for it.

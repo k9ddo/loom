@@ -797,11 +797,11 @@ classification cannot be read, access is denied.
   addressed by a row's id writes one for the namespace that holds the row, once its
   handler has admitted the caller there and before the answer: `memory.get_by_id`,
   `memory.update_by_id`, `memory.verify` and `memory.apply_everywhere` by id,
-  `memory.redact`, `decision.review`, `blacklist.remove` of a namespace's pattern, and
-  `erasure.status` of the erasure of a namespace or of a session. `memory.copy_to`,
-  `memory.cross_promote` and `code.draft_doc` write one for the namespace they write
-  to, and `blacklist.sweep` with a namespace's pattern one for the pattern's namespace
-  where the call names another. Of the ops whose
+  `memory.held_status`, `memory.redact`, `decision.review`, `blacklist.remove` of a
+  namespace's pattern, and `erasure.status` of the erasure of a namespace or of a session.
+  `memory.copy_to`, `memory.cross_promote` and `code.draft_doc` write one for the namespace
+  they write to, and `blacklist.sweep` with a namespace's pattern one for the pattern's
+  namespace where the call names another. Of the ops whose
   namespace only their handler checks, `memory.verify` by key, `audit.list`,
   `extraction_policy.get` by an admin of the namespace and `namespace.register` of a
   namespace that is registered write one for the namespace they name, and `code.why`,

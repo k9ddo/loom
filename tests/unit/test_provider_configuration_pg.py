@@ -31,6 +31,7 @@ from server.insights.app import provider_barrier, provider_coordinator, provider
 from server.insights.app.provider_rebuild_runner import _checkpoint
 from server.insights.store import pg_provider_configuration as pg_pc
 from server.insights.store import provider_configuration as store
+from server.memory.store import pg_held
 from server.settings import settings
 from tests.unit.test_runtime_overrides_pg import _bump_sites
 
@@ -566,7 +567,11 @@ async def test_the_reseal_rewrites_the_postgres_envelope_and_the_recipe_views_al
     async def transaction() -> AsyncIterator[_Page]:
         yield _Page()
 
+    async def no_held_writes(*, dry_run: bool, limit: int) -> tuple[int, list[str]]:
+        return 0, []
+
     monkeypatch.setattr(pg, "transaction", transaction)
+    monkeypatch.setattr(pg_held, "reseal_signing", no_held_writes)
     counts, lost = await secrets.reseal_postgres(dry_run=False)
     assert counts["loom.provider_configuration.envelope"] == 1
     assert counts["loom.provider_configuration.progress"] == 1 and lost == {}

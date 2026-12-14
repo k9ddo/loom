@@ -1916,6 +1916,9 @@ type HeldDocument = wire.HeldDocument
 // HeldFor is a model used by Loom operations.
 type HeldFor = wire.HeldFor
 
+// HeldWriteVersion is a model used by Loom operations.
+type HeldWriteVersion = wire.HeldWriteVersion
+
 // HelpGetInput is the request to help.get.
 type HelpGetInput = wire.HelpGetInput
 
@@ -3391,6 +3394,12 @@ type MemoryHealthTopRow = wire.MemoryHealthTopRow
 
 // MemoryHealthTypeRow is a model used by Loom operations.
 type MemoryHealthTypeRow = wire.MemoryHealthTypeRow
+
+// MemoryHeldStatusInput is the request to memory.held_status.
+type MemoryHeldStatusInput = wire.MemoryHeldStatusInput
+
+// MemoryHeldStatusOutput is the response from memory.held_status.
+type MemoryHeldStatusOutput = wire.MemoryHeldStatusOutput
 
 // MemoryHistoryInput is the request to memory.history.
 type MemoryHistoryInput = wire.MemoryHistoryInput
@@ -10846,6 +10855,17 @@ func (s MemoryService) Health(ctx context.Context, opts ...Option[MemoryHealthIn
 	return callOperation[MemoryHealthOutput](s.client, ctx, "memory.health", in)
 }
 
+// HeldStatus calls memory.held_status.
+// Use WithInput to supply additional request fields.
+func (s MemoryService) HeldStatus(ctx context.Context, heldID string, opts ...Option[MemoryHeldStatusInput]) (*MemoryHeldStatusOutput, error) {
+	in := applyOptions(opts)
+	in.HeldID = heldID
+	if in.Org == "" {
+		in.Org = s.client.identity.Org
+	}
+	return callOperation[MemoryHeldStatusOutput](s.client, ctx, "memory.held_status", in)
+}
+
 // History calls memory.history.
 // Use WithInput to supply additional request fields.
 func (s MemoryService) History(ctx context.Context, memoryKey string, opts ...Option[MemoryHistoryInput]) (*MemoryHistoryOutput, error) {
@@ -14319,6 +14339,7 @@ var operationPolicies = map[string]operationPolicy{
 	"memory.get":                             {idempotent: true, readOnly: true, replays: true},
 	"memory.get_by_id":                       {idempotent: true, readOnly: true, replays: true},
 	"memory.health":                          {idempotent: true, readOnly: true, replays: true},
+	"memory.held_status":                     {idempotent: true, readOnly: true, replays: true},
 	"memory.history":                         {idempotent: true, readOnly: true, replays: true},
 	"memory.import":                          {idempotent: true, readOnly: false, replays: true},
 	"memory.import_curated":                  {idempotent: false, readOnly: false, replays: true},

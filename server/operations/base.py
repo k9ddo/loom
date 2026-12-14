@@ -141,8 +141,8 @@ class Operation:
     # only on a namespace its map reaches (docs/architecture/security.md, "Operations
     # whose handler checks the namespaces").
     deployment_scoped: bool = False
-    # The op is addressed only by an org-wide id (memory_id, erasure_id,
-    # pattern_id) and its handler authorizes the row's scope, before the read
+    # The op is addressed only by an org-wide id (memory_id, erasure_id, pattern_id,
+    # held_id) and its handler authorizes the row's scope, before the read
     # (`id_namespace.namespace_for_id`) or after it (`row_in_scope`); or it names a
     # namespace only its handler can authorize (`extraction_policy.get`, whose
     # `scope` field says whether the org's row or the namespace's is meant; an op

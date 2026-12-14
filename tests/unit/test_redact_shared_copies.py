@@ -299,8 +299,7 @@ async def test_a_redaction_scrubs_the_head_holding_its_copy_and_republishes_ever
 
     monkeypatch.setattr(pg_shared, "redact", redact)
     key = ("acme", "shop", "a", "-", "-", "k")
-    versions = [Version(7, "sha-of-v7"), Version(8, "sha-of-v8")]
-    await pg_memory._redact_shared("conn", key, versions, 7, live_sha)
+    await pg_memory._redact_shared("conn", key, "sha-of-v7", live_sha)
     assert calls == [("conn", "acme", SOURCE, scrubbed, REDACTED_VALUE)]
 
 

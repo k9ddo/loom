@@ -155,6 +155,7 @@ async def test_reseal_seals_the_secret_again_under_the_new_root(
             "loom.code_repos.github_token_enc",
             "loom.provider_configuration.envelope",
             "loom.provider_configuration.progress",
+            secrets.HELD_WRITES,
         ),
         0,
     )

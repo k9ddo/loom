@@ -697,6 +697,7 @@ def test_pg_written_after_counts_only_the_tables_the_steps_delete(
     journal = "loom.memory_journal t WHERE org = $1 AND user_id = $2 AND committed_at > $3"
     assert journal + steps_pg._NOT_A_COPY + ")" in sql
     assert sql.count(steps_pg._NOT_A_COPY) == 1
+    assert "loom.memory_held_writes t WHERE org = $1 AND user_id = $2 AND held_at > $3" in sql
     # A memory row the journal dropped dated after the cut, in any namespace of the org for a
     # user, leaves the writes uncounted.
     dropped = (
@@ -721,6 +722,7 @@ def test_pg_written_after_counts_only_the_tables_the_steps_delete(
     namespace_rows = {
         "loom.memory_journal": "committed_at",
         "loom.memory_revisions": "committed_at",
+        "loom.memory_held_writes": "held_at",
         "loom.mcp_worker_enrollment_challenges": "to_timestamp(issued_at)",
         "loom.mcp_worker_accounts": "updated_at",
         "loom.mcp_worker_source_readers": "updated_at",

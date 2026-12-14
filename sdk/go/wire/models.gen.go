@@ -8156,6 +8156,14 @@ type HeldFor struct {
 	End   Optional[string] `json:"end,omitempty"`
 }
 
+// HeldWriteVersion is a model used by Loom operations.
+type HeldWriteVersion struct {
+	HeldID        string  `json:"held_id"`
+	HeldAt        string  `json:"held_at"`
+	ContentSHA256 *string `json:"content_sha256,omitempty"`
+	Operation     *string `json:"operation,omitempty"`
+}
+
 // HelpGetInput is the request to help.get.
 type HelpGetInput struct {
 	Org     *string `json:"org,omitempty"`
@@ -13981,6 +13989,7 @@ type MemoryGetOutput struct {
 	Next                *string                     `json:"next,omitempty"`
 	Coverage            Optional[Coverage]          `json:"coverage,omitempty"`
 	Unchanged           *bool                       `json:"unchanged,omitempty"`
+	HeldVersion         Optional[HeldWriteVersion]  `json:"held_version,omitempty"`
 	MemoryID            *string                     `json:"memory_id,omitempty"`
 	Value               json.RawMessage             `json:"value,omitempty"`
 	MemoryType          Optional[string]            `json:"memory_type,omitempty"`
@@ -14149,6 +14158,35 @@ type MemoryHealthTypeRow struct {
 	MemoryType string `json:"memory_type"`
 	Live       int64  `json:"live"`
 	Recalled   int64  `json:"recalled"`
+}
+
+// MemoryHeldStatusInput is the request to memory.held_status.
+type MemoryHeldStatusInput struct {
+	Org       string           `json:"org"`
+	HeldID    string           `json:"held_id"`
+	UserID    Optional[string] `json:"user_id,omitempty"`
+	SessionID Optional[string] `json:"session_id,omitempty"`
+}
+
+// MemoryHeldStatusOutput is the response from memory.held_status.
+type MemoryHeldStatusOutput struct {
+	IgnoredArgs   *[]string          `json:"ignored_args,omitempty"`
+	DidYouMean    *map[string]string `json:"did_you_mean,omitempty"`
+	Mirrored      *bool              `json:"mirrored,omitempty"`
+	Degraded      *[]string          `json:"degraded,omitempty"`
+	Found         bool               `json:"found"`
+	HeldID        *string            `json:"held_id,omitempty"`
+	Status        *string            `json:"status,omitempty"`
+	Namespace     *string            `json:"namespace,omitempty"`
+	MemoryKey     *string            `json:"memory_key,omitempty"`
+	Operation     *string            `json:"operation,omitempty"`
+	ContentSHA256 *string            `json:"content_sha256,omitempty"`
+	Reason        *string            `json:"reason,omitempty"`
+	HeldAt        Optional[string]   `json:"held_at,omitempty"`
+	DecidedAt     Optional[string]   `json:"decided_at,omitempty"`
+	MemoryID      *string            `json:"memory_id,omitempty"`
+	Version       *int64             `json:"version,omitempty"`
+	Detail        *string            `json:"detail,omitempty"`
 }
 
 // MemoryHistoryInput is the request to memory.history.
@@ -15821,6 +15859,8 @@ type MemorySetOutput struct {
 	DryRun          *bool              `json:"dry_run,omitempty"`
 	Advisories      *[]string          `json:"advisories,omitempty"`
 	ChunksWritten   *int64             `json:"chunks_written,omitempty"`
+	Admission       *string            `json:"admission,omitempty"`
+	HeldID          *string            `json:"held_id,omitempty"`
 }
 
 // MemorySetPeer is a model used by Loom operations.
@@ -16112,6 +16152,8 @@ type MemoryUpdateByIDOutput struct {
 	ConflictPeers    *int64             `json:"conflict_peers,omitempty"`
 	DuplicateOf      *string            `json:"duplicate_of,omitempty"`
 	IdempotentReplay *string            `json:"idempotent_replay,omitempty"`
+	Admission        *string            `json:"admission,omitempty"`
+	HeldID           *string            `json:"held_id,omitempty"`
 }
 
 // MemoryUpdateCandidate is a model used by Loom operations.
@@ -16377,6 +16419,7 @@ type ModelMemoryGetOutput struct {
 	Next                *string                     `json:"next,omitempty"`
 	Coverage            Optional[Coverage]          `json:"coverage,omitempty"`
 	Unchanged           *bool                       `json:"unchanged,omitempty"`
+	HeldVersion         Optional[HeldWriteVersion]  `json:"held_version,omitempty"`
 	MemoryID            *string                     `json:"memory_id,omitempty"`
 	Value               json.RawMessage             `json:"value,omitempty"`
 	MemoryType          Optional[string]            `json:"memory_type,omitempty"`

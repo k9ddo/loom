@@ -4732,7 +4732,7 @@ async def test_a_gap_row_another_process_left_unpublished_is_measured_on_its_sta
     )
     try:
         with _slowed_sends(ch_client):
-            captured = await pg_admission.capture(org, ns)
+            captured = await pg_admission.capture(org, ns, deadline=time.monotonic() + 2.0)
             writing = asyncio.create_task(call("memory.bulk_set", batch))
             try:
 
@@ -4830,7 +4830,7 @@ async def test_a_restored_key_is_no_peer_on_the_vector_of_the_text_it_replaced(
     restore = {"target_namespace": ns, "payload": snapshot.json()}
     try:
         with _slowed_sends(ch_client, "loom.memory"):
-            captured = await pg_admission.capture(org, ns)
+            captured = await pg_admission.capture(org, ns, deadline=time.monotonic() + 2.0)
             restoring = asyncio.create_task(call("namespace.restore", restore))
             try:
 
