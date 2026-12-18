@@ -640,11 +640,13 @@ Upgrading to the first release after 1.4 does not roll: it is
      `post-swap delta rows:` lines, rows written during the exchange may be only in the old
      table. Run that rename first, then `--rollback --yes`, which copies the rows written
      since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again.
-   - A `--yes` that stops on `differs on [...]` needs a column a pending file before the
-     rebuild adds, and a precheck whose command reads a table a pending file creates needs
-     that file. Apply the files before the refused one with `loom migrate --target <n>`,
-     `<n>` the number of the file before it, then run `--restart --yes` or the precheck's
-     command.
+   - Some refusals wait for an earlier pending file. A `--yes` that stops on
+     `differs on [...]` needs a column that file adds, as migration 272's rebuild of
+     `operator_edges` needs migration 257's. A precheck can name a command that reads a
+     table that file creates, as migration 200's names one that needs migration 199's.
+     Apply the files before the refused one with `loom migrate --target <n>`, `<n>` the
+     number of the file before it, then run `--restart --yes` or the precheck's command.
+     From 1.4, do that only after step 5 of [the full stop](#the-full-stop-from-14).
 
    Then run the dry run again, the same way, until it passes: a later file's refusal shows
    only once the files before it pass. With the installer, `X.Y.Z` being the new release:
@@ -702,10 +704,10 @@ Upgrading to the first release after 1.4 does not roll: it is
 
    A dropped log stream ends `logs -f` early, so read the Job's status, not its log. When
    `wait` fails and `kubectl -n loom get job <name> -o jsonpath='{.status.active}'` reads
-   `1`, its pod is pending or running. `kubectl -n loom describe pod -l job-name=<name>`
-   shows a pull or scheduling failure: such a Job ran nothing, so delete it, fix the cause,
-   such as `image`, and run it again. Otherwise follow its logs again, then wait and delete
-   it. When `.status.failed` reads `1`, the Job exited non-zero, as a dry run that
+   `1`, its pod is pending or running. When
+   `kubectl -n loom describe pod -l job-name=<name>` shows a pull or scheduling failure,
+   the Job ran nothing: delete it, fix the cause, such as `image`, and run it again.
+   Otherwise follow its logs again, then wait and delete it. When `.status.failed` reads `1`, the Job exited non-zero, as a dry run that
    refuses does. Read its log, then run `kubectl -n loom delete job <name>`. Until then
    `new_job` refuses that name.
 

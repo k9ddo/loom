@@ -563,6 +563,8 @@ def _in_image(path: PurePosixPath) -> list[PurePosixPath]:
 
 def test_the_image_ships_the_tool_the_boot_refusal_names() -> None:
     # the boot refusal names TOOL; the image runs python -P -m on PYTHONPATH=/app, its WORKDIR
+    final = (REPO_ROOT / "Dockerfile").read_text().rsplit("\nFROM ", 1)[1]
+    assert "\nWORKDIR /app\n" in final and "PYTHONPATH=/app" in final
     module = PurePosixPath(tr.TOOL)
     for path in [module, *(package / "__init__.py" for package in module.parents[:-1])]:
         assert path in _in_image(path), path
