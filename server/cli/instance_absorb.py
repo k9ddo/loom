@@ -191,6 +191,10 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     src, dst = move_ch.connect(source), move_ch.connect(target)
     side = _PgSide(request.postgres, request.postgres_password, settings.pg_dsn, say)
     deployment_id = _source_checks(src, source.database, here_pg)
+    try:
+        move_ch.refuse_rebuilding(src, source.database)
+    except move_ch.MoveRefused as e:
+        raise AbsorbRefused(str(e)) from None
     _check_versions(src, source.database, dst, target.database, side if here_pg else None)
     held_there = cc.source_orgs(src, source.database)
     orgs = sorted(set(request.orgs)) or held_there

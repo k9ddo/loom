@@ -27,7 +27,7 @@ import re
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -36,6 +36,7 @@ from typing import Any
 
 from server.core.ch_names import NamedClient
 from server.core.schema.staging_tables import codec_settings, staging_ddl
+from server.core.schema.table_rebuild import PRE_SUFFIX, TWIN_SUFFIX
 
 # Tables a move does not copy, each with why. Every other MergeTree-family table is
 # copied whole, and every other KeeperMap table key by key
@@ -57,6 +58,9 @@ PARTITIONS_TABLE = "move_partitions"
 # Tables a restore or a move creates for itself, and the engine's own (".inner",
 # ".tmp.inner_id" of a refreshable view).
 _OWN_PREFIXES = ("_restore_", "_move_", ".")
+# What the operator rebuild tools keep beside a table `<t>` (`server.core.schema.table_rebuild`):
+# the old table after their swap, kept for `--rollback`, and the twin a run fills.
+ROLLBACK, TWIN = "rollback", "twin"
 
 # The ClickHouse engines whose rows collapse at a merge: a staging copy that merged
 # before its attach holds fewer rows than were written, and is checked by its FINAL
@@ -205,10 +209,10 @@ class Table:
         return bool(_COLLAPSING.search(self.engine))
 
 
-def inventory(client: Any, database: str) -> dict[str, Table]:
-    """Every table of `database` with its engine and columns, views and the engine's own
-    tables left out."""
-    tables = {
+def _listed(client: Any, database: str) -> dict[str, tuple[str, str]]:
+    """{table: (engine, partition key)} of `database`, views and the engine's own tables
+    left out."""
+    return {
         str(name): (str(engine), str(key))
         for name, engine, key in client.query(
             "SELECT name, engine, partition_key FROM system.tables WHERE database = {db:String} "
@@ -217,6 +221,42 @@ def inventory(client: Any, database: str) -> dict[str, Table]:
         ).result_rows
         if not str(name).startswith(_OWN_PREFIXES)
     }
+
+
+def _beside(name: str, names: Iterable[str]) -> str | None:
+    """`ROLLBACK` or `TWIN` for a rebuild tool's copy of a table `names` holds, else None."""
+    for suffix, kind in ((PRE_SUFFIX, ROLLBACK), (TWIN_SUFFIX, TWIN)):
+        if name.endswith(suffix) and name[: -len(suffix)] in names:
+            return kind
+    return None
+
+
+def rebuild_copies(client: Any, database: str) -> dict[str, str]:
+    """{table: `ROLLBACK` | `TWIN`}: the copies the operator rebuild tools keep beside a
+    table. Neither is part of the schema, and neither moves: a rollback copy stays on
+    the source, and a twin means a rebuild runs there or stopped part way."""
+    names = set(_listed(client, database))
+    return {n: kind for n in sorted(names) if (kind := _beside(n, names))}
+
+
+def refuse_rebuilding(client: Any, database: str) -> None:
+    """Refuse a source a table rebuild runs on, or stopped part way on."""
+    twins = [n for n, kind in rebuild_copies(client, database).items() if kind == TWIN]
+    if twins:
+        raise MoveRefused(
+            "a table rebuild runs on the source, or stopped part way ("
+            + ", ".join(f"loom.{n}" for n in twins)
+            + "): finish or clear it with the tool that made it (scripts.ops.table_rebuild "
+            "or scripts.ops.vector_codec_rebuild; its --dry-run names the step), then run "
+            "again"
+        )
+
+
+def inventory(client: Any, database: str) -> dict[str, Table]:
+    """Every table of `database` with its engine and columns, views, the engine's own
+    tables and the rebuild tools' copies (`rebuild_copies`) left out."""
+    listed = _listed(client, database)
+    tables = {n: v for n, v in listed.items() if _beside(n, listed) is None}
     columns: dict[str, list[Column]] = {name: [] for name in tables}
     for table, name, typ, kind in client.query(
         "SELECT table, name, type, default_kind FROM system.columns "
@@ -486,6 +526,7 @@ def copy_all(
     they are."""
     started = time.monotonic()
     src, dst = connect(source), connect(target)
+    refuse_rebuilding(src, source.database)
     ours, theirs = inventory(src, source.database), inventory(dst, target.database)
     problems = check_columns(ours, theirs)
     if problems:

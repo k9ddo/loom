@@ -560,17 +560,27 @@ def _print_plan(source: Side, target: Side, steps: Steps, args: argparse.Namespa
     n = 1
     print("  steps:")
     if not args.allow_live:
-        print(f"    {n}. check that no process of the source serves, and migrate it to this build")
+        print(
+            f"    {n}. check that no process of the source serves, and that its stores are at "
+            "this build's version"
+        )
         n += 1
     if steps.copy_clickhouse:
         print(f"    {n}. prepare the target ClickHouse: loom ch-setup and this build's migrations")
         n += 1
         try:
-            src = move_ch.connect(source.clickhouse)
-            tables = move_ch.copied(move_ch.inventory(src, source.clickhouse.database))
-            rows, size = _source_size(src, source.clickhouse.database)
+            src, db = move_ch.connect(source.clickhouse), source.clickhouse.database
+            tables = move_ch.copied(move_ch.inventory(src, db))
+            rows, size = _source_size(src, db, [t.name for t in tables])
             held = f"{rows:,} rows, {move_ch.size_text(size)}"
             print(f"    {n}. copy {len(tables)} ClickHouse tables ({held})")
+            for name, kind in move_ch.rebuild_copies(src, db).items():
+                print(
+                    f"       loom.{name}, a table rebuild's rollback copy, stays on the source"
+                    if kind == move_ch.ROLLBACK
+                    else f"       ✗ loom.{name}: a table rebuild runs on the source, or stopped "
+                    "part way; --apply refuses until it is finished or cleared"
+                )
         except Exception as e:  # noqa: BLE001 — the plan still prints; --apply fails on it
             print(f"    {n}. copy every ClickHouse table (the source could not be read: {e})")
         n += 1
@@ -595,11 +605,11 @@ def _print_plan(source: Side, target: Side, steps: Steps, args: argparse.Namespa
         print(f"    {n}. record the move" + _source_fate(steps))
 
 
-def _source_size(client: Any, database: str) -> tuple[int, int]:
+def _source_size(client: Any, database: str, tables: list[str]) -> tuple[int, int]:
     row = client.query(
         "SELECT sum(rows), sum(bytes_on_disk) FROM system.parts "
-        "WHERE database = {db:String} AND active",
-        parameters={"db": database},
+        "WHERE database = {db:String} AND table IN {tables:Array(String)} AND active",
+        parameters={"db": database, "tables": tables},
     ).result_rows[0]
     return int(row[0] or 0), int(row[1] or 0)
 

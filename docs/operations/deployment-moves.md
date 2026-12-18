@@ -52,7 +52,9 @@ an absorb: each runs from the CLI, a move with every process of the deployment s
   reads each store's migration ledger and refuses stores at another version, and it
   prepares the target with the same build. A deployment on an older release is
   [upgraded](upgrades.md) in place first, on the type it has: a ClickHouse deployment on
-  1.4 starts this release on its ClickHouse, then moves to ClickHouse and Postgres.
+  1.4 starts this release on its ClickHouse, then moves to ClickHouse and Postgres. A
+  table rebuild that upgrade ran leaves its rollback copy, `loom.<table>_pre_rebuild`,
+  on the source: the move copies the table and leaves the copy there.
 - **Stop every process of the source.** The move refuses while one serves (it reads
   `loom.instances`), and Loom Lite's lock refuses while Lite runs. A pre-copy pass made
   while the source serves shortens the stop (below).
@@ -200,6 +202,7 @@ same bucket settings.
 | `document ingestion jobs unfinished`                          | let them end, or cancel them                                                                      |
 | `the source Postgres belongs to a cell`                       | a cell moves with `loom cell`                                                                     |
 | `partition ... kept changing while it was read`               | a process still writes to the source: stop it                                                     |
+| `a table rebuild runs on the source, or stopped part way`     | finish or clear it with the tool that made it (its `--dry-run` names the step)                    |
 
 ## Related
 

@@ -193,6 +193,38 @@ def test_every_table_left_out_of_the_clickhouse_copy_exists_and_says_why() -> No
     )
 
 
+class _Catalog:
+    """A ClickHouse whose database holds `names`, each a ReplacingMergeTree of one column."""
+
+    def __init__(self, *names: str) -> None:
+        self.names = names
+
+    def query(self, sql: str, parameters: object = None) -> Any:
+        if "system.tables" in sql:
+            rows = [(n, "ReplacingMergeTree", "") for n in self.names]
+        else:
+            rows = [(n, "org", "LowCardinality(String)", "") for n in self.names]
+        return type("Result", (), {"result_rows": rows})()
+
+
+def test_a_table_rebuild_s_rollback_copy_and_twin_are_left_out_and_a_twin_refuses() -> None:
+    src = _Catalog(
+        "code_chunks", "code_chunks_pre_rebuild", "memory", "memory_rebuild", "notes_rebuild"
+    )
+    # A name that only ends like a twin, with no table beside it, is a table of its own.
+    assert set(move_ch.inventory(src, "loom")) == {"code_chunks", "memory", "notes_rebuild"}
+    assert move_ch.rebuild_copies(src, "loom") == {
+        "code_chunks_pre_rebuild": move_ch.ROLLBACK,
+        "memory_rebuild": move_ch.TWIN,
+    }
+    with pytest.raises(
+        MoveRefused, match=r"a table rebuild runs on the source.*loom\.memory_rebuild"
+    ):
+        move_ch.refuse_rebuilding(src, "loom")
+    # The rollback copy an upgrade's rebuild leaves stays on the source and refuses nothing.
+    move_ch.refuse_rebuilding(_Catalog("code_chunks", "code_chunks_pre_rebuild"), "loom")
+
+
 def test_the_engine_s_own_tables_are_left_out() -> None:
     assert ".inner_id.1234".startswith(move_ch._OWN_PREFIXES)
     assert "_move_ab12_memory".startswith(move_ch._OWN_PREFIXES)
