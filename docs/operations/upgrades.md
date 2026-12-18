@@ -629,10 +629,9 @@ Upgrading to the first release after 1.4 does not roll: it is
    settings, against the production ClickHouse, run `loom migrate --dry-run --strict`. It
    lists what the boot will apply and stops on ledger problems
    ([troubleshooting](./troubleshooting.md#migrations-pending-or-checksum-drift)).
-   If the release declares a table rebuild, run the tool the boot's refusal names for that
-   table now, the same way:
-   `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`, then again with `--yes`
-   in place of `--dry-run`. With the installer, `X.Y.Z` being the new release:
+   If the dry run refuses a table rebuild, run the tool it names for that table now, the
+   same way: `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`, then again
+   with `--yes` in place of `--dry-run`. With the installer, `X.Y.Z` being the new release:
 
    ```bash
    dir=${LOOM_INSTALL_DIR:-$HOME/.loom}
@@ -641,9 +640,27 @@ Upgrading to the first release after 1.4 does not roll: it is
    ```
 
    With `compose.yaml` from a checkout, the same there without `--project-directory`. On
-   Helm, run it in a Job made from the web pod's spec with its container's `image` at the
-   new tag, as [restoring one store](./backup-and-recovery.md#restoring-one-store) runs the
-   reconcile.
+   Helm, with release `loom` in namespace `loom`, run it in a Job made from the web pod's
+   spec, as [restoring one store](./backup-and-recovery.md#restoring-one-store) runs the
+   reconcile, with the new tag of the release's `image.repository`:
+
+   ```bash
+   kubectl -n loom get deploy/loom -o json | jq '{apiVersion: "batch/v1", kind: "Job",
+     metadata: {name: "loom-table-rebuild"}, spec: {backoffLimit: 0, template: {
+     metadata: {labels: (.spec.selector.matchLabels
+       | .["app.kubernetes.io/component"] = "reconcile")},
+     spec: (.spec.template.spec | .restartPolicy = "Never" | .containers |= [.[0]
+       | del(.livenessProbe, .readinessProbe, .startupProbe)
+       | .image = "ghcr.io/clickhouse/loom:X.Y.Z"
+       | .command = ["python", "-P", "-m", "scripts.ops.table_rebuild", "--table", "<t>",
+           "--dry-run"]])}}}' \
+     | kubectl -n loom apply -f -
+   kubectl -n loom logs -f --pod-running-timeout=10m job/loom-table-rebuild
+   ```
+
+   The `reconcile` label keeps the Job out of the Service while the web pods serve. Delete
+   the Job once it is done (`kubectl -n loom delete job loom-table-rebuild`), then run it
+   again with `--yes` in place of `--dry-run`.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
