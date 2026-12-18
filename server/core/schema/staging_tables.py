@@ -15,7 +15,7 @@ from typing import Any
 from server.core.schema.vector_codec_ddl import CODEC_SETTINGS_SQL, CodecSettings
 
 # A table's CREATE head, up to its column list.
-_CREATE_HEAD = re.compile(r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+?\s*(?=\()", re.I)
+CREATE_HEAD = re.compile(r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+?\s*(?=\()", re.I)
 # A replicated engine and its Keeper path and replica name, when written out.
 REPLICATED = re.compile(
     r"\bReplicated(\w*MergeTree)\(\s*(?:'(?:[^'\\]|\\.)*'\s*,\s*'(?:[^'\\]|\\.)*'\s*,?\s*)?"
@@ -35,7 +35,7 @@ def staging_engine_ddl(create_query: str, staging: str) -> str | None:
     replicated table, which replicates them."""
     if not REPLICATED.search(create_query):
         return None
-    head, n = _CREATE_HEAD.subn(f"CREATE TABLE {staging} ", create_query, 1)
+    head, n = CREATE_HEAD.subn(f"CREATE TABLE {staging} ", create_query, 1)
     if n != 1:
         return None
     return REPLICATED.sub(lambda m: f"{m.group(1)}(", head, 1)

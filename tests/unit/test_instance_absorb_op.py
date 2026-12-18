@@ -201,10 +201,13 @@ async def test_every_org_of_the_source_is_named_before_a_row_of_it_lands(
     fleet: _Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     named: list[set[tuple[str, str]]] = []
+    asked: list[tuple[str, ...]] = []
 
     def absorb(request: ia.Request, say: Any, stop: Any) -> ia.Outcome:
         named.append(set(fleet.orgs))
-        return ia.Outcome(list(request.orgs), rows=1)
+        asked.append(request.orgs)
+        # The engine reads the source's orgs again: one took on since is brought too.
+        return ia.Outcome(["acme", "globex", "hooli"], rows=1)
 
     monkeypatch.setattr(ia, "source_orgs", lambda request: ["acme", "globex"])
     monkeypatch.setattr(ia, "absorb", absorb)
@@ -212,7 +215,10 @@ async def test_every_org_of_the_source_is_named_before_a_row_of_it_lands(
     assert fleet.orgs == set()
     await _pass()
     assert named == [{("acme", t.id), ("globex", t.id)}]
-    assert fleet.rows[t.id]["orgs"] == ["acme", "globex"]
+    # Every org the source holds stays one absorb across its passes: the request names none.
+    assert asked == [()]
+    assert fleet.orgs == {("acme", t.id), ("globex", t.id), ("hooli", t.id)}
+    assert fleet.rows[t.id]["orgs"] == ["acme", "globex", "hooli"]
 
 
 async def test_a_refused_absorb_fails_with_its_report_and_keeps_no_credentials(

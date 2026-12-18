@@ -3,7 +3,9 @@ migrated from empty: a repository token, a document source's credential and webh
 and a push source's secret land sealed under this deployment's root, a source's crawl
 approval is cleared, the org's repositories are marked changed under this deployment's
 sequence, and a machine identity whose name another org holds here stays behind; a value
-the source's root does not open refuses the copy and leaves nothing of it
+the source's root does not open refuses the copy and leaves nothing of it; and a run that
+finds a copy an earlier run committed takes it while it matches the source, and refuses,
+deleting nothing on either side, once either side wrote since
 (`server/cli/consolidate_pg.py`, `absorb_postgres`)."""
 
 from __future__ import annotations
@@ -160,3 +162,29 @@ async def test_a_value_the_source_root_does_not_open_refuses_the_copy(
         await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
     for table in ("code_repos", "knowledge_sources", "machine_identities", "code_repos_changes"):
         assert await _fetch(target, f"SELECT 1 FROM loom.{table} WHERE org = $1", ORG) == []
+
+
+@pytest.mark.parametrize("written", ["", "here", "there"])
+async def test_a_copy_an_earlier_run_committed_is_taken_or_refused_and_never_deleted(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch, written: str
+) -> None:
+    """The copy committed and its record was not written: the orgs are served here since,
+    so a bot of theirs may have written. A rerun deletes nothing of theirs here."""
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    first = await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
+    add_bot = "INSERT INTO loom.machine_identities (org, name, active) VALUES ($1, $2, true)"
+    if written:
+        await _execute(target if written == "here" else source, (add_bot, (ORG, "late-bot")))
+    again = absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
+    if not written:
+        assert (await again).tables == {t: n for t, n in first.tables.items() if n}
+    else:
+        with pytest.raises(MoveRefused, match="machine_identities") as e:
+            await again
+        assert "neither side is overwritten" in str(e.value)
+    names = await _fetch(target, "SELECT name FROM loom.machine_identities WHERE org = $1", ORG)
+    expected = {"ci-bot", "deploy-bot"} | ({"late-bot"} if written == "here" else set())
+    assert {r["name"] for r in names} == expected

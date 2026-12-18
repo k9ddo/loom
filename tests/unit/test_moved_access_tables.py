@@ -146,6 +146,7 @@ SITES = {
     "server/cli/cell_scan.py::pg_classified": "pg: the Postgres tables a cell scan classifies",
     "server/cli/cell_scim.py::_page_sql": "ch_only: the head's keyset page under Postgres (_pg_page)",
     "server/cli/cell_scim.py::check": "mention: the census kinds it reads through _page",
+    "server/cli/consolidate_pg.py::source_orgs": "pg: an absorb's read of the source's head, its orgs",
     "server/cli/hygiene.py::_gc_candidates": "orgs: the command fails; beside memory",
     "server/cli/hygiene.py::_gc_memoryless_explicit": "ch_only: the head's writer or reader under Postgres",
     "server/cli/instance_export.py::_export": "ch_only: the head's writer or reader under Postgres",

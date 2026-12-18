@@ -5709,8 +5709,9 @@ class NamespaceSettings(BaseModel):
     instance_bundle_retention_hours: int = Field(default=72, ge=1, le=8760)
     # Seconds between instance-transfer passes. A pass runs one queued transfer.
     instance_transfer_interval_seconds: int = Field(default=30, ge=1)
-    # Seconds one export, upload or import may run before its pass is cancelled; a transfer stopped
-    # three times is failed (a cancelled run counts, one a rollback held does not).
+    # Seconds one export, upload, import or absorb may run before its pass is cancelled; a
+    # transfer stopped three times is failed (a cancelled run counts, one a rollback held
+    # does not).
     instance_transfer_max_pass_seconds: int = Field(default=21600, ge=60)
     # Where a transfer writes its bundle, which it holds twice (the files and their tar);
     # "" = the system temp dir.

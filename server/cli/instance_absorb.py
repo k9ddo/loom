@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -142,13 +142,21 @@ def run_absorb(args: argparse.Namespace) -> int:
 
 def source_orgs(request: Request) -> list[str]:
     """The orgs the request names, else every org its source holds."""
-    from server.cli import consolidate_ch as cc
     from server.cli import move_ch
 
     if request.orgs:
         return sorted(set(request.orgs))
     source = move_ch.server_endpoint(_address(request))
-    return sorted(cc.source_orgs(move_ch.connect(source), source.database))
+    side = _PgSide(request.postgres, request.postgres_password, "") if request.postgres else None
+    return _held_there(move_ch.connect(source), source.database, side)
+
+
+def _held_there(src: Any, database: str, side: _PgSide | None) -> list[str]:
+    """Every org the source holds: under the Postgres authority those of its Postgres
+    namespaces, the authority, which its ClickHouse only mirrors, a delivery behind."""
+    from server.cli import consolidate_ch as cc
+
+    return side.orgs() if side is not None else cc.source_orgs(src, database)
 
 
 def _address(request: Request) -> Any:
@@ -187,24 +195,47 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     except move_ch.MoveRefused as e:
         raise AbsorbRefused(str(e)) from None
     _check_versions(src, source.database, dst, target.database, pg_side)
-    orgs = _absorbed_orgs(request, src, source, here_pg)
-    absorb_id = f"absorb:{deployment_id}:{','.join(sorted(orgs))}"
+    held_there = _held_there(src, source.database, pg_side)
+    orgs = _absorbed_orgs(request, held_there, source)
+    absorb_id = record_key(deployment_id, request, orgs)
+    fence = _Fence((src, source.database), (dst, target.database), held_there, say)
     landed = _move_row(dst, target.database, absorb_id, "target")
     if landed and landed["state"] == "moved":
         # The cutover ran: copying again would bring the source's fence along with it.
         say(f"✓ {', '.join(orgs)} were absorbed here already")
         if request.dry_run:
             return Outcome(orgs)
-        _fence(src, source.database, landed, orgs, say)
+        fence.write(landed, orgs)
         return Outcome(orgs, landed=True)
     done = cc.recorded(dst, target.database, absorb_id)
+    _check_pass(request, done)
     owed = _preflight(request, (src, source), (dst, target), orgs, pg_side, bool(done), say)
     if request.dry_run:
         return Outcome(orgs, owed=owed)
     if owed and not request.live:
-        raise AbsorbRefused(consolidate_pg_owed_text(owed))
-    copy = _Landing((src, source), (dst, target), orgs, absorb_id, landed, pg_side)
+        from server.cli.consolidate_pg import owed_text
+
+        raise AbsorbRefused(owed_text(owed))
+    copy = _Landing((src, source), (dst, target), orgs, absorb_id, landed, pg_side, fence)
     return copy.run(request, done, owed, say, stop)
+
+
+def record_key(deployment_id: str, request: Request, orgs: list[str]) -> str:
+    """The absorb's record: of the orgs the request names, else of every org the source
+    holds, however many it holds by the last pass. Each unit is recorded with the run's
+    orgs (`consolidate_ch.Absorb.org_set`), so an org that appeared since an earlier pass
+    has its rows copied by the next."""
+    return f"absorb:{deployment_id}:{','.join(orgs) if request.orgs else '*'}"
+
+
+def _check_pass(request: Request, done: Mapping[Any, Any]) -> None:
+    """Refuse a pass while the source serves once a last pass copied its Postgres: the orgs
+    are served here since, and what the source wrote after would not match that copy."""
+    if request.live and PG_RECORD in done:
+        raise AbsorbRefused(
+            "the last pass copied the source's Postgres, and the orgs are served here since: "
+            "finish with the last pass, the source stopped (no --live)"
+        )
 
 
 def _refuse_this_deployment(request: Request) -> bool:
@@ -226,16 +257,19 @@ def _refuse_this_deployment(request: Request) -> bool:
     return here_pg
 
 
-def _absorbed_orgs(request: Request, src: Any, source: Any, here_pg: bool) -> list[str]:
+def _absorbed_orgs(request: Request, held_there: list[str], source: Any) -> list[str]:
     """The orgs the pass brings: those the request names, else every org the source holds;
     under the Postgres authority every org the source holds."""
-    from server.cli import consolidate_ch as cc
+    from server.core import pg
+    from server.identity.domain.instance_map import org_refusal
 
-    held_there = cc.source_orgs(src, source.database)
-    orgs = sorted(set(request.orgs)) or held_there
+    for org in request.orgs:
+        if reason := org_refusal(org):
+            raise AbsorbRefused(f"--org {org!r}: {reason}")
+    orgs = sorted(set(request.orgs)) or sorted(held_there)
     if not orgs:
         raise AbsorbRefused(f"{source.describe} holds no org")
-    if here_pg and (left := sorted(set(held_there) - set(orgs))):
+    if pg.enabled() and (left := sorted(set(held_there) - set(orgs))):
         raise AbsorbRefused(
             f"the source would keep serving {', '.join(left)}, and under the Postgres authority "
             "it has no org directory to refuse the orgs it gave away: absorb every org it "
@@ -282,6 +316,7 @@ class _Landing:
     absorb_id: str
     landed: dict[str, Any] | None  # the record an earlier run left here
     side: _PgSide | None
+    fence: _Fence
 
     def run(
         self,
@@ -295,7 +330,7 @@ class _Landing:
         from server.cli import move_ch
         from server.core import object_store as objects
 
-        (src, source), (dst, target), orgs = self.there, self.here, self.orgs
+        (_src, source), (dst, target), orgs = self.there, self.here, self.orgs
         reseal = _resealer(request.source_root)
         a = cc.Absorb(
             source=source,
@@ -309,7 +344,8 @@ class _Landing:
             stop=stop,
             relocation=absorb_objects.here(),
         )
-        if (side := self.side) is not None and PG_RECORD not in done:
+        if (side := self.side) is not None:
+            # Every last pass: a copy recorded already is checked against the source again.
             a.before_identity = lambda: side.copy(a, dst, reseal)
         row = self._row(request, source, target)
         _record_move(dst, target.database, row, say)
@@ -326,7 +362,7 @@ class _Landing:
             return Outcome(orgs, rows=report.rows, owed=owed)
         landed = {**row, "state": "moved", "updated_at": datetime.now(UTC)}
         _record_move(dst, target.database, landed, say)
-        _fence(src, source.database, landed, orgs, say)
+        self.fence.write(landed, orgs)
         return Outcome(orgs, rows=report.rows, landed=True)
 
     def _row(self, request: Request, source: Any, target: Any) -> dict[str, Any]:
@@ -344,12 +380,6 @@ class _Landing:
             "updated_at": datetime.now(UTC),
             "actor": request.actor,
         }
-
-
-def consolidate_pg_owed_text(owed: dict[str, int]) -> str:
-    from server.cli.consolidate_pg import _owed_text
-
-    return _owed_text(owed)
 
 
 @dataclass(frozen=True)
@@ -380,6 +410,25 @@ class _PgSide:
             return asyncio.run(go())
         except OSError as e:
             raise AbsorbRefused(f"a Postgres could not be reached: {e}") from None
+
+    def orgs(self) -> list[str]:
+        """Every org the source's Postgres holds namespaces of."""
+        import asyncio
+
+        from server.cli import consolidate_pg as cp
+        from server.cli import move_pg
+
+        async def go() -> list[str]:
+            conn = await move_pg.connect(str(self.dsn), password=self.password)
+            try:
+                return await cp.source_orgs(conn)
+            finally:
+                await conn.close()
+
+        try:
+            return asyncio.run(go())
+        except OSError as e:
+            raise AbsorbRefused(f"the source's Postgres could not be reached: {e}") from None
 
     def ledgers(self) -> tuple[list[str], list[str]]:
         """The migration files the source's Postgres and this one applied."""
@@ -414,7 +463,7 @@ class _PgSide:
         from server.cli import consolidate_pg as cp
 
         async def work(src: Any, _here: Any) -> tuple[dict[str, int], dict[str, int]]:
-            return await cp.counts(src, orgs), await cp.owed(src, orgs)
+            return await cp.held(src, orgs), await cp.owed(src, orgs)
 
         counts, owed = self._run(work)
         when = "the last run, with the source stopped" if live else "this run"
@@ -500,6 +549,15 @@ def _source_checks(src: Any, database: str, here_pg: bool) -> str:
     if not rows or not rows[0][1]:
         raise AbsorbRefused("the source records no deployment: start a server on it once")
     authority, deployment_id = rows[0]
+    if authority == "migrating":
+        # Its Postgres holds the precopied memory heads alone: no documents, refusals or
+        # erasure ledger yet.
+        raise AbsorbRefused(
+            "the source records `migrating`: its switch to Postgres has begun; finish it there "
+            "with `loom authority switch --apply`, or undo it with `loom authority switch --abort`"
+        )
+    if authority not in ("clickhouse", "postgres"):
+        raise AbsorbRefused(f"the source records the memory authority {authority!r}")
     there = CLICKHOUSE if authority == "clickhouse" else POSTGRES
     if why := rules.shape_refusal(there, POSTGRES if here_pg else CLICKHOUSE):
         raise AbsorbRefused(why)
@@ -661,36 +719,48 @@ def _resealer(root: str | None) -> Any:
     return lambda purpose, enc: sealed_from(purpose, enc, root)
 
 
-def _fence(
-    src: Any, database: str, landed: dict[str, Any], orgs: list[str], say: Say = print
-) -> None:
-    """Keep the source from serving what is served here now, once: the whole source when
-    no active org of it is left (it then refuses to start), else each absorbed org, which
-    the source's own org directory suspends. A rerun after a crash between the target's
-    record and this finishes it; a source released since stays released."""
-    from server.cli import consolidate_ch as cc
+@dataclass(frozen=True)
+class _Fence:
+    """What keeps the source from serving what is served here now."""
 
-    if _move_row(src, database, landed["move_id"], "source"):
-        return
-    states = _directory_states(src, database)
-    left = [
-        o
-        for o in cc.source_orgs(src, database)
-        if o not in orgs and states.get(o, {}).get("state", "active") == "active"
-    ]
-    row = {**landed, "role": "source", "updated_at": datetime.now(UTC)}
-    if not left:
-        _record_move(src, database, {**row, "state": "moved"}, say)
-        say("✓ absorbed. The source now refuses to start: its orgs are served here")
-    else:
-        _suspend(src, database, orgs, states)
-        _record_move(src, database, {**row, "state": "copied"}, say)
-        say(
-            f"✓ absorbed. The source still serves {', '.join(left)}, and refuses "
-            f"{', '.join(orgs)} (suspended in its org directory): delete them there with "
-            "org.delete once this deployment serves them"
-        )
-    say("  Each person signs in here again, and agents and bots take new tokens from here.")
+    there: tuple[Any, str]  # the source's client, its database
+    here: tuple[Any, str]  # this deployment's
+    held_there: list[str]  # every org the source holds
+    say: Say = print
+
+    def write(self, landed: dict[str, Any], orgs: list[str]) -> None:
+        """Once: the whole source when no org of it is left (it then refuses to start),
+        else each absorbed org, which the source's own org directory suspends. An org left
+        counts unless it is suspended there and held here, given by an earlier absorb: one
+        suspended for another reason keeps its rows where they are served from. A rerun
+        after a crash between the target's record and this finishes it; a source released
+        since stays released."""
+        from server.cli import consolidate_ch as cc
+
+        (src, database), (dst, here_db), say = self.there, self.here, self.say
+        if _move_row(src, database, landed["move_id"], "source"):
+            return
+        states = _directory_states(src, database)
+        others = [o for o in self.held_there if o not in orgs]
+        given = cc.held_orgs(dst, here_db, others) if others else {}
+        left = [
+            o
+            for o in others
+            if states.get(o, {}).get("state", "active") == "active" or o not in given
+        ]
+        row = {**landed, "role": "source", "updated_at": datetime.now(UTC)}
+        if not left:
+            _record_move(src, database, {**row, "state": "moved"}, say)
+            say("✓ absorbed. The source now refuses to start: its orgs are served here")
+        else:
+            _suspend(src, database, orgs, states)
+            _record_move(src, database, {**row, "state": "copied"}, say)
+            say(
+                f"✓ absorbed. The source still serves {', '.join(left)}, and refuses "
+                f"{', '.join(orgs)} (suspended in its org directory): delete them there with "
+                "org.delete once this deployment serves them"
+            )
+        say("  Each person signs in here again, and agents and bots take new tokens from here.")
 
 
 def _move_row(client: Any, database: str, move_id: str, role: str) -> dict[str, Any] | None:

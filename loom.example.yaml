@@ -6353,7 +6353,7 @@ settings:
   # Seconds between instance-transfer passes. A pass runs one queued transfer. [restart]
   # instance_transfer_interval_seconds: 30
 
-  # Seconds one export, upload or import may run before its pass is cancelled; a
+  # Seconds one export, upload, import or absorb may run before its pass is cancelled; a
   # transfer stopped three times is failed (a cancelled run counts, one a rollback held
   # does not). [restart]
   # instance_transfer_max_pass_seconds: 21600

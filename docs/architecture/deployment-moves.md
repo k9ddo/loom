@@ -172,8 +172,10 @@ place does.
 
 Each store keeps `loom.deployment_moves`, one row per move and role (`source`, `target`),
 replaced as the move's state changes: `copying`, then `moved`, and for the source
-`released` once the operator lets it serve again. Two fences keep two copies of one
-deployment from serving at once:
+`released` once the operator lets it serve again, which keeps where it moved to and when.
+A row names a Postgres by `host:port/database` alone. The target's row is written first;
+a run that finds the target's row `moved` for this source and none on the source writes
+the source's alone. Two fences keep two copies of one deployment from serving at once:
 
 - **The source's ClickHouse.** At boot, before Postgres or the migrations, a server whose
   ClickHouse records itself the source of a completed move refuses to start, naming the
@@ -215,10 +217,13 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   way in would have to recompute each of them, so a rename goes through
   `loom instance merge`.
 - **Passes and the cutover.** Each attached partition is recorded in `move_partitions`
-  under the absorb's id with the source's part set. A later run copies again only a
-  partition whose parts changed, after deleting the orgs' rows the earlier pass attached
-  there (the orgs held nothing here before the first pass, so those rows are the absorb's
-  own). A pass while the source serves (`--live`) holds back the identity tables
+  under the absorb's id with the source's part set and a digest of the run's orgs. The id
+  names the orgs a request names, or `*` for every org the source holds, which an org the
+  source takes on between passes leaves the same: that run's digest differs, so each
+  partition is judged by its tally over the run's orgs, and one holding the new org's rows
+  is copied again. A later run copies again only a partition whose parts or tally changed,
+  after deleting the orgs' rows the earlier pass attached there (the orgs held nothing here
+  before the first pass, so those rows are the absorb's own). A pass while the source serves (`--live`) holds back the identity tables
   (`IDENTITY_LAST`), so nobody signs in to an org still landing; the last pass, with the
   source stopped, attaches them and records the absorb in this deployment's
   `deployment_moves` (state `moved`). A later run of the same absorb reads that row and
@@ -228,18 +233,24 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   boot refuses. When it keeps other orgs, the absorbed ones are suspended in its own org
   directory (`loom.org_directory`, as `org.update` would write them), which its gate and
   workers already refuse with auth on, and its row takes state `copied`, which no boot
-  reads. Either is written after this deployment's record, so a run that stopped between
+  reads. An org of the source suspended there counts as given away only when this
+  deployment holds it; one suspended for another reason keeps the source serving its rows.
+  Either is written after this deployment's record, so a run that stopped between
   the two finishes the fence on its rerun; a source with a row for the absorb already is
   left as it stands, so a released source stays released.
-- **Under the Postgres authority** (`server/cli/consolidate_pg.py`), both sides run it
-  and the last pass also copies the orgs' Postgres rows, before the identity tables land
-  (`Absorb.before_identity`), so nobody of the orgs has written here when it runs. It is
-  one transaction on this deployment's Postgres: delete the orgs' rows an earlier run that
-  stopped committed, copy each carried table's rows of the orgs in foreign-key order with
-  the triggers on (the task counts are derived from the copied tasks), compare each
-  table's count and row-hash sum with the source's, commit. Its record in
-  `move_partitions` (table `postgres`) keeps a rerun from copying again once identity has
-  landed. Every Postgres org table has one class, checked against the erasure's list:
+- **Under the Postgres authority** (`server/cli/consolidate_pg.py`), both sides run it,
+  the source's orgs are read from its Postgres `loom.namespaces` (its ClickHouse holds a
+  mirror a delivery behind), and the last pass also copies the orgs' Postgres rows, before
+  the identity tables land (`Absorb.before_identity`). It is one transaction on this
+  deployment's Postgres: copy each carried table's rows of the orgs in foreign-key order
+  with the triggers on (the task counts are derived from the copied tasks), compare each
+  table's count and row-hash sum with the source's, copy again the originals the blob GC
+  may have taken, raise the sequences, commit. Once it commits the orgs' bots and accounts
+  act here, so nothing of the orgs is deleted here after it: every later last pass finds
+  their rows, compares them with the source's, and takes them as the copy while they
+  match or refuses, naming the tables, once either side wrote since. Its record in
+  `move_partitions` (table `postgres`) refuses a pass while the source serves from then
+  on. Every Postgres org table has one class, checked against the erasure's list:
   carried, each sealed value sealed again under this deployment's root (the registry's
   columns, and those of the repository and document-source registries, whose heads hold
   them in Postgres), a crawl approval cleared and a bot landed as in the ClickHouse copy;
@@ -252,7 +263,8 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   process reads the copied repositories). The copy needs the journal's hourly
   partitions for the rows' hours: its session holds the journal's partition lock, adds
   them with the partition worker's statements, and keeps the drops off until it commits.
-  Each sequence is raised to the source's value, never lowered. A source of this shape
+  Each sequence is raised to the source's value, never lowered. The security mirror's
+  deliveries hold the last pass back whatever org they name. A source of this shape
   is absorbed whole: off a cell it keeps no org directory, so it could not refuse the
   orgs it gave away. A ClickHouse-only source moves up to this shape first: building an
   org's Postgres rows from ClickHouse is the authority switch's work, not the absorb's.
@@ -284,7 +296,9 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   none of them. A copy whose rows took longer than half of `document_blob_min_age_seconds`
   to land is copied again, since the blob GC deletes an original no row names once it is
   that old.
-- **What it refuses.** Two deployments of different types or versions, originals in a
+- **What it refuses.** Two deployments of different types or versions, a source whose
+  switch to Postgres has begun and not finished (`migrating`), an org name that names no
+  tenant, originals in a
   bucket this deployment has no bucket to copy into, cannot read, or shares keys with (an
   erasure deletes an org's originals by prefix), and an org or namespace with retention of
   its own, whose rows this deployment's TTLs would expire by its defaults until its

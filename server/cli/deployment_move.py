@@ -112,14 +112,33 @@ class Side:
     pg_dsn: str
 
     def describe(self) -> str:
-        pg = f" + Postgres {_redact_dsn(self.pg_dsn)}" if self.pg_dsn else ""
-        return f"{self.clickhouse.describe}{pg}"
+        """Where the stores are, as the record keeps it: no user, password or option."""
+        from server.identity.domain.deployment_shapes import postgres_address
+
+        if not self.pg_dsn:
+            return self.clickhouse.describe
+        where = postgres_address(self.pg_dsn) or "(a DSN in key=value form)"
+        return f"{self.clickhouse.describe} + Postgres {where}"
 
 
-def _redact_dsn(dsn: str) -> str:
-    import re
+def _masked_dsn(dsn: str) -> str:
+    """A Postgres URL with its password, in the user part or the query, shown as ***."""
+    import urllib.parse
 
-    return re.sub(r"(://[^:/@]+):[^@]*@", r"\1:***@", dsn)
+    parsed = urllib.parse.urlsplit(dsn)
+    if parsed.scheme not in ("postgres", "postgresql"):
+        return "<the target's Postgres DSN>"
+    userinfo, at, hostport = parsed.netloc.rpartition("@")
+    if ":" in userinfo:
+        userinfo = userinfo.split(":", 1)[0] + ":***"
+    query = urllib.parse.urlencode(
+        [
+            (k, "***" if k == "password" else v)
+            for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        ],
+        safe="*",
+    )
+    return urllib.parse.urlunsplit(parsed._replace(netloc=f"{userinfo}{at}{hostport}", query=query))
 
 
 def source_side() -> Side:
@@ -349,23 +368,35 @@ def _cmd_move(args: argparse.Namespace) -> int:
 
 
 def _release_source() -> int:
+    from server.identity.store.deployment_moves import MOVE_COLUMNS
+
     source = source_side()
     client = move_ch.connect(source.clickhouse)
-    held = [m for m in _moves(client, source.clickhouse.database) if m["role"] == "source"]
-    moved = [m for m in held if m["state"] == "moved"]
-    if not moved:
+    database = source.clickhouse.database
+    held = {m["move_id"] for m in _moves(client, database) if m["role"] == "source"}
+    rows = (
+        client.query(
+            f"SELECT {', '.join(MOVE_COLUMNS)} FROM `{database}`.{MOVES_TABLE} FINAL "
+            "WHERE role = 'source' AND state = 'moved'"
+        ).result_rows
+        if held
+        else []
+    )
+    if not rows:
         print("✓ this deployment was not moved away; it serves as it is")
         return 0
-    for m in moved:
-        _write_move(
-            client,
-            source.clickhouse.database,
-            move_id=m["move_id"],
-            role="source",
-            source=source,
-            target=source,
-            state="released",
-            started=datetime.now(UTC),
+    for r in rows:
+        # The record keeps where it moved to and when; only its state changes.
+        m = dict(zip(MOVE_COLUMNS, r, strict=True))
+        m |= {
+            "state": "released",
+            "updated_at": datetime.now(UTC),
+            "actor": f"process:cli:{os.environ.get('USER', '')}",
+        }
+        client.insert(
+            f"{database}.{MOVES_TABLE}",
+            [[m[c] for c in MOVE_COLUMNS]],
+            column_names=list(MOVE_COLUMNS),
         )
         print(f"✓ released: this copy serves again (it moved to {m['target']})")
     return 0
@@ -395,6 +426,22 @@ def _move(args: argparse.Namespace) -> int:
         return 0
     started = datetime.now(UTC)
     tgt = move_ch.connect(target.clickhouse)
+    if steps.copy_clickhouse and (landed := _unfenced(tgt, target, source)):
+        # The target recorded the move and the source's fence did not follow (unreachable,
+        # refused, or the process ended between the two): write it alone.
+        _write_move(
+            move_ch.connect(source.clickhouse),
+            source.clickhouse.database,
+            move_id=str(landed["move_id"]),
+            role="source",
+            source=source,
+            target=target,
+            state="moved",
+            started=started,
+        )
+        print("✓ the move had landed here; the source's record is written now: it refuses to serve")
+        _print_next(source, target, steps)
+        return 0
     resuming = _resumable(tgt, target, source)
     if not resuming:
         _check_targets(tgt, target, steps)
@@ -548,6 +595,24 @@ def _resumable(tgt: Any, target: Side, source: Side) -> bool:
     )
 
 
+def _unfenced(tgt: Any, target: Side, source: Side) -> dict[str, Any] | None:
+    """A move of this source the target finished whose record on the source is missing: the
+    source would still serve. A source released since keeps its record, and serves."""
+    finished = [
+        m
+        for m in _moves(tgt, target.clickhouse.database)
+        if m["role"] == "target" and m["source"] == source.describe() and m["state"] == "moved"
+    ]
+    if not finished:
+        return None
+    there = {
+        m["move_id"]
+        for m in _moves(move_ch.connect(source.clickhouse), source.clickhouse.database)
+        if m["role"] == "source"
+    }
+    return next((m for m in reversed(finished) if m["move_id"] not in there), None)
+
+
 def _move_id(tgt: Any, target: Side, source: Side) -> str:
     """The move this target is in the middle of for this source, else a new one."""
     for m in reversed(_moves(tgt, target.clickhouse.database)):
@@ -640,7 +705,7 @@ def _print_next(source: Side, target: Side, steps: Steps) -> None:
         print(f"  LOOM_CH_DATABASE={a.database}")
     if target.shape == POSTGRES:
         print("  LOOM_STORAGE_AUTHORITY=postgres")
-        print(f"  LOOM_PG_DSN={_redact_dsn(target.pg_dsn)}")
+        print(f"  LOOM_PG_DSN={_masked_dsn(target.pg_dsn)}")
         print(
             "  LOOM_PG_DURABILITY=local, unless the target Postgres runs a synchronous "
             "standby (the default, synchronous, refuses to start without one)"

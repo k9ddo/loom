@@ -250,11 +250,6 @@ GENERIC_SQL_EXCLUSIONS = {
         ("_Unit._copy", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
         ("_Unit._drop_ours", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
     },
-    # Its Postgres copy: the delete of the orgs' rows a run that stopped committed, in the
-    # copy's transaction; a cell refuses the absorb.
-    "server/cli/consolidate_pg.py": {
-        ("absorb_postgres", "DELETE FROM", "{move_pg._qualified(name)}"): 1,
-    },
     "server/cli/move_pg.py": {
         ("_add_partitions", "CREATE TABLE", "{_qualified(name)}"): 1,
         ("_copy_table", "ALTER TABLE", "{_qualified(table.name)}"): 2,

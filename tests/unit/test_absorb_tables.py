@@ -153,6 +153,10 @@ def test_the_absorb_refuses_a_deployment_it_cannot_write(monkeypatch: pytest.Mon
         ("postgres", True, ""),
         ("clickhouse", True, "Move the source to ClickHouse and Postgres first"),
         ("postgres", False, "move this deployment to ClickHouse and Postgres first"),
+        # A switch begun and not finished: its Postgres holds the precopied heads alone.
+        ("migrating", True, "finish it there with `loom authority switch --apply`"),
+        ("migrating", False, "finish it there with `loom authority switch --apply`"),
+        ("something-else", True, "the memory authority 'something-else'"),
     ],
 )
 def test_an_absorb_joins_two_deployments_of_one_authority(
@@ -219,9 +223,27 @@ _LANDED = {
 }
 
 
+class _Here:
+    """This deployment's ClickHouse, holding namespaces of `orgs`."""
+
+    def __init__(self, orgs: list[str]) -> None:
+        self.orgs = orgs
+
+    def query(self, sql: str, parameters: dict[str, object] | None = None) -> object:
+        asked = (parameters or {}).get("orgs") or []
+        held = [(o, 1) for o in self.orgs if o in asked] if "namespaces" in sql else []
+        return argparse.Namespace(result_rows=held)
+
+
+def _fence(src: _Source, orgs: list[str], here: tuple[str, ...] = ()) -> None:
+    fence = instance_absorb._Fence((src, "loom"), (_Here(list(here)), "loom"), src.orgs)
+    fence.write(_LANDED, orgs)
+
+
 def test_a_source_with_no_active_org_left_is_fenced_whole() -> None:
+    # hooli was given here by an earlier absorb: suspended there, held here.
     src = _Source(["initech", "hooli"], {"hooli": "suspended"})
-    instance_absorb._fence(src, "loom", _LANDED, ["initech"])
+    _fence(src, ["initech"], here=("hooli",))
     (moved,) = src.inserts["deployment_moves"]
     assert (moved["role"], moved["state"], moved["move_id"]) == (
         "source",
@@ -233,7 +255,7 @@ def test_a_source_with_no_active_org_left_is_fenced_whole() -> None:
 
 def test_a_source_that_keeps_an_org_suspends_only_the_orgs_it_gave_away() -> None:
     src = _Source(["initech", "acme", "hooli"], {"acme": "active", "hooli": "active"})
-    instance_absorb._fence(src, "loom", _LANDED, ["initech", "acme"])
+    _fence(src, ["initech", "acme"])
     (record,) = src.inserts["deployment_moves"]
     assert (record["role"], record["state"]) == ("source", "copied")
     written = {r["org"]: r for r in src.inserts["org_directory"]}
@@ -248,8 +270,53 @@ def test_a_source_that_keeps_an_org_suspends_only_the_orgs_it_gave_away() -> Non
 def test_a_source_fenced_or_released_once_is_not_fenced_again() -> None:
     src = _Source(["initech"], {}, moved=True)
     assert instance_absorb._move_row(src, "loom", _LANDED["move_id"], "source") == _LANDED
-    instance_absorb._fence(src, "loom", _LANDED, ["initech"])
+    _fence(src, ["initech"])
     assert src.inserts == {}
+
+
+def test_an_org_suspended_for_another_reason_keeps_the_source_serving_its_rows() -> None:
+    # hooli is suspended on the source and was never absorbed here: fencing the source whole
+    # would leave its rows where nothing serves them.
+    src = _Source(["initech", "hooli"], {"hooli": "suspended"})
+    _fence(src, ["initech"])
+    (record,) = src.inserts["deployment_moves"]
+    assert (record["role"], record["state"]) == ("source", "copied")
+    assert {r["org"] for r in src.inserts["org_directory"]} == {"initech"}
+
+
+def test_every_org_the_source_holds_is_one_absorb_across_its_passes() -> None:
+    every = instance_absorb.Request(clickhouse="https://h")
+    named = instance_absorb.Request(clickhouse="https://h", orgs=("acme",))
+    # An org the source took on between passes leaves the record where it was.
+    assert instance_absorb.record_key("d1", every, ["acme"]) == "absorb:d1:*"
+    assert instance_absorb.record_key("d1", every, ["acme", "globex"]) == "absorb:d1:*"
+    assert instance_absorb.record_key("d1", named, ["acme"]) == "absorb:d1:acme"
+
+
+def test_a_unit_recorded_for_other_orgs_is_judged_by_its_tally() -> None:
+    def org_set(orgs: list[str]) -> str:
+        return cc.Absorb(None, None, orgs, "r", "a", None).org_set  # type: ignore[arg-type]
+
+    assert org_set(["acme", "globex"]) == org_set(["globex", "acme"])
+    assert org_set(["acme"]) != org_set(["acme", "globex"])
+
+
+def test_a_pass_while_the_source_serves_refuses_once_its_postgres_was_copied() -> None:
+    live = instance_absorb.Request(clickhouse="https://h", live=True)
+    last = instance_absorb.Request(clickhouse="https://h")
+    copied = {instance_absorb.PG_RECORD: object()}
+    with pytest.raises(instance_absorb.AbsorbRefused, match="finish with the last pass"):
+        instance_absorb._check_pass(live, copied)
+    instance_absorb._check_pass(last, copied)
+    instance_absorb._check_pass(live, {})
+
+
+@pytest.mark.parametrize("org", ["*", "-", ""])
+def test_an_org_named_on_the_command_line_must_name_a_tenant(org: str) -> None:
+    request = instance_absorb.Request(clickhouse="https://h", orgs=(org,))
+    source = argparse.Namespace(describe="s")
+    with pytest.raises(instance_absorb.AbsorbRefused, match="--org"):
+        instance_absorb._absorbed_orgs(request, ["acme"], source)
 
 
 def test_the_tables_whose_rows_name_a_bucket_object_are_the_ones_that_can() -> None:

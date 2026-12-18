@@ -65,10 +65,33 @@ def test_a_url_of_another_scheme_is_refused_without_its_password() -> None:
     assert "hunter2" not in str(e.value)
 
 
-def test_a_dsn_is_printed_without_its_password() -> None:
-    assert (
-        dm._redact_dsn("postgres://loom:hunter2@db:5432/loom") == "postgres://loom:***@db:5432/loom"
-    )
+@pytest.mark.parametrize(
+    ("dsn", "printed"),
+    [
+        ("postgres://loom:hunter2@db:5432/loom", "postgres://loom:***@db:5432/loom"),
+        (
+            "postgres://loom@db/loom?sslmode=require&password=hunter2",
+            "postgres://loom@db/loom?sslmode=require&password=***",
+        ),
+        ("host=db password=hunter2", "<the target's Postgres DSN>"),
+    ],
+)
+def test_a_dsn_is_printed_without_its_password(dsn: str, printed: str) -> None:
+    assert dm._masked_dsn(dsn) == printed
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "postgres://loom:hunter2@db:5432/loom",
+        "postgres://loom@db:5432/loom?password=hunter2",
+        "host=db port=5432 password=hunter2",
+    ],
+)
+def test_a_move_records_where_postgres_is_and_no_credential(dsn: str) -> None:
+    described = _side(dm.POSTGRES, pg=dsn).describe()
+    assert "hunter2" not in described and "loom@" not in described
+    assert described.endswith(("+ Postgres db:5432/loom", "+ Postgres (a DSN in key=value form)"))
 
 
 # ---- direction and steps -----------------------------------------------------------------
@@ -398,6 +421,90 @@ def test_a_copied_partition_record_writes_every_column_of_loom_move_partitions()
         "rows": 7,
         "checksum": 42,
     }
+
+
+class _MoveStore:
+    """A store's `loom.deployment_moves`: what the move and the release read, and what
+    they write, kept in order."""
+
+    def __init__(self, *rows: dict[str, Any]) -> None:
+        self.rows = [dict(_MOVE_ROW, **r) for r in rows]
+        self.inserts: list[dict[str, Any]] = []
+
+    def query(self, sql: str, parameters: Any = None) -> Any:
+        from server.identity.store.deployment_moves import MOVE_COLUMNS
+
+        found = [r for r in self.rows if r["role"] == "source" and r["state"] == "moved"]
+        assert "role = 'source' AND state = 'moved'" in sql
+        return type("R", (), {"result_rows": [tuple(r[c] for c in MOVE_COLUMNS) for r in found]})
+
+    def insert(
+        self, table: str, rows: list[list[Any]], *, column_names: list[str], **_: Any
+    ) -> None:
+        self.inserts.extend(dict(zip(column_names, r, strict=True)) for r in rows)
+
+
+_MOVE_ROW = {
+    "move_id": "m1",
+    "source": "",
+    "target": "ClickHouse https://default@new:8443/loom",
+    "from_shape": dm.CLICKHOUSE,
+    "to_shape": dm.CLICKHOUSE,
+    "started_at": dm.datetime(2000, 1, 1, tzinfo=dm.UTC),
+    "updated_at": dm.datetime(2000, 1, 1, tzinfo=dm.UTC),
+    "actor": "process:cli:op",
+}
+
+
+def _stores(
+    monkeypatch: pytest.MonkeyPatch, source: dm.Side, there: _MoveStore, here: _MoveStore
+) -> None:
+    by_host = {source.clickhouse.describe: there}
+    monkeypatch.setattr(dm.move_ch, "connect", lambda ep: by_host.get(ep.describe, here))
+    monkeypatch.setattr(dm, "_moves", lambda client, database: [dict(r) for r in client.rows])
+
+
+def test_a_rerun_after_the_target_recorded_the_move_writes_the_source_s_record_alone(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, target = _side(dm.CLICKHOUSE, "a"), _side(dm.CLICKHOUSE, "b")
+    there = _MoveStore()
+    here = _MoveStore({"role": "target", "state": "moved", "source": source.describe()})
+    _stores(monkeypatch, source, there, here)
+    monkeypatch.setattr(dm, "source_side", lambda: source)
+    monkeypatch.setattr(dm, "target_side", lambda args, src: target)
+    monkeypatch.setattr(dm, "check_version", lambda side: None)
+    args = type("Args", (), {"apply": True, "allow_live": False})()
+    assert dm._move(args) == 0
+    (fence,) = there.inserts
+    assert (fence["move_id"], fence["role"], fence["state"]) == ("m1", "source", "moved")
+    assert here.inserts == []  # nothing copied again: the target refuses another deployment
+    assert "the source's record is written now" in capsys.readouterr().out
+
+
+def test_a_source_released_or_fenced_since_is_left_as_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, target = _side(dm.CLICKHOUSE, "a"), _side(dm.CLICKHOUSE, "b")
+    here = _MoveStore({"role": "target", "state": "moved", "source": source.describe()})
+    for state in ("moved", "released"):
+        _stores(monkeypatch, source, _MoveStore({"role": "source", "state": state}), here)
+        assert dm._unfenced(here, target, source) is None
+
+
+def test_a_release_keeps_where_the_move_went_and_when(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _side(dm.CLICKHOUSE, "a")
+    there = _MoveStore({"role": "source", "state": "moved", "source": source.describe()})
+    _stores(monkeypatch, source, there, _MoveStore())
+    monkeypatch.setattr(dm, "source_side", lambda: source)
+    assert dm._release_source() == 0
+    (released,) = there.inserts
+    assert released["state"] == "released"
+    for kept in ("move_id", "target", "from_shape", "to_shape", "started_at"):
+        assert released[kept] == there.rows[0][kept]
+    assert released["updated_at"] > there.rows[0]["updated_at"]
 
 
 class _Moves:

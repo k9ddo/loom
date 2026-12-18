@@ -208,6 +208,13 @@ class Absorb:
     # deployment has no bucket, which the absorb refuses before a pass if any such is held.
     relocation: absorb_objects.Relocation | None = None
 
+    @property
+    def org_set(self) -> str:
+        """A digest of the run's orgs, part of what each unit's record says it copied."""
+        import hashlib
+
+        return hashlib.sha256("\x00".join(sorted(self.orgs)).encode()).hexdigest()[:16]
+
     def check_stop(self) -> None:
         if self.stop():
             raise Stopped("the absorb was stopped part way")
@@ -314,6 +321,10 @@ class _Unit:
             units = {p: parts[p].parts for p in held if p in parts}
         else:
             units = {move_ch.WHOLE: move_ch.part_sets(parts).parts} if held else {}
+        # A unit recorded for other orgs (an org the source took on between passes of an
+        # absorb of every org it holds) is judged by its tally over this run's orgs, not by
+        # its unchanged parts: the org's rows may sit in parts copied before.
+        units = {p: f"{self.a.org_set}/{sets}" for p, sets in units.items()}
         # A unit copied before whose rows of the orgs the source no longer holds.
         gone = {p: "" for p in done if p not in units and done[p].rows}
         todo: dict[str, str] = {}

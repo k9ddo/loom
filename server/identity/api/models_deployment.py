@@ -49,7 +49,10 @@ class DeploymentMove(BaseModel):
     )
     started_at: datetime
     updated_at: datetime
-    actor: str = Field(description="Who ran the move: the user and host of the CLI.")
+    actor: str = Field(
+        description="Who ran it: `process:cli:<user>` for the CLI, the platform admin's "
+        "subject for an absorb asked for through `instance.absorb`."
+    )
 
 
 class DeploymentNextMove(BaseModel):

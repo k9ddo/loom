@@ -5552,7 +5552,7 @@ export interface DeploymentMove {
   state: "copying" | "copied" | "moved" | "released";
   started_at: string; // date-time
   updated_at: string; // date-time
-  /** Who ran the move: the user and host of the CLI. */
+  /** Who ran it: `process:cli:<user>` for the CLI, the platform admin's subject for an absorb asked for through `instance.absorb`. */
   actor: string;
 }
 

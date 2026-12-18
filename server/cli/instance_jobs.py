@@ -23,7 +23,6 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -541,9 +540,12 @@ async def _absorb(row: dict[str, Any], run: _LedgerRun | _JobRun) -> dict[str, A
     try:
         orgs = row["orgs"] or await in_thread(ia.source_orgs, request)
         # Named before a row lands: an erasure of one finds the absorb by the org index.
+        # The request keeps naming none: every org the source holds is one absorb across
+        # its passes, the orgs read again by each.
         await store.index_orgs(row["id"], orgs, row["expires_at"])
-        request = replace(request, orgs=tuple(orgs))
         out = await _saving(row, run, lines, lambda stop: ia.absorb(request, lines.append, stop))
+        if appeared := sorted(set(out.orgs) - set(orgs)):
+            await store.index_orgs(row["id"], appeared, row["expires_at"])
     except ia.AbsorbRefused as e:
         result = {"lines": lines, "rows": 0, "landed": False, "owed": {}}
         return {"status": "failed", "error": str(e)[:2000], "result": json.dumps(result)}

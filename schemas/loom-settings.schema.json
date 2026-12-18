@@ -3820,7 +3820,7 @@
           "default": 21600,
           "minimum": 60,
           "type": "integer",
-          "description": "Seconds one export, upload or import may run before its pass is cancelled; a transfer stopped three times is failed (a cancelled run counts, one a rollback held does not)."
+          "description": "Seconds one export, upload, import or absorb may run before its pass is cancelled; a transfer stopped three times is failed (a cancelled run counts, one a rollback held does not)."
         },
         "instance_transfer_work_dir": {
           "default": "",

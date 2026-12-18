@@ -88,6 +88,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dev._ch_target import TargetError, add_target_args, resolve_target
 from dev.backup_loom import BACKUP_VERSION, MANIFEST, in_load_order
 from server.core.schema.staging_tables import (
+    CREATE_HEAD,
     NO_CODEC,
     codec_settings,
     create_statement,
@@ -112,7 +113,6 @@ _INSERT_SETTINGS = {"max_partitions_per_insert_block": 0, "optimize_on_insert": 
 _RUN_ID = re.compile(r"^[0-9a-f]{8}$")
 # How long a run waits for another run's claim on its target database.
 _LOCK_WAIT_S = 300.0
-_CREATE_HEAD = re.compile(r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+?\s*(?=\()", re.I)
 
 
 @dataclass(frozen=True)
@@ -247,7 +247,7 @@ def verify_files(in_dir: Path, entries: list[dict[str, Any]]) -> list[TablePlan]
 def retarget_ddl(ddl: str, database: str, table: str) -> str:
     """The recorded CREATE statement, pointed at `database`.`table` and made
     idempotent. Raises Refused when the statement is not a plain CREATE TABLE."""
-    out, n = _CREATE_HEAD.subn(f"CREATE TABLE IF NOT EXISTS `{database}`.`{table}` ", ddl, 1)
+    out, n = CREATE_HEAD.subn(f"CREATE TABLE IF NOT EXISTS `{database}`.`{table}` ", ddl, 1)
     if n != 1:
         raise Refused(f"{table}: the backup's CREATE statement is not a CREATE TABLE")
     return out

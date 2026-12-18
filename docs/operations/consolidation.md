@@ -120,6 +120,8 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
 - **While the team works.** `--live --apply` copies while the source serves, and holds
   back its accounts, grants and sign-in links, so nobody signs in to an org still landing.
   Run it as often as wanted: each run copies again only the partitions whose parts changed.
+  Without `--org` it brings every org the source holds, an org created there between runs
+  included.
 - **The cutover.** With every process of the source stopped, `--apply` copies what changed
   since the last run, lands the accounts, grants and sign-in links, and checks each table's
   rows of the orgs by count and hash on both sides. A run that stops resumes where it
@@ -137,7 +139,10 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   Postgres rows in one transaction before their accounts land. It refuses while the team
   still owes its own ClickHouse a revision, a document, an audit row or a task event, or
   runs an ingestion or an erasure: stop the team's web processes, leave its workers
-  running until a dry run lists nothing owed, then stop them and run the last pass.
+  running until a dry run lists nothing owed, then stop them and run the last pass. From
+  the first last pass on, the orgs act here, so keep the team stopped: a `--live` run is
+  refused, and a later last pass compares the copied Postgres rows with the team's and
+  refuses, naming the tables, if either side wrote since.
 
   ```bash
   export LOOM_ABSORB_PG_PASSWORD=...         # the team's Postgres password

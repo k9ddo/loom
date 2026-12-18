@@ -3,20 +3,22 @@ memory authority: every Postgres row the absorbed orgs hold, copied in the last 
 the source stopped (docs/architecture/deployment-moves.md#absorbing-an-installation).
 
 Postgres holds the live state, ClickHouse the bulk, so the copy is one transaction on this
-deployment's Postgres: it deletes the orgs' rows an earlier run that stopped may have
-committed, copies each table's rows of the orgs, the tables a foreign key references
-first, and checks each table by its row count and a sum of row hashes on both sides
-before it commits. Nothing of the orgs is visible here until then. It runs before the
-accounts land in ClickHouse, so no person of the orgs has written here yet when it
-deletes. The triggers stay on: the task counts are derived from the copied tasks, and the
-revision metadata trigger derives what the source's derived.
+deployment's Postgres: it copies each table's rows of the orgs, the tables a foreign key
+references first, checks each table by its row count and a sum of row hashes on both
+sides, copies again the originals the blob GC may have taken, and raises each sequence to
+the source's value, never lowering one, before it commits. Nothing of the orgs is visible
+here until then, and once it is, the orgs' bots and accounts can act here. So nothing of
+the orgs is ever deleted here: a run that finds their rows here (a copy that committed and
+was not recorded) compares them with the source's, and takes them as the copy when they
+match, or refuses, naming the tables, when they do not. The triggers stay on: the task
+counts are derived from the copied tasks, and the revision metadata trigger derives what
+the source's derived.
 
 A source that still owes its ClickHouse a revision, a document, an audit row or a task
 event refuses the copy (`OWED`): the row it would send names the source's ClickHouse,
 whose copy this deployment already holds. The journal's hourly partitions the rows need
 are added first, under the journal's partition lock, which the copy's session holds so no
-drop takes one before the copy commits. Each sequence is then raised to the source's
-value, never lowered."""
+drop takes one before the copy commits."""
 
 from __future__ import annotations
 
@@ -146,11 +148,11 @@ OWED: Mapping[str, tuple[str, str]] = {
     "erasure_ledger": ("completed_at IS NULL AND abandoned_at IS NULL", "erasures under way"),
     "org_deletions": ("true", "org deletions"),
 }
+WHOLE_SOURCE_OWED = frozenset({"mirror_deliveries"})
 # Jobs of these kinds stay behind with their rows: a transfer's bytes and a compiler-tier
 # upload's parts sit in the source's stores.
 LEFT_JOB_KINDS = ("instance_transfer", "code_scip")
 _JOB_CHILDREN = ("job_memories", "job_part_hashes", "job_users")
-# Rows naming an object in the source's document bucket.
 # The user triggers on carried tables, each with why it stays on during the copy.
 KNOWN_TRIGGERS: Mapping[str, str] = {
     "memory_revisions_metadata": "derives a revision's metadata columns as the source's did",
@@ -228,14 +230,27 @@ def sealed_columns() -> dict[str, dict[str, str]]:
     return out
 
 
+async def source_orgs(conn: Any) -> list[str]:
+    """Every org this Postgres holds namespaces of, the authority's list."""
+    rows = await conn.fetch(
+        "SELECT DISTINCT org FROM loom.namespaces WHERE org <> ALL($1) ORDER BY org",
+        ["", "-", "*"],
+    )
+    return [str(r["org"]) for r in rows]
+
+
 async def owed(conn: Any, orgs: list[str]) -> dict[str, int]:
-    """What the source holds of the orgs that refuses the last pass: description -> rows."""
+    """What the source holds of the orgs that refuses the last pass: description -> rows.
+    Its security mirror's deliveries count whatever org they name: an org whose first
+    namespace its ClickHouse has not received yet is one the absorb has not listed."""
     out = {}
     for table, (cond, what) in OWED.items():
+        whole = table in WHOLE_SOURCE_OWED
+        scope = "true" if whole else "org = ANY($1)"
         n = int(
             await conn.fetchval(
-                f"SELECT count(*) FROM {move_pg._qualified(table)} WHERE org = ANY($1) AND {cond}",
-                orgs,
+                f"SELECT count(*) FROM {move_pg._qualified(table)} WHERE {scope} AND {cond}",
+                *(() if whole else (orgs,)),
             )
         )
         if n:
@@ -281,11 +296,6 @@ async def held(conn: Any, orgs: list[str]) -> dict[str, int]:
         if n:
             out[table] = n
     return out
-
-
-async def counts(conn: Any, orgs: list[str]) -> dict[str, int]:
-    """What the copy would bring from this Postgres: table -> rows."""
-    return await held(conn, orgs)
 
 
 def _tally_sql(table: PgTable, skip: set[str]) -> str:
@@ -475,22 +485,26 @@ async def absorb_postgres(
     try:
         source, target = await move_pg.inventory(src), await move_pg.inventory(dst)
         names = sorted(n for n in CARRIED if n in source)
+        sealed = sealed_columns()
+        bots = await held_bots(dst, orgs)
+        rewritten = {
+            name: set(_UNSEALED_ALSO.get(name, {}))
+            | set(sealed.get(name, {}))
+            | ({"location"} if relocation and name in absorb_objects.PG_TABLES else set())
+            for name in names
+        }
+        sides = (src, source), (dst, target)
+        if here := await held(dst, orgs):
+            return await _landed_before(sides, orgs, rewritten, bots, here)
         report.objects = await _preflight(src, source, target, names, orgs, relocation)
         await _check_triggers(dst, names)
         rounds = move_pg.levels(names, await move_pg.references(src))
         same_major = src.get_server_version().major == dst.get_server_version().major
         fmt = "binary" if same_major else "text"
-        sealed = sealed_columns()
-        bots = await held_bots(dst, orgs)
         await dst.execute(_PARTITION_LOCK)
         try:
             report.partitions_added = await _add_partitions(src, dst, orgs)
             async with dst.transaction():
-                for level in reversed(rounds):
-                    for name in level:
-                        await dst.execute(
-                            f"DELETE FROM {move_pg._qualified(name)} WHERE org = ANY($1)", orgs
-                        )
                 for level in rounds:
                     for name in level:
                         if name in sealed:
@@ -503,26 +517,42 @@ async def absorb_postgres(
                         if n:
                             progress(f"  ✓ postgres {name}: {n:,} rows")
                 await _rebuild(dst, orgs)
-                rewritten = {
-                    name: set(_UNSEALED_ALSO.get(name, {}))
-                    | set(sealed.get(name, {}))
-                    | ({"location"} if relocation and name in absorb_objects.PG_TABLES else set())
-                    for name in names
-                }
-                mismatched = await _mismatched((src, source), (dst, target), orgs, rewritten, bots)
-                if mismatched:
+                if mismatched := await _mismatched(*sides, orgs, rewritten, bots):
                     raise MoveRefused(
                         "the Postgres copy does not match its source: " + ", ".join(mismatched)
                     )
-            if relocation is not None:
-                await asyncio.to_thread(relocation.landed)
+                # Before the commit, which nothing that can fail follows: a copy that
+                # committed is one the caller records.
+                if relocation is not None:
+                    await asyncio.to_thread(relocation.landed)
+                report.sequences = await _raise_sequences(src, dst)
         finally:
             await dst.execute(_PARTITION_UNLOCK)
-        report.sequences = await _raise_sequences(src, dst)
     finally:
         await src.close()
         await dst.close()
     return report
+
+
+async def _landed_before(
+    sides: tuple[tuple[Any, dict[str, PgTable]], tuple[Any, dict[str, PgTable]]],
+    orgs: list[str],
+    rewritten: Mapping[str, set[str]],
+    bots: Sequence[str],
+    here: dict[str, int],
+) -> PgAbsorbReport:
+    """The report of a copy an earlier run committed here, when its rows still match the
+    source's; else a refusal: the orgs have been served here since, and what either side
+    wrote since is kept."""
+    if mismatched := await _mismatched(*sides, orgs, rewritten, bots):
+        raise MoveRefused(
+            "this deployment's Postgres holds a copy of these orgs that an earlier run "
+            "committed, and it no longer matches the source's: "
+            + ", ".join(mismatched)
+            + ". The orgs have been served here since that copy, so neither side is "
+            "overwritten: keep the source stopped from the last pass on"
+        )
+    return PgAbsorbReport(tables=dict(here))
 
 
 async def _preflight(
@@ -543,7 +573,7 @@ async def _preflight(
             "release on both, upgrading the older first"
         )
     if left := await owed(src, orgs):
-        raise MoveRefused(_owed_text(left))
+        raise MoveRefused(owed_text(left))
     located = await _located(src, orgs)
     if refused := absorb_objects.refusal(
         len(located), map(absorb_objects.root_of, located), relocation
@@ -574,7 +604,7 @@ async def _mismatched(
     return out
 
 
-def _owed_text(left: Mapping[str, int]) -> str:
+def owed_text(left: Mapping[str, int]) -> str:
     return (
         "the source holds work for these orgs it has not finished: "
         + ", ".join(f"{n:,} {what}" for what, n in sorted(left.items()))

@@ -2601,12 +2601,17 @@ jobs:
   # The upgrade from the newest release, every move up the deployment ladder, and team
   # deployments absorbed into a central one of each shape, the same data read back after each
   # (scripts/gates/deployment_moves.py). The release runs on the ClickHouse its chart pins;
-  # the moves' targets on the resolved release.
+  # the moves' targets on the resolved release. One job a stage: each starts its own
+  # deployments, and together they outrun one job's limit.
   deployment-moves:
     needs: [validate-ref, clickhouse]
-    name: upgrade from the last release, deployment moves and an absorb
+    name: deployment moves (${{ matrix.stage }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [ladder, consolidate, consolidate-pg]
     env:
       LOOM_CLICKHOUSE_IMAGE: ${{ needs.clickhouse.outputs.image }}
       # The Loom Lite stage waits for the chdb-core release Lite pins to be on PyPI, as
@@ -2636,16 +2641,20 @@ jobs:
             uv pip install --python "$PWD/.venv/bin/python" "$engine"
           fi
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-      - name: Upgrade, moves and an absorb, with 3000 memories and 200000 agent events
+      # The ladder's moves each carry 3000 memories and 200000 agent events; Loom Lite's
+      # move runs beside them once the chdb check is on.
+      - name: The ${{ matrix.stage }} stage
+        env:
+          STAGE: ${{ matrix.stage }}
         run: >-
           python scripts/gates/deployment_moves.py --require --bulk 200000
-          --work "$RUNNER_TEMP/moves" --stage ladder --stage consolidate --stage consolidate-pg
-          $([ "$CHDB_CHECK" = on ] && echo --stage lite)
+          --work "$RUNNER_TEMP/moves" --stage "$STAGE"
+          $([ "$STAGE" = ladder ] && [ "$CHDB_CHECK" = on ] && echo --stage lite)
       - name: Upload the logs on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: deployment-moves-logs
+          name: deployment-moves-logs-${{ matrix.stage }}
           path: ${{ runner.temp }}/moves/*.log
 
   sdk-rust:

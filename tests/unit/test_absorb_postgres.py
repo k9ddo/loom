@@ -148,8 +148,43 @@ async def test_each_org_whose_repositories_landed_is_marked_changed_here() -> No
     assert "nextval('loom.code_repos_change_seq')" in mark[0] and mark[1] == ("a",)
 
 
+async def test_the_security_mirror_owed_counts_every_org_and_the_rest_the_absorbed() -> None:
+    """An org whose first namespace the source's ClickHouse has not received is not in the
+    absorb's list: its mirror delivery still holds the last pass back."""
+
+    class Source:
+        def __init__(self) -> None:
+            self.asked: dict[str, str] = {}
+
+        async def fetchval(self, sql: str, *args: Any) -> int:
+            table = sql.split('"loom".', 1)[1].split()[0].strip('"')
+            self.asked[table] = sql
+            # Each statement is sent the arguments it reads and no more, as Postgres asks.
+            assert args == (() if "$1" not in sql else (["globex"],))
+            return 2 if table == "mirror_deliveries" else 0
+
+    src = Source()
+    assert await cp.owed(src, ["globex"]) == {
+        "security mirror rows not yet in its ClickHouse (mirror_deliveries)": 2
+    }
+    assert "WHERE true AND true" in src.asked["mirror_deliveries"]
+    assert all(
+        "org = ANY($1)" in sql for table, sql in src.asked.items() if table != "mirror_deliveries"
+    )
+
+
+async def test_the_orgs_of_a_postgres_source_are_its_postgres_namespaces() -> None:
+    class Source:
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            assert sql.startswith("SELECT DISTINCT org FROM loom.namespaces")
+            assert args == (["", "-", "*"],)
+            return [{"org": "acme"}, {"org": "globex"}]
+
+    assert await cp.source_orgs(Source()) == ["acme", "globex"]
+
+
 def test_a_source_that_owes_its_clickhouse_says_how_to_drain_it() -> None:
-    text = cp._owed_text({"revisions not yet in its ClickHouse (memory_deliveries)": 3})
+    text = cp.owed_text({"revisions not yet in its ClickHouse (memory_deliveries)": 3})
     assert "3 revisions not yet in its ClickHouse" in text
     assert "workers alone" in text
 
