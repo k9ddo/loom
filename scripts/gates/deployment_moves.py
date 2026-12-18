@@ -197,9 +197,9 @@ class Stores:
         return f"postgres://loom:{CH_PASSWORD}@127.0.0.1:{port}/loom"
 
     def s3(self) -> str:
-        """An S3-compatible store; its endpoint."""
+        """An S3-compatible store; its endpoint. Each stage of a run starts its own."""
         port = _free_port()
-        name = f"{self.prefix}-s3"
+        name = f"{self.prefix}-s3-{port}"
         subprocess.run(
             ["docker", "run", "-d", "--name", name, "-p", f"127.0.0.1:{port}:5000", S3_IMAGE],
             check=True,
