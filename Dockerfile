@@ -242,6 +242,11 @@ COPY schemas ./schemas
 # harness missing, whatever toolchain the image carries.
 COPY scripts/scip_harness ./scripts/scip_harness
 COPY scripts/serve.sh ./scripts/serve.sh
+# A migration that moves a table onto another sort or partition key refuses at boot while
+# the table holds rows, naming `python -P -m scripts.ops.table_rebuild`: an upgrade runs it
+# from the new image first, which reads the target from schemas/migrations.
+COPY scripts/__init__.py ./scripts/__init__.py
+COPY scripts/ops/__init__.py scripts/ops/table_rebuild.py ./scripts/ops/
 # code.calibrate reads its probe corpus from bench/fixtures
 # (server.core.paths.CODE_CALIBRATION_PROBES): without this COPY the op 422s
 # in-container ("probe corpus missing").

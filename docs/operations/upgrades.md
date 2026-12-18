@@ -628,7 +628,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    `loom migrate --dry-run --strict`. It lists what the boot will apply and stops on
    ledger problems ([troubleshooting](./troubleshooting.md#migrations-pending-or-checksum-drift)).
    If the release declares a table rebuild, run `scripts/ops/table_rebuild.py` for that
-   table now. A deployment of the Postgres authority moving to a build that keeps
+   table now, with the command the boot's refusal names:
+   `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`, then again with
+   `--yes`. The image carries the tool, so a container of the new image with the
+   deployment's `LOOM_CH_*` runs it.
+   A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
    hand: the newer build refuses to boot with it set, and under that authority no
    retention TTL reaches `loom.documents`, and a namespace's `retention_days` does not

@@ -7,12 +7,13 @@ from __future__ import annotations
 import json
 import os
 import signal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
 
 from scripts.ops import table_rebuild as tool
+from server.core.paths import REPO_ROOT
 from server.core.schema import table_rebuild as tr
 from tests.unit.clickhouse_local import CLICKHOUSE, run
 
@@ -536,3 +537,25 @@ def test_a_copy_never_names_a_computed_column() -> None:
             return type("R", (), {"result_rows": rows})()
 
     assert tr.insertable_columns(_Cols(), "t") == ["k", "d"]
+
+
+def _final_stage_copies() -> list[PurePosixPath]:
+    """The build-context paths the final stage of the Dockerfile copies."""
+    final = (REPO_ROOT / "Dockerfile").read_text().rsplit("\nFROM ", 1)[1]
+    sources: list[PurePosixPath] = []
+    for line in final.splitlines():
+        words = line.split()
+        if words[:1] == ["COPY"] and not any(w.startswith("--from=") for w in words):
+            sources += [PurePosixPath(w) for w in words[1:-1] if not w.startswith("--")]
+    return sources
+
+
+def test_the_image_ships_the_tool_the_boot_refusal_names() -> None:
+    # a declared rebuild of a table that holds rows refuses at boot and names TOOL, which a
+    # Docker or Helm operator runs from the new image: it needs the module and the
+    # __init__.py of each package on its module path
+    module = PurePosixPath(tr.TOOL)
+    wanted = [module, *(package / "__init__.py" for package in module.parents[:-1])]
+    copies = _final_stage_copies()
+    for path in wanted:
+        assert any(src == path or src in path.parents for src in copies), path
