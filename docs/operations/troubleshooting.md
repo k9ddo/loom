@@ -174,8 +174,8 @@ each field means is in [monitoring](./monitoring.md#health-checks).
 
 ## Providers and search quality
 
-A provider failure can be silent: a fake fallback, a cache hit, a spend cap or an
-abstention can each return a result without a model call.
+A provider failure can be silent: an LLM's fallback to the fake client, a cache hit, a
+spend cap or an abstention can each return a result without a model call.
 [Diagnose silent model or provider failures](../getting-started/models-and-keys.md#diagnose-silent-model-or-provider-failures)
 lists the checks that prove a call reached the intended provider.
 
@@ -205,9 +205,11 @@ lists the checks that prove a call reached the intended provider.
 - **Check:** `curl -s localhost:7777/v1/health | jq '.problems[].code'` shows
   `llm_key_missing`, `fake_llm` or `fake_embedder` (`fake_llm: true`,
   `fake_embedding: true` in the body).
-- **Fix:** set the key named in the problem's `fix` (`OPENAI_API_KEY`,
-  `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) and the provider block in `.env`, then recreate
-  the containers (`docker compose … up -d --force-recreate`). Setting a key alone does not
+- **Fix:** set the key named in the problem's `fix` (`OPENAI_API_KEY` or
+  `ANTHROPIC_API_KEY`) and the provider block in `.env`, then recreate the containers
+  (`docker compose … up -d --force-recreate`); a hosted embedder without its key does not
+  start at all ([the embedder needs a key](#the-server-refuses-to-start-the-embedder-needs-a-key)).
+  Setting a key alone does not
   change a provider the `.env` pins to `fake`. On the local stack the vector width is
   fixed when the tables are created, so switching from the fake embedder needs
   `make down-all && make dev`. Rows embedded by the fake embedder need `loom reembed`.
@@ -223,9 +225,10 @@ lists the checks that prove a call reached the intended provider.
   configuration saved in Settings → Models & keys, needs a key the process has in
   neither. No other embedder stands in for it.
 - **Check:** `loom doctor` with the deployment's settings shows
-  `problem:embedder_key_missing`. The doctor reads the environment only: with a
-  configuration saved in Settings → Models & keys, the server's own log line says which
-  embedder it loaded.
+  `problem:embedder_key_missing` for the environment's embedder: FAIL when no
+  configuration saved in Settings → Models & keys is active, WARN when one is (the server
+  serves its embedder and key instead) or when the doctor cannot read ClickHouse. With a
+  saved configuration, the server's own log line says which embedder it loaded.
 - **Fix:** set the key in the environment of every server and workers process, or save
   it in Settings → Models & keys, then restart. Or choose an embedder that needs no key
   (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own endpoint); that is a new
@@ -234,8 +237,8 @@ lists the checks that prove a call reached the intended provider.
 
 ### The server refuses to start: the local embedder lacks fastembed
 
-- **Symptom:** boot stops with `Embedder: LOOM_EMBEDDING_MODEL=local runs on the fastembed
-package, which this environment lacks`.
+- **Symptom:** boot stops with `Embedder: The local embedder (LOOM_EMBEDDING_MODEL=local)
+runs on the fastembed package, which this environment lacks`.
 - **Cause:** a server run from source without the `local-embedder` extra. The image
   carries it.
 - **Fix:** `make install` (or `pip install -e ".[dev,local-embedder]"`, or

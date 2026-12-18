@@ -129,8 +129,8 @@ def test_keyed_llm_without_key_is_reported_with_the_key_as_the_fix(
 
 
 def test_keyed_embedder_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No embedder stands in for a missing key, so it is an error: the message holds
-    for a running process and for the doctor, which reads no saved configuration."""
+    """No embedder stands in for a missing key, so where the graded settings are the ones
+    served (a server process; the doctor with no saved configuration) it is an error."""
     s = _settings(
         monkeypatch, LOOM_EMBEDDING_MODEL="text-embedding-3-small", LOOM_LLM_PROVIDER="fake"
     )
@@ -139,15 +139,40 @@ def test_keyed_embedder_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
     assert p.severity == "error"
     assert "needs OPENAI_API_KEY, which is not set" in p.message
     assert "refuses to start" in p.message and "embeds nothing" in p.message
-    assert "unless a configuration saved in Settings → Models & keys supplies the key" in (
-        p.message
-    )
     assert "fake" not in p.message + p.fix  # nothing falls back
     assert p.fix.startswith("Set OPENAI_API_KEY") and "LOOM_EMBEDDING_MODEL=local" in p.fix
     assert derive_status(True, problems) == "degraded"
     assert "embedder_key_missing" not in _codes(
         collect_problems(s, HealthState(env={"OPENAI_API_KEY": "sk"}))
     )
+
+
+@pytest.mark.parametrize(
+    ("served", "saved"),
+    [
+        (False, "the configuration saved in Settings → Models & keys serves instead"),
+        (None, "whether a configuration saved in Settings → Models & keys serves instead"),
+    ],
+    ids=["saved-configuration-serves", "not-read"],
+)
+def test_a_missing_environment_key_is_a_warn_where_a_saved_configuration_serves_or_may(
+    monkeypatch: pytest.MonkeyPatch, served: bool | None, saved: str
+) -> None:
+    """The doctor grades the environment's settings: with a saved configuration active
+    (or unread), the server boots on the saved embedder and key, so the environment's
+    missing key is a warn, never an error that fails the doctor's exit code."""
+    s = _settings(
+        monkeypatch, LOOM_EMBEDDING_MODEL="text-embedding-3-large", LOOM_LLM_PROVIDER="fake"
+    )
+    problems = collect_problems(s, HealthState(env={}, models_served=served))
+    p = _by_code(problems, "embedder_key_missing")
+    assert p.severity == "warn"
+    assert "needs OPENAI_API_KEY, which the environment does not set" in p.message
+    assert saved in p.message
+    assert "a reset to the environment's settings is refused" in p.message
+    assert p.fix.startswith("Set OPENAI_API_KEY") and "LOOM_EMBEDDING_MODEL=local" in p.fix
+    assert "Models & keys" not in p.fix  # the saved configuration already serves
+    assert derive_status(True, problems) == "ok"
 
 
 @pytest.mark.parametrize("require_real", ["false", "true"])

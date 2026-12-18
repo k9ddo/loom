@@ -107,9 +107,10 @@ cellProbe:
 
 embedding:
   # Must match on every pod and cannot roll (see mustMatchChange below).
-  # text-embedding-3-* needs OPENAI_API_KEY in secrets.extra (or a key saved in
-  # Models & keys): without one the pods refuse to start. fake-ngram-3072 needs
-  # nothing and is for tests only.
+  # text-embedding-3-* needs OPENAI_API_KEY: a new install sets it in
+  # secrets.extra or chooses another embedder, since its pods refuse to start
+  # without it. An existing release can also hold the key in Settings → Models &
+  # keys. fake-ngram-3072 needs nothing and is for tests only.
   provider: ""
   model: text-embedding-3-large
   dim: 3072

@@ -384,10 +384,10 @@ model's label and found none of them
 
 Before the upgrade, check the running deployment: `/v1/health` lists
 `embedder_key_missing`, and `fake_embedding` is true. Or run `loom doctor` from the new
-image with the deployment's settings, whose `problem:embedder_key_missing` line fails
-with the key to set. The doctor reads the environment only: a key saved in Settings →
-Models & keys, which the server loads before its check, still fails that line, and the
-server starts.
+image with the deployment's settings: its `problem:embedder_key_missing` line, about the
+environment's embedder, fails with the key to set when no configuration saved in
+Settings → Models & keys serves. It warns when one serves, as the server then boots on
+the saved embedder and key, and when the doctor cannot read ClickHouse to tell.
 
 Without the key, the new pods stop at boot, with the key named in their log:
 

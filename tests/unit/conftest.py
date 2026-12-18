@@ -1587,6 +1587,23 @@ def _no_doctor_tier_read(request: pytest.FixtureRequest) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_doctor_models_read(request: pytest.FixtureRequest) -> Iterator[None]:
+    """`loom doctor` reads whether a saved model configuration serves
+    (`_doctor_models_served`) from ClickHouse: in unit tests it answers "not read", so a
+    ClickHouse listening on this host decides nothing, unless a test is marked
+    `doctor_models_read`."""
+    if request.node.get_closest_marker("doctor_models_read"):
+        yield
+        return
+    from server.cli import doctor
+
+    original = doctor._doctor_models_served
+    doctor._doctor_models_served = lambda: None  # type: ignore[assignment]
+    yield
+    doctor._doctor_models_served = original
+
+
+@pytest.fixture(autouse=True)
 def _no_grant_rows(request: pytest.FixtureRequest) -> Iterator[None]:
     """The namespace gate caps a token's claim at the grant its subject holds
     there (`authz.claim_cap`), read through the grant cache. Unit fakes answer

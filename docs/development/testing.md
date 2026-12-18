@@ -138,12 +138,18 @@ The integration suite runs against a live server, the way CI's `integration` job
 
 ```bash
 uv pip install --python .venv/bin/python --no-deps -e ./source_worker   # a test imports it
-bash dev/ci_start_clickhouse.sh                      # or the dev stack's ClickHouse
+bash dev/ci_start_clickhouse.sh                      # a ClickHouse of its own
+export LOOM_EMBEDDING_MODEL=fake-ngram-1024 LOOM_EMBEDDING_DIM=3072 LOOM_LLM_PROVIDER=fake
 make migrate
 LOOM_INSTANCE_LABEL=dev:$USER:tests LOOM_BACKGROUND_WORKERS=off make server &
 LOOM_BASE_URL=http://localhost:7777 make test-integration
 ```
 
+- The exported providers are CI's, which win over the stock `.env`'s local embedder: some
+  tests are calibrated to the fake embedder's vectors (`test_conflicts_stage.py` sets its
+  conflict threshold from them). The vector width is fixed when the tables are created, so
+  the suite runs on a ClickHouse of its own, not on the dev stack's, whose tables have the
+  `.env`'s width.
 - `tests/conftest.py` loads the repository's `.env` into the test process (filling only
   missing variables), so the tests and the server pick the same providers: rows written
   under one embedder are invisible to reads under another.

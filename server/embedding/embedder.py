@@ -95,18 +95,14 @@ class EmbedderKeyMissing(ProviderRefusedError):
     only an operator's fix ends it."""
 
     def __init__(self, model: str, provider: str) -> None:
-        super().__init__(key_missing_message(model, provider), provider=provider, model=model)
-
-
-def key_missing_message(model: str, provider: str) -> str:
-    """What a missing embedding key says, at boot and on a call: the key, and the
-    embedders that need none."""
-    return (
-        f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(KEY_ENVS[provider])}, which is "
-        "not set. Set it in the server's environment or in Settings → Models & keys, or "
-        "choose an embedder that needs no key: LOOM_EMBEDDING_MODEL=local (bge-small on "
-        "CPU, 384 dimensions, the local-embedder extra), or fake-ngram-<dim> for tests."
-    )
+        super().__init__(
+            f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(KEY_ENVS[provider])}, which is "
+            "not set. Set it in the server's environment or in Settings → Models & keys, or "
+            "choose an embedder that needs no key: LOOM_EMBEDDING_MODEL=local (bge-small on "
+            "CPU, 384 dimensions, the local-embedder extra), or fake-ngram-<dim> for tests.",
+            provider=provider,
+            model=model,
+        )
 
 
 def embedder_is_fake() -> bool:
@@ -119,7 +115,7 @@ def embedder_is_fake() -> bool:
         provider = provider_for(settings.embedding_model)
     except ValueError:
         return False
-    return provider == "fake" or _key_missing(provider)
+    return provider == "fake" or bool(missing_keys(provider))
 
 
 def missing_keys(provider: str, key: Callable[[str], str] | None = None) -> tuple[str, ...]:
@@ -133,18 +129,13 @@ def missing_keys(provider: str, key: Callable[[str], str] | None = None) -> tupl
     return () if provider == "openai" and gateway.keyless() else keys
 
 
-def _key_missing(provider: str) -> bool:
-    return bool(missing_keys(provider))
-
-
-def served_provider() -> tuple[str, str] | None:
-    """The stored label and provider of the configured model, or None for a name no
-    provider serves (building it raises its own error)."""
-    try:
-        name = served_model_label(settings.embedding_model)
-        return name, provider_for(name)
-    except ValueError:
-        return None
+def key_refusal(name: str) -> EmbedderKeyMissing | None:
+    """What building the configured model `name` raises when the provider serving it needs
+    a key this process lacks; None when nothing is missing. The boot check and every build
+    read it. ValueError for a name no provider serves."""
+    label = served_model_label(name)
+    provider = provider_for(label)
+    return EmbedderKeyMissing(label, provider) if missing_keys(provider) else None
 
 
 def get_embedder() -> Embedder:
@@ -176,10 +167,10 @@ def served_model_label(name: str) -> str:
 
 
 def _served(name: str) -> Embedder:
+    if refused := key_refusal(name):
+        raise refused
     name = served_model_label(name)
     provider = provider_for(name)
-    if _key_missing(provider):
-        raise EmbedderKeyMissing(name, provider)
     if provider == "fake":
         from server.embedding.fake import FakeNGramEmbedder
 

@@ -128,6 +128,98 @@ def test_the_sandbox_is_a_doctor_problem_only_where_a_repository_job_is_owed(
     assert names == listed
 
 
+@pytest.mark.parametrize(
+    ("served", "grade"),
+    [(True, "FAIL"), (False, "WARN"), (None, "WARN")],
+    ids=["no-saved-configuration", "a-saved-configuration-serves", "not-read"],
+)
+def test_the_environments_missing_embedder_key_fails_the_doctor_only_where_it_is_served(
+    monkeypatch: pytest.MonkeyPatch, served: bool | None, grade: str
+) -> None:
+    """The doctor grades the environment's embedder and keys. Where no saved
+    configuration serves, the server refuses to start without the key, so the line
+    fails and the doctor's exit code with it; where one serves (or the doctor cannot
+    tell), the server boots on the saved embedder and key, so the line warns."""
+    from server.cli import doctor
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+    monkeypatch.setattr(doctor, "_doctor_models_served", lambda: served)
+
+    lines = {name: g for name, g, _ in doctor._problem_checks(doctor._doctor_problems())}
+
+    assert lines["problem:embedder_key_missing"] == getattr(doctor, grade)
+
+
+class _ConfigurationCH:
+    """The doctor's ClickHouse client: `loom.provider_configuration` holds `rows`, newest
+    first, or the connection fails."""
+
+    def __init__(self, rows: list[dict[str, Any]], *, fails: bool = False) -> None:
+        self.rows, self.fails, self.connected = rows, fails, False
+        self.sql: list[str] = []
+
+    async def connect(self) -> None:
+        if self.fails:
+            raise OSError("clickhouse down")
+        self.connected = True
+
+    async def disconnect(self) -> None:
+        self.connected = False
+
+    async def query_all(self, sql: str, params: Any = None) -> list[dict[str, Any]]:
+        self.sql.append(sql)
+        return self.rows
+
+
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize(
+    ("states", "served"),
+    [
+        ([], True),
+        (["active"], False),
+        (["environment", "active"], True),
+        (["queued", "active"], False),
+    ],
+    ids=["none-saved", "saved", "reset-to-the-environment", "pending-over-saved"],
+)
+def test_the_doctor_reads_whether_a_saved_model_configuration_serves(
+    monkeypatch: pytest.MonkeyPatch, states: list[str], served: bool
+) -> None:
+    """The committed row decides, as at boot: a pending change serves nothing yet, and a
+    reset is committed as the environment's."""
+    from server.cli import doctor
+    from server.settings import settings
+
+    client = _ConfigurationCH([{"state": state} for state in states])
+    monkeypatch.setattr(settings, "ch_host", "localhost")
+    monkeypatch.setattr("server.core.ch.get_client", lambda: client)
+
+    assert doctor._doctor_models_served() is served
+    assert any("loom.provider_configuration" in sql for sql in client.sql)
+    assert not client.connected
+
+
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize("ch_host", ["", "localhost"], ids=["no-clickhouse", "clickhouse-down"])
+def test_the_doctor_cannot_tell_whether_a_saved_configuration_serves_without_clickhouse(
+    monkeypatch: pytest.MonkeyPatch, ch_host: str
+) -> None:
+    from server.cli import doctor
+    from server.settings import settings
+
+    client = _ConfigurationCH([], fails=True)
+    monkeypatch.setattr(settings, "ch_host", ch_host)
+    monkeypatch.setattr("server.core.ch.get_client", lambda: client)
+
+    assert doctor._doctor_models_served() is None
+    assert client.sql == []
+
+
 def test_doctor_reports_jwt_secret_status(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,

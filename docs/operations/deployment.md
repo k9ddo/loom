@@ -1043,7 +1043,8 @@ keep the fake LLM.
   `OPENAI_API_KEY` and no keyless inference gateway, `gemini-embedding-001` without
   `GEMINI_API_KEY` or `GOOGLE_API_KEY`) refuses to start: the server and workers log the
   key and stop once the configuration saved in Settings → Models & keys is loaded, and
-  `loom doctor` reports `embedder_key_missing` as an error. An LLM without its key falls
+  `loom doctor` reports `embedder_key_missing`, an error unless a saved configuration
+  serves instead. An LLM without its key falls
   back to the fake client and reports `llm_key_missing`, a warn that
   `LOOM_REQUIRE_REAL_PROVIDERS=true` makes an error (`/v1/health` then reads
   `status: degraded`). A `compatible` embedding endpoint takes `LOOM_EMBEDDING_API_KEY`

@@ -1956,22 +1956,22 @@ def require_embedder() -> None:
     no provider serves is left to its build, which raises on each use."""
     import importlib.util
 
-    from server.embedding.embedder import EmbedderKeyMissing, missing_keys, served_provider
+    from server.embedding.embedder import key_refusal, provider_for
 
-    served = served_provider()
-    if served is None:
+    model = settings.embedding_model
+    try:
+        refused = key_refusal(model)
+    except ValueError:
         return
-    name, provider = served
-    if missing_keys(provider):
-        refused = EmbedderKeyMissing(name, provider)
+    if refused is not None:
         logging.getLogger(__name__).error("Embedder: %s", refused.message)
         raise refused
-    if provider == "local" and importlib.util.find_spec("fastembed") is None:
+    if provider_for(model) == "local" and importlib.util.find_spec("fastembed") is None:
         message = (
-            f"LOOM_EMBEDDING_MODEL={name} runs on the fastembed package, which this "
-            "environment lacks. Install the server with its local-embedder extra (in a "
-            "checkout: make install), or choose another embedder: a hosted model with "
-            "its key, or fake-ngram-<dim> for tests."
+            f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed "
+            "package, which this environment lacks. Install the server with its "
+            "local-embedder extra (in a checkout: make install), or choose another "
+            "embedder: a hosted model with its key, or fake-ngram-<dim> for tests."
         )
         logging.getLogger(__name__).error("Embedder: %s", message)
         raise EmbedderRefused(message)

@@ -158,7 +158,11 @@ async def _reconcile(args: argparse.Namespace) -> int:
 
     embedder = get_embedder()
     if "fake" in embedder.model_name:
-        print("refusing to heal with the fallback embedder; set OPENAI_API_KEY", file=sys.stderr)
+        print(
+            f"refusing to heal with the fake embedder {embedder.model_name!r}: set "
+            "LOOM_EMBEDDING_MODEL to a real embedder (local, or a hosted model with its key)",
+            file=sys.stderr,
+        )
         return 2
     todo = found.stale[: args.limit] if args.limit else found.stale
     return await _heal_owing(repo, cfg, head, todo, owed, embedder)

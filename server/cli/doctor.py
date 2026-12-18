@@ -968,10 +968,49 @@ def _doctor_egress() -> tuple[tuple[Any, ...], bool]:
         return (), False
 
 
+def _doctor_models_served() -> bool | None:
+    """Whether the environment's model settings, which the doctor grades, are the ones the
+    deployment serves: True when no configuration saved in Settings → Models & keys is
+    committed (none saved, or a reset to the environment's), False when one is, None when
+    ClickHouse cannot be read within 5 s. The envelope is not opened: whether a saved
+    configuration serves is enough to grade a key the environment lacks."""
+    import asyncio
+
+    from server.core.ch import get_client
+    from server.insights.domain.provider_setup import committed_configuration
+    from server.insights.store.provider_configuration import configurations
+    from server.settings import settings
+
+    if not settings.ch_host:
+        return None
+
+    async def read() -> bool:
+        client = get_client()
+        try:
+            await connect_declared(
+                client, org_free=reads("loom doctor reads the saved model configuration")
+            )
+            active = committed_configuration(await configurations(ch=client))
+            return active is None or active["state"] == "environment"
+        finally:
+            first = sys.exception()
+            try:
+                await disconnect(client)
+            except BaseException:  # keep the diagnostic failure when close also fails
+                if first is None:
+                    raise
+
+    try:
+        return asyncio.run(asyncio.wait_for(read(), timeout=5))
+    except Exception:  # noqa: BLE001 — a doctor line must never crash the doctor
+        return None
+
+
 def _doctor_problems() -> list[Any]:
     """The shared problem list as the doctor sees it: settings, and the failing
     code-index tiers, out-of-date coverage gaps and calls to unlisted outbound hosts read
-    once from ClickHouse, with their repositories, forge hosts and outbound hosts named —
+    once from ClickHouse, with their repositories, forge hosts and outbound hosts named,
+    and whether a saved model configuration serves instead of the environment's —
     no probed dim, breaker or lease before boot. When the code-index read runs (code
     intelligence on, ClickHouse and the registry read) it first adopts the deployment's
     runtime setting overrides, so every problem is graded as the server grades it;
@@ -1006,6 +1045,9 @@ def _doctor_problems() -> list[Any]:
                 egress_refusals=egress_refusals,
                 egress_names="hosts",
                 egress_pending=egress_pending,
+                # The settings and keys graded are the environment's; a saved
+                # configuration, when one serves, supplies the server's own.
+                models_served=_doctor_models_served(),
             ),
         )
         if status == "not_probed" and detail:

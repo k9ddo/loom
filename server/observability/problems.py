@@ -185,6 +185,11 @@ class HealthState:
     env: Mapping[str, str] = field(default_factory=lambda: os.environ)
     # Saved keys take precedence over the environment, including explicit empty keys.
     saved_keys: Mapping[str, bool] = field(default_factory=saved_key_presence)
+    # Whether the model settings and keys graded here are the ones the deployment serves:
+    # True in a server process, which grades what it loaded. The doctor grades the
+    # environment's: True when no configuration saved in Settings → Models & keys is
+    # active, False when one is, None when it could not read which.
+    models_served: bool | None = True
 
 
 def _keyless() -> bool:
@@ -231,6 +236,41 @@ def _fake_severity(settings: Any) -> Severity:
     return "error" if bool(settings.require_real_providers) else "warn"
 
 
+def _embedder_key_missing(model: str, keys: tuple[str, ...], served: bool | None) -> Problem:
+    """An error, whatever LOOM_REQUIRE_REAL_PROVIDERS says, where the graded settings are
+    the ones the deployment serves: no embedder stands in for the key. A warn where a
+    configuration saved in Settings → Models & keys serves instead (`served` False), or
+    may (None): the doctor grades the environment's settings, and the server boots on
+    the saved embedder and key."""
+    needs = f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}"
+    if served:
+        return Problem(
+            "embedder_key_missing",
+            "error",
+            f"{needs}, which is not set: a server or workers process refuses to start, and "
+            "a running one embeds nothing.",
+            f"Set {keys[0]} in the environment of every server and workers process (or, "
+            "while a server runs, in Settings → Models & keys), or choose an embedder that "
+            "needs no key (LOOM_EMBEDDING_MODEL=local); vectors stored under another model "
+            "need `loom reembed`.",
+        )
+    saved = (
+        "the configuration saved in Settings → Models & keys serves instead"
+        if served is False
+        else "whether a configuration saved in Settings → Models & keys serves instead "
+        "could not be read"
+    )
+    return Problem(
+        "embedder_key_missing",
+        "warn",
+        f"{needs}, which the environment does not set, and {saved}. Without a saved "
+        "configuration a server or workers process refuses to start, and a reset to the "
+        "environment's settings is refused.",
+        f"Set {keys[0]} in the environment of every server and workers process, or choose "
+        "an embedder that needs no key (LOOM_EMBEDDING_MODEL=local).",
+    )
+
+
 def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
     out: list[Problem] = []
     model = str(settings.embedding_model)
@@ -256,23 +296,7 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
         missing = keys and not state.saved_keys.get(provider, any(state.env.get(k) for k in keys))
         missing = missing and not (provider == "openai" and _keyless())
         if missing:
-            # An error whatever LOOM_REQUIRE_REAL_PROVIDERS says: no embedder stands in for
-            # it. Worded for both readers: a running process (nothing embeds) and the doctor,
-            # which reads the environment without a configuration saved in the dashboard.
-            out.append(
-                Problem(
-                    "embedder_key_missing",
-                    "error",
-                    f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}, which is not "
-                    "set: a server or workers process refuses to start, and a running one "
-                    "embeds nothing, unless a configuration saved in Settings → Models & "
-                    "keys supplies the key.",
-                    f"Set {keys[0]} in the server's environment or add it in Settings → "
-                    "Models & keys, or choose an embedder that needs no key "
-                    "(LOOM_EMBEDDING_MODEL=local); vectors stored under another model need "
-                    "`loom reembed`.",
-                )
-            )
+            out.append(_embedder_key_missing(model, keys, state.models_served))
     if state.probed_dim is not None and state.probed_dim != int(settings.embedding_dim):
         out.append(
             Problem(

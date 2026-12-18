@@ -136,7 +136,7 @@ cp .env.example .env    # once; `make dev` does this for you
 docker compose --env-file .env -f compose.yaml -f dev/docker-compose.dev.yml --profile bundled up --build    # Loom + CH only
 ```
 
-`--env-file .env` makes compose read `.env` (see the note in `Makefile`). Without it you get the compose file's own fallbacks and the catalog defaults (auth on, the fake embedder and LLM), not the stack the [quickstart](./docs/getting-started/quickstart.md) describes.
+`--env-file .env` names the `.env` compose reads, the root one beside the first `-f` file, which it reads without the flag too (see the note in `Makefile`).
 
 ## Branch, change, check
 

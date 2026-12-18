@@ -155,7 +155,8 @@ def test_retained_source_does_not_construct_an_unavailable_provider(
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-small")
     monkeypatch.setattr(settings, "embedding_provider", "openai")
     monkeypatch.setattr(embedder, "_cached", None)
-    monkeypatch.setattr(embedder, "_key_missing", lambda provider: key_missing)
+    monkeypatch.setattr(embedder, "provider_key", lambda provider: "" if key_missing else "k")
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
     monkeypatch.setattr(embedder, "_build", unavailable)
     text = "retained source\n" * 11
     ch = _CH(
