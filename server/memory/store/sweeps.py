@@ -194,10 +194,14 @@ async def find_embedding_stubs(
     #            before the LIMIT, so however many wait for a merge they take no slot
     #            from a stub: one write queues thousands (an import, a restore), and
     #            the versions the worker has filled are newer than those it has not.
-    #            The newest `batch_size` x 4 by version. Past _INDEX_SET_MAX_KEYS
-    #            holders the keys no longer prune this read; the holders'
-    #            (org, namespace) pairs, far fewer, still do: it takes the narrow
-    #            columns of the namespaces that hold a stub, not of the table.
+    #            The newest `batch_size` x 4 by version. The holders' keys prune
+    #            this read through the primary index up to _INDEX_SET_MAX_KEYS of
+    #            them. Past that, two bounds prune it at any backlog: the holders'
+    #            (org, namespace) pairs, and the oldest holder row's version
+    #            through the `version` minmax index. A row older than every
+    #            holder's stub is never a holder's newest, so no verdict changes:
+    #            the read takes the rows the holders' namespaces gained since the
+    #            oldest stub, not the namespaces.
     # The second is the FINAL read of those keys, pruned by the primary index to their
     # granules: the oldest `batch_size` by `created_at`.
     holding = f"""
@@ -212,6 +216,7 @@ async def find_embedding_stubs(
         SELECT {_STUB_KEY}
         FROM loom.memory_embeddings
         WHERE (org, namespace) IN (SELECT DISTINCT org, namespace {holding})
+          AND version >= (SELECT min(version) {holding})
           AND ({_STUB_KEY}) IN (SELECT {_STUB_KEY} {holding})
           {extra_where}
         GROUP BY {_STUB_KEY}
