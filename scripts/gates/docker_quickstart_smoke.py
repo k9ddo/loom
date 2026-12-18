@@ -139,8 +139,19 @@ def table_rebuild_tool(compose: list[str]) -> None:
     settings, the migrations directory and the table's target. Migration 165 declares the
     rebuild of code_chunks, which a fresh stack's boot already put on its target layout."""
     rebuild = subprocess.run(
-        [*compose, "exec", "-T", "loom", "python", "-P", "-m", "scripts.ops.table_rebuild"]
-        + ["--table", "code_chunks", "--dry-run"],
+        [
+            *compose,
+            "exec",
+            "-T",
+            "loom",
+            "python",
+            "-P",
+            "-m",
+            "scripts.ops.table_rebuild",
+            "--table",
+            "code_chunks",
+            "--dry-run",
+        ],
         check=False,
         capture_output=True,
         text=True,

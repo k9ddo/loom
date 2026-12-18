@@ -654,8 +654,8 @@ Upgrading to the first release after 1.4 does not roll: it is
    reconcile, with `image` set to the new tag of the release's own `image.repository`,
    which names its mirror or private registry if it pulls from one. The `reconcile` label
    keeps the Job out of the Service while the web pods serve, and the Job's `cache` volume
-   is an empty one: the serving pod holds a ReadWriteOnce `existingClaim`, and an
-   `ephemeral` one would provision a claim the Job never reads.
+   is an empty one: with `cache.volume: existingClaim` the serving pod holds that
+   ReadWriteOnce claim, and with `ephemeral` the Job would provision a claim it never reads.
 
    ```bash
    image=ghcr.io/clickhouse/loom:X.Y.Z
@@ -695,6 +695,21 @@ Upgrading to the first release after 1.4 does not roll: it is
    `.status.failed` reads `1` exited non-zero, as a dry run that refuses does: read its
    log, then `kubectl -n loom delete job <name>`: `new_job` refuses a name a Job still
    holds.
+
+   The swap keeps the old table as `loom.<t>_pre_rebuild`, a second full copy whose merges
+   are stopped. For a `code_*` table, a namespace's erasure and a repository retirement
+   wait on it: their purge reaches every `code_*` table keyed by org and namespace. Once
+   the new build serves and the table will not be rolled back, drop it from a serving
+   container:
+
+   ```bash
+   # The installer; with compose.yaml from a checkout, the same without --project-directory:
+   docker compose --project-directory "${LOOM_INSTALL_DIR:-$HOME/.loom}" exec loom \
+     python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
+   # Helm:
+   kubectl -n loom exec deploy/loom -- \
+     python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
+   ```
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
