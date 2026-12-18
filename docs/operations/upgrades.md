@@ -661,7 +661,8 @@ Upgrading to the first release after 1.4 does not roll: it is
    image=ghcr.io/clickhouse/loom:X.Y.Z
    # new_job NAME COMMAND: COMMAND in a Job from the web pod's spec at $image, split on
    # spaces and run with no shell, so the Job's SIGTERM reaches it. It refuses while a Job
-   # of that name exists and deletes the Job once `wait` reads it complete.
+   # of that name exists, deletes the Job once `wait` reads it complete, and otherwise
+   # returns 1.
    new_job() {
      if kubectl -n loom get job "$1" >/dev/null 2>&1; then
        echo "job/$1 exists: read its status, and delete it once it is not active" >&2
@@ -678,9 +679,8 @@ Upgrading to the first release after 1.4 does not roll: it is
              | .image = $image | .command = ($cmd | split(" "))])}}}' |
        kubectl -n loom apply -f -
      kubectl -n loom logs -f --pod-running-timeout=10m "job/$1"
-     if kubectl -n loom wait --for=condition=complete --timeout=10s "job/$1"; then
-       kubectl -n loom delete job "$1"
-     fi
+     kubectl -n loom wait --for=condition=complete --timeout=10s "job/$1" || return 1
+     kubectl -n loom delete job "$1"
    }
    new_job loom-migrate-check 'loom migrate --dry-run --strict'
    # If it refuses a table rebuild, for that table, then the dry run again:
