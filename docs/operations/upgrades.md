@@ -651,25 +651,32 @@ Upgrading to the first release after 1.4 does not roll: it is
    With `compose.yaml` from a checkout, the same there without `--project-directory`. On
    Helm, with release `loom` in namespace `loom`, run each in a Job made from the web pod's
    spec, as [restoring one store](./backup-and-recovery.md#restoring-one-store) runs the
-   reconcile, with the new tag of the release's `image.repository`. The `reconcile` label
+   reconcile, with `image` set to the new tag of the release's own `image.repository`,
+   which names its mirror or private registry if it pulls from one. The `reconcile` label
    keeps the Job out of the Service while the web pods serve, and the Job's `cache` volume
    is an empty one: the serving pod holds a ReadWriteOnce `existingClaim`, and an
    `ephemeral` one would provision a claim the Job never reads.
 
    ```bash
-   # new_job NAME COMMAND: COMMAND in a Job from the web pod's spec at the new image, split
-   # on spaces and run with no shell, so the Job's SIGTERM reaches it; the Job is deleted
-   # once `wait` reads it complete.
+   image=ghcr.io/clickhouse/loom:X.Y.Z
+   # new_job NAME COMMAND: COMMAND in a Job from the web pod's spec at $image, split on
+   # spaces and run with no shell, so the Job's SIGTERM reaches it. It refuses while a Job
+   # of that name exists and deletes the Job once `wait` reads it complete.
    new_job() {
-     kubectl -n loom get deploy/loom -o json | jq --arg name "$1" --arg cmd "$2" '
+     if kubectl -n loom get job "$1" >/dev/null 2>&1; then
+       echo "job/$1 exists: read its status, and delete it once it is not active" >&2
+       return 1
+     fi
+     kubectl -n loom get deploy/loom -o json |
+       jq --arg name "$1" --arg cmd "$2" --arg image "$image" '
        {apiVersion: "batch/v1", kind: "Job", metadata: {name: $name}, spec: {
          backoffLimit: 0, template: {metadata: {labels: (.spec.selector.matchLabels
            | .["app.kubernetes.io/component"] = "reconcile")},
          spec: (.spec.template.spec | .restartPolicy = "Never"
            | .volumes |= map(if .name == "cache" then {name: "cache", emptyDir: {}} else . end)
            | .containers |= [.[0] | del(.livenessProbe, .readinessProbe, .startupProbe)
-             | .image = "ghcr.io/clickhouse/loom:X.Y.Z" | .command = ($cmd | split(" "))])}}}' \
-       | kubectl -n loom apply -f -
+             | .image = $image | .command = ($cmd | split(" "))])}}}' |
+       kubectl -n loom apply -f -
      kubectl -n loom logs -f --pod-running-timeout=10m "job/$1"
      if kubectl -n loom wait --for=condition=complete --timeout=10s "job/$1"; then
        kubectl -n loom delete job "$1"
@@ -686,7 +693,8 @@ Upgrading to the first release after 1.4 does not roll: it is
    `kubectl -n loom get job <name> -o jsonpath='{.status.active}'` reads `1` means the Job
    is still running; follow its logs again, then wait and delete it. A Job whose
    `.status.failed` reads `1` exited non-zero, as a dry run that refuses does: read its
-   log, then `kubectl -n loom delete job <name>` before the next run under its name.
+   log, then `kubectl -n loom delete job <name>`: `new_job` refuses a name a Job still
+   holds.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
