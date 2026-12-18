@@ -27,6 +27,7 @@ class StubCH:
         self.query_one_returns: list[dict[str, Any] | None] = []
         self.query_all_calls: list[tuple[str, dict[str, Any]]] = []
         self.query_all_returns: list[list[dict[str, Any]]] = []
+        self.query_all_settings: list[dict[str, Any]] = []
         self.execute_calls: list[tuple[str, dict[str, Any]]] = []
         self.insert_calls: list[tuple[str, list[dict[str, Any]], dict[str, Any]]] = []
 
@@ -34,8 +35,9 @@ class StubCH:
         self.query_one_calls.append((sql, params or {}))
         return self.query_one_returns.pop(0) if self.query_one_returns else None
 
-    async def query_all(self, sql, params=None):
+    async def query_all(self, sql, params=None, settings=None):
         self.query_all_calls.append((sql, params or {}))
+        self.query_all_settings.append(settings or {})
         return self.query_all_returns.pop(0) if self.query_all_returns else []
 
     async def execute(self, sql, params=None):
@@ -151,10 +153,9 @@ async def test_list_stuck_in_progress_attempts_budget() -> None:
 
 
 @pytest.mark.asyncio
-async def test_find_embedding_stubs_is_two_phase_and_skips_final_when_empty() -> None:
-    """Phase 1 is a FINAL-free PREWHERE candidate scan; with no
-    candidates the FINAL read is never issued (it can read GBs per pass to
-    find an empty queue)."""
+async def test_find_embedding_stubs_skips_final_when_empty() -> None:
+    """The keys are read without FINAL; with none the FINAL read is never issued (it
+    can read GBs per pass to find an empty queue)."""
     ch = StubCH()
     ch.query_all_returns.append([])
     rows = await memory_repo.find_embedding_stubs(
@@ -164,16 +165,46 @@ async def test_find_embedding_stubs_is_two_phase_and_skips_final_when_empty() ->
     assert len(ch.query_all_calls) == 1
     sql, params = ch.query_all_calls[0]
     assert "FINAL" not in sql
-    assert "PREWHERE embedding_dim = 0" in sql
     assert params["cand_lim"] == 400
-    # newest stub first: stale unmerged versions cannot crowd out a fresh stub
     assert "ORDER BY max(version) DESC" in sql
+    # past the cap the holders filter the read unpruned
+    assert ch.query_all_settings[0] == {"use_index_for_in_with_subqueries_max_values": 10_000}
 
 
 @pytest.mark.asyncio
-async def test_find_embedding_stubs_prunes_the_final_read_to_candidate_keys() -> None:
+async def test_find_embedding_stubs_judges_each_key_by_its_newest_version_before_the_limit() -> (
+    None
+):
+    """A stub the worker has filled keeps its stub version until a merge, newer than
+    the stubs one write queued beside it that wait: the holders of a stub row are
+    read through the embedding_dim index, and each is judged by its newest version
+    ahead of the LIMIT, so a filled key takes no place from a stub
+    (tests/integration/test_embedding_dim_index.py runs it on a live ClickHouse)."""
     ch = StubCH()
-    cand = {
+    ch.query_all_returns.append([])
+    await memory_repo.find_embedding_stubs(
+        batch_size=50, max_attempts=3, ch=ch, exclude_orgs=frozenset()
+    )
+    sql, _ = ch.query_all_calls[0]
+    holders = sql.index("PREWHERE embedding_dim = 0")
+    assert sql.index(" IN (") < holders < sql.index("GROUP BY")
+    judged = sql.index("HAVING argMax(embedding_dim, version) = 0")
+    assert holders < judged < sql.index("LIMIT {cand_lim:UInt32}")
+    # argMax skips NULLs, so liveness is tested inside it: an older tombstoned row (a
+    # high write's fence) must not hide the newer live stub above it
+    for newest in (
+        "argMax(tombstoned_at IS NULL, version) = 1",
+        "argMax(embed_failed_at IS NULL, version) = 1",
+        "argMax(embed_attempts, version) < {ma:UInt16}",
+        "argMax(embed_retry_at IS NULL OR embed_retry_at <= now64(3), version) = 1",
+    ):
+        assert judged < sql.index(newest) < sql.index("LIMIT {cand_lim:UInt32}"), newest
+
+
+@pytest.mark.asyncio
+async def test_find_embedding_stubs_prunes_the_final_read_to_the_batch_keys() -> None:
+    ch = StubCH()
+    key = {
         "org": "o",
         "namespace": "n",
         "agent": "a",
@@ -183,51 +214,20 @@ async def test_find_embedding_stubs_prunes_the_final_read_to_candidate_keys() ->
         "embedding_model": "m",
         "memory_key": "k1",
     }
-    ch.query_all_returns.append([cand])  # phase 1: PREWHERE candidates
-    ch.query_all_returns.append([cand])  # phase 1b: confirmed on the newest version
-    ch.query_all_returns.append([{**cand, "embedding_dim": 0, "version": 7}])  # phase 2
+    ch.query_all_returns.append([key])  # the batch's keys
+    ch.query_all_returns.append([{**key, "embedding_dim": 0, "version": 7}])  # FINAL
     rows = await memory_repo.find_embedding_stubs(
         batch_size=50, max_attempts=3, ch=ch, org_filter="o", exclude_orgs=frozenset()
     )
     assert len(rows) == 1 and rows[0]["version"] == 7
-    assert len(ch.query_all_calls) == 3
-    sql1b, params1b = ch.query_all_calls[1]
-    assert "FINAL" not in sql1b and "argMax(embedding_dim, version) = 0" in sql1b
-    # argMax skips NULLs, so liveness is tested inside it: an older tombstoned row (a
-    # high write's fence) must not hide the newer live stub above it
-    assert "argMax(tombstoned_at IS NULL, version) = 1" in sql1b
-    assert "argMax(embed_failed_at IS NULL, version) = 1" in sql1b
-    assert params1b["keys"] == [("o", "n", "a", "-", "s", "private", "m", "k1")]
-    sql, params = ch.query_all_calls[2]
+    assert len(ch.query_all_calls) == 2
+    sql1, params1 = ch.query_all_calls[0]
+    assert "org = {org_filter:String}" in sql1 and params1["org_filter"] == "o"
+    sql, params = ch.query_all_calls[1]
     assert "FINAL" in sql and "IN {keys:Array(Tuple(" in sql
     assert params["keys"] == [("o", "n", "a", "-", "s", "private", "m", "k1")]
     assert params["ma"] == 3 and params["lim"] == 50
     assert "org = {org_filter:String}" in sql and params["org_filter"] == "o"
-
-
-@pytest.mark.asyncio
-async def test_find_embedding_stubs_stops_when_no_candidate_is_a_live_stub() -> None:
-    """A stub row that was later embedded keeps its stub version until a merge;
-    phase 1 returns it, the confirmation rejects it, and the
-    FINAL read — every column of its granules — never runs."""
-    ch = StubCH()
-    cand = {
-        "org": "o",
-        "namespace": "n",
-        "agent": "a",
-        "user_id": "-",
-        "session_id": "s",
-        "scope": "private",
-        "embedding_model": "m",
-        "memory_key": "k1",
-    }
-    ch.query_all_returns.append([cand])
-    ch.query_all_returns.append([])  # newest version is not a stub
-    rows = await memory_repo.find_embedding_stubs(
-        batch_size=50, max_attempts=3, ch=ch, exclude_orgs=frozenset()
-    )
-    assert rows == []
-    assert len(ch.query_all_calls) == 2
 
 
 _STUB_COLS = (
@@ -244,21 +244,19 @@ _STUB_COLS = (
 
 class _KeyedCH(StubCH):
     """Answers each read of the stub selection from the keys it binds, ordered and
-    cut as ClickHouse would: the candidates, all confirmed, and the FINAL read's
-    rows, held groups last, then the oldest first."""
+    cut as ClickHouse would: the batch's keys, then the FINAL read's rows, held
+    groups last, then the oldest first."""
 
     def __init__(self, candidates: list[dict[str, Any]]) -> None:
         super().__init__()
         self.candidates = candidates
 
-    async def query_all(self, sql, params=None):
+    async def query_all(self, sql, params=None, settings=None):
         params = params or {}
         self.query_all_calls.append((sql, params))
         if "PREWHERE embedding_dim = 0" in sql:
             return self.candidates[: params["cand_lim"]]
         rows = [dict(zip(_STUB_COLS, key, strict=True)) for key in params["keys"]]
-        if "HAVING" in sql:
-            return rows
         held = set(params.get("held") or [])
         for r in rows:
             r["created_at"] = int(r["memory_key"].split("_")[2])  # the key's number
@@ -274,7 +272,7 @@ class _KeyedCH(StubCH):
 
 @pytest.mark.asyncio
 async def test_a_large_stub_selection_binds_every_list_in_parameters_that_fit() -> None:
-    """Sixteen hundred cell-shaped candidate keys (a batch of 400) go to the server in
+    """Sixteen hundred cell-shaped keys (a batch of 400) go to the FINAL read in
     parameters that each fit one form field, all of them read, and the batch is the
     oldest stubs."""
     import uuid
@@ -309,10 +307,8 @@ async def test_a_large_stub_selection_binds_every_list_in_parameters_that_fit() 
         for value in params.values():
             if isinstance(value, list):
                 assert len(format_bind_value(value)) <= FIELD_BYTES
-    assert (
-        sum(len(p["keys"]) for s, p in ch.query_all_calls if "keys" in p and "HAVING" in s) == 1600
-    )
-    assert len(ch.query_all_calls) > 3  # the keys went in several reads
+    assert sum(len(p["keys"]) for _, p in ch.query_all_calls if "keys" in p) == 1600
+    assert len(ch.query_all_calls) > 2  # the keys went in several reads
     assert len(rows) == 400
     numbers = [r["created_at"] for r in rows]
     assert numbers == sorted(numbers) and numbers[0] == 0  # the oldest first

@@ -1,7 +1,9 @@
 """The embedding_dim index on memory_embeddings against a live ClickHouse: once the
 migration builds it for the parts a table already has, the embedding worker's stub
 read skips every granule whose rows all carry a vector, and a migrate run that times
-out on the build leaves one mutation that the next run waits on.
+out on the build leaves one mutation that the next run waits on. The stub read judges
+each key by its newest version before it takes a batch, so the stub versions of keys
+the worker has filled, which wait for a merge, take no slot.
 
 Each case copies loom.memory_embeddings into a database of its own, without the index,
 and runs the migration file there (`LOOM_CH_DATABASE`), so the server's workers never
@@ -102,6 +104,26 @@ def _seed(ch: Any, db: str, *, embedded: int, stubs: int, prefix: str, months_ag
         f"concat('{prefix}', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', "
         f"if(number < {embedded}, 768, 0), toStartOfMonth(now()) - INTERVAL {months_ago} MONTH "
         f"FROM numbers({embedded + stubs})"
+    )
+
+
+def _seed_backlog(ch: Any, db: str, *, filled: int, waiting: int) -> None:
+    """One write's stubs at versions 1 to `filled + waiting` in key order, and for the
+    newest `filled` of them the worker's vector row one version above, in a part of its
+    own as the worker writes it."""
+    ch.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version) "
+        "SELECT 'itest-dim', 'ns', 'agent', '-', '-', "
+        "concat('k', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 0, now(), "
+        f"number + 1 FROM numbers({filled + waiting})"
+    )
+    ch.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version) "
+        "SELECT 'itest-dim', 'ns', 'agent', '-', '-', "
+        "concat('k', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 768, now(), "
+        f"number + 2 FROM numbers({waiting}, {filled})"
     )
 
 
@@ -233,3 +255,17 @@ def test_a_rerun_waits_on_the_build_a_timed_out_run_started(
     assert any(WAITED in line for line in out), "".join(out)
     assert _materializes(ch_client, db) == [1]
     assert _recorded(ch_client, db)
+
+
+def test_stubs_the_worker_filled_take_no_slot_from_those_it_has_not(
+    ch_client: Any, copy: tuple[str, dict[str, str], Path]
+) -> None:
+    """An import queues more stubs than a batch, and the worker fills the newest first:
+    until a merge collapses them, each filled key still holds its stub version, newer
+    than every stub that waits."""
+    db, env, _ = copy
+    ch_client.command(f"SYSTEM STOP MERGES {db}.memory_embeddings")
+    # Four batches of the read's 100, filled, above the 25 that wait.
+    _seed_backlog(ch_client, db, filled=400, waiting=25)
+    waiting = [f"k{n:07d}" for n in range(25)]
+    assert _stubs(ch_client, env, f"itest-dim-{uuid.uuid4().hex[:8]}") == waiting
