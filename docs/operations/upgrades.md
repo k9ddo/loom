@@ -646,7 +646,9 @@ Upgrading to the first release after 1.4 does not roll: it is
      table that file creates, as migration 200's names one that needs migration 199's.
      Apply the files before the refused one with `loom migrate --target <n>`, `<n>` the
      number of the file before it, then run `--restart --yes` or the precheck's command.
-     From 1.4, do that only after step 5 of [the full stop](#the-full-stop-from-14).
+     From 1.4, do that only after step 5 of [the full stop](#the-full-stop-from-14). Under
+     the Postgres authority it applies the release's Postgres files too: first run the lock
+     check of step 3 until it lists no holder.
 
    Then run the dry run again, the same way, until it passes: a later file's refusal shows
    only once the files before it pass. With the installer, `X.Y.Z` being the new release:
@@ -707,9 +709,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    `1`, its pod is pending or running. When
    `kubectl -n loom describe pod -l job-name=<name>` shows a pull or scheduling failure,
    the Job ran nothing: delete it, fix the cause, such as `image`, and run it again.
-   Otherwise follow its logs again, then wait and delete it. When `.status.failed` reads `1`, the Job exited non-zero, as a dry run that
-   refuses does. Read its log, then run `kubectl -n loom delete job <name>`. Until then
-   `new_job` refuses that name.
+   Otherwise follow its logs again, and delete it only once
+   `kubectl -n loom wait --for=condition=complete job/<name>` passes. When
+   `.status.failed` reads `1`, the Job exited non-zero, as a dry run that refuses does.
+   Read its log, then run `kubectl -n loom delete job <name>`. Until then `new_job` refuses
+   that name.
 
    The swap keeps the old table as `loom.<t>_pre_rebuild`, which step 5 drops. An erasure
    does not reach `loom.operator_edges_pre_rebuild`, which holds link explanations and
@@ -838,7 +842,8 @@ Upgrading to the first release after 1.4 does not roll: it is
    table a namespace's erasure and a repository retirement wait on it: their purge reaches
    every `code_*` table keyed by org and namespace. The tool's `--rollback` holds only until
    a later file of the release alters the table, as migration 234 does `code_chunks` from
-   1.4; after that a rollback restores the backup. Drop it from a serving container:
+   1.4; after that, do not run `--rollback`: restore a backup taken before the upgrade.
+   Drop it from a serving container:
 
    ```bash
    # The installer; with compose.yaml from a checkout, the same without --project-directory:
@@ -846,6 +851,9 @@ Upgrading to the first release after 1.4 does not roll: it is
      python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
    # Helm:
    kubectl -n loom exec deploy/loom -- \
+     python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
+   # The zero-downtime pair, in the serving colour's container:
+   docker exec loom-<colour> \
      python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
    ```
 
@@ -1275,11 +1283,11 @@ upgrade to v1.4.2 first with the [upgrade procedure](#upgrade-procedure), which 
    [upgrade procedure](#upgrade-procedure). Leave a refusal that waits for a pending file,
    as step 2 there describes, until after step 5: no 1.4 process may serve on the new
    build's schema. From 1.4, migration 272's rebuild of `operator_edges` needs the column
-   migration 257 adds, and migration 200's check past a million turns needs the table
-   migration 199 creates. After step 5, clear each with step 2's `loom migrate --target`
-   from the new build, then run the dry run again until it passes. Under the Postgres
-   authority, also list the unfinished erasures whose scope is a namespace list or of a
-   type the new build does not know:
+   migration 257 adds, and the command migration 200's check names past a million turns
+   needs the table migration 199 creates. After step 5, clear each with step 2's
+   `loom migrate --target` from the new build, then run the dry run again until it passes.
+   Under the Postgres authority, also list the unfinished erasures whose scope is a
+   namespace list or of a type the new build does not know:
 
    ```sql
    SELECT org, id, scope_type, scope_value
