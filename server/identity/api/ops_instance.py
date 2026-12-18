@@ -98,6 +98,8 @@ OPERATIONS: list[Operation] = [
         replays=False,
         audit=True,
         audit_subject=_absorb_subject,
+        # Two passwords and a root secret: no diagnostic keeps them, whatever capture says.
+        retains_no_payload=True,
     ),
     # The rest change nothing a replay must reproduce.
     _op(

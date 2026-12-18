@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
+from server.operations.base import CREDENTIAL
 
 # The largest part of a bundle one call carries, before base64.
 BUNDLE_PART_BYTES = 4 * 1024 * 1024
@@ -139,6 +140,7 @@ class InstanceAbsorbInput(BaseModel):
         default="",
         max_length=4096,
         description="Its password; kept sealed until the pass ends, never returned.",
+        json_schema_extra=CREDENTIAL,
     )
     from_postgres: str = Field(
         default="",
@@ -150,6 +152,7 @@ class InstanceAbsorbInput(BaseModel):
         default="",
         max_length=4096,
         description="Its password; kept sealed until the pass ends, never returned.",
+        json_schema_extra=CREDENTIAL,
     )
     orgs: list[str] = Field(
         default_factory=list,
@@ -162,6 +165,7 @@ class InstanceAbsorbInput(BaseModel):
         description="The source's root secret (its LOOM_JWT_SECRET): the credentials it "
         "sealed are sealed again here; without it they stay behind. Kept sealed until the "
         "pass ends, never returned.",
+        json_schema_extra=CREDENTIAL,
     )
     live: bool = Field(
         default=False,
