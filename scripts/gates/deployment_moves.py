@@ -494,9 +494,11 @@ def seed_code(d: Deployment, org: str, work: Path, tree: Path = ROOT) -> dict[st
         "LOOM_CODE_GIT_REMOTE": str(repo),
         "LOOM_CODE_GIT_DIR": str(work / f"{d.name}-{org}-mirror.git"),
     }
+    # Lite's store opens in one process: a worker process of the backfill could not open it.
+    one = ("--workers", "1") if d.env.get("LOOM_STORAGE") == "chdb" else ()
     started = time.monotonic()
     d.loom("code", "init", extra=env, tree=tree)
-    d.loom("code", "backfill", "--phase", "index", extra=env, tree=tree)
+    d.loom("code", "backfill", "--phase", "index", *one, extra=env, tree=tree)
     took = time.monotonic() - started
     print(f"indexed {CODE['files']} files into {org}/{CODE_NS} in {took:.0f} s")
     return {"org": org, "files": CODE["files"]}
