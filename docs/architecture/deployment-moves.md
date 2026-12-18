@@ -249,7 +249,12 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   may have taken, raise the sequences, commit. Once it commits the orgs' bots and accounts
   act here, so nothing of the orgs is deleted here after it: every later last pass finds
   their rows, compares them with the source's, and takes them as the copy while they
-  match or refuses, naming the tables, once either side wrote since. Its record in
+  match or refuses, naming the tables, once either side wrote since. This deployment's
+  own workers write the orgs' vector index and postings state (`chunk_vector_state`) from
+  the chunks the ClickHouse passes landed, before the copy and after it (`WORKER_STATE`):
+  the copy writes the source's row over theirs where both hold its key, as it matches
+  the ClickHouse rows the passes copied, keeps the rest, and neither the finding of an
+  earlier copy nor a comparison reads that table. Its record in
   `move_partitions` (table `postgres`) refuses a pass while the source serves from then
   on. Every Postgres org table has one class, checked against the erasure's list:
   carried, each sealed value sealed again under this deployment's root (the registry's
@@ -289,11 +294,15 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   absorb; they are read once the source passed the checks a pass runs first, so a source
   of another version is refused for it before a table it may lack is read. No replica serves or runs an absorb until every replica runs the migration that
   adds the two columns (`ABSORB_MIGRATION`): an older worker would read one as an upload.
-- **Originals in a bucket.** An original the source keeps as an object is copied, inside
-  the store, into this deployment's bucket under its own prefix, keeping the key's last
-  four segments (`<org>/<namespace>/<sha256>/<write id>`), before the row naming it lands;
-  the row's `location` names the copy (`server/cli/absorb_objects.py`, one expression in
-  ClickHouse and one in Postgres, the same mapping as the Python one). This deployment then
+- **Originals and offloads in a bucket.** An original the source keeps as an object is
+  copied, inside the store, into this deployment's bucket under its own prefix, keeping
+  the key's last four segments (`<org>/<namespace>/<sha256>/<write id>`), before the row
+  naming it lands; the row's `location` names the copy (`server/cli/absorb_objects.py`,
+  one expression in ClickHouse and one in Postgres, the same mapping as the Python one).
+  Under the Postgres authority a context offload's object goes the same way, under this
+  deployment's offloads root beside its originals' (`<prefix>-offloads`, keeping
+  `<org>/<namespace>/<user_id>/<write id>`); an offload whose bytes are a ClickHouse row
+  (`ch:<key>`) keeps its location, as the ClickHouse passes copy that row. This deployment then
   reads and erases its own objects, and the source deleting its copy of an org deletes
   none of them. A copy whose rows took longer than half of `document_blob_min_age_seconds`
   to land is copied again, since the blob GC deletes an original no row names once it is

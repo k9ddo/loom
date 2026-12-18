@@ -1,26 +1,39 @@
-"""The originals an absorb brings that the source keeps as objects in its document bucket
-(`document_object_store: s3`): each is copied inside the store into this deployment's
-bucket, under this deployment's prefix, before the row naming it lands, and the row's
-`location` names the copy. This deployment then reads and erases its own objects alone,
-and the source deleting its copy of an org deletes none of them.
+"""The objects an absorb brings that the source keeps in its document bucket
+(`document_object_store: s3`), originals and, under the Postgres authority, context
+offloads: each is copied inside the store into this deployment's bucket, under this
+deployment's prefix, before the row naming it lands, and the row's `location` names the
+copy. This deployment then reads and erases its own objects alone, and the source deleting
+its copy of an org deletes none of them.
 
 Below a deployment's prefix an original's key is `<org>/<namespace>/<sha256>/<write id>`
-(`server.core.object_store.new_location`), so the copy keeps those four segments under
-this deployment's root: a later pass maps an original to the same key, and copies it
-again in place."""
+(`server.core.object_store.new_location`), and an offload's, below the offloads' root
+beside it, `<org>/<namespace>/<user_id>/<write id>` (`object_store.offload_location`). So
+the copy keeps those four segments under this deployment's root of the same kind: a later
+pass maps an object to the same key, and copies it again in place. An offload whose bytes
+are a ClickHouse row (`ch:<key>`) keeps its location: the ClickHouse passes copy that
+row."""
 
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 # The key segments below a deployment's prefix.
 TAIL = 4
-# The tables whose `location` names an original's object, in ClickHouse and, under the
-# Postgres authority, in Postgres.
+# What an offloads' root adds to a deployment's (`object_store.offload_root`).
+OFFLOADS = "-offloads"
+# The tables whose `location` names an object, in ClickHouse and, under the Postgres
+# authority, in Postgres, each with what its objects' root adds to the deployment's
+# (`s3://<bucket>/<prefix>`): originals sit at it, offloads beside it.
 CH_TABLES = ("document_blobs", "blob_uploads")
-PG_TABLES = ("document_catalog", "document_uploaders")
+PG_TABLES: Mapping[str, str] = {
+    "document_catalog": "",
+    "document_uploaders": "",
+    "context_offloads": OFFLOADS,
+}
+# A Postgres row's location that names an object.
+OBJECT = "location LIKE 's3://%'"
 # `Relocation.target` over the column `location` in ClickHouse, for the root bound as
 # `{root:String}`; `t` is the source table's alias, which keeps the alias the select gives
 # the result from naming the column it reads.
@@ -41,12 +54,12 @@ PG_ROOT = (
 
 
 def pg_target(root_param: str) -> str:
-    """`Relocation.target` over the column `location` in Postgres, the root bound as
-    `root_param` (`$2`)."""
+    """`Relocation.target` over the column `location` in Postgres, the root of the table's
+    kind bound as `root_param` (`$2`); a location that names no object stays."""
     return (
-        f"CASE WHEN location = '' THEN '' ELSE {root_param} || '/' || array_to_string("
+        f"CASE WHEN {OBJECT} THEN {root_param} || '/' || array_to_string("
         "(string_to_array(location, '/'))[array_length(string_to_array(location, '/'), 1) - 3:], "
-        "'/') END"
+        "'/') ELSE location END"
     )
 
 
@@ -57,42 +70,44 @@ def root_of(uri: str) -> str:
 
 @dataclass
 class Relocation:
-    """This deployment's root for originals; the source objects copied there this run, and
-    when each was copied until the rows naming it land."""
+    """This deployment's root for originals; the source objects copied this run, and when
+    each was copied, with what its root adds (`PG_TABLES`), until the rows naming it land."""
 
     root: str
     copied: set[str] = field(default_factory=set)
-    unlanded: dict[str, float] = field(default_factory=dict)
+    unlanded: dict[str, tuple[str, float]] = field(default_factory=dict)
 
-    def target(self, uri: str) -> str:
-        return f"{self.root}/{'/'.join(uri.split('/')[-TAIL:])}"
+    def target(self, uri: str, kind: str = "") -> str:
+        return f"{self.root}{kind}/{'/'.join(uri.split('/')[-TAIL:])}"
 
-    def copy(self, uri: str) -> None:
-        """Copy the original at `uri` to its place here, once a run."""
+    def copy(self, uri: str, kind: str = "") -> None:
+        """Copy the object at `uri` to its place here, once a run."""
         if uri in self.copied:
             return
-        self._copy(uri)
+        self._copy(uri, kind)
         self.copied.add(uri)
 
     def landed(self) -> int:
         """Once the rows naming the copies landed: copy again each one copied long enough
         ago that this deployment's blob GC, which deletes an original no row names once
-        it is document_blob_min_age_seconds old, may have taken it before they did. How
-        many it copied again."""
+        it is document_blob_min_age_seconds old, may have taken it before they did (the
+        offloads' GC waits a day). How many it copied again."""
         from server.settings import settings
 
         stale = time.monotonic() - settings.document_blob_min_age_seconds / 2
-        again = [uri for uri, at in self.unlanded.items() if at < stale]
-        for uri in again:
-            self._copy(uri)
+        again = [(uri, kind) for uri, (kind, at) in self.unlanded.items() if at < stale]
+        for uri, kind in again:
+            self._copy(uri, kind)
         self.unlanded.clear()
         return len(again)
 
-    def _copy(self, uri: str) -> None:
+    def _copy(self, uri: str, kind: str) -> None:
         from server.core import object_store as objects
 
-        objects.copy_between(objects.Location.parse(uri), objects.Location.parse(self.target(uri)))
-        self.unlanded[uri] = time.monotonic()
+        objects.copy_between(
+            objects.Location.parse(uri), objects.Location.parse(self.target(uri, kind))
+        )
+        self.unlanded[uri] = (kind, time.monotonic())
 
 
 def here() -> Relocation | None:

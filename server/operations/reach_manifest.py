@@ -337,8 +337,14 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
         "sdk_method",
         "dashboard",
     ),
-    "context.fetch": ("sdk_method",),
-    "context.offload": ("sdk_method",),
+    "context.fetch": (
+        "sdk_method",
+        "sdk_example",
+    ),
+    "context.offload": (
+        "sdk_method",
+        "sdk_example",
+    ),
     "context.pack": (
         "sdk_method",
         "sdk_example",

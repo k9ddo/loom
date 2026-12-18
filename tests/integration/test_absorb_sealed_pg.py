@@ -188,3 +188,90 @@ async def test_a_copy_an_earlier_run_committed_is_taken_or_refused_and_never_del
     names = await _fetch(target, "SELECT name FROM loom.machine_identities WHERE org = $1", ORG)
     expected = {"ci-bot", "deploy-bot"} | ({"late-bot"} if written == "here" else set())
     assert {r["name"] for r in names} == expected
+
+
+_STATE = (
+    "INSERT INTO loom.chunk_vector_state (org, namespace, slot, value, written_at) "
+    "VALUES ($1, $2, $3, $4, now())"
+)
+
+
+async def test_the_vector_state_this_deployments_workers_wrote_is_written_over_and_kept(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This deployment's workers write the orgs' vector state from the chunks the ClickHouse
+    passes landed, before any Postgres copy and after it: the copy writes the source's row
+    over theirs, keeps a row only they hold, and a rerun once they wrote again takes it."""
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    await _execute(source, (_STATE, (ORG, "team", "method", "hnsw")))
+    await _execute(
+        target,
+        (_STATE, (ORG, "team", "method", "brute_force")),
+        (_STATE, (ORG, "notes", "terms", "swept")),
+    )
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    first = await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
+    assert first.tables["chunk_vector_state"] == 1
+    state = "SELECT namespace, slot, value FROM loom.chunk_vector_state WHERE org = $1 ORDER BY 1"
+    landed = [("notes", "terms", "swept"), ("team", "method", "hnsw")]
+    assert [tuple(r) for r in await _fetch(target, state, ORG)] == landed
+    await _execute(
+        target,
+        (
+            "UPDATE loom.chunk_vector_state SET value = 'swept again', written_at = now() "
+            "WHERE org = $1 AND slot = 'terms'",
+            (ORG,),
+        ),
+    )
+    again = await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
+    assert "chunk_vector_state" not in again.tables and again.tables
+    landed[0] = ("notes", "terms", "swept again")
+    assert [tuple(r) for r in await _fetch(target, state, ORG)] == landed
+
+
+async def test_an_offload_lands_naming_its_object_s_copy_beside_this_deployments_originals(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A context offload's head lands naming the copy of its object, made first under this
+    deployment's offloads root; one whose bytes are a ClickHouse row keeps its location,
+    as the ClickHouse passes copy that row."""
+    from server.cli import absorb_objects
+    from server.core import object_store
+
+    source, target = pair
+    tail = f"{ORG}/team/alice/{'a' * 32}"
+    in_clickhouse = f"ch:#offload/{'b' * 32}"
+    head = (
+        "INSERT INTO loom.context_offloads (org, namespace, blob_key, agent, user_id, sha256, "
+        "content_bytes, created_at, expires_at, write_id, location) VALUES "
+        "($1, 'team', $2, 'agent-a', 'alice', $3, 10, now(), now() + interval '1 day', $4, $5)"
+    )
+    await _execute(
+        source,
+        (head, (ORG, "as-object", "c" * 64, uuid.uuid4(), f"s3://team/loom-offloads/{tail}")),
+        (head, (ORG, "in-clickhouse", "d" * 64, uuid.uuid4(), in_clickhouse)),
+    )
+    copies: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        object_store, "copy_between", lambda src, dst: copies.append((src.uri(), dst.uri()))
+    )
+    monkeypatch.setattr(settings, "document_blob_min_age_seconds", 3600)
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    report = await absorb_postgres(
+        source,
+        target,
+        [ORG],
+        reseal=None,
+        progress=lambda _: None,
+        relocation=absorb_objects.Relocation("s3://central/loom"),
+    )
+    copy = f"s3://central/loom-offloads/{tail}"
+    assert copies == [(f"s3://team/loom-offloads/{tail}", copy)] and report.objects == 1
+    heads = await _fetch(
+        target,
+        "SELECT blob_key, location FROM loom.context_offloads WHERE org = $1 ORDER BY 1",
+        ORG,
+    )
+    assert [tuple(h) for h in heads] == [("as-object", copy), ("in-clickhouse", in_clickhouse)]

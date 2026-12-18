@@ -166,5 +166,42 @@ def test_a_partition_s_originals_are_copied_before_its_rows_and_its_rows_name_th
 
 def test_the_postgres_copy_names_each_copy_in_place_of_the_source_s_object() -> None:
     expr = ao.pg_target("$2")
-    assert expr.startswith("CASE WHEN location = '' THEN '' ELSE $2 || '/' || ")
+    assert expr.startswith(f"CASE WHEN {ao.OBJECT} THEN $2 || '/' || ")
     assert "array_length(string_to_array(location, '/'), 1) - 3:" in expr
+    # An empty location, or an offload's ClickHouse row (`ch:<key>`), names no object.
+    assert expr.endswith(" ELSE location END") and ao.OBJECT == "location LIKE 's3://%'"
+
+
+OFFLOAD = "s3://team/loom/originals-offloads/acme/docs/alice/" + "0" * 32
+
+
+def test_an_offload_s_copy_keeps_its_key_below_this_deployment_s_offloads_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert ao.root_of(OFFLOAD).removesuffix(ao.OFFLOADS) == "s3://team/loom/originals"
+    monkeypatch.setattr(settings, "document_s3_bucket", "central")
+    monkeypatch.setattr(settings, "document_s3_prefix", "loom")
+    here = ao.here()
+    assert here is not None
+    # The key a write here makes for that offload (`object_store.offload_location`).
+    made = object_store.offload_location("acme", "docs", "alice", "0" * 32).uri()
+    assert (
+        here.target(OFFLOAD, ao.OFFLOADS)
+        == made
+        == "s3://central/loom-offloads/acme/docs/alice/" + "0" * 32
+    )
+
+
+def test_an_offload_copied_again_once_its_row_landed_goes_beside_the_originals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    copies: list[str] = []
+    monkeypatch.setattr(object_store, "copy_between", lambda src, dst: copies.append(dst.uri()))
+    clock = [0.0]
+    monkeypatch.setattr(ao.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(settings, "document_blob_min_age_seconds", 10)
+    r = ao.Relocation("s3://central/loom")
+    r.copy(OFFLOAD, ao.OFFLOADS)
+    clock[0] += 6
+    assert r.landed() == 1
+    assert copies == ["s3://central/loom-offloads/acme/docs/alice/" + "0" * 32] * 2

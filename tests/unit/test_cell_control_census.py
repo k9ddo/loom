@@ -250,6 +250,11 @@ GENERIC_SQL_EXCLUSIONS = {
         ("_Unit._copy", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
         ("_Unit._drop_ours", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
     },
+    # Its Postgres copy: the absorbed orgs' rows of the state this deployment's workers
+    # write, each written over this deployment's row of its key (`WORKER_STATE`).
+    "server/cli/consolidate_pg.py": {
+        ("_copy_over", "INSERT INTO", "{move_pg._qualified(table.name)}"): 1,
+    },
     "server/cli/move_pg.py": {
         ("_add_partitions", "CREATE TABLE", "{_qualified(name)}"): 1,
         ("_copy_table", "ALTER TABLE", "{_qualified(table.name)}"): 2,

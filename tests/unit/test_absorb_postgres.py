@@ -76,6 +76,27 @@ def test_the_tables_whose_rows_name_a_bucket_object_are_the_ones_that_can() -> N
     assert named == set(absorb_objects.PG_TABLES)
 
 
+def test_the_state_this_deployment_s_workers_write_is_carried_over_by_its_key() -> None:
+    tables = _pg_org_tables()
+    for table, key in cp.WORKER_STATE.items():
+        assert table in cp.CARRIED
+        assert re.search(rf"PRIMARY KEY \({', '.join(key)}\)", tables[table]), table
+
+
+async def test_what_finds_an_earlier_copy_reads_no_state_this_deployment_s_workers_write() -> None:
+    asked: list[str] = []
+
+    class Conn:
+        async def fetchval(self, sql: str, *args: object) -> int:
+            asked.append(sql)
+            return 0
+
+    assert await cp.held(Conn(), ["acme"]) == {}
+    assert len(asked) == len(cp.CARRIED - cp.WORKER_STATE.keys())
+    assert not [sql for sql in asked for table in cp.WORKER_STATE if f'"{table}"' in sql]
+    assert [sql for sql in asked if '"namespaces"' in sql]  # the names are quoted so
+
+
 def test_every_sealed_carried_column_is_sealed_again() -> None:
     """The Postgres registry's sealed columns, and those of the ClickHouse registry's tables
     the Postgres authority holds in Postgres, each a column of its carried table there."""

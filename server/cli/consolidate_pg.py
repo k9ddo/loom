@@ -10,7 +10,10 @@ the source's value, never lowering one, before it commits. Nothing of the orgs i
 here until then, and once it is, the orgs' bots and accounts can act here. So nothing of
 the orgs is ever deleted here: a run that finds their rows here (a copy that committed and
 was not recorded) compares them with the source's, and takes them as the copy when they
-match, or refuses, naming the tables, when they do not. The triggers stay on: the task
+match, or refuses, naming the tables, when they do not. This deployment's own workers write
+the orgs' vector state from the chunks the ClickHouse passes landed, before the copy and
+after it (`WORKER_STATE`): the copy writes the source's rows over theirs, and neither the
+finding nor the comparison reads them. The triggers stay on: the task
 counts are derived from the copied tasks, and the revision metadata trigger derives what
 the source's derived.
 
@@ -43,6 +46,7 @@ CARRIED: frozenset[str] = frozenset(
         "code_repos",
         "conflict_allowlist",
         "content_keys",
+        "context_offloads",
         "conversation_states",
         "conversation_threads",
         "cursor_entries",
@@ -149,6 +153,15 @@ OWED: Mapping[str, tuple[str, str]] = {
     "org_deletions": ("true", "org deletions"),
 }
 WHOLE_SOURCE_OWED = frozenset({"mirror_deliveries"})
+# Carried tables this deployment's own workers write rows of the orgs into from the
+# ClickHouse rows the passes landed, before any Postgres copy and after it, each with its
+# key: a namespace's vector index and postings state. The copy writes the source's row over
+# this deployment's where both hold its key, as it matches the ClickHouse rows the passes
+# copied, and keeps the rest; neither whether an earlier copy committed nor whether a copy
+# matches its source reads them.
+WORKER_STATE: Mapping[str, tuple[str, ...]] = {
+    "chunk_vector_state": ("org", "namespace", "slot"),
+}
 # Jobs of these kinds stay behind with their rows: a transfer's bytes and a compiler-tier
 # upload's parts sit in the source's stores.
 LEFT_JOB_KINDS = ("instance_transfer", "code_scip")
@@ -259,34 +272,37 @@ async def owed(conn: Any, orgs: list[str]) -> dict[str, int]:
 
 
 async def bucket_objects(conn: Any, orgs: list[str]) -> tuple[int, dict[str, str]]:
-    """How many rows of the orgs name an original's object, and the roots
-    (`s3://<bucket>/<prefix>`) those objects sit under, each with one object of it."""
+    """How many rows of the orgs name an object, and the deployment roots
+    (`s3://<bucket>/<prefix>`) those objects sit at or beside, each with one object."""
     total, roots = 0, dict[str, str]()
-    for table in absorb_objects.PG_TABLES:
+    for table, kind in absorb_objects.PG_TABLES.items():
         for r in await conn.fetch(
             f"SELECT {absorb_objects.PG_ROOT} AS root, count(*) AS n, min(location) AS sample "
-            f"FROM {move_pg._qualified(table)} WHERE org = ANY($1) AND location <> '' "
+            f"FROM {move_pg._qualified(table)} WHERE org = ANY($1) AND {absorb_objects.OBJECT} "
             "GROUP BY 1",
             orgs,
         ):
             total += int(r["n"])
-            roots[str(r["root"])] = str(r["sample"])
+            roots[str(r["root"]).removesuffix(kind)] = str(r["sample"])
     return total, roots
 
 
-async def _located(conn: Any, orgs: list[str]) -> list[str]:
-    """Each object an original of the orgs names, once."""
+async def _located(conn: Any, orgs: list[str]) -> list[tuple[str, str]]:
+    """Each object a row of the orgs names, once, with what its root adds to the
+    deployment's."""
     union = " UNION ".join(
-        f"SELECT location FROM {move_pg._qualified(t)} WHERE org = ANY($1) AND location <> ''"
-        for t in absorb_objects.PG_TABLES
+        f"SELECT location, '{kind}' AS kind FROM {move_pg._qualified(t)} "
+        f"WHERE org = ANY($1) AND {absorb_objects.OBJECT}"
+        for t, kind in absorb_objects.PG_TABLES.items()
     )
-    return sorted(str(r["location"]) for r in await conn.fetch(union, orgs))
+    return sorted((str(r["location"]), str(r["kind"])) for r in await conn.fetch(union, orgs))
 
 
 async def held(conn: Any, orgs: list[str]) -> dict[str, int]:
-    """Carried tables of this Postgres holding rows of the orgs: table -> rows."""
+    """Carried tables of this Postgres holding rows of the orgs, but for the state its own
+    workers write (`WORKER_STATE`): table -> rows."""
     out = {}
-    for table in sorted(CARRIED):
+    for table in sorted(CARRIED - WORKER_STATE.keys()):
         n = int(
             await conn.fetchval(
                 f"SELECT count(*) FROM {move_pg._qualified(table)} WHERE {where(table)}",
@@ -356,9 +372,11 @@ async def _copy(
     fmt: str,
     relocation: absorb_objects.Relocation | None = None,
     bots: Sequence[str] = (),
+    into: str = "",
 ) -> int:
-    """`table`'s rows of the orgs from `src` into `dst`, in `dst`'s open transaction; a row
-    naming an original's object names its copy here (`relocation`)."""
+    """`table`'s rows of the orgs from `src` into `dst`, in `dst`'s open transaction, or
+    into the temporary table `into`; a row naming an original's object names its copy here
+    (`relocation`)."""
     pipe = move_pg._Pipe()
     args = _args(table.name, orgs, bots)
     relocated = relocation is not None and table.name in absorb_objects.PG_TABLES
@@ -370,15 +388,15 @@ async def _copy(
             exprs.append(move_pg._ident(c))
     if relocated:
         assert relocation is not None
-        args = (*args, relocation.root)
+        args = (*args, relocation.root + absorb_objects.PG_TABLES[table.name])
     query = (
         f"SELECT {', '.join(exprs)} FROM {move_pg._qualified(table.name)} WHERE {where(table.name)}"
     )
     reader = asyncio.create_task(pipe.read_from(src, query, fmt, *args))
     try:
         status = await dst.copy_to_table(
-            table.name,
-            schema_name=move_pg.SCHEMA,
+            into or table.name,
+            schema_name=None if into else move_pg.SCHEMA,
             columns=list(table.columns),
             source=pipe.chunks(),
             format=fmt,
@@ -389,6 +407,30 @@ async def _copy(
         with contextlib.suppress(asyncio.CancelledError):
             await reader
     return int(str(status).rsplit(" ", 1)[-1] or 0)
+
+
+async def _copy_over(src: Any, dst: Any, table: PgTable, orgs: list[str], fmt: str) -> int:
+    """`table`'s rows of the orgs, each written over this deployment's row of its key
+    (`WORKER_STATE`), through a temporary table the transaction drops."""
+    key = WORKER_STATE[table.name]
+    into = f"absorb_{table.name}"
+    await dst.execute(
+        f"CREATE TEMPORARY TABLE {into} (LIKE {move_pg._qualified(table.name)}) ON COMMIT DROP"
+    )
+    n = await _copy(src, dst, table, orgs, fmt, into=into)
+    cols = ", ".join(move_pg._ident(c) for c in table.columns)
+    status = await dst.execute(
+        f"INSERT INTO {move_pg._qualified(table.name)} ({cols}) SELECT {cols} FROM {into} "
+        f"ON CONFLICT ({', '.join(move_pg._ident(c) for c in key)}) DO UPDATE SET "
+        + ", ".join(
+            f"{move_pg._ident(c)} = EXCLUDED.{move_pg._ident(c)}"
+            for c in table.columns
+            if c not in key
+        )
+    )
+    if (written := int(str(status).rsplit(" ", 1)[-1] or 0)) != n:
+        raise MoveRefused(f"the Postgres copy of {table.name} wrote {written:,} of {n:,} rows")
+    return n
 
 
 async def _copy_resealed(
@@ -492,6 +534,7 @@ async def absorb_postgres(
             | set(sealed.get(name, {}))
             | ({"location"} if relocation and name in absorb_objects.PG_TABLES else set())
             for name in names
+            if name not in WORKER_STATE
         }
         sides = (src, source), (dst, target)
         if here := await held(dst, orgs):
@@ -511,6 +554,8 @@ async def absorb_postgres(
                             n = await _copy_resealed(
                                 src, dst, target[name], orgs, sealed[name], reseal, bots
                             )
+                        elif name in WORKER_STATE:
+                            n = await _copy_over(src, dst, target[name], orgs, fmt)
                         else:
                             n = await _copy(src, dst, target[name], orgs, fmt, relocation, bots)
                         report.tables[name] = n
@@ -575,13 +620,12 @@ async def _preflight(
     if left := await owed(src, orgs):
         raise MoveRefused(owed_text(left))
     located = await _located(src, orgs)
-    if refused := absorb_objects.refusal(
-        len(located), map(absorb_objects.root_of, located), relocation
-    ):
+    roots = (absorb_objects.root_of(uri).removesuffix(kind) for uri, kind in located)
+    if refused := absorb_objects.refusal(len(located), roots, relocation):
         raise MoveRefused(refused)
-    for uri in located:
+    for uri, kind in located:
         assert relocation is not None
-        await asyncio.to_thread(relocation.copy, uri)
+        await asyncio.to_thread(relocation.copy, uri, kind)
     return len(located)
 
 

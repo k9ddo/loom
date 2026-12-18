@@ -978,6 +978,9 @@ def consolidate_postgres(stores: Stores, work: Path, base: str) -> None:
     token = mint(secret, org="umbrella")
     scenario("seed", team.url, token, "--org", "umbrella", "--tag", "u", "--out", str(exp))
     code = seed_code(team, "umbrella", work, tree)
+    # Parked by the base release in ClickHouse: this build's first boot heads it in
+    # Postgres, its bytes a ClickHouse row the absorb's ClickHouse passes copy.
+    _park(team.url, token, IN_CLICKHOUSE)
     team.stop()
     # By the central deployment's servers (`instance.absorb`), as the dashboard runs it; the
     # Postgres DSN carries its password, which the transfer keeps sealed.
@@ -1003,6 +1006,10 @@ def consolidate_postgres(stores: Stores, work: Path, base: str) -> None:
     upgrade_in_place(team)
     scenario("verify", team.url, token, "--expect", str(exp))
     verify_code(team.url, token, code)
+    # Parked by this build as an object in the team's bucket, beside its originals.
+    _park(team.url, token, AS_OBJECT)
+    if not objects_under(s3, "team-umbrella", OFFLOADS_OF_UMBRELLA):
+        raise GateFailed("the team parked its context offload somewhere other than its bucket")
     started = time.monotonic()
     _absorb_api(central, body, live=True, apply=True)
     later = {"org": "umbrella", "namespace": "team", "agent": "agent-u", "memory_key": "after-live"}
@@ -1014,8 +1021,20 @@ def consolidate_postgres(stores: Stores, work: Path, base: str) -> None:
     print(f"absorbed umbrella in {time.monotonic() - started:.0f} s")
     if not objects_under(s3, "central-pg", "loom/originals/umbrella/"):
         raise GateFailed("no original of umbrella was copied into the central bucket")
+    if not objects_under(s3, "central-pg", OFFLOADS_OF_UMBRELLA):
+        raise GateFailed("umbrella's context offload was not copied into the central bucket")
     print(f"dropped {drop_objects(s3, 'team-umbrella', '')} objects of umbrella's deployment")
     try:
+        for key in (IN_CLICKHOUSE, AS_OBJECT):
+            got = _call(
+                central.url,
+                mint(CENTRAL_SECRET, org="umbrella"),
+                "context.fetch",
+                {**PARKED, "blob_key": key, "limit": 64_000},
+            )
+            if got.get("content") != _parked(key):
+                raise GateFailed(f"the context offload {key} does not fetch whole: {got}")
+        print("✓ both context offloads fetch whole from the central deployment")
         scenario("verify", central.url, mint(CENTRAL_SECRET), "--expect", str(own))
         central_token = mint(CENTRAL_SECRET, org="umbrella")
         scenario("verify", central.url, central_token, "--expect", str(exp))
@@ -1027,6 +1046,20 @@ def consolidate_postgres(stores: Stores, work: Path, base: str) -> None:
     finally:
         central.stop()
     team.refuses()
+
+
+# The context offloads of the consolidate-pg stage, and where the team's objects of them sit.
+PARKED = {"org": "umbrella", "namespace": "team", "agent": "agent-u"}
+IN_CLICKHOUSE, AS_OBJECT = "parked-in-clickhouse", "parked-as-object"
+OFFLOADS_OF_UMBRELLA = "loom/originals-offloads/umbrella/"
+
+
+def _parked(key: str) -> str:
+    return "\n".join(f"line {i} of the tool output {key}" for i in range(200))
+
+
+def _park(url: str, token: str, key: str) -> None:
+    _call(url, token, "context.offload", {**PARKED, "blob_key": key, "content": _parked(key)})
 
 
 def _absorb_api(central: Deployment, body: dict[str, Any], **flags: Any) -> dict[str, Any]:
