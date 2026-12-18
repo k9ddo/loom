@@ -390,12 +390,16 @@ def verify(
         key, value = n["pinned"]
         got = _try(api, "memory.get", {**base, "agent": agent, "memory_key": key})
         rep.check(value in _text(got), f"{where}: pinned memory {key} reads")
-        found = _search(api, "memory.search", {**base, "query": f"tide token zq{tag}1x"})
+        found = _search(
+            api, "memory.search", {**base, "query": f"tide token zq{tag}1x"}, f"zq{tag}1x"
+        )
         rep.check(f"zq{tag}1x" in _text(found), f"{where}: memory search finds a seeded fact")
         refusals = _try(api, "blacklist.list", base)
         rep.check(n["refusal"] in _text(refusals), f"{where}: refusal is listed")
         uri, doc_text = n["document"]
-        found = _search(api, "knowledge.search", {**base, "query": f"harbour word hb{tag}x"})
+        found = _search(
+            api, "knowledge.search", {**base, "query": f"harbour word hb{tag}x"}, f"hb{tag}x"
+        )
         rep.check(f"hb{tag}x" in _text(found), f"{where}: document search finds the handbook")
         docs = _try(api, "knowledge.list", base)
         rep.check(uri in _text(docs), f"{where}: document {uri} is listed")
@@ -506,13 +510,14 @@ def _history_kinds(
     rep.check(n["procedure"] in _text(procs), f"{where}: procedure is listed")
 
 
-def _search(api: Api, op: str, body: dict[str, Any], *, seconds: float = 60) -> Any:
-    """A search, asked again until it finds something: indexing can trail the write."""
+def _search(api: Api, op: str, body: dict[str, Any], expect: str, *, seconds: float = 120) -> Any:
+    """A search, asked again until its answer holds `expect`: indexing can trail the write,
+    and a namespace of many memories always answers with some hit before then (an import
+    queues its memories for the embedding worker)."""
     deadline = time.monotonic() + seconds
     while True:
         answer = _try(api, op, body)
-        hits = _find(answer, "results") or _find(answer, "hits") or _find(answer, "memories")
-        if hits or time.monotonic() > deadline:
+        if expect in _text(answer) or time.monotonic() > deadline:
             return answer
         time.sleep(2)
 
