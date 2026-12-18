@@ -630,15 +630,24 @@ Upgrading to the first release after 1.4 does not roll: it is
    lists what the boot will apply and stops on ledger problems
    ([troubleshooting](./troubleshooting.md#migrations-pending-or-checksum-drift)) and at
    the first file that fails. If it refuses a table rebuild, run the tool it names for that
-   table now, the same way: `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`,
-   then again with `--yes` in place of `--dry-run`. Then run the dry run again, the same
-   way, until it passes: a later file's refusal, such as another rebuild or a precheck,
-   shows only once the files before it pass. A `--yes` run stopped part way ends with a
-   `next:` line: follow it, except when it reads `swapped:` and the run's log does not show
-   both of its `post-swap delta rows:` lines. Rows written during the exchange may then be
-   only in `loom.<t>_pre_rebuild`: run `--rollback --yes`, which copies the rows written
-   since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again.
-   With the installer, `X.Y.Z` being the new release:
+   table now, the same way:
+
+   - `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`, then again with
+     `--yes` in place of `--dry-run`.
+   - A `--yes` run stopped part way ends with a `next:` line; for a killed run, `--dry-run`
+     prints it. Follow it, except after the exchange: when it reads `swapped:` or asks for
+     the rename the exchange left undone, and the run's log does not show both of its
+     `post-swap delta rows:` lines, rows written during the exchange may be only in the old
+     table. Run that rename first, then `--rollback --yes`, which copies the rows written
+     since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again.
+   - A `--yes` that stops on `differs on [...]` needs a column a pending file before the
+     rebuild adds, and a precheck whose command reads a table a pending file creates needs
+     that file. Apply the files before the refused one with `loom migrate --target <n>`,
+     `<n>` the number of the file before it, then run `--restart --yes` or the precheck's
+     command.
+
+   Then run the dry run again, the same way, until it passes: a later file's refusal shows
+   only once the files before it pass. With the installer, `X.Y.Z` being the new release:
 
    ```bash
    dir=${LOOM_INSTALL_DIR:-$HOME/.loom}
@@ -700,8 +709,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    refuses does. Read its log, then run `kubectl -n loom delete job <name>`. Until then
    `new_job` refuses that name.
 
-   The swap keeps the old table as `loom.<t>_pre_rebuild`, which step 5 drops once the new
-   build serves.
+   The swap keeps the old table as `loom.<t>_pre_rebuild`, which step 5 drops. An erasure
+   does not reach `loom.operator_edges_pre_rebuild`, which holds link explanations and
+   evidence: drop that one with `--drop-pre-rebuild --yes` once the result is checked,
+   before an erasure runs
+   ([rolling upgrades](../architecture/rolling-upgrades.md#the-rules), rule 481).
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
@@ -820,10 +832,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    ([provisioning](../architecture/assistant.md#provisioning)).
 
    If step 2 rebuilt a table, drop its rollback copy, `loom.<t>_pre_rebuild`, once the
-   table will not be rolled back. It is a second full copy whose merges are stopped, and
-   for a `code_*` table a namespace's erasure and a repository retirement wait on it: their
-   purge reaches every `code_*` table keyed by org and namespace. Drop it from a serving
-   container:
+   result is checked. It is a second full copy whose merges are stopped, and for a `code_*`
+   table a namespace's erasure and a repository retirement wait on it: their purge reaches
+   every `code_*` table keyed by org and namespace. The tool's `--rollback` holds only until
+   a later file of the release alters the table, as migration 234 does `code_chunks` from
+   1.4; after that a rollback restores the backup. Drop it from a serving container:
 
    ```bash
    # The installer; with compose.yaml from a checkout, the same without --project-directory:
@@ -1257,9 +1270,14 @@ upgrade to v1.4.2 first with the [upgrade procedure](#upgrade-procedure), which 
 [memory writer fence cutover](#memory-writer-fence-cutover) these steps leave out.
 
 1. While the old build serves, run steps 1 and 2 of the
-   [upgrade procedure](#upgrade-procedure). Under the Postgres authority, also list the
-   unfinished erasures whose scope is a namespace list or of a type the new build does not
-   know:
+   [upgrade procedure](#upgrade-procedure). Leave a refusal that waits for a pending file,
+   as step 2 there describes, until after step 5: no 1.4 process may serve on the new
+   build's schema. From 1.4, migration 272's rebuild of `operator_edges` needs the column
+   migration 257 adds, and migration 200's check past a million turns needs the table
+   migration 199 creates. After step 5, clear each with step 2's `loom migrate --target`
+   from the new build, then run the dry run again until it passes. Under the Postgres
+   authority, also list the unfinished erasures whose scope is a namespace list or of a
+   type the new build does not know:
 
    ```sql
    SELECT org, id, scope_type, scope_value
