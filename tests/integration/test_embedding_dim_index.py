@@ -277,8 +277,9 @@ def test_past_the_key_cap_the_stub_read_skips_rows_older_than_every_stub(
 ) -> None:
     """More keys hold a stub than the primary index takes in a set: an import of 12,000,
     filled but for 1,000, waits for a merge beside a populated namespace that holds one
-    fresh stub. The read takes the rows the two namespaces gained since the oldest stub,
-    not the populated namespace's older rows."""
+    fresh stub, and a busy one written since that holds none. The read takes the rows
+    the two holding namespaces gained since the oldest stub, not the populated
+    namespace's older rows nor the busy one's."""
     db, env, mig_dir = copy
     r = _migrate(env, mig_dir, wait_s=120)  # the embedding_dim index on every part below
     assert r.returncode == 0, r.stdout + r.stderr
@@ -289,6 +290,13 @@ def test_past_the_key_cap_the_stub_read_skips_rows_older_than_every_stub(
         "SELECT 'itest-dim', 'populated', 'agent', '-', '-', "
         "concat('p', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 768, now(), 0 "
         f"FROM numbers({populated})"
+    )
+    ch_client.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version) "
+        "SELECT 'itest-dim', 'busy', 'agent', '-', '-', "
+        "concat('q', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 768, now(), "
+        f"1000000000 + number FROM numbers({populated})"
     )
     ch_client.command(f"SYSTEM STOP MERGES {db}.memory_embeddings")
     _seed_backlog(ch_client, db, filled=11_000, waiting=1_000)
@@ -302,4 +310,41 @@ def test_past_the_key_cap_the_stub_read_skips_rows_older_than_every_stub(
     keys = _stubs(ch_client, env, tag)
     assert len(keys) == 100
     assert set(keys) <= {f"k{n:07d}" for n in range(1_000)} | {"p0000007"}
+    assert _stub_rows_read(ch_client, tag) < populated / 2
+
+
+def test_held_stubs_take_no_part_in_the_stub_reads_key_cap_or_floor(
+    ch_client: Any, copy: tuple[str, dict[str, str], Path]
+) -> None:
+    """An org whose key is refused holds 12,000 stubs, older than a populated namespace's
+    rows, beside one fresh stub there. A held row is no holder, so the read stays keyed
+    to the one due stub instead of reading both namespaces from the oldest held version."""
+    db, env, mig_dir = copy
+    r = _migrate(env, mig_dir, wait_s=120)  # the embedding_dim index on every part below
+    assert r.returncode == 0, r.stdout + r.stderr
+    populated = 300_000
+    ch_client.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version) "
+        "SELECT 'itest-dim', 'populated', 'agent', '-', '-', "
+        "concat('p', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 768, now(), "
+        f"100000 + number FROM numbers({populated})"
+    )
+    ch_client.command(f"SYSTEM STOP MERGES {db}.memory_embeddings")
+    ch_client.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version, "
+        "embed_retry_at) "
+        "SELECT 'itest-dim', 'refused', 'agent', '-', '-', "
+        "concat('h', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 0, now(), "
+        "number + 1, now64(3) + INTERVAL 1 HOUR FROM numbers(12000)"
+    )
+    ch_client.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version) "
+        "VALUES ('itest-dim', 'populated', 'agent', '-', '-', 'p0000007', 'fact', 'shared', "
+        "'m', 0, now(), 1000000000)"
+    )
+    tag = f"itest-dim-{uuid.uuid4().hex[:8]}"
+    assert _stubs(ch_client, env, tag) == ["p0000007"]
     assert _stub_rows_read(ch_client, tag) < populated / 2

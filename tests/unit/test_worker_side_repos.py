@@ -195,6 +195,8 @@ async def test_find_embedding_stubs_judges_each_key_by_its_newest_version_before
     oldest = sql.index("version >= (SELECT min(version)")
     assert namespaces < holders < oldest < sql.index("GROUP BY")
     assert sql.count("PREWHERE embedding_dim = 0") == 3
+    # a held row is no holder (each holders read), and the newest row must be due
+    assert sql.count("embed_retry_at IS NULL OR embed_retry_at <= now64(3)") == 4
     judged = sql.index("HAVING argMax(embedding_dim, version) = 0")
     assert holders < judged < sql.index("LIMIT {cand_lim:UInt32}")
     # argMax skips NULLs, so liveness is tested inside it: an older tombstoned row (a

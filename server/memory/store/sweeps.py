@@ -184,10 +184,13 @@ async def find_embedding_stubs(
     # Two reads, as the expiry sweep's. Under FINAL the WHERE applies after the merge,
     # so one statement would read every selected column of every row (3.1 GB and 488k
     # rows per pass) to find an empty queue. The first names the batch's keys:
-    #   holders  no FINAL: the keys that hold a stub row. The PREWHERE on the UInt16
-    #            `embedding_dim` skips every granule without a stub through the
+    #   holders  no FINAL: the keys that hold a due stub row. The PREWHERE on the
+    #            UInt16 `embedding_dim` skips every granule without a stub through the
     #            column's minmax index (migration 173). A key the worker has since
-    #            embedded still holds its stub version until a merge collapses it.
+    #            embedded still holds its stub version until a merge collapses it. A
+    #            held row is no holder: a key this read returns has a due stub as its
+    #            newest row, so a refused org's held stubs neither fill the key set
+    #            nor lower the floor below.
     #   stubs    no FINAL, the narrow columns of the holders' rows, each key judged by
     #            its newest version. A key whose newest row carries a vector, a
     #            tombstone, a poison mark or a later retry time is dropped here,
@@ -200,10 +203,10 @@ async def find_embedding_stubs(
     #            their namespaces, and the oldest holder row's version prunes those
     #            through the `version` minmax index: a row older than every holder
     #            row is never a holder's newest, so no verdict changes. The read
-    #            takes the rows those namespaces gained since the oldest stub; one
-    #            floor serves them all, so a stub as old as the namespaces (held
-    #            at its version, or queued at its memory's) makes it read them
-    #            whole, never the vectors.
+    #            takes the rows those namespaces gained since the oldest due stub;
+    #            one floor serves them all, so a due stub as old as the namespaces
+    #            (one the orphan scan queued at its memory's version) makes it read
+    #            them whole, never the vectors.
     # The second is the FINAL read of those keys, pruned by the primary index to their
     # granules: the oldest `batch_size` by `created_at`.
     holding = f"""
@@ -212,6 +215,7 @@ async def find_embedding_stubs(
             WHERE tombstoned_at IS NULL
               AND embed_failed_at IS NULL
               AND embed_attempts < {{ma:UInt16}}
+              AND (embed_retry_at IS NULL OR embed_retry_at <= now64(3))
               {extra_where}"""
     stub_keys = await ch.query_all(
         f"""
