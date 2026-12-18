@@ -142,7 +142,8 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   accounts. So the stop lasts as long as the originals take to copy: this deployment
   deletes an original's row that no Postgres catalog row names, and the catalog comes with
   the Postgres copy. It refuses while the team
-  still owes its own ClickHouse a revision, a document, an audit row or a task event, or
+  still owes its own ClickHouse a revision, a document, an audit row, a task event or a
+  record write, or
   runs an ingestion or an erasure: stop the team's web processes, leave its workers
   running until a dry run lists nothing owed, then stop them and run the last pass. From
   the first last pass on, the orgs act here, so keep the team stopped: a `--live` run is

@@ -267,7 +267,9 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   them in Postgres), a crawl approval cleared and a bot landed as in the ClickHouse copy;
   a queue to the source's ClickHouse, which must be empty (`OWED`: a delivery there would
   name a ClickHouse whose copy is here already, a re-sent task event would land twice, and
-  a security mirror the ClickHouse copy brings would stay behind its head); left behind
+  a security mirror the ClickHouse copy brings would stay behind its head; a records
+  commit's unsent `record.publish` job refuses it too, while a finished one is carried);
+  left behind
   (the source's sends, claims, enrolled workers, replays, cache counters, sign-in state,
   upstream budgets and read-your-writes marks); or derived (`task_counts`, and each org's
   mark in `code_repos_changes`, taken from this deployment's sequence so that every

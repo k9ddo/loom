@@ -17,11 +17,11 @@ finding nor the comparison reads them. The triggers stay on: the task
 counts are derived from the copied tasks, and the revision metadata trigger derives what
 the source's derived.
 
-A source that still owes its ClickHouse a revision, a document, an audit row or a task
-event refuses the copy (`OWED`): the row it would send names the source's ClickHouse,
-whose copy this deployment already holds. The journal's hourly partitions the rows need
-are added first, under the journal's partition lock, which the copy's session holds so no
-drop takes one before the copy commits."""
+A source that still owes its ClickHouse a revision, a document, an audit row, a task
+event or a record write refuses the copy (`OWED`): the row it would send names the
+source's ClickHouse, whose copy this deployment already holds. The journal's hourly
+partitions the rows need are added first, under the journal's partition lock, which the
+copy's session holds so no drop takes one before the copy commits."""
 
 from __future__ import annotations
 
@@ -89,7 +89,9 @@ CARRIED: frozenset[str] = frozenset(
         "org_oidc_connections",
         "org_token_issuers",
         "org_usage_counts",
+        "record_fields",
         "record_schemas",
+        "records",
         "scim_users",
         "scope_generations",
         "service_accounts",
@@ -152,6 +154,10 @@ OWED: Mapping[str, tuple[str, str]] = {
     "knowledge_jobs": ("state IN ('pending', 'processing')", "document ingestions under way"),
     "erasure_ledger": ("completed_at IS NULL AND abandoned_at IS NULL", "erasures under way"),
     "org_deletions": ("true", "org deletions"),
+    "jobs": (
+        "kind = 'record.publish' AND state IN ('ready', 'running')",
+        "record writes not yet in its ClickHouse",
+    ),
 }
 WHOLE_SOURCE_OWED = frozenset({"mirror_deliveries"})
 # Carried tables this deployment's own workers write rows of the orgs into from the
