@@ -275,10 +275,10 @@ async def fail(transfer_id: str, error: str) -> None:
 
 async def delete(transfer_id: str) -> dict[str, Any] | None:
     """Delete the transfer: its row stays, `deleted` with no map, result, error or
-    credentials, until
-    the retention sweep. None when no job holds it; TransferRunning while a run holds it
-    under a lease that has not passed. A run cut off (its lease passed) is deleted as a
-    queued transfer is, and its token raised, so it writes nothing more."""
+    credentials, until the retention sweep. None when no job holds it; TransferRunning
+    while a run holds it under a lease that has not passed. A run cut off (its lease
+    passed) is deleted as a queued transfer is, and its token raised, so it writes nothing
+    more."""
     if (job_id := _uuid(transfer_id)) is None:
         return None
     async with pg.transaction() as conn:
@@ -290,9 +290,15 @@ async def delete(transfer_id: str) -> dict[str, Any] | None:
             return row
         if found["held"]:
             raise TransferRunning(transfer_id)
-        gone = {**row, "status": "deleted", "map_yaml": "", "result": "", "error": ""}
-        gone["sealed"] = ""
-        gone["updated_at"] = naive_utc_now()
+        gone = {
+            **row,
+            "status": "deleted",
+            "map_yaml": "",
+            "result": "",
+            "error": "",
+            "sealed": "",
+            "updated_at": naive_utc_now(),
+        }
         done = await conn.fetchrow(_DELETE, ORG, KIND, job_id, payload(gone))
     return _row(done["id"], done["payload"])
 

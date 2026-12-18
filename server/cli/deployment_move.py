@@ -40,7 +40,11 @@ from typing import Any
 
 from server.cli import move_ch, move_pg
 from server.cli.move_ch import Endpoint, MoveRefused, ServerAddress
+from server.core import ch_errors
 from server.identity.domain.deployment_shapes import CLICKHOUSE, LITE, POSTGRES, RANK
+
+# A table or database a store does not hold: it holds none of the rows read there.
+MISSING = (ch_errors.UNKNOWN_TABLE_CODE, ch_errors.UNKNOWN_DATABASE_CODE)
 
 # Each store's record of the moves it took part in (`server.core.moved_away` reads it).
 MOVES_TABLE = "deployment_moves"
@@ -270,10 +274,10 @@ def _moves(client: Any, database: str) -> list[dict[str, Any]]:
             f"SELECT move_id, role, source, target, state FROM `{database}`.{MOVES_TABLE} "
             "FINAL ORDER BY started_at"
         ).named_results()
-    except Exception as e:
-        if "UNKNOWN_TABLE" in str(e) or "Code: 60" in str(e) or "Code: 81" in str(e):
-            return []
-        raise
+    except Exception as e:  # a store without the table or database holds no move
+        if ch_errors.error_code(e) not in MISSING:
+            raise
+        return []
     return list(rows)
 
 
@@ -343,10 +347,10 @@ def _live_processes(client: Any, database: str) -> list[str]:
             "WHERE stopped = 0 AND heartbeat_at > now64(3) - toIntervalMillisecond({w:UInt64})",
             parameters={"w": int(window * 1000)},
         ).result_rows
-    except Exception as e:
-        if "UNKNOWN_TABLE" in str(e) or "Code: 60" in str(e):
-            return []
-        raise
+    except Exception as e:  # a store without the process table runs no process
+        if ch_errors.error_code(e) != ch_errors.UNKNOWN_TABLE_CODE:
+            raise
+        return []
     return [f"{h} ({lbl}, {commit})" for h, lbl, commit in rows]
 
 

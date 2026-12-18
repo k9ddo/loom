@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from server.core import ch_errors
 from server.identity.domain.deployment_versions import Standing
 
 
@@ -33,8 +34,11 @@ def standings(
 
     try:
         ch = clickhouse_ledger(clickhouse, database)
-    except Exception as e:  # a store with no ledger is at no version; anything else raises
-        if "_migrations" not in str(e):
+    except Exception as e:  # a store without a ledger is at no version; else raised
+        if ch_errors.error_code(e) not in (
+            ch_errors.UNKNOWN_TABLE_CODE,
+            ch_errors.UNKNOWN_DATABASE_CODE,
+        ):
             raise
         ch = []
     out = [clickhouse_standing(ch)]

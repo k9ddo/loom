@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from server.cli import absorb_objects, move_ch
 from server.cli.move_ch import Endpoint, Table
+from server.core import ch_errors
 
 # This deployment's tables with an `org` column that an absorb does not copy, and why.
 NOT_CARRIED: Mapping[str, str] = {
@@ -174,8 +175,8 @@ def held_orgs(client: Any, database: str, orgs: Sequence[str]) -> dict[str, int]
                 "WHERE org IN {orgs:Array(String)} GROUP BY org",
                 parameters={"orgs": list(orgs)},
             ).result_rows
-        except Exception as e:  # re-raised unless the table is missing, which holds nothing
-            if "UNKNOWN_TABLE" not in str(e) and "Code: 60" not in str(e):
+        except Exception as e:  # a missing table holds nothing; anything else is raised
+            if ch_errors.error_code(e) != ch_errors.UNKNOWN_TABLE_CODE:
                 raise
             continue
         for org, n in rows:

@@ -2935,17 +2935,21 @@ versions.
   has a Keeper): on ClickHouse alone a write to a memory plane overwrites its namespace's
   key in the request tail. One Keeper write, no part, no mutation. Under the Postgres
   authority no write sets one.
-- **An absorb's copy of a unit again** (`loom instance absorb`,
+- **An absorb's deletes of its own copy** (`loom instance absorb`,
   `server/cli/consolidate_ch.py`): a unit of a table (a partition, or the whole table)
   whose source rows of the absorbed orgs changed since an earlier pass copied it is copied
   again, and the orgs' rows that pass attached to it here go first, with
-  `ALTER TABLE … DELETE IN PARTITION ID … WHERE org IN …` and `mutations_sync = 2`. Those
-  rows are the absorb's own copy: the orgs were not held here before its first pass, and
-  their accounts, grants and sign-in links land last, in the last pass with the source
-  stopped. A unit copied again in a pass while the source serves holds rows nobody of the
-  orgs could write here; in the last pass the source no longer changes, so a unit is copied
-  again there only when a run ended inside it. The table name is the unit's, so the inventory test, which reads `loom.<table>` in a
-  statement, does not list it ([deployment moves](deployment-moves.md#absorbing-an-installation)).
+  `ALTER TABLE … DELETE IN PARTITION ID … WHERE org IN …` and `mutations_sync = 2`; an org
+  the source no longer holds at a later pass loses every row earlier passes copied of it,
+  table by table, with `ALTER TABLE … DELETE WHERE org IN …`. Those rows are the absorb's
+  own copy: the orgs were not held here before its first pass, and their accounts, grants
+  and sign-in links land last, in the last pass with the source stopped. Once the Postgres
+  copy committed, nothing of the orgs is deleted. A unit copied again in a pass while the
+  source serves holds rows nobody of the orgs could write here; in the last pass the source
+  no longer changes, so a unit is copied again there only when a run ended inside it. The
+  table name is the unit's, so the inventory test, which reads `loom.<table>` in a
+  statement, does not list it
+  ([deployment moves](deployment-moves.md#absorbing-an-installation)).
 
 **Classification for erasure.** `server/erasure/store/census.py` puts every table in
 `schemas/schema.sql` in the lists below, and `tests/unit/test_every_table_is_classified.py`

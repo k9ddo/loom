@@ -120,22 +120,22 @@ def here() -> Relocation | None:
 
 
 def refusal(count: int, roots: Iterable[str], reloc: Relocation | None) -> str | None:
-    """Why the originals the source keeps as objects cannot be copied here, or None."""
+    """Why the objects the source keeps in its bucket cannot be copied here, or None."""
     if not count:
         return None
     held = sorted(set(roots))
     if reloc is None:
         return (
-            f"{count:,} originals of these orgs are objects in the source's document bucket "
-            f"({', '.join(held)}), and this deployment has none to copy them into: set "
-            "document_s3_bucket here, or merge with `loom instance merge`, which carries each "
-            "original's bytes"
+            f"{count:,} rows of these orgs name objects in the source's document bucket "
+            f"({', '.join(held)}), originals or context offloads, and this deployment has "
+            "none to copy them into: set document_s3_bucket here, or merge with "
+            "`loom instance merge`, which carries their bytes"
         )
     if shared := [r for r in held if _overlap(r, reloc.root)]:
         return (
-            f"the source keeps these orgs' originals under {', '.join(shared)}, which shares "
+            f"the source keeps these orgs' objects under {', '.join(shared)}, which shares "
             f"keys with this deployment's own {reloc.root}: an erasure deletes an org's "
-            "originals by prefix, so each deployment needs a document_s3_prefix that neither "
+            "objects by prefix, so each deployment needs a document_s3_prefix that neither "
             "holds nor sits under the other's; merge with `loom instance merge` instead"
         )
     return None

@@ -355,7 +355,7 @@ def _preflight(
     found = {"ClickHouse": _bucket_objects(src, source.database, orgs)}
     if side is not None:
         found["Postgres"] = side.check(orgs, resuming)
-    _check_bucket_originals(found, say)
+    _check_bucket_objects(found, say)
     live = _serving(src, source.database)
     if live and not request.live:
         raise AbsorbRefused(
@@ -585,7 +585,8 @@ class _PgSide:
 
     def check(self, orgs: list[str], resuming: bool) -> tuple[int, dict[str, str]]:
         """Refuse orgs this Postgres holds rows of; return how many of the source's
-        Postgres rows name originals in its bucket, and one object under each root."""
+        Postgres rows name objects in its bucket (originals and context offloads), and one
+        object under each root."""
         from server.cli import consolidate_pg as cp
 
         async def work(src: Any, here: Any) -> tuple[tuple[int, dict[str, str]], dict[str, int]]:
@@ -789,11 +790,12 @@ def _bucket_objects(src: Any, database: str, orgs: list[str]) -> tuple[int, dict
     return count, roots
 
 
-def _check_bucket_originals(found: dict[str, tuple[int, dict[str, str]]], say: Say) -> None:
-    """Refuse the originals the source keeps as objects that this deployment cannot copy
+def _check_bucket_objects(found: dict[str, tuple[int, dict[str, str]]], say: Say) -> None:
+    """Refuse the objects the source keeps in its bucket that this deployment cannot copy
     (`absorb_objects`), or whose bucket its credentials do not read (one object of each
     root); else say where they go. `found` holds `_bucket_objects` per source store: under
-    the Postgres authority both stores' rows name the same originals."""
+    the Postgres authority its Postgres rows name the originals its ClickHouse rows name,
+    and its context offloads too."""
     from server.core import object_store as objects
 
     count = max((n for n, _ in found.values()), default=0)
@@ -809,13 +811,13 @@ def _check_bucket_originals(found: dict[str, tuple[int, dict[str, str]]], say: S
     )
     if unread:
         raise AbsorbRefused(
-            f"this deployment's bucket credentials do not read the source's originals under "
+            f"this deployment's bucket credentials do not read the source's objects under "
             f"{', '.join(unread)}: grant them read access there, or merge with "
-            "`loom instance merge`, which carries each original's bytes"
+            "`loom instance merge`, which carries their bytes"
         )
     say(
-        f"  {count:,} originals are objects under {', '.join(sorted(roots))}: each is copied "
-        f"into {here.root} before its row lands"
+        f"  {count:,} rows name objects under {', '.join(sorted(roots))}: each object is "
+        f"copied into this deployment's bucket ({here.root}) before its row lands"
     )
 
 

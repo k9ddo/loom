@@ -499,12 +499,10 @@ def test_originals_in_the_source_s_bucket_refuse_a_deployment_with_none_to_copy_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(absorb_objects, "here", lambda: None)
-    with pytest.raises(
-        instance_absorb.AbsorbRefused, match="2 originals of these orgs are objects"
-    ):
-        instance_absorb._check_bucket_originals(_found(_Located(2)), print)
+    with pytest.raises(instance_absorb.AbsorbRefused, match="2 rows of these orgs name objects"):
+        instance_absorb._check_bucket_objects(_found(_Located(2)), print)
     # A source with no original in a bucket needs none here.
-    instance_absorb._check_bucket_originals(_found(_Located(0)), print)
+    instance_absorb._check_bucket_objects(_found(_Located(0)), print)
 
 
 def test_originals_under_this_deployment_s_own_prefix_or_one_nested_with_it_refuse(
@@ -513,7 +511,7 @@ def test_originals_under_this_deployment_s_own_prefix_or_one_nested_with_it_refu
     monkeypatch.setattr(absorb_objects, "here", lambda: absorb_objects.Relocation("s3://team/loom"))
     for root in ("s3://team/loom", "s3://team/loom/originals", "s3://team"):
         with pytest.raises(instance_absorb.AbsorbRefused, match="shares keys"):
-            instance_absorb._check_bucket_originals(_found(_Located(1, root)), print)
+            instance_absorb._check_bucket_objects(_found(_Located(1, root)), print)
 
 
 def test_originals_this_deployment_reads_are_planned_into_its_bucket_and_others_refuse(
@@ -527,15 +525,15 @@ def test_originals_this_deployment_reads_are_planned_into_its_bucket_and_others_
     probed: list[str] = []
     monkeypatch.setattr(object_store, "readable", lambda loc: probed.append(loc.uri()) or True)
     said: list[str] = []
-    instance_absorb._check_bucket_originals(_found(_Located(3)), said.append)
+    instance_absorb._check_bucket_objects(_found(_Located(3)), said.append)
     assert probed == [f"s3://team/loom/originals/globex/team/{'a' * 64}/w1"]
     assert said == [
-        "  3 originals are objects under s3://team/loom/originals: each is copied into "
-        "s3://central/loom/originals before its row lands"
+        "  3 rows name objects under s3://team/loom/originals: each object is copied into "
+        "this deployment's bucket (s3://central/loom/originals) before its row lands"
     ]
     monkeypatch.setattr(object_store, "readable", lambda loc: False)
     with pytest.raises(instance_absorb.AbsorbRefused, match="credentials do not read"):
-        instance_absorb._check_bucket_originals(_found(_Located(3)), print)
+        instance_absorb._check_bucket_objects(_found(_Located(3)), print)
 
 
 def test_originals_both_stores_name_are_planned_once_and_each_root_is_probed_once(
@@ -553,24 +551,29 @@ def test_originals_both_stores_name_are_planned_once_and_each_root_is_probed_onc
     said: list[str] = []
     found = _found(_Located(3))
     found["Postgres"] = (4, {"s3://team/loom/originals": "s3://team/loom/originals/globex/x/w2"})
-    instance_absorb._check_bucket_originals(found, said.append)
+    instance_absorb._check_bucket_objects(found, said.append)
     assert probed == ["s3://team/loom/originals/globex/x/w2"]
     assert said == [
-        "  4 originals are objects under s3://team/loom/originals: each is copied into "
-        "s3://central/loom/originals before its row lands"
+        "  4 rows name objects under s3://team/loom/originals: each object is copied into "
+        "this deployment's bucket (s3://central/loom/originals) before its row lands"
     ]
 
 
 def _units_after_copy(
-    monkeypatch: pytest.MonkeyPatch, committed: bool, units: dict[str, tuple[Any, ...]]
+    monkeypatch: pytest.MonkeyPatch,
+    committed: bool,
+    units: dict[str, tuple[Any, ...]],
+    orgs: tuple[str, ...] = ("globex",),
 ) -> tuple[list[str], list[str], list[str]]:
     """Drive one table's absorb over `units`: partition id -> (the record an earlier pass
-    left: "same" parts, "old" ones or None; the source's parts; the source's tally; this
-    deployment's tally, which a record holds). The partitions copied, the records written,
+    left: "same" parts, "old" ones, "fewer" (the same parts, copied by a pass of the first
+    org alone) or None; the source's parts; the source's tally; this deployment's tally,
+    which a record holds). The partitions copied, the records written,
     and the partitions this deployment deleted from."""
     src, dst = object(), argparse.Namespace(command=lambda *a, **k: None)
     endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
-    a = cc.Absorb(endpoint, endpoint, ["globex"], "r", "absorb:d:globex", None)
+    a = cc.Absorb(endpoint, endpoint, list(orgs), "r", "absorb:d:*", None)
+    fewer = cc.Absorb(endpoint, endpoint, list(orgs[:1]), "r", "absorb:d:*", None).org_set
     a.committed = committed
     table = move_ch.Table("memory", "MergeTree", (), "toYYYYMM(created_at)")
     parts = {p: move_ch.Partition(p, f"{a.org_set}/{u[1]}", 1, 1) for p, u in units.items()}
@@ -596,11 +599,9 @@ def _units_after_copy(
     monkeypatch.setattr(cc, "_staged_partitions", lambda *a: [])
     monkeypatch.setattr(cc._Unit, "_drop_ours", lambda self, pid: dropped.append(pid))
     monkeypatch.setattr(cc._Unit, "_verify", lambda self, pid: (copied.append(pid), (1, 1))[1])
-    done = {
-        p: cc.Done(parts[p].parts if u[0] == "same" else "old", *u[3])
-        for p, u in units.items()
-        if u[0]
-    }
+    marks = {"same": lambda p: parts[p].parts, "old": lambda p: "old"}
+    marks["fewer"] = lambda p: f"{fewer}/{units[p][1]}"
+    done = {p: cc.Done(marks[u[0]](p), *u[3]) for p, u in units.items() if u[0]}
     unit = cc._Unit(a, src, dst, table, table, None)
     unit.absorb(done, cc.TableReport("memory"))
     return copied, recorded, dropped
@@ -638,3 +639,19 @@ def test_a_unit_that_diverged_after_the_postgres_copy_refuses_and_copies_nothing
         _units_after_copy(monkeypatch, True, units)
     copied, _, dropped = _units_after_copy(monkeypatch, False, units)
     assert sorted(copied) == ["diverged", "new"]
+
+
+def test_a_unit_copied_before_an_org_appeared_is_copied_again_when_it_holds_that_org(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The source took on globex between passes of an absorb of every org it holds. Each
+    unit's record names the orgs of the pass that copied it, so the same parts are judged
+    by their tally over this run's orgs: one holding globex's rows is copied again, one
+    without them is recorded for this run's orgs and left as it is."""
+    units = {
+        "holds-globex": ("fewer", "p1", (5, 9), (3, 7)),
+        "acme-alone": ("fewer", "p2", (3, 7), (3, 7)),
+    }
+    copied, recorded, dropped = _units_after_copy(monkeypatch, False, units, ("acme", "globex"))
+    assert (copied, dropped) == (["holds-globex"], ["holds-globex"])
+    assert sorted(recorded) == ["acme-alone", "holds-globex"]
