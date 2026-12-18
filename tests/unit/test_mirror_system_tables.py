@@ -41,6 +41,7 @@ SITES = {
     "server/cli/move_ch.py::readable_rows": "a deployment move's own clients",
     "server/cli/move_ch.py::recorded": "a deployment move's own clients",
     "server/cli/move_ch.py::tally": "a deployment move's own clients",
+    "server/cli/move_ch.py::unsettled_views": "a deployment move's own clients",
     "server/core/chdb.py::_with_tables": "chDB, which runs without Postgres",
     "server/core/chdb.py::_fenced_insert": "chDB, which runs without Postgres",
     "server/core/rmt_carry.py::_processes_sql": "system.processes",
