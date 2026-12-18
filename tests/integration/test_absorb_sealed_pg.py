@@ -2,7 +2,9 @@
 migrated from empty: a repository token, a document source's credential and webhook secret
 and a push source's secret land sealed under this deployment's root, a source's crawl
 approval is cleared, the org's repositories are marked changed under this deployment's
-sequence, and a machine identity whose name another org holds here stays behind; a value
+sequence, a machine identity whose name another org holds here stays behind, and the org's
+grants land in this deployment's head as the source held them, revoked and pending ones
+too; a value
 the source's root does not open refuses the copy and leaves nothing of it; a run that
 finds a copy an earlier run committed takes it while the source matches what the copy
 recorded, whatever this deployment wrote since, and refuses, deleting nothing on either
@@ -159,6 +161,37 @@ async def test_an_absorb_lands_sealed_values_under_this_deployments_root(
     assert await _fetch(target, "SELECT org FROM loom.code_repos_changes") == [(ORG,)]
     bots = await _fetch(target, "SELECT org, name FROM loom.machine_identities ORDER BY org, name")
     assert [tuple(b) for b in bots] == [(ORG, "deploy-bot"), ("other", "ci-bot")]
+
+
+_GRANTS = (
+    "INSERT INTO loom.namespace_grants (org, namespace, subject, role, granted_at, "
+    "granted_by, revoked_at, version, status, pending_role, pending_since) VALUES "
+    "($1, 'team', 'ana@acme.test', 'admin', '2026-01-02 03:04:05+00', 'root', NULL, 7, "
+    "'active', NULL, NULL), "
+    "($1, 'team', 'bo@acme.test', 'writer', '2026-01-02 03:04:05+00', 'ana@acme.test', "
+    "'2026-02-03 04:05:06+00', 9, 'active', NULL, NULL), "
+    "($1, 'docs', 'cy@acme.test', 'reader', '2026-01-02 03:04:05+00', 'ana@acme.test', NULL, "
+    "3, 'pending', 'writer', '2026-03-04 05:06:07+00')"
+)
+
+
+async def test_the_orgs_grants_land_in_this_deployments_head_as_the_source_held_them(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    await _execute(source, (_GRANTS, (ORG,)))
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    report = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+
+    assert report.tables["namespace_grants"] == 3
+    read = "SELECT * FROM loom.namespace_grants WHERE org = $1 ORDER BY namespace, subject"
+    held = [dict(r) for r in await _fetch(source, read, ORG)]
+    landed = [dict(r) for r in await _fetch(target, read, ORG)]
+    assert len(held) == 3 and landed == held
 
 
 async def test_a_value_the_source_root_does_not_open_refuses_the_copy(

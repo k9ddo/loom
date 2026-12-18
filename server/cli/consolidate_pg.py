@@ -87,6 +87,7 @@ CARRIED: frozenset[str] = frozenset(
         "memory_revisions",
         "memory_usage_counters",
         "namespace_calibration",
+        "namespace_grants",
         "namespace_invites",
         "namespaces",
         "org_admins",
