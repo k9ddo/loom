@@ -364,7 +364,9 @@ A hold, for a refused key, a gateway's refusal or an unanswered probe, applies t
 writer, not only to the call's rows. The next selections still take the writer's other
 rows and hold them without a call, each with the hold's retry time. The stub statement
 reads the oldest `embedding_worker_batch_size` rows of the newest
-`embedding_worker_batch_size` x 4 by version. A writer held with more newer stubs than
+`embedding_worker_batch_size` x 4 by version, each key judged by its newest row: a key the
+worker has filled keeps its stub version in the table until a merge, newer than the stubs
+the same write queued that wait, and takes no place among them. A writer held with more newer stubs than
 those selections set aside before the hold ends, about `embedding_worker_batch_size` x (30
 seconds / `embedding_worker_interval_seconds` + 4) for an unanswered probe, 1000 with the
 defaults, keeps the other writers' older rows out of every selection for as long as its

@@ -586,7 +586,9 @@ def test_the_stub_query_leaves_out_switched_off_orgs() -> None:
     sent: list[tuple[str, dict[str, Any]]] = []
 
     class _CH:
-        async def query_all(self, sql: str, params: dict[str, Any]) -> list[Any]:
+        async def query_all(
+            self, sql: str, params: dict[str, Any], settings: dict[str, Any] | None = None
+        ) -> list[Any]:
             sent.append((sql, params))
             return []
 
