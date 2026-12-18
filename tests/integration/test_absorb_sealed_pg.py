@@ -3,8 +3,8 @@ migrated from empty: a repository token, a document source's credential and webh
 and a push source's secret land sealed under this deployment's root, a source's crawl
 approval is cleared, the org's repositories are marked changed under this deployment's
 sequence, a machine identity whose name another org holds here stays behind, and the org's
-grants land in this deployment's head as the source held them, revoked and pending ones
-too; a value
+grants, groups with their members and collection tree land in this deployment's heads as
+the source held them, revoked, pending and deleted rows too; a value
 the source's root does not open refuses the copy and leaves nothing of it; a run that
 finds a copy an earlier run committed takes it while the source matches what the copy
 recorded, whatever this deployment wrote since, and refuses, deleting nothing on either
@@ -175,23 +175,52 @@ _GRANTS = (
 )
 
 
-async def test_the_orgs_grants_land_in_this_deployments_head_as_the_source_held_them(
+_GROUPS = (
+    "INSERT INTO loom.principal_groups (org, group_id, display_name, external_id, deleted, "
+    "created_at, updated_at, version) VALUES "
+    "($1, 'g-eng', 'Engineering', 'scim-1', false, '2026-01-02 03:04:05.123+00', "
+    "'2026-01-03 03:04:05.456+00', 4), "
+    "($1, 'g-old', 'Old team', '', true, '2026-01-02 03:04:05+00', '2026-01-04 03:04:05+00', 2)"
+)
+_MEMBERS = (
+    "INSERT INTO loom.principal_group_members (org, group_id, member) VALUES "
+    "($1, 'g-eng', 'ana@acme.test'), ($1, 'g-eng', 'bo@acme.test')"
+)
+_COLLECTIONS = (
+    "INSERT INTO loom.collections (org, namespace, parent, owner, created_at, deleted, version) "
+    "VALUES ($1, 'handbook', '', 'ana@acme.test', '2026-01-02 03:04:05.789+00', false, 3), "
+    "($1, 'handbook-hr', 'handbook', 'bo@acme.test', '2026-01-05 03:04:05+00', true, 5)"
+)
+# Each head the copy carries, read back whole in its key's order.
+_HEADS = {
+    "namespace_grants": "namespace, subject",
+    "principal_groups": "group_id",
+    "principal_group_members": "group_id, member",
+    "collections": "namespace",
+}
+
+
+async def test_the_orgs_grants_groups_and_collections_land_in_this_deployments_heads(
     pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source, target = pair
     await _seed(source, SOURCE_ROOT)
-    await _execute(source, (_GRANTS, (ORG,)))
+    await _execute(
+        source, (_GRANTS, (ORG,)), (_GROUPS, (ORG,)), (_MEMBERS, (ORG,)), (_COLLECTIONS, (ORG,))
+    )
     monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
     resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
     report = await absorb_postgres(
         source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
     )
 
-    assert report.tables["namespace_grants"] == 3
-    read = "SELECT * FROM loom.namespace_grants WHERE org = $1 ORDER BY namespace, subject"
-    held = [dict(r) for r in await _fetch(source, read, ORG)]
-    landed = [dict(r) for r in await _fetch(target, read, ORG)]
-    assert len(held) == 3 and landed == held
+    counts = {"namespace_grants": 3, "principal_groups": 2, "principal_group_members": 2}
+    for table, order in _HEADS.items():
+        assert report.tables[table] == counts.get(table, 2), table
+        read = f"SELECT * FROM loom.{table} WHERE org = $1 ORDER BY {order}"
+        held = [dict(r) for r in await _fetch(source, read, ORG)]
+        landed = [dict(r) for r in await _fetch(target, read, ORG)]
+        assert held and landed == held, table
 
 
 async def test_a_value_the_source_root_does_not_open_refuses_the_copy(
