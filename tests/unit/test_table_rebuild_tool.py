@@ -539,23 +539,32 @@ def test_a_copy_never_names_a_computed_column() -> None:
     assert tr.insertable_columns(_Cols(), "t") == ["k", "d"]
 
 
-def _final_stage_copies() -> list[PurePosixPath]:
-    """The build-context paths the final stage of the Dockerfile copies."""
+def _in_image(path: PurePosixPath) -> list[PurePosixPath]:
+    """Where the final stage of the Dockerfile puts a build-context path, relative to its
+    WORKDIR: a destination ending in / takes a copied file's name, and a copied
+    directory's contents land under its destination."""
     final = (REPO_ROOT / "Dockerfile").read_text().rsplit("\nFROM ", 1)[1]
-    sources: list[PurePosixPath] = []
+    landed: list[PurePosixPath] = []
     for line in final.splitlines():
         words = line.split()
-        if words[:1] == ["COPY"] and not any(w.startswith("--from=") for w in words):
-            sources += [PurePosixPath(w) for w in words[1:-1] if not w.startswith("--")]
-    return sources
+        if words[:1] != ["COPY"] or any(w.startswith("--from=") for w in words):
+            continue
+        *sources, dest = [w for w in words[1:] if not w.startswith("--")]
+        for src in map(PurePosixPath, sources):
+            if src == path:
+                landed.append(
+                    PurePosixPath(dest, path.name) if dest.endswith("/") else PurePosixPath(dest)
+                )
+            elif src in path.parents:
+                landed.append(PurePosixPath(dest, path.relative_to(src)))
+    return landed
 
 
 def test_the_image_ships_the_tool_the_boot_refusal_names() -> None:
     # a declared rebuild of a table that holds rows refuses at boot and names TOOL, which a
-    # Docker or Helm operator runs from the new image: it needs the module and the
-    # __init__.py of each package on its module path
+    # Docker or Helm operator runs from the new image as `python -P -m` from its WORKDIR: it
+    # needs the module and the __init__.py of each package on its module path, each at its
+    # own path there
     module = PurePosixPath(tr.TOOL)
-    wanted = [module, *(package / "__init__.py" for package in module.parents[:-1])]
-    copies = _final_stage_copies()
-    for path in wanted:
-        assert any(src == path or src in path.parents for src in copies), path
+    for path in [module, *(package / "__init__.py" for package in module.parents[:-1])]:
+        assert path in _in_image(path), path

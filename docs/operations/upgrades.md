@@ -624,15 +624,24 @@ Upgrading to the first release after 1.4 does not roll: it is
 1. Read the release's [GitHub Release](https://github.com/ClickHouse/loom/releases) notes
    for operator steps (new settings, backfills a deployment must run) and the
    client-visible wire changes.
-2. From the new build's checkout, against the production ClickHouse, run
-   `loom migrate --dry-run --strict`. It lists what the boot will apply and stops on
-   ledger problems ([troubleshooting](./troubleshooting.md#migrations-pending-or-checksum-drift)).
+2. From the new build's checkout, or a container of the new image with the deployment's
+   settings, against the production ClickHouse, run `loom migrate --dry-run --strict`. It
+   lists what the boot will apply and stops on ledger problems
+   ([troubleshooting](./troubleshooting.md#migrations-pending-or-checksum-drift)).
    If the release declares a table rebuild, run `scripts/ops/table_rebuild.py` for that
-   table now, with the command the boot's refusal names:
-   `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`, then again with
-   `--yes`. The image carries the tool, so a container of the new image with the
-   deployment's `LOOM_CH_*` runs it.
-   A deployment of the Postgres authority moving to a build that keeps
+   table now, the same way, as the boot's refusal names it: with `--dry-run`, then again
+   with `--yes` in place of `--dry-run`. With the installer, `X.Y.Z` being the new release:
+
+   ```bash
+   dir=${LOOM_INSTALL_DIR:-$HOME/.loom}
+   LOOM_VERSION=X.Y.Z docker compose --project-directory "$dir" run --rm --no-deps loom \
+     python -P -m scripts.ops.table_rebuild --table <t> --dry-run
+   ```
+
+   With `compose.yaml` from a checkout, the same there without `--project-directory`. On
+   Helm, run it in a Job made from the web pod's spec with its container's `image` at the
+   new tag, as [restoring one store](./backup-and-recovery.md#restoring-one-store) runs the
+   reconcile. A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
    hand: the newer build refuses to boot with it set, and under that authority no
    retention TTL reaches `loom.documents`, and a namespace's `retention_days` does not
@@ -647,6 +656,7 @@ Upgrading to the first release after 1.4 does not roll: it is
    the newer build's first migrating boot creates the org triggers, so an older pod
    still running there has every insert of a tenant org's row refused (an unmapped
    error to its callers) until it is replaced: roll the cell out in one step.
+
 3. Complete the write pause and settlement steps of the
    [memory writer fence cutover](#memory-writer-fence-cutover) before starting a
    fence-aware build over writers that do not take those fences.
