@@ -641,14 +641,17 @@ Upgrading to the first release after 1.4 does not roll: it is
      table. Run that rename first, then `--rollback --yes`, which copies the rows written
      since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again.
    - Some refusals wait for an earlier pending file. A `--yes` that stops on
-     `differs on [...]` needs a column that file adds, as migration 272's rebuild of
-     `operator_edges` needs migration 257's. A precheck can name a command that reads a
-     table that file creates, as migration 200's names one that needs migration 199's.
-     Apply the files before the refused one with `loom migrate --target <n>`, `<n>` the
-     number of the file before it, then run `--restart --yes` or the precheck's command.
-     From 1.4, do that only after step 5 of [the full stop](#the-full-stop-from-14). Under
-     the Postgres authority it applies the release's Postgres files too: first run the lock
-     check of step 3 until it lists no holder.
+     `does not restate its columns (differs on [...])` can need a column that file adds,
+     as migration 272's rebuild of `operator_edges` needs migration 257's. A precheck can
+     name a command that reads a table that file creates, as migration 200's names one
+     that needs migration 199's. Apply the files before the refused one with
+     `loom migrate --target <n>`, `<n>` the number of the file before it, then run
+     `--restart --yes` or the precheck's command. From 1.4, do that only after step 5 of
+     [the full stop](#the-full-stop-from-14). Under the Postgres authority it applies the
+     release's Postgres files too: first run the lock check of step 3 until it lists no
+     holder. A column changed by hand, such as its codec or default, stops `--yes` on the
+     same `differs on`, and `--target` does not clear that: set the column back to what the
+     migrations declare, then run `--restart --yes`.
 
    Then run the dry run again, the same way, until it passes: a later file's refusal shows
    only once the files before it pass. With the installer, `X.Y.Z` being the new release:
@@ -659,7 +662,7 @@ Upgrading to the first release after 1.4 does not roll: it is
      LOOM_VERSION=X.Y.Z docker compose --project-directory "$dir" run --rm --no-deps loom "$@"
    }
    new_image loom migrate --dry-run --strict
-   # If it refuses a table rebuild, for that table, then the dry run again:
+   # If it refuses a table rebuild, run these two for that table, then the dry run again:
    new_image python -P -m scripts.ops.table_rebuild --table <t> --dry-run
    new_image python -P -m scripts.ops.table_rebuild --table <t> --yes
    ```
@@ -699,7 +702,7 @@ Upgrading to the first release after 1.4 does not roll: it is
      kubectl -n loom delete job "$1"
    }
    new_job loom-migrate-check 'loom migrate --dry-run --strict'
-   # If it refuses a table rebuild, for that table, then the dry run again:
+   # If it refuses a table rebuild, run these two for that table, then the dry run again:
    new_job loom-table-rebuild 'python -P -m scripts.ops.table_rebuild --table <t> --dry-run'
    new_job loom-table-rebuild 'python -P -m scripts.ops.table_rebuild --table <t> --yes'
    ```
