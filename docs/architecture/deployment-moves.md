@@ -72,10 +72,11 @@ the files a build carries (`server/identity/domain/deployment_versions.py`, read
 `server/cli/deployment_version.py`). Three rules follow, so that no step changes a type and
 a version at once and none reads rows another version wrote:
 
-- **An upgrade keeps the type**, from the release line before (`server/core/schema/upgrade_floor.py`):
-  `loom migrate` and the boot refuse stores whose ledger stops short of that line's newest
-  migration, and name the release to upgrade to first. An empty ledger is a new deployment.
-  Each release sets the floor to the line it follows.
+- **An upgrade keeps the type**, from the release line before
+  (`server/core/schema/upgrade_floor.py`): `loom migrate` and the boot refuse stores whose
+  ledger stops short of that line's newest migration, and name the release to upgrade to
+  first. An empty ledger is a new deployment. Each release sets the floor to the line it
+  follows.
 - **A move changes the type of a deployment at this version.** `loom deployment move`
   reads the source's ClickHouse and Postgres ledgers before its plan and refuses any
   pending or unknown migration, and never migrates the source itself. A move run with
@@ -222,13 +223,14 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   and the orgs it brings otherwise. An org the source takes on between passes leaves `*`
   the same: that run's digest differs, so each partition is judged by its tally over the
   run's orgs, and one holding the new org's rows is copied again. Once a `*` absorb has
-  begun, a first run of some of its orgs is refused, as it would copy them twice. A later run copies again only a partition whose parts or tally changed,
-  after deleting the orgs' rows the earlier pass attached there (the orgs held nothing here
-  before the first pass, so those rows are the absorb's own). A pass while the source serves (`--live`) holds back the identity tables
-  (`IDENTITY_LAST`), so nobody signs in to an org still landing; the last pass, with the
-  source stopped, attaches them and records the absorb in this deployment's
-  `deployment_moves` (state `moved`). A later run of the same absorb reads that row and
-  copies nothing: a copy then would bring the source's fence along.
+  begun, a first run of some of its orgs is refused, as it would copy them twice. A later
+  run copies again only a partition whose parts or tally changed, after deleting the orgs'
+  rows the earlier pass attached there (the orgs held nothing here before the first pass,
+  so those rows are the absorb's own). A pass while the source serves (`--live`) holds
+  back the identity tables (`IDENTITY_LAST`), so nobody signs in to an org still landing;
+  the last pass, with the source stopped, attaches them and records the absorb in this
+  deployment's `deployment_moves` (state `moved`). A later run of the same absorb reads
+  that row and copies nothing: a copy then would bring the source's fence along.
 - **Fencing the source.** Once no active org of the source is left, the source's
   `deployment_moves` takes the row a move writes (role `source`, state `moved`), and its
   boot refuses. When it keeps other orgs, the absorbed ones are suspended in its own org
@@ -247,40 +249,50 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   (`Absorb.after_copy`): this deployment's blob GC deletes a ClickHouse bytes row no
   Postgres catalog row names once it is `document_blob_min_age_seconds` old, the copied
   rows keep the source's write times, and the catalog comes with the Postgres copy. So the
-  last pass copies every original, and takes as long as their bytes. It is one transaction on this
-  deployment's Postgres: copy each carried table's rows of the orgs in foreign-key order
-  with the triggers on (the task counts are derived from the copied tasks), compare each
-  table's count and row-hash sum with the source's, copy again the originals the blob GC
-  may have taken, raise the sequences, commit. Once it commits the orgs' bots and accounts
-  act here, so nothing of the orgs is deleted here after it: every later last pass finds
-  their rows, compares them with the source's, and takes them as the copy while they
-  match or refuses, naming the tables, once either side wrote since. This deployment's
-  own workers write the orgs' vector index and postings state (`chunk_vector_state`) from
-  the chunks the ClickHouse passes landed, before the copy and after it (`WORKER_STATE`):
-  the copy writes the source's row over theirs where both hold its key, as it matches
-  the ClickHouse rows the passes copied, keeps the rest, and neither the finding of an
-  earlier copy nor a comparison reads that table. Its record in
-  `move_partitions` (table `postgres`) refuses a pass while the source serves from then
-  on. Every Postgres org table has one class, checked against the erasure's list:
-  carried, each sealed value sealed again under this deployment's root (the registry's
-  columns, and those of the repository and document-source registries, whose heads hold
-  them in Postgres), a crawl approval cleared and a bot landed as in the ClickHouse copy;
-  a queue to the source's ClickHouse, which must be empty (`OWED`: a delivery there would
-  name a ClickHouse whose copy is here already, a re-sent task event would land twice, and
-  a security mirror the ClickHouse copy brings would stay behind its head; a records
-  commit's unsent `record.publish` job refuses it too, while a finished one is carried);
-  left behind
-  (the source's sends, claims, enrolled workers, replays, cache counters, sign-in state,
-  upstream budgets and read-your-writes marks); or derived (`task_counts`, and each org's
-  mark in `code_repos_changes`, taken from this deployment's sequence so that every
-  process reads the copied repositories). The copy needs the journal's hourly
-  partitions for the rows' hours: its session holds the journal's partition lock, adds
-  them with the partition worker's statements, and keeps the drops off until it commits.
-  Each sequence is raised to the source's value, never lowered. The security mirror's
-  deliveries hold the last pass back whatever org they name. A source of this shape
-  is absorbed whole: off a cell it keeps no org directory, so it could not refuse the
-  orgs it gave away. A ClickHouse-only source moves up to this shape first: building an
-  org's Postgres rows from ClickHouse is the authority switch's work, not the absorb's.
+  last pass copies every original, and takes as long as their bytes. The copy is one
+  transaction on this deployment's Postgres: copy each carried table's rows of the orgs in
+  foreign-key order with the triggers on (the task counts are derived from the copied
+  tasks), compare each table's count and row-hash sum with the source's, write the
+  absorb's row in `loom.absorb_copies` (the orgs, and the source's rows of them in each
+  carried table by count and hash sum, every column and bot counted), copy again the
+  originals the blob GC may have taken, raise the sequences, commit.
+- **After the Postgres copy commits**, the orgs' bots and accounts act here, so nothing of
+  the orgs is deleted here (`Absorb.committed`, from the absorb's `absorb_copies` row or
+  the copy in this run). A later last pass compares the source alone with that row, as
+  serving the orgs changes their rows here and the stopped source's must not change: it
+  takes the copy while they match, and refuses, naming the tables, once the source wrote
+  or holds other orgs (`consolidate_ch.Diverged`). Rows of the orgs here with no such row
+  refuse the copy: no absorb copy wrote them. A ClickHouse unit recorded before the commit
+  whose source rows changed refuses alike. One no run recorded (an originals or identity
+  table the run stopped before) is copied without the delete when this deployment holds
+  none of the orgs' rows there, recorded when it holds the source's alone (a run that
+  stopped between its attach and its record), and refuses when it holds others. The row
+  also refuses a pass while the source serves. This deployment's own workers write the
+  orgs' vector index and postings state (`chunk_vector_state`) from the chunks the
+  ClickHouse passes landed, before the copy and after it (`WORKER_STATE`): the copy writes
+  the source's row over theirs where both hold its key, as it matches the ClickHouse rows
+  the passes copied, keeps the rest, and the finding of rows here does not read that
+  table.
+- **Which Postgres tables.** Every Postgres org table has one class, checked against the
+  erasure's list: carried, each sealed value sealed again under this deployment's root
+  (the registry's columns, and those of the repository and document-source registries,
+  whose heads hold them in Postgres), a crawl approval cleared and a bot landed as in the
+  ClickHouse copy; a queue to the source's ClickHouse, which must be empty (`OWED`: a
+  delivery there would name a ClickHouse whose copy is here already, a re-sent task event
+  would land twice, and a security mirror the ClickHouse copy brings would stay behind its
+  head; a records commit's unsent `record.publish` job refuses it too, while a finished
+  one is carried); left behind (the source's sends, claims, enrolled workers, replays,
+  cache counters, sign-in state, upstream budgets and read-your-writes marks); or derived
+  (`task_counts`, and each org's mark in `code_repos_changes`, taken from this
+  deployment's sequence so that every process reads the copied repositories). The copy
+  needs the journal's hourly partitions for the rows' hours: its session holds the
+  journal's partition lock, adds them with the partition worker's statements, and keeps
+  the drops off until it commits. Each sequence is raised to the source's value, never
+  lowered. The security mirror's deliveries hold the last pass back whatever org they
+  name. A source of this shape is absorbed whole: off a cell it keeps no org directory, so
+  it could not refuse the orgs it gave away. A ClickHouse-only source moves up to this
+  shape first: building an org's Postgres rows from ClickHouse is the authority switch's
+  work, not the absorb's.
 - **The caches.** The landing ends as a write of the orgs' grants does
   (`grant_cache.changed` for each kind, and under the Postgres authority a bump of the
   orgs' cache generations with its notices), so this deployment's processes serve the
@@ -299,8 +311,9 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   while a copy runs, and the next run resumes from the record. The source's orgs are named
   in the transfer's org index before a row of them lands, so an erasure of one finds the
   absorb; they are read once the source passed the checks a pass runs first, so a source
-  of another version is refused for it before a table it may lack is read. No replica serves or runs an absorb until every replica runs the migration that
-  adds the two columns (`ABSORB_MIGRATION`): an older worker would read one as an upload.
+  of another version is refused for it before a table it may lack is read. No replica
+  serves or runs an absorb until every replica runs the migration that adds the two
+  columns (`ABSORB_MIGRATION`): an older worker would read one as an upload.
 - **Originals and offloads in a bucket.** An original the source keeps as an object is
   copied, inside the store, into this deployment's bucket under its own prefix, keeping
   the key's last four segments (`<org>/<namespace>/<sha256>/<write id>`), before the row
@@ -309,11 +322,11 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   Under the Postgres authority a context offload's object goes the same way, under this
   deployment's offloads root beside its originals' (`<prefix>-offloads`, keeping
   `<org>/<namespace>/<user_id>/<write id>`); an offload whose bytes are a ClickHouse row
-  (`ch:<key>`) keeps its location, as the ClickHouse passes copy that row. This deployment then
-  reads and erases its own objects, and the source deleting its copy of an org deletes
-  none of them. A copy whose rows took longer than half of `document_blob_min_age_seconds`
-  to land is copied again, since the blob GC deletes an original no row names once it is
-  that old.
+  (`ch:<key>`) keeps its location, as the ClickHouse passes copy that row. This deployment
+  then reads and erases its own objects, and the source deleting its copy of an org
+  deletes none of them. A copy whose rows took longer than half of
+  `document_blob_min_age_seconds` to land is copied again, since the blob GC deletes an
+  original no row names once it is that old.
 - **What it refuses.** Two deployments of different types or versions, a source whose
   switch to Postgres has begun and not finished (`migrating`), an org name that names no
   tenant, originals in a
@@ -335,9 +348,9 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
 - `scripts/gates/deployment_moves.py` (CI job `deployment-moves`,
   `make test-deployment-moves`): the newest release seeds an empty ClickHouse of the
   release its chart pins and indexes a repository, a move with this build refuses the
-  deployment until it is upgraded, and this build upgrades it in place; 200,000 agent events over
-  three months and 3,000 memories are added; then the deployment moves onto another
-  ClickHouse, takes Postgres beside it through the switch, and moves onto another
+  deployment until it is upgraded, and this build upgrades it in place; 200,000 agent
+  events over three months and 3,000 memories are added; then the deployment moves onto
+  another ClickHouse, takes Postgres beside it through the switch, and moves onto another
   ClickHouse and a newer Postgres major. After each step the target serves, the scenario
   verifies, a sample of the memories and the event count read back, and the stores moved
   away from refuse to boot. A Loom Lite installation moves to ClickHouse and Postgres in
@@ -348,10 +361,10 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   address under another org name; on ClickHouse and Postgres, a team whose queues drained
   before it stopped. A team that started on the newest release is refused until it is
   upgraded in place (on ClickHouse and Postgres, the upgrade of that type). The teams keep
-  their originals in buckets of their own or under prefixes of their own, which they
-  empty once absorbed. Every org reads back on the central deployment without a restart,
-  an absorbed one whole with its code index and original files, and each source left
-  empty refuses to boot.
+  their originals in buckets of their own or under prefixes of their own, which they empty
+  once absorbed. Every org reads back on the central deployment without a restart, an
+  absorbed one whole with its code index and original files, and each source left empty
+  refuses to boot.
 - `tests/unit/test_absorb_tables.py`, `tests/unit/test_absorb_postgres.py`: each table an
   absorb copies, leaves behind or derives, the refusals, the source's fence, and the order
   of the Postgres copy. `tests/unit/test_instance_absorb_op.py`: `instance.absorb`'s

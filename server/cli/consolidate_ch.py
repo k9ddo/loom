@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from server.cli import absorb_objects, move_ch
 from server.cli.move_ch import Endpoint, Table
@@ -210,6 +210,9 @@ class Absorb:
     # authority the originals' rows, as this deployment's blob GC deletes a ClickHouse bytes
     # row no Postgres catalog row names, and the catalog comes with the Postgres copy.
     after_copy: frozenset[str] = frozenset()
+    # The Postgres copy committed, in an earlier run or by `before_identity` in this one: the
+    # orgs are served here from then on, so no unit deletes their rows here (`_Unit.absorb`).
+    committed: bool = False
     # Asked before each table and partition: true ends the pass there (its worker's pass was
     # cut off), and a later run resumes from what the record holds.
     stop: Callable[[], bool] = lambda: False
@@ -231,6 +234,11 @@ class Absorb:
 
 class Stopped(RuntimeError):
     """The absorb's `stop` said so: what it copied is recorded, and a later run resumes."""
+
+
+class Diverged(move_ch.MoveRefused):
+    """A side wrote rows of the orgs after the Postgres copy committed, from when they are
+    served here: no run copies over either side, so a rerun refuses alike."""
 
 
 def bot_filter(dst: Any, database: str, orgs: Sequence[str]) -> Filter:
@@ -338,6 +346,7 @@ class _Unit:
         # A unit copied before whose rows of the orgs the source no longer holds.
         gone = {p: "" for p in done if p not in units and done[p].rows}
         todo: dict[str, str] = {}
+        diverged: list[str] = []
         for pid, sets in {**units, **gone}.items():
             if pid in done and done[pid].parts == sets:
                 continue
@@ -348,7 +357,22 @@ class _Unit:
                 if (now[0], now[1]) == (done[pid].rows, done[pid].checksum):
                     record(self.dst, self.a, self.table.name, pid, sets, now)
                     continue
+            if self.a.committed:
+                verdict = self._after_copy(pid, sets, done)
+                if verdict == "diverged":
+                    diverged.append(pid)
+                elif verdict == "copy":
+                    todo[pid] = sets
+                continue
             todo[pid] = sets
+        if diverged:
+            raise Diverged(
+                f"{self.table.name}: the source's rows of these orgs in "
+                f"{', '.join(sorted(diverged)[:5])} changed since the Postgres copy "
+                "committed, or this deployment wrote rows of them there. The orgs have been "
+                "served here since that copy, so neither side is overwritten: keep the source "
+                "stopped from the last pass on"
+            )
         if not todo:
             return
         staging = move_ch.create_staging(
@@ -363,6 +387,27 @@ class _Unit:
                 tr.rows += tally[0]
         finally:
             self.dst.command(f"DROP TABLE IF EXISTS {self._q(staging)} SYNC")
+
+    def _after_copy(
+        self, pid: str, sets: str, done: Mapping[str, Done]
+    ) -> Literal["copy", "kept", "diverged"]:
+        """What becomes of a unit whose source parts changed or that no run recorded, once
+        the Postgres copy committed and the orgs are served here, so that no unit deletes a
+        row of theirs. A recorded one whose source rows changed diverged. An unrecorded one
+        is copied where this deployment holds none of the orgs' rows, kept and recorded
+        where it holds the source's alone (a run that stopped between its attach and its
+        record), and diverged where it holds others."""
+        if pid in done:
+            return "diverged"
+        part = None if pid == move_ch.WHOLE else pid
+        db = self.a.target.database
+        here = org_tally(self.dst, db, self.table, self.a.orgs, part, skip=self.rewritten)
+        if not here[0]:
+            return "copy"
+        if here != self._tally(pid):
+            return "diverged"
+        record(self.dst, self.a, self.table.name, pid, sets, here)
+        return "kept"
 
     def _tally(self, pid: str) -> tuple[int, int]:
         """The orgs' rows of a source unit, by count and hash, as the record keeps them."""
@@ -380,8 +425,12 @@ class _Unit:
         return f"{move_ch.quoted(self.a.target.database)}.{move_ch.quoted(name)}"
 
     def _copy(self, pid: str | None, staging: str) -> tuple[int, int]:
-        """Replace the orgs' rows of one unit here with the source's; their tally."""
-        self._drop_ours(pid)
+        """Replace the orgs' rows of one unit here with the source's; their tally. Once the
+        Postgres copy committed, the unit holds none of their rows here (`_after_copy`), and
+        what this deployment writes there meanwhile stays: the check after the attach then
+        fails, and a rerun refuses."""
+        if not self.a.committed:
+            self._drop_ours(pid)
         self.dst.command(f"TRUNCATE TABLE {self._q(staging)}")
         self._stage(pid, staging)
         for part in _staged_partitions(self.dst, self.a.target.database, staging):

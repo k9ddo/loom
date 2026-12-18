@@ -3,19 +3,22 @@ migrated from empty: a repository token, a document source's credential and webh
 and a push source's secret land sealed under this deployment's root, a source's crawl
 approval is cleared, the org's repositories are marked changed under this deployment's
 sequence, and a machine identity whose name another org holds here stays behind; a value
-the source's root does not open refuses the copy and leaves nothing of it; and a run that
-finds a copy an earlier run committed takes it while it matches the source, and refuses,
-deleting nothing on either side, once either side wrote since
+the source's root does not open refuses the copy and leaves nothing of it; a run that
+finds a copy an earlier run committed takes it while the source matches what the copy
+recorded, whatever this deployment wrote since, and refuses, deleting nothing on either
+side, once the source wrote since; and rows of the org that no absorb copy wrote refuse
 (`server/cli/consolidate_pg.py`, `absorb_postgres`)."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 
+from server.cli.consolidate_ch import Diverged
 from server.cli.consolidate_pg import absorb_postgres
 from server.cli.move_ch import MoveRefused
 from server.core import secrets_at_rest
@@ -27,6 +30,11 @@ pytestmark = pytest.mark.asyncio
 SOURCE_ROOT = "absorbed-root-secret-0123456789abcdef"
 TARGET_ROOT = "central-root-secret-0123456789abcdef"
 ORG = "acme"
+ABSORB = f"absorb:source-deployment:{ORG}"
+
+
+def _quiet(_line: str) -> None:
+    pass
 
 
 @pytest.fixture
@@ -119,7 +127,9 @@ async def test_an_absorb_lands_sealed_values_under_this_deployments_root(
     )
     monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
     resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
-    report = await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
+    report = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
 
     assert report.tables["code_repos"] == 1 and report.tables["knowledge_sources"] == 1
     (repo,) = await _fetch(
@@ -159,35 +169,71 @@ async def test_a_value_the_source_root_does_not_open_refuses_the_copy(
     monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
     resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
     with pytest.raises(MoveRefused, match="the source's root secret does not open"):
-        await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
+        await absorb_postgres(
+            source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+        )
     for table in ("code_repos", "knowledge_sources", "machine_identities", "code_repos_changes"):
         assert await _fetch(target, f"SELECT 1 FROM loom.{table} WHERE org = $1", ORG) == []
+    assert await _fetch(target, "SELECT 1 FROM loom.absorb_copies") == []
 
 
 @pytest.mark.parametrize("written", ["", "here", "there"])
 async def test_a_copy_an_earlier_run_committed_is_taken_or_refused_and_never_deleted(
     pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch, written: str
 ) -> None:
-    """The copy committed and its record was not written: the orgs are served here since,
-    so a bot of theirs may have written. A rerun deletes nothing of theirs here."""
+    """The copy committed and a later step of its pass stopped: the orgs are served here
+    since, so a bot of theirs may have written. A rerun compares the source with what the
+    copy recorded, and deletes nothing of theirs on either side."""
     source, target = pair
     await _seed(source, SOURCE_ROOT)
     monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
     resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
-    first = await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
+    first = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    (row,) = await _fetch(target, "SELECT absorb_id, orgs, tallies::text FROM loom.absorb_copies")
+    assert (row["absorb_id"], row["orgs"]) == (ABSORB, [ORG])
+    assert json.loads(row["tallies"])["machine_identities"][0] == 2
     add_bot = "INSERT INTO loom.machine_identities (org, name, active) VALUES ($1, $2, true)"
     if written:
         await _execute(target if written == "here" else source, (add_bot, (ORG, "late-bot")))
-    again = absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
-    if not written:
-        assert (await again).tables == {t: n for t, n in first.tables.items() if n}
-    else:
-        with pytest.raises(MoveRefused, match="machine_identities") as e:
+    again = absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    if written == "there":
+        with pytest.raises(Diverged, match="machine_identities") as e:
             await again
         assert "neither side is overwritten" in str(e.value)
+    else:
+        report = await again
+        assert report.copied_before
+        assert report.tables == {t: n for t, n in first.tables.items() if n}
     names = await _fetch(target, "SELECT name FROM loom.machine_identities WHERE org = $1", ORG)
     expected = {"ci-bot", "deploy-bot"} | ({"late-bot"} if written == "here" else set())
     assert {r["name"] for r in names} == expected
+
+
+async def test_rows_of_the_orgs_no_absorb_copy_wrote_refuse_the_copy(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    await _execute(
+        target,
+        (
+            "INSERT INTO loom.machine_identities (org, name, active) VALUES ($1, 'mine', true)",
+            (ORG,),
+        ),
+    )
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    with pytest.raises(MoveRefused, match="no absorb copy wrote .machine_identities 1"):
+        await absorb_postgres(
+            source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+        )
+    names = await _fetch(target, "SELECT name FROM loom.machine_identities WHERE org = $1", ORG)
+    assert [r["name"] for r in names] == ["mine"]
+    assert await _fetch(target, "SELECT 1 FROM loom.absorb_copies") == []
 
 
 _STATE = (
@@ -212,7 +258,9 @@ async def test_the_vector_state_this_deployments_workers_wrote_is_written_over_a
     )
     monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
     resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
-    first = await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
+    first = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
     assert first.tables["chunk_vector_state"] == 1
     state = "SELECT namespace, slot, value FROM loom.chunk_vector_state WHERE org = $1 ORDER BY 1"
     landed = [("notes", "terms", "swept"), ("team", "method", "hnsw")]
@@ -225,8 +273,10 @@ async def test_the_vector_state_this_deployments_workers_wrote_is_written_over_a
             (ORG,),
         ),
     )
-    again = await absorb_postgres(source, target, [ORG], reseal=resealer, progress=lambda _: None)
-    assert "chunk_vector_state" not in again.tables and again.tables
+    again = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    assert again.copied_before and again.tables["chunk_vector_state"] == 1
     landed[0] = ("notes", "terms", "swept again")
     assert [tuple(r) for r in await _fetch(target, state, ORG)] == landed
 
@@ -264,8 +314,9 @@ async def test_an_offload_lands_naming_its_object_s_copy_beside_this_deployments
         target,
         [ORG],
         reseal=None,
-        progress=lambda _: None,
+        progress=_quiet,
         relocation=absorb_objects.Relocation("s3://central/loom"),
+        absorb_id=ABSORB,
     )
     copy = f"s3://central/loom-offloads/{tail}"
     assert copies == [(f"s3://team/loom-offloads/{tail}", copy)] and report.objects == 1

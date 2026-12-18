@@ -6,10 +6,11 @@ from __future__ import annotations
 import argparse
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from server.cli import absorb_objects, instance_absorb
+from server.cli import absorb_objects, instance_absorb, move_ch
 from server.cli import consolidate_ch as cc
 from server.cli.secrets import SEALED
 from server.identity.store.deployment_moves import MOVE_COLUMNS
@@ -348,11 +349,10 @@ def test_a_unit_recorded_for_other_orgs_is_judged_by_its_tally() -> None:
 def test_a_pass_while_the_source_serves_refuses_once_its_postgres_was_copied() -> None:
     live = instance_absorb.Request(clickhouse="https://h", live=True)
     last = instance_absorb.Request(clickhouse="https://h")
-    copied = {instance_absorb.PG_RECORD: object()}
     with pytest.raises(instance_absorb.AbsorbRefused, match="finish with the last pass"):
-        instance_absorb._check_pass(live, copied)
-    instance_absorb._check_pass(last, copied)
-    instance_absorb._check_pass(live, {})
+        instance_absorb._check_pass(live, True)
+    instance_absorb._check_pass(last, True)
+    instance_absorb._check_pass(live, False)
 
 
 @pytest.mark.parametrize("org", ["*", "-", ""])
@@ -458,3 +458,82 @@ def test_originals_both_stores_name_are_planned_once_and_each_root_is_probed_onc
         "  4 originals are objects under s3://team/loom/originals: each is copied into "
         "s3://central/loom/originals before its row lands"
     ]
+
+
+def _units_after_copy(
+    monkeypatch: pytest.MonkeyPatch, committed: bool, units: dict[str, tuple[Any, ...]]
+) -> tuple[list[str], list[str], list[str]]:
+    """Drive one table's absorb over `units`: partition id -> (the record an earlier pass
+    left: "same" parts, "old" ones or None; the source's parts; the source's tally; this
+    deployment's tally, which a record holds). The partitions copied, the records written,
+    and the partitions this deployment deleted from."""
+    src, dst = object(), argparse.Namespace(command=lambda *a, **k: None)
+    endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
+    a = cc.Absorb(endpoint, endpoint, ["globex"], "r", "absorb:d:globex", None)
+    a.committed = committed
+    table = move_ch.Table("memory", "MergeTree", (), "toYYYYMM(created_at)")
+    parts = {p: move_ch.Partition(p, f"{a.org_set}/{u[1]}", 1, 1) for p, u in units.items()}
+    copied: list[str] = []
+    recorded: list[str] = []
+    dropped: list[str] = []
+
+    def tally(client: Any, db: str, t: Any, orgs: Any, part: Any, **kw: Any) -> tuple[int, int]:
+        return units[part][2] if client is src else units[part][3]
+
+    monkeypatch.setattr(
+        move_ch,
+        "partitions",
+        lambda c, db, t: {p: move_ch.Partition(p, u[1], 1, 1) for p, u in units.items()},
+    )
+    monkeypatch.setattr(
+        cc, "_org_partitions", lambda c, db, t, orgs, extra: dict.fromkeys(units, 1)
+    )
+    monkeypatch.setattr(cc, "org_tally", tally)
+    monkeypatch.setattr(cc, "record", lambda d, a, t, pid, sets, tally: recorded.append(pid))
+    monkeypatch.setattr(move_ch, "create_staging", lambda *a: "staging")
+    monkeypatch.setattr(cc._Unit, "_stage", lambda self, pid, staging: None)
+    monkeypatch.setattr(cc, "_staged_partitions", lambda *a: [])
+    monkeypatch.setattr(cc._Unit, "_drop_ours", lambda self, pid: dropped.append(pid))
+    monkeypatch.setattr(cc._Unit, "_verify", lambda self, pid: (copied.append(pid), (1, 1))[1])
+    done = {
+        p: cc.Done(parts[p].parts if u[0] == "same" else "old", *u[3])
+        for p, u in units.items()
+        if u[0]
+    }
+    unit = cc._Unit(a, src, dst, table, table, None)
+    unit.absorb(done, cc.TableReport("memory"))
+    return copied, recorded, dropped
+
+
+def test_once_the_postgres_copy_committed_no_unit_deletes_a_row_of_the_orgs_here(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    landing = {
+        "unchanged": ("same", "p1", (3, 7), (3, 7)),
+        "merged": ("old", "p2", (3, 7), (3, 7)),
+        "new": (None, "p3", (2, 5), (0, 0)),
+        "attached": (None, "p4", (2, 5), (2, 5)),
+    }
+    copied, recorded, dropped = _units_after_copy(monkeypatch, True, landing)
+    assert (copied, sorted(recorded), dropped) == (["new"], ["attached", "merged", "new"], [])
+    # Before the commit, the same units are copied over what an earlier pass attached.
+    copied, recorded, dropped = _units_after_copy(monkeypatch, False, landing)
+    assert (sorted(copied), sorted(dropped)) == (["attached", "new"], ["attached", "new"])
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        ("old", "p2", (4, 9), (3, 7)),  # the source wrote since the copy
+        (None, "p3", (2, 5), (1, 4)),  # this deployment wrote rows of the orgs there
+    ],
+    ids=["source", "here"],
+)
+def test_a_unit_that_diverged_after_the_postgres_copy_refuses_and_copies_nothing(
+    monkeypatch: pytest.MonkeyPatch, unit: tuple[Any, ...]
+) -> None:
+    units = {"new": (None, "p1", (2, 5), (0, 0)), "diverged": unit}
+    with pytest.raises(cc.Diverged, match="memory: .* in diverged changed since the Postgres"):
+        _units_after_copy(monkeypatch, True, units)
+    copied, _, dropped = _units_after_copy(monkeypatch, False, units)
+    assert sorted(copied) == ["diverged", "new"]

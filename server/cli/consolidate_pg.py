@@ -8,14 +8,17 @@ references first, checks each table by its row count and a sum of row hashes on 
 sides, copies again the originals the blob GC may have taken, and raises each sequence to
 the source's value, never lowering one, before it commits. Nothing of the orgs is visible
 here until then, and once it is, the orgs' bots and accounts can act here. So nothing of
-the orgs is ever deleted here: a run that finds their rows here (a copy that committed and
-was not recorded) compares them with the source's, and takes them as the copy when they
-match, or refuses, naming the tables, when they do not. This deployment's own workers write
-the orgs' vector state from the chunks the ClickHouse passes landed, before the copy and
-after it (`WORKER_STATE`): the copy writes the source's rows over theirs, and neither the
-finding nor the comparison reads them. The triggers stay on: the task
-counts are derived from the copied tasks, and the revision metadata trigger derives what
-the source's derived.
+the orgs is ever deleted here. The transaction also writes the absorb's row in
+`loom.absorb_copies`: the source's rows of the orgs in each carried table by count and
+row-hash sum. A later run of the absorb compares the source with that row alone, as the
+orgs' rows here change once they are served, and takes the copy as done while the source
+matches it, or refuses, naming the tables, once the source wrote since. A run that finds
+rows of the orgs here with no such row refuses: no absorb copy wrote them. This
+deployment's own workers write the orgs' vector state from the chunks the ClickHouse
+passes landed, before the copy and after it (`WORKER_STATE`): the copy writes the source's
+rows over theirs, and the finding of rows here does not read them. The triggers stay on:
+the task counts are derived from the copied tasks, and the revision metadata trigger
+derives what the source's derived.
 
 A source that still owes its ClickHouse a revision, a document, an audit row, a task
 event or a record write refuses the copy (`OWED`): the row it would send names the
@@ -27,13 +30,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from server.cli import absorb_objects, move_pg
-from server.cli.consolidate_ch import BOTS, CLEARED
+from server.cli.consolidate_ch import BOTS, CLEARED, Diverged
 from server.cli.move_ch import MoveRefused
 from server.cli.move_pg import PgTable
 
@@ -194,6 +198,7 @@ class PgAbsorbReport:
     partitions_added: int = 0
     sequences: int = 0
     objects: int = 0  # originals copied into this deployment's bucket
+    copied_before: bool = False  # an earlier run's copy, which the source still matches
 
     @property
     def rows(self) -> int:
@@ -319,6 +324,35 @@ async def held(conn: Any, orgs: list[str]) -> dict[str, int]:
         if n:
             out[table] = n
     return out
+
+
+@dataclass(frozen=True)
+class Copied:
+    """An absorb's row in `loom.absorb_copies`: the orgs its copy brought, and the source's
+    rows of them in each carried table when it copied, as (count, row-hash sum)."""
+
+    orgs: list[str]
+    tallies: dict[str, tuple[int, int]]
+
+
+async def copied(conn: Any, absorb_id: str) -> Copied | None:
+    """The row the absorb's committed Postgres copy wrote on this Postgres, if any."""
+    row = await conn.fetchrow(
+        "SELECT orgs, tallies::text AS tallies FROM loom.absorb_copies WHERE absorb_id = $1",
+        absorb_id,
+    )
+    if row is None:
+        return None
+    tallies = {t: (int(n), int(h)) for t, (n, h) in json.loads(row["tallies"]).items()}
+    return Copied(sorted(row["orgs"]), tallies)
+
+
+async def source_tallies(
+    conn: Any, tables: Mapping[str, PgTable], names: Sequence[str], orgs: list[str]
+) -> dict[str, tuple[int, int]]:
+    """Each carried table's rows of the orgs on the source, every column and every bot of
+    theirs counted: what `loom.absorb_copies` keeps, and a later run reads again."""
+    return {name: await _tally(conn, tables[name], orgs, set()) for name in names}
 
 
 def _tally_sql(table: PgTable, skip: set[str]) -> str:
@@ -523,6 +557,7 @@ async def absorb_postgres(
     target_dsn: str,
     orgs: list[str],
     *,
+    absorb_id: str,
     reseal: Callable[[str, str], str | None] | None,
     progress: Callable[[str], None] = print,
     source_password: str | None = None,
@@ -544,8 +579,15 @@ async def absorb_postgres(
             if name not in WORKER_STATE
         }
         sides = (src, source), (dst, target)
+        if (before := await copied(dst, absorb_id)) is not None:
+            return await _copied_before(src, source, names, orgs, before)
         if here := await held(dst, orgs):
-            return await _landed_before(sides, orgs, rewritten, bots, here)
+            raise MoveRefused(
+                "this deployment's Postgres holds rows of these orgs that no absorb copy "
+                "wrote ("
+                + ", ".join(f"{t} {n:,}" for t, n in sorted(here.items())[:5])
+                + "): an absorb lands orgs that are new here"
+            )
         report.objects = await _preflight(src, source, target, names, orgs, relocation)
         await _check_triggers(dst, names)
         rounds = move_pg.levels(names, await move_pg.references(src))
@@ -573,8 +615,13 @@ async def absorb_postgres(
                     raise MoveRefused(
                         "the Postgres copy does not match its source: " + ", ".join(mismatched)
                     )
-                # Before the commit, which nothing that can fail follows: a copy that
-                # committed is one the caller records.
+                await dst.execute(
+                    "INSERT INTO loom.absorb_copies (absorb_id, orgs, tallies) "
+                    "VALUES ($1, $2, $3::jsonb)",
+                    absorb_id,
+                    sorted(orgs),
+                    json.dumps(await source_tallies(src, source, names, orgs)),
+                )
                 if relocation is not None:
                     await asyncio.to_thread(relocation.landed)
                 report.sequences = await _raise_sequences(src, dst)
@@ -586,25 +633,32 @@ async def absorb_postgres(
     return report
 
 
-async def _landed_before(
-    sides: tuple[tuple[Any, dict[str, PgTable]], tuple[Any, dict[str, PgTable]]],
-    orgs: list[str],
-    rewritten: Mapping[str, set[str]],
-    bots: Sequence[str],
-    here: dict[str, int],
+async def _copied_before(
+    src: Any, source: dict[str, PgTable], names: Sequence[str], orgs: list[str], before: Copied
 ) -> PgAbsorbReport:
-    """The report of a copy an earlier run committed here, when its rows still match the
-    source's; else a refusal: the orgs have been served here since, and what either side
-    wrote since is kept."""
-    if mismatched := await _mismatched(*sides, orgs, rewritten, bots):
-        raise MoveRefused(
-            "this deployment's Postgres holds a copy of these orgs that an earlier run "
-            "committed, and it no longer matches the source's: "
-            + ", ".join(mismatched)
-            + ". The orgs have been served here since that copy, so neither side is "
-            "overwritten: keep the source stopped from the last pass on"
+    """The report of the copy an earlier run of the absorb committed here, while the
+    source's rows of its orgs match what it recorded; else a refusal naming the tables: the
+    orgs have been served here since, and what either side wrote since is kept. This
+    deployment's rows are not read, as serving the orgs changes them."""
+    stopped = ". The orgs have been served here since that copy, so neither side is "
+    stopped += "overwritten: keep the source stopped from the last pass on"
+    if sorted(orgs) != before.orgs:
+        raise Diverged(
+            f"this absorb's Postgres copy brought {', '.join(before.orgs)}, and the source "
+            f"holds {', '.join(sorted(orgs))} now" + stopped
         )
-    return PgAbsorbReport(tables=dict(here))
+    now = await source_tallies(src, source, names, orgs)
+    changed = sorted(
+        t for t in now.keys() | before.tallies.keys() if now.get(t) != before.tallies.get(t)
+    )
+    if changed:
+        raise Diverged(
+            "the source's Postgres rows of these orgs changed since this absorb's copy "
+            "committed here: " + ", ".join(changed) + stopped
+        )
+    return PgAbsorbReport(
+        tables={t: n for t, (n, _) in before.tallies.items() if n}, copied_before=True
+    )
 
 
 async def _preflight(

@@ -36,7 +36,6 @@ from server.identity.domain.deployment_shapes import CLICKHOUSE, POSTGRES
 PASSWORD_ENV = "LOOM_ABSORB_CH_PASSWORD"
 PG_PASSWORD_ENV = "LOOM_ABSORB_PG_PASSWORD"
 # The record row of the Postgres copy in `move_partitions`, once it committed.
-PG_RECORD = ("postgres", "")
 # The cache kinds an absorb raises under the Postgres authority, beside the grant cache's.
 ANNOUNCED = ("blacklist", "config", "namespaces", "revocation")
 ACTOR = "process:cli:instance"
@@ -230,8 +229,9 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     done = cc.recorded(dst, target.database, absorb_id)
     if not done and set(orgs) != set(held_there):
         _refuse_beside_whole(dst, target.database, checked, source)
-    _check_pass(request, done)
-    owed = _preflight(request, (src, source), (dst, target), orgs, pg_side, bool(done), say)
+    copied = pg_side is not None and pg_side.copied(absorb_id)
+    _check_pass(request, copied)
+    owed = _preflight(request, (src, source), (dst, target), orgs, pg_side, done, copied, say)
     if request.dry_run:
         return Outcome(orgs, owed=owed)
     if owed and not request.live:
@@ -239,7 +239,7 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
 
         raise AbsorbRefused(owed_text(owed))
     copy = _Landing((src, source), (dst, target), orgs, absorb_id, landed, pg_side, fence)
-    return copy.run(request, done, owed, say, stop)
+    return copy.run(request, done, owed, say, stop, committed=copied)
 
 
 def record_key(deployment_id: str, orgs: list[str], held_there: list[str]) -> str:
@@ -265,10 +265,10 @@ def _refuse_beside_whole(dst: Any, database: str, checked: _Checked, source: Any
         )
 
 
-def _check_pass(request: Request, done: Mapping[Any, Any]) -> None:
+def _check_pass(request: Request, copied: bool) -> None:
     """Refuse a pass while the source serves once a last pass copied its Postgres: the orgs
     are served here since, and what the source wrote after would not match that copy."""
-    if request.live and PG_RECORD in done:
+    if request.live and copied:
         raise AbsorbRefused(
             "the last pass copied the source's Postgres, and the orgs are served here since: "
             "finish with the last pass, the source stopped (no --live)"
@@ -321,11 +321,15 @@ def _preflight(
     here: tuple[Any, Any],
     orgs: list[str],
     side: _PgSide | None,
-    resuming: bool,
+    done: Mapping[Any, Any],
+    copied: bool,
     say: Say,
 ) -> dict[str, int]:
-    """The checks before a copy, then its plan: what the source's Postgres still owes."""
+    """The checks before a copy, then its plan: what the source's Postgres still owes.
+    `done` holds what earlier passes recorded, and `copied` says whether one's Postgres
+    copy committed here."""
     (src, source), (dst, target) = there, here
+    resuming = bool(done) or copied
     _target_checks(dst, target.database, orgs, resuming)
     _refuse_custom_retention(src, source.database, orgs)
     found = {"ClickHouse": _bucket_objects(src, source.database, orgs)}
@@ -339,7 +343,7 @@ def _preflight(
             "pass --live for a pass that holds back its accounts"
         )
     _plan(src, source, orgs, request, resuming, say)
-    return side.plan(orgs, request.live) if side is not None else {}
+    return side.plan(orgs, request.live, copied) if side is not None else {}
 
 
 @dataclass
@@ -362,7 +366,10 @@ class _Landing:
         owed: dict[str, int],
         say: Say,
         stop: Callable[[], bool],
+        *,
+        committed: bool = False,
     ) -> Outcome:
+        """`committed`: an earlier run's Postgres copy committed here."""
         from server.cli import consolidate_ch as cc
         from server.cli import move_ch
         from server.core import object_store as objects
@@ -380,15 +387,18 @@ class _Landing:
             progress=say,
             stop=stop,
             relocation=absorb_objects.here(),
+            committed=committed,
         )
         if (side := self.side) is not None:
             # Every last pass: a copy recorded already is checked against the source again.
-            a.before_identity = lambda: side.copy(a, dst, reseal)
+            a.before_identity = lambda: side.copy(a, reseal)
             a.after_copy = frozenset(absorb_objects.CH_TABLES)
         row = self._row(request, source, target)
         _record_move(dst, target.database, row, say)
         try:
             report = cc.absorb_all(a)
+        except cc.Diverged as e:
+            raise AbsorbRefused(str(e)) from None
         except (move_ch.MoveRefused, RuntimeError, objects.ObjectStoreError) as e:
             raise AbsorbRefused(f"{e}; run it again to resume") from None
         say(f"✓ copied {report.rows:,} rows of {', '.join(orgs)}")
@@ -470,6 +480,25 @@ class _PgSide:
         except OSError as e:
             raise AbsorbRefused(f"the source's Postgres could not be reached: {e}") from None
 
+    def copied(self, absorb_id: str) -> bool:
+        """Whether the absorb's Postgres copy committed on this deployment's Postgres."""
+        import asyncio
+
+        from server.cli import consolidate_pg as cp
+        from server.cli import move_pg
+
+        async def go() -> bool:
+            here = await move_pg.connect(self.here)
+            try:
+                return await cp.copied(here, absorb_id) is not None
+            finally:
+                await here.close()
+
+        try:
+            return asyncio.run(go())
+        except OSError as e:
+            raise AbsorbRefused(f"this deployment's Postgres could not be reached: {e}") from None
+
     def ledgers(self) -> tuple[list[str], list[str]]:
         """The migration files the source's Postgres and this one applied."""
         from server.cli.deployment_version import postgres_ledger
@@ -498,27 +527,35 @@ class _PgSide:
         objects: tuple[int, dict[str, str]] = found
         return objects
 
-    def plan(self, orgs: list[str], live: bool) -> dict[str, int]:
-        """Print what the Postgres copy brings and what the source still owes; return it."""
+    def plan(self, orgs: list[str], live: bool, copied: bool) -> dict[str, int]:
+        """Print what the Postgres copy brings, or that an earlier run's committed, and what
+        the source still owes; return it."""
         from server.cli import consolidate_pg as cp
 
         async def work(src: Any, _here: Any) -> tuple[dict[str, int], dict[str, int]]:
             return await cp.held(src, orgs), await cp.owed(src, orgs)
 
         counts, owed = self._run(work)
-        when = "the last run, with the source stopped" if live else "this run"
-        self.say(f"  postgres, copied by {when}: {sum(counts.values()):,} rows")
+        if copied:
+            self.say(
+                f"  postgres, copied by an earlier run: {sum(counts.values()):,} rows at the "
+                "source, which the last run compares with what that copy recorded"
+            )
+        else:
+            when = "the last run, with the source stopped" if live else "this run"
+            self.say(f"  postgres, copied by {when}: {sum(counts.values()):,} rows")
         for table, n in sorted(counts.items()):
             self.say(f"    {table}: {n:,} rows")
         for what, n in sorted(owed.items()):
             self.say(f"  ✗ owed by the source: {n:,} {what}")
         return dict(owed)
 
-    def copy(self, a: Any, dst: Any, reseal: Any) -> None:
-        """The Postgres copy, recorded once it committed."""
+    def copy(self, a: Any, reseal: Any) -> None:
+        """The Postgres copy, which records itself in this deployment's Postgres in its own
+        transaction (`loom.absorb_copies`); from then on no unit deletes a row of the orgs
+        here (`Absorb.committed`)."""
         import asyncio
 
-        from server.cli import consolidate_ch as cc
         from server.cli import consolidate_pg as cp
         from server.cli.move_ch import MoveRefused
 
@@ -532,15 +569,22 @@ class _PgSide:
                     progress=a.progress,
                     source_password=self.password,
                     relocation=a.relocation,
+                    absorb_id=a.absorb_id,
                 )
             )
         except OSError as e:
             raise MoveRefused(f"a Postgres could not be reached: {e}") from None
-        cc.record(dst, a, *PG_RECORD, "copied", (report.rows, 0))
+        a.committed = True
+        if report.copied_before:
+            a.progress(
+                f"  ✓ postgres: {report.rows:,} rows copied by an earlier run, which the "
+                "source's rows still match"
+            )
+            return
         a.progress(
             f"  ✓ postgres: {report.rows:,} rows in one transaction, "
             f"{report.partitions_added} journal partition(s) added, "
-            f"{report.objects:,} original(s) copied into this deployment's bucket"
+            f"{report.objects:,} object(s) copied into this deployment's bucket"
         )
 
 

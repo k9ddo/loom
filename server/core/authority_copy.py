@@ -167,6 +167,7 @@ TABLE_CLASSES: Mapping[str, str] = {
     "mcp_worker_source_readers": "empty by design",
     "authority_mover_scopes": "mover state",
     "authority_mover_copy": "mover state",
+    "absorb_copies": "empty by design",
 }
 
 # The tables a scope's copy replaces and an erasure, a redaction or a privacy purge removes
