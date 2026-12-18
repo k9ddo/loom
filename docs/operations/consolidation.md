@@ -137,8 +137,11 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   copy with `org.delete`, or reactivate it there with `org.update` to serve it again.
 - **Under the Postgres authority.** Name the team's Postgres too, and absorb every org
   it holds: with no org directory, a source of this shape cannot refuse the orgs it gave
-  away. The passes while it serves copy ClickHouse alone; the last one copies the orgs'
-  Postgres rows in one transaction before their accounts land. It refuses while the team
+  away. The passes while it serves copy ClickHouse alone, all but the originals; the last
+  one copies the orgs' Postgres rows in one transaction, then their originals, then their
+  accounts. So the stop lasts as long as the originals take to copy: this deployment
+  deletes an original's row that no Postgres catalog row names, and the catalog comes with
+  the Postgres copy. It refuses while the team
   still owes its own ClickHouse a revision, a document, an audit row or a task event, or
   runs an ingestion or an erasure: stop the team's web processes, leave its workers
   running until a dry run lists nothing owed, then stop them and run the last pass. From

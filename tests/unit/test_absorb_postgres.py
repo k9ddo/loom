@@ -288,7 +288,8 @@ def test_the_postgres_copy_runs_once_before_the_first_identity_table(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[str] = []
-    tables = {n: object() for n in ("memory", "tasks", "namespaces", "org_directory")}
+    names = ("memory", "tasks", "document_blobs", "blob_uploads", "namespaces", "org_directory")
+    tables = {n: object() for n in names}
     monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
     monkeypatch.setattr(cc, "org_tables", lambda client, db: tables)
     monkeypatch.setattr(move_ch, "check_columns", lambda source, target: [])
@@ -305,14 +306,55 @@ def test_the_postgres_copy_runs_once_before_the_first_identity_table(
     monkeypatch.setattr(cc, "_Unit", Unit)
     endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
 
-    def run(final: bool) -> list[str]:
+    def run(final: bool, after_copy: frozenset[str] = frozenset()) -> list[str]:
         seen.clear()
         a = cc.Absorb(endpoint, endpoint, ["globex"], "r", "absorb:d:globex", None, final=final)
         a.before_identity = lambda: seen.append("postgres")
+        a.after_copy = after_copy
         a.progress = lambda line: None
         cc.absorb_all(a)
         return list(seen)
 
-    assert run(True) == ["memory", "tasks", "postgres", "namespaces", "org_directory"]
+    identity = ["namespaces", "org_directory"]
+    content = ["blob_uploads", "document_blobs", "memory", "tasks"]
+    assert run(True) == [*content, "postgres", *identity]
     # A pass while the source serves copies neither the identity tables nor Postgres.
-    assert run(False) == ["memory", "tasks"]
+    assert run(False) == content
+    # The originals' rows land after the Postgres copy, whose catalog names them, and in
+    # the last pass alone: this deployment's blob GC deletes a bytes row no catalog row names.
+    late = frozenset(absorb_objects.CH_TABLES)
+    assert run(True, late) == ["memory", "tasks", "postgres", *sorted(late), *identity]
+    assert run(False, late) == ["memory", "tasks"]
+
+
+@pytest.mark.parametrize("postgres", [False, True])
+def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
+    monkeypatch: pytest.MonkeyPatch, postgres: bool
+) -> None:
+    from server.cli import instance_absorb as ia
+
+    seen: list[Any] = []
+    monkeypatch.setattr(ia, "_record_move", lambda client, db, row, say: None)
+    monkeypatch.setattr(absorb_objects, "here", lambda: None)
+    monkeypatch.setattr(cc, "absorb_all", lambda a: seen.append(a) or cc.AbsorbReport())
+    endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
+    landing = ia._Landing(
+        there=(object(), endpoint),
+        here=(object(), endpoint),
+        orgs=["globex"],
+        absorb_id="absorb:d:globex",
+        landed=None,
+        side=object() if postgres else None,  # type: ignore[arg-type]
+        fence=object(),  # type: ignore[arg-type]
+    )
+    request = ia.Request(clickhouse="http://source:8123", live=True, dry_run=False)
+    lines: list[str] = []
+    landing.run(request, {}, {}, lines.append, lambda: False)
+    (a,) = seen
+    assert a.after_copy == (frozenset(absorb_objects.CH_TABLES) if postgres else frozenset())
+    assert (a.before_identity is not None) == postgres
+    waits = "Postgres, the originals' rows, accounts" if postgres else "accounts"
+    assert (
+        lines[-1]
+        == f"  {waits}, grants and sign-in links wait for the last run, with the source stopped"
+    )

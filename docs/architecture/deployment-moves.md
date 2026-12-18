@@ -242,7 +242,12 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
 - **Under the Postgres authority** (`server/cli/consolidate_pg.py`), both sides run it,
   the source's orgs are read from its Postgres `loom.namespaces` (its ClickHouse holds a
   mirror a delivery behind), and the last pass also copies the orgs' Postgres rows, before
-  the identity tables land (`Absorb.before_identity`). It is one transaction on this
+  the identity tables land (`Absorb.before_identity`). The originals' tables
+  (`absorb_objects.CH_TABLES`) land after that copy, in the last pass alone
+  (`Absorb.after_copy`): this deployment's blob GC deletes a ClickHouse bytes row no
+  Postgres catalog row names once it is `document_blob_min_age_seconds` old, the copied
+  rows keep the source's write times, and the catalog comes with the Postgres copy. So the
+  last pass copies every original, and takes as long as their bytes. It is one transaction on this
   deployment's Postgres: copy each carried table's rows of the orgs in foreign-key order
   with the triggers on (the task counts are derived from the copied tasks), compare each
   table's count and row-hash sum with the source's, copy again the originals the blob GC

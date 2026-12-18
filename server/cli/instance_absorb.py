@@ -7,7 +7,8 @@ one's type and version (`server.identity.domain.deployment_versions`): its Click
 (`--from-clickhouse`), and under the Postgres memory authority its Postgres too
 (`--from-postgres`). Its orgs are new here. A dry run reports what the orgs hold and what stays
 behind. `--apply --live` copies while the source still serves, holding back accounts,
-grants and sign-in links; run it as often as wanted. The last run, `--apply` with every
+grants and sign-in links, and under the Postgres authority Postgres and the originals' rows;
+run it as often as wanted. The last run, `--apply` with every
 process of the source stopped, copies what changed since, lands those, and fences the
 source, which then refuses to start (`loom deployment move --release-source` undoes it);
 a source that keeps other orgs serves them and refuses the absorbed ones.
@@ -383,6 +384,7 @@ class _Landing:
         if (side := self.side) is not None:
             # Every last pass: a copy recorded already is checked against the source again.
             a.before_identity = lambda: side.copy(a, dst, reseal)
+            a.after_copy = frozenset(absorb_objects.CH_TABLES)
         row = self._row(request, source, target)
         _record_move(dst, target.database, row, say)
         try:
@@ -391,10 +393,12 @@ class _Landing:
             raise AbsorbRefused(f"{e}; run it again to resume") from None
         say(f"✓ copied {report.rows:,} rows of {', '.join(orgs)}")
         if request.live:
-            say(
-                "  accounts, grants and sign-in links wait for the last run, "
-                "with the source stopped"
+            held = (
+                "accounts, grants and sign-in links"
+                if self.side is None
+                else "Postgres, the originals' rows, accounts, grants and sign-in links"
             )
+            say(f"  {held} wait for the last run, with the source stopped")
             return Outcome(orgs, rows=report.rows, owed=owed)
         landed = {**row, "state": "moved", "updated_at": datetime.now(UTC)}
         _record_move(dst, target.database, landed, say)

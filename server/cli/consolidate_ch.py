@@ -109,10 +109,15 @@ def org_tables(client: Any, database: str) -> dict[str, Table]:
     }
 
 
-def ordered(tables: Iterable[str]) -> list[str]:
-    """Content first, then the identity tables in `IDENTITY_LAST`'s order."""
-    names = set(tables)
-    return sorted(names - set(IDENTITY_LAST)) + [t for t in IDENTITY_LAST if t in names]
+def ordered(tables: Iterable[str], late: Iterable[str] = ()) -> list[str]:
+    """Content first, then the `late` tables, then the identity tables in `IDENTITY_LAST`'s
+    order."""
+    names, after = set(tables), set(late) - set(IDENTITY_LAST)
+    return (
+        sorted(names - set(IDENTITY_LAST) - after)
+        + sorted(names & after)
+        + [t for t in IDENTITY_LAST if t in names]
+    )
 
 
 Filter = tuple[str, Mapping[str, Any]]  # a further condition on a table's rows, its params
@@ -201,6 +206,10 @@ class Absorb:
     # Run once in the last pass before the first identity table lands: what must be here
     # before anyone of the orgs can sign in (the Postgres copy).
     before_identity: Callable[[], None] | None = None
+    # Tables that land in the last pass alone, after `before_identity`: under the Postgres
+    # authority the originals' rows, as this deployment's blob GC deletes a ClickHouse bytes
+    # row no Postgres catalog row names, and the catalog comes with the Postgres copy.
+    after_copy: frozenset[str] = frozenset()
     # Asked before each table and partition: true ends the pass there (its worker's pass was
     # cut off), and a later run resumes from what the record holds.
     stop: Callable[[], bool] = lambda: False
@@ -255,11 +264,12 @@ def absorb_all(a: Absorb) -> AbsorbReport:
         a.filters[BOTS] = bot_filter(dst, a.target.database, a.orgs)
     done = recorded(dst, a.target.database, a.absorb_id)
     report = AbsorbReport()
-    names = ordered(n for n in source_tables if n in target_tables)
+    late = set(IDENTITY_LAST) | a.after_copy
+    names = ordered((n for n in source_tables if n in target_tables), a.after_copy)
     first = a.before_identity if a.final else None
-    for name in names if a.final else [n for n in names if n not in IDENTITY_LAST]:
+    for name in names if a.final else [n for n in names if n not in late]:
         a.check_stop()
-        if first is not None and name in IDENTITY_LAST:
+        if first is not None and name in late:
             hook, first = first, None
             hook()
         tr = TableReport(name)
