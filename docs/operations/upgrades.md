@@ -633,8 +633,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    table now, the same way: `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`,
    then again with `--yes` in place of `--dry-run`. Then run the dry run again, the same
    way, until it passes: a later file's refusal, such as another rebuild or a precheck,
-   shows only once the files before it pass. A `--yes` run stopped part way prints what
-   each of its tables holds and a `next:` line: follow that line before anything else.
+   shows only once the files before it pass. A `--yes` run stopped part way ends with a
+   `next:` line: follow it, except when it reads `swapped:` and the run's log does not show
+   both of its `post-swap delta rows:` lines. Rows written during the exchange may then be
+   only in `loom.<t>_pre_rebuild`: run `--rollback --yes`, which copies the rows written
+   since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again.
    With the installer, `X.Y.Z` being the new release:
 
    ```bash
@@ -665,7 +668,7 @@ Upgrading to the first release after 1.4 does not roll: it is
    # returns 1.
    new_job() {
      if kubectl -n loom get job "$1" >/dev/null 2>&1; then
-       echo "job/$1 exists: read its status, and delete it once it is not active" >&2
+       echo "job/$1 exists: delete it once it is not active or its pod never started" >&2
        return 1
      fi
      kubectl -n loom get deploy/loom -o json |
@@ -691,8 +694,9 @@ Upgrading to the first release after 1.4 does not roll: it is
    A dropped log stream ends `logs -f` early, so read the Job's status, not its log. When
    `wait` fails and `kubectl -n loom get job <name> -o jsonpath='{.status.active}'` reads
    `1`, its pod is pending or running. `kubectl -n loom describe pod -l job-name=<name>`
-   shows a pull or scheduling failure; otherwise follow its logs again, then wait and
-   delete it. When `.status.failed` reads `1`, the Job exited non-zero, as a dry run that
+   shows a pull or scheduling failure: such a Job ran nothing, so delete it, fix the cause,
+   such as `image`, and run it again. Otherwise follow its logs again, then wait and delete
+   it. When `.status.failed` reads `1`, the Job exited non-zero, as a dry run that
    refuses does. Read its log, then run `kubectl -n loom delete job <name>`. Until then
    `new_job` refuses that name.
 
