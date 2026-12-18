@@ -5505,7 +5505,8 @@ class ModelSettings(BaseModel):
     # --- defaults ---------------------------------------------------------------
     # The deployment's LLM: memory extraction, rerank and every job whose own model
     # setting (the other *_model settings) is left "". Empty takes the resolved
-    # provider's default model (gpt-6-luna / claude-sonnet-5-5 / qwen2.5:3b / fake-echo-1).
+    # provider's default model (gpt-6-luna / claude-sonnet-5-5 /
+    # qwen3:4b-instruct-2507-q4_K_M / fake-echo-1).
     llm_model: str = ""
     # The assistant's model, required for real providers. The fake route defaults to fake-echo-1.
     assistant_model: Annotated[str, LIVE] = ""
@@ -6864,7 +6865,7 @@ class ProviderSettings(ModelSettings):
     llm_hidden_reasoning_reserve_max: int = Field(16384, ge=0)
     # Seconds an LLM call waits for its reply. Generous for hosted models, where only a
     # hung connection reaches it; a model server on a CPU can need longer (the local
-    # preset sets 900). It bounds each attempt, which llm_retry_total_s never cuts. Calls
+    # preset sets 1800). It bounds each attempt, which llm_retry_total_s never cuts. Calls
     # that must be fast set their own, shorter deadline (HyDE, search budgets).
     llm_request_timeout_s: float = Field(300.0, gt=0)
     # Seconds an LLM call and its retries may take before it fails PROVIDER_UNAVAILABLE,

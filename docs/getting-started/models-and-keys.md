@@ -401,12 +401,12 @@ new install or an existing one, and `LOOM_LOCAL_MODELS=off` never offers it. It 
 
 ```dotenv
 LOOM_LLM_PROVIDER=local
-LOOM_LLM_MODEL=qwen2.5:3b
+LOOM_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
 LOOM_LOCAL_LLM_BASE_URL=http://host.docker.internal:11434/v1
 LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED={"host.docker.internal":"the model server on this machine"}
 LOOM_MEMORY_EXTRACT_VERIFY_MODELS=
 LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=false
-LOOM_LLM_REQUEST_TIMEOUT_S=900
+LOOM_LLM_REQUEST_TIMEOUT_S=1800
 LOOM_EXTRACTION_QUEUE_MAX_BATCHES_PER_PASS=1
 LOOM_EXTRACTION_QUEUE_MAX_PASS_SECONDS=3600
 LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS=2
@@ -434,20 +434,22 @@ The container reaches the server over plain HTTP with no key, so the preset also
 upgrade adds the same line to a `.env` whose local model is there and that holds no
 allowance, and keeps one it holds.
 
-Pull the model first (`ollama pull qwen2.5:3b`, about 2 GB), and give Ollama a context
-window that holds Loom's prompts: extraction sends about 15,000 tokens, and Ollama cuts a
-longer prompt to its window without an error, so run it with
-`OLLAMA_CONTEXT_LENGTH=32768` (the window `qwen2.5` takes). A CPU can take minutes to
-read a prompt that long, so the preset waits `LOOM_LLM_REQUEST_TIMEOUT_S=900` seconds for
-a reply rather than the hosted default of 300. A call's retries must start within
-`LOOM_LLM_RETRY_TOTAL_S` (120 s by default), and the budget never cuts an attempt in
-flight, so a call that timed out after 900 s is not tried again: a server that timed out
-answers no faster a second time. Retries to one provider are also held to its retry
-share (`LOOM_UPSTREAM_RETRY_BUDGET_RATIO`), never fewer than 3 a minute, which is what a
-quiet server gets. A fast failure, such as a model server still loading its model, is
-therefore retried up to 3 times within about 4 s, and a server that takes longer to load
-fails the call with 503 `RETRY_BUDGET_EXHAUSTED`, whose `Retry-After` says when to send
-it again.
+Pull the model first (`ollama pull qwen3:4b-instruct-2507-q4_K_M`, about 2.5 GB). It is
+Qwen3 4B Instruct, under Apache-2.0, pinned to its full tag: Ollama's bare `qwen3:4b` is a
+thinking-only build (see **Thinking** below). Give Ollama a context window that holds
+Loom's prompts: extraction sends about 15,000 tokens, and Ollama cuts a longer prompt to
+its window without an error (its default on a CPU is 4,096 tokens), so run it with
+`OLLAMA_CONTEXT_LENGTH=32768`. The model reads up to 262,144 tokens; at 32,768 it takes
+about 8 GB of memory. A CPU is slow to read a prompt that long: on 16 cores this model read
+a 13,000-token extraction prompt in about 18 minutes, so the preset waits
+`LOOM_LLM_REQUEST_TIMEOUT_S=1800` seconds for a reply rather than the hosted default of 300. A call's retries must start within `LOOM_LLM_RETRY_TOTAL_S` (120 s by default), and
+the budget never cuts an attempt in flight, so a call that timed out after 1800 s is not
+tried again: a server that timed out answers no faster a second time. Retries to one
+provider are also held to its retry share (`LOOM_UPSTREAM_RETRY_BUDGET_RATIO`), never
+fewer than 3 a minute, which is what a quiet server gets. A fast failure, such as a model
+server still loading its model, is therefore retried up to 3 times within about 4 s, and
+a server that takes longer to load fails the call with 503 `RETRY_BUDGET_EXHAUSTED`, whose
+`Retry-After` says when to send it again.
 
 The worker that replays the captures the coding plugins send gives a pass a deadline, so
 the preset lets a deferred-extraction pass run an hour on one batch
@@ -457,17 +459,17 @@ a capture cut short (at that deadline, or by Loom shutting down) or whose call r
 timeout spends one of its `LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS=2` attempts, so a session
 too long for the machine ends `failed` (`memory.extraction_status` shows `cancelled` or
 the timeout) instead of holding the queue: a long session can need several calls in a
-row, each up to the timeout. On a server that answers one request at a time the timeout
-also counts the wait behind other calls, and the assistant and `memory.ask` share the
-server, so heavy use of them during a capture can fail it too; raise
-`LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS` if it does. Entity tagging
-(`LOOM_ENTITY_EXTRACT_ENABLED`) is off: it would queue behind extraction on a server that
-answers one request at a time, and its pass, cut at its deadline, writes nothing, so
-search does without entity matches. The other workers that
-call a model are not tuned for a local one: observe extraction (off by default), whose
-pass of up to 10 sessions is cut at 900 s and starts again from the newest session, and
-conversation titles and structured profiles, which run once conversation logging or a
-profile schema is set up.
+row, each up to the timeout, and the hour fits about two at the preset's 1800 s. On a
+server that answers one request at a time the timeout also counts the wait behind other
+calls, and the assistant and `memory.ask` share the server, so heavy use of them during a
+capture can fail it too; raise `LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS` if it does. Entity
+tagging (`LOOM_ENTITY_EXTRACT_ENABLED`) is off: it would queue behind extraction on a
+server that answers one request at a time, and its pass, cut at its deadline, writes
+nothing, so search does without entity matches. The other workers that call a model are
+not tuned for a local one: observe extraction (off by default), whose pass of up to 10
+sessions is cut at 900 s and starts again from the newest session, and conversation
+titles and structured profiles, which run once conversation logging or a profile schema
+is set up.
 
 For llama.cpp, point `LOOM_LOCAL_LLM_BASE_URL` at its `/v1` root
 (`http://host.docker.internal:8080/v1`) and set `LOOM_LLM_MODEL` to the name it serves.
@@ -491,6 +493,23 @@ setting names the same model.
   `LOOM_INFERENCE_GATEWAY_HOSTS` lists) the server may bill, so the assistant needs a
   verified price reference in `LOOM_ASSISTANT_PRICE_MODEL`; a missing price refuses model
   calls rather than recording an unknown cost as zero.
+- **Thinking.** Loom asks a local server for no reasoning (`reasoning_effort: none`)
+  unless `LOOM_LLM_OPENAI_REASONING_EFFORT` pins one. Ollama 0.12.4 or later, llama.cpp's
+  `llama-server` and vLLM turn a hybrid model's thinking off for it, and an instruct
+  build, such as the default, never thinks. A thinking-only build reasons anyway; Ollama's
+  bare `qwen3:4b` (Qwen3-4B-Thinking-2507) is one. On Ollama its JSON-format replies skip
+  the reasoning, but every call that asks for no format (memory rerank, `memory.ask`
+  answers) spends hundreds to thousands of tokens on it, and a short one is cut before its
+  answer. Loom drops a reasoning block a server leaves at the start of a reply, and sends
+  a reply cut inside its reasoning once more with room, which on a CPU can take up to the
+  request timeout. Use an instruct build or a hybrid one; a
+  `LOOM_LLM_OPENAI_REASONING_EFFORT` pin above `none` turns a hybrid model's thinking back
+  on.
+- **A larger model.** With 16 GB of memory or more, `LOOM_LLM_MODEL=qwen3:8b` (a 5.2 GB
+  pull, about 10 GB of memory at a 32,768-token window) is the model Loom Lite's Ask AI
+  runs, so where the assistant runs on the same Ollama, one loaded model serves both. It
+  is a hybrid build, so it needs a server that takes `reasoning_effort: none` (Ollama
+  0.12.4 or later).
 - **Quality and speed.** Loom's prompts and thresholds are tuned on hosted models, and no
   published benchmark covers a local one, so treat a small model as a way to try Loom
   with no key or to keep everything on the machine, not as an equal: expect extraction,

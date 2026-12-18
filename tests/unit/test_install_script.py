@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from scripts.release import build_stack_bundle
+from server.core.llm_provider import DEFAULT_MODEL_BY_PROVIDER
 from tests.unit.install_versions import GUARD_CASES
 from tests.unit.tracked_files import tracked
 
@@ -2469,13 +2470,15 @@ def test_a_codex_mcp_entry_on_another_port_is_kept(
 
 # The model server on the host answers the container over plain HTTP with no key.
 LOCAL_ALLOWED = '{"host.docker.internal":"the model server on this machine"}'
+# The preset writes the model the server would run on `local` with none named.
+LOCAL_MODEL = DEFAULT_MODEL_BY_PROVIDER["local"]
 LOCAL_PRESET = {
     "LOOM_LLM_PROVIDER": "local",
-    "LOOM_LLM_MODEL": "qwen2.5:3b",
+    "LOOM_LLM_MODEL": LOCAL_MODEL,
     "LOOM_LOCAL_LLM_BASE_URL": "http://host.docker.internal:11434/v1",
     "LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED": LOCAL_ALLOWED,
     "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED": "false",
-    "LOOM_LLM_REQUEST_TIMEOUT_S": "900",
+    "LOOM_LLM_REQUEST_TIMEOUT_S": "1800",
     "LOOM_EXTRACTION_QUEUE_MAX_BATCHES_PER_PASS": "1",
     "LOOM_EXTRACTION_QUEUE_MAX_PASS_SECONDS": "3600",
     "LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS": "2",
@@ -2494,7 +2497,7 @@ def test_local_models_ollama_sets_every_model_job_on_it(install) -> None:
     assert out.returncode == 0, out.stderr
     assert {k: _env(target)[k] for k in LOCAL_PRESET} == LOCAL_PRESET
     # The stub curl answers nothing, so the model is not there yet.
-    assert "extraction: `ollama pull qwen2.5:3b`\n" in out.stdout
+    assert f"extraction: `ollama pull {LOCAL_MODEL}`\n" in out.stdout
     assert "OLLAMA_CONTEXT_LENGTH=32768" in out.stdout
     assert "entity tagging too" in out.stdout
     assert "Models & keys wins over .env" not in out.stdout
@@ -2593,7 +2596,7 @@ def test_local_models_takes_only_ollama_or_off(install) -> None:
 def _ollama_answers(installer_env: dict[str, str]) -> None:
     """Every curl succeeds, as with Ollama listening here and holding the model."""
     curl = Path(installer_env["PATH"].split(":", 1)[0]) / "curl"
-    curl.write_text('#!/bin/sh\necho \'{"models":[{"name":"qwen2.5:3b"}]}\'\n')
+    curl.write_text(f'#!/bin/sh\necho \'{{"models":[{{"name":"{LOCAL_MODEL}"}}]}}\'\n')
 
 
 def test_a_new_install_on_a_terminal_is_offered_a_running_ollama(installer_env) -> None:

@@ -22,8 +22,10 @@ DEFAULT_MODEL_BY_PROVIDER = {
     "vertex": "",
     "openai": "gpt-6-luna",
     "anthropic": "claude-sonnet-5-5",
-    # A server the operator runs (`local`): a 3B model Ollama pulls in about 2 GB.
-    "local": "qwen2.5:3b",
+    # A server the operator runs (`local`): Qwen3 4B Instruct, Apache-2.0, a 2.5 GB pull.
+    # The instruct build, pinned: Ollama's bare `qwen3:4b` is the thinking-only build,
+    # whose reasoning `reasoning_effort: none` does not turn off.
+    "local": "qwen3:4b-instruct-2507-q4_K_M",
     "fake": "fake-echo-1",
 }
 _VERTEX_PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{1,20}")
