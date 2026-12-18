@@ -633,8 +633,9 @@ Upgrading to the first release after 1.4 does not roll: it is
    table now, the same way: `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`,
    then again with `--yes` in place of `--dry-run`. Then run the dry run again, the same
    way, until it passes: a later file's refusal, such as another rebuild or a precheck,
-   shows only once the files before it pass. A `--yes` run stopped part way leaves its
-   twin, `loom.<t>_rebuild`: once no run is live, run it again with `--restart --yes`.
+   shows only once the files before it pass. A `--yes` run stopped part way prints its next
+   step: `--restart --yes` drops a twin left before the exchange, once no run is live, and
+   `--yes` again finishes a run stopped after it.
    With the installer, `X.Y.Z` being the new release:
 
    ```bash
@@ -690,26 +691,15 @@ Upgrading to the first release after 1.4 does not roll: it is
 
    A dropped log stream ends `logs -f` early, so read the Job's status, not its log: a
    `wait` that fails while
-   `kubectl -n loom get job <name> -o jsonpath='{.status.active}'` reads `1` means the Job
-   is still running; follow its logs again, then wait and delete it. A Job whose
+   `kubectl -n loom get job <name> -o jsonpath='{.status.active}'` reads `1` means its pod
+   is pending or running: `kubectl -n loom describe job <name>` shows a pull or scheduling
+   failure, and otherwise follow its logs again, then wait and delete it. A Job whose
    `.status.failed` reads `1` exited non-zero, as a dry run that refuses does: read its
    log, then `kubectl -n loom delete job <name>`: `new_job` refuses a name a Job still
    holds.
 
-   The swap keeps the old table as `loom.<t>_pre_rebuild`, a second full copy whose merges
-   are stopped. For a `code_*` table, a namespace's erasure and a repository retirement
-   wait on it: their purge reaches every `code_*` table keyed by org and namespace. Once
-   the new build serves and the table will not be rolled back, drop it from a serving
-   container:
-
-   ```bash
-   # The installer; with compose.yaml from a checkout, the same without --project-directory:
-   docker compose --project-directory "${LOOM_INSTALL_DIR:-$HOME/.loom}" exec loom \
-     python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
-   # Helm:
-   kubectl -n loom exec deploy/loom -- \
-     python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
-   ```
+   The swap keeps the old table as `loom.<t>_pre_rebuild`, which step 5 drops once the new
+   build serves.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
@@ -826,6 +816,22 @@ Upgrading to the first release after 1.4 does not roll: it is
    that server never writes the analyst user, and the probe does not flag an older
    stored version, so an upgrade can need it with no finding
    ([provisioning](../architecture/assistant.md#provisioning)).
+
+   If step 2 rebuilt a table, drop its rollback copy, `loom.<t>_pre_rebuild`, once the
+   table will not be rolled back. It is a second full copy whose merges are stopped, and
+   for a `code_*` table a namespace's erasure and a repository retirement wait on it: their
+   purge reaches every `code_*` table keyed by org and namespace. Drop it from a serving
+   container:
+
+   ```bash
+   # The installer; with compose.yaml from a checkout, the same without --project-directory:
+   docker compose --project-directory "${LOOM_INSTALL_DIR:-$HOME/.loom}" exec loom \
+     python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
+   # Helm:
+   kubectl -n loom exec deploy/loom -- \
+     python -P -m scripts.ops.table_rebuild --table <t> --drop-pre-rebuild --yes
+   ```
+
 6. Update client plugins when the release mentions a plugin change: hooks run on the
    client machine and change only through the client's plugin manager
    (`claude plugin update clickhouse-loom@loom` for Claude Code; an install listed as `loom@loom`
