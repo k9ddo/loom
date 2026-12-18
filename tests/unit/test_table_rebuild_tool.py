@@ -1,6 +1,7 @@
 """The operator rebuild tool: its pure parts (batching, the delta set, the gate,
 the next step), the order it reads parts in, and its runs against a fake ClickHouse
-(confirmation, the twin as the lock, postconditions, signals over the exchange)."""
+(confirmation, the twin as the lock, postconditions, signals over the exchange), and that
+the image ships it."""
 
 from __future__ import annotations
 
@@ -561,10 +562,7 @@ def _in_image(path: PurePosixPath) -> list[PurePosixPath]:
 
 
 def test_the_image_ships_the_tool_the_boot_refusal_names() -> None:
-    # a declared rebuild of a table that holds rows refuses at boot and names TOOL, which a
-    # Docker or Helm operator runs from the new image as `python -P -m` from its WORKDIR: it
-    # needs the module and the __init__.py of each package on its module path, each at its
-    # own path there
+    # the boot refusal names TOOL; the image runs python -P -m on PYTHONPATH=/app, its WORKDIR
     module = PurePosixPath(tr.TOOL)
     for path in [module, *(package / "__init__.py" for package in module.parents[:-1])]:
         assert path in _in_image(path), path

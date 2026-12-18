@@ -60,9 +60,10 @@ The journal, numbering, runner directives and the rules for writing a migration 
   ([migrations](../development/migrations.md)).
 - **Key changes.** A migration that changes a sort or partition key rebuilds an empty table
   itself and fails the boot on one with rows. Run `scripts/ops/table_rebuild.py` for that
-  table before the deploy; the strict dry run catches it. Loom Lite copies the rows at boot
-  instead: the boot takes time in proportion to the table and needs free disk about its
-  size ([Loom Lite](../architecture/loom-lite.md#one-code-path)).
+  table before the deploy ([upgrade procedure](#upgrade-procedure), step 2); the strict dry
+  run catches it. Loom Lite copies the rows at boot instead: the boot takes time in
+  proportion to the table and needs free disk about its size
+  ([Loom Lite](../architecture/loom-lite.md#one-code-path)).
 - **Postgres files under a vacuum or a dump.** Under the Postgres authority each file of
   `schemas/pg_migrations/` applies in one transaction under a 5 s `lock_timeout`, tried
   five times, about 35 s in all. Every schema change a file makes to an existing table
@@ -628,9 +629,10 @@ Upgrading to the first release after 1.4 does not roll: it is
    settings, against the production ClickHouse, run `loom migrate --dry-run --strict`. It
    lists what the boot will apply and stops on ledger problems
    ([troubleshooting](./troubleshooting.md#migrations-pending-or-checksum-drift)).
-   If the release declares a table rebuild, run `scripts/ops/table_rebuild.py` for that
-   table now, the same way, as the boot's refusal names it: with `--dry-run`, then again
-   with `--yes` in place of `--dry-run`. With the installer, `X.Y.Z` being the new release:
+   If the release declares a table rebuild, run the tool the boot's refusal names for that
+   table now, the same way:
+   `python -P -m scripts.ops.table_rebuild --table <t> --dry-run`, then again with `--yes`
+   in place of `--dry-run`. With the installer, `X.Y.Z` being the new release:
 
    ```bash
    dir=${LOOM_INSTALL_DIR:-$HOME/.loom}
@@ -641,7 +643,9 @@ Upgrading to the first release after 1.4 does not roll: it is
    With `compose.yaml` from a checkout, the same there without `--project-directory`. On
    Helm, run it in a Job made from the web pod's spec with its container's `image` at the
    new tag, as [restoring one store](./backup-and-recovery.md#restoring-one-store) runs the
-   reconcile. A deployment of the Postgres authority moving to a build that keeps
+   reconcile.
+
+   A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
    hand: the newer build refuses to boot with it set, and under that authority no
    retention TTL reaches `loom.documents`, and a namespace's `retention_days` does not

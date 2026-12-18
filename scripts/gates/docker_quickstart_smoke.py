@@ -134,6 +134,23 @@ def offline_search(compose: list[str], root: Path) -> None:
         run(*offline, "down", "--remove-orphans")
 
 
+def table_rebuild_tool(compose: list[str]) -> None:
+    """The tool a boot's refusal names for a table with rows runs in the image, reading its
+    settings, the migrations directory and the table's target. Migration 165 declares the
+    rebuild of code_chunks, which a fresh stack's boot already put on its target layout."""
+    rebuild = subprocess.run(
+        [*compose, "exec", "-T", "loom", "python", "-P", "-m", "scripts.ops.table_rebuild"]
+        + ["--table", "code_chunks", "--dry-run"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    output = rebuild.stdout + rebuild.stderr
+    assert rebuild.returncode == 0, output
+    assert "already on the target layout" in rebuild.stdout, output
+    print("PASS the image runs the table rebuild tool a boot's refusal names")
+
+
 def latest_release() -> str:
     """The exact image `clickhouse/clickhouse-server:latest` names now."""
     script = ROOT / "dev" / "clickhouse_release.sh"
@@ -234,6 +251,7 @@ def smoke(
             health = request(base, "/v1/health")
             assert health["status"] == "ok", health
             assert not health.get("schema", {}).get("pending"), health
+            table_rebuild_tool(compose)
             with urllib.request.urlopen(base + "/", timeout=10) as response:
                 assert response.status == 200 and b"<html" in response.read()
             request(
