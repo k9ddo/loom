@@ -387,9 +387,16 @@ def test_an_org_that_left_the_source_between_passes_takes_what_was_copied_of_it(
     )
     lines: list[str] = []
     if committed:
-        with pytest.raises(instance_absorb.AbsorbRefused, match="no longer holds globex"):
+        with pytest.raises(
+            instance_absorb.AbsorbRefused,
+            match="copy brought acme, globex, and the source holds acme, initech now",
+        ):
             landing._track_orgs(done, True, lines.append)
         assert (dst.records, deleted) == ([], [])
+        # The same orgs as the copy's pass a rerun through.
+        landing.orgs = ["acme", "globex"]
+        landing._track_orgs(done, True, lines.append)
+        assert (dst.records, deleted, lines) == ([], [], [])
         return
     landing._track_orgs(done, False, lines.append)
     # The new org is recorded before a row of it lands, the one that left after its rows go.

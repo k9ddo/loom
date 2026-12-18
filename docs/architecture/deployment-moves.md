@@ -229,17 +229,18 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   alone: the pass deletes the objects in this deployment's bucket its rows name, then its
   rows in every table the absorb copies, then under the Postgres authority the vector
   state this deployment's workers derived from them, and records the orgs without it. Once
-  the Postgres copy committed, such an org refuses instead. Once a `*` absorb has begun, a
-  first run of some of its orgs is refused until it lands, as it would copy them twice. A
-  later run copies again only a partition whose parts or tally changed, after deleting the
-  orgs' rows the earlier pass attached there (the orgs held nothing here before the first
-  pass, so those rows are the absorb's own). A pass while the source serves (`--live`)
-  holds back the identity tables (`IDENTITY_LAST`), so nobody signs in to an org still
-  landing; the last pass, with the source stopped, attaches them and records the absorb in
-  this deployment's `deployment_moves` (state `moved`). A later run of the same absorb
-  reads that row and copies nothing: a copy then would bring the source's fence along. A
-  run of every org the source holds that finds a landed `*` absorb refuses the orgs it did
-  not bring, which the source took on since (a released source serves again), naming them;
+  the Postgres copy committed, any change of the orgs refuses instead, an org the source
+  took on included, before a unit copies a row of it. Once a `*` absorb has begun, a first
+  run of some of its orgs is refused until it lands, as it would copy them twice. A later
+  run copies again only a partition whose parts or tally changed, after deleting the orgs'
+  rows the earlier pass attached there (the orgs held nothing here before the first pass,
+  so those rows are the absorb's own). A pass while the source serves (`--live`) holds
+  back the identity tables (`IDENTITY_LAST`), so nobody signs in to an org still landing;
+  the last pass, with the source stopped, attaches them and records the absorb in this
+  deployment's `deployment_moves` (state `moved`). A later run of the same absorb reads
+  that row and copies nothing: a copy then would bring the source's fence along. A run of
+  every org the source holds that finds a landed `*` absorb refuses the orgs it did not
+  bring, which the source took on since (a released source serves again), naming them;
   each comes by its own run with `--org`.
 - **Fencing the source.** Once no active org of the source is left, the source's
   `deployment_moves` takes the row a move writes (role `source`, state `moved`), and its

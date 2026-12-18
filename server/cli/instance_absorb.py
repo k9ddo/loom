@@ -442,18 +442,20 @@ class _Landing:
         pass of every org it holds left behind otherwise: the org never landed here, so
         those rows, the objects they name in this deployment's bucket and the state this
         deployment's workers derived from them are the absorb's alone. Once the Postgres
-        copy committed, the orgs are served here and such an org refuses."""
+        copy committed, the orgs are served here and any change of them refuses, an org
+        taken on included, before a unit copies a row of it."""
         from server.cli import consolidate_ch as cc
         from server.core import object_store as objects
 
         (dst, target), orgs = self.here, self.orgs
         before = cc.recorded_orgs(done)
         left = sorted(set(before) - set(orgs))
-        if left and committed:
+        if committed and set(orgs) != set(before):
             raise AbsorbRefused(
-                f"the source no longer holds {', '.join(left)}, which this absorb's Postgres "
-                "copy brought here. The orgs have been served here since that copy, so "
-                "neither side is overwritten: keep the source stopped from the last pass on"
+                f"this absorb's Postgres copy brought {', '.join(before)}, and the source "
+                f"holds {', '.join(orgs)} now. The orgs have been served here since that "
+                "copy, so neither side is overwritten: keep the source stopped from the last "
+                "pass on"
             )
         if set(orgs) - set(before):
             cc.record_orgs(dst, target.database, self.absorb_id, [*before, *orgs])
