@@ -3,7 +3,8 @@ migration builds it for the parts a table already has, the embedding worker's st
 read skips every granule whose rows all carry a vector, and a migrate run that times
 out on the build leaves one mutation that the next run waits on. The stub read judges
 each key by its newest version before it takes a batch, so the stub versions of keys
-the worker has filled, which wait for a merge, take no slot.
+the worker has filled, which wait for a merge, take no slot, and past the primary
+index's key cap it skips the rows older than every stub.
 
 Each case copies loom.memory_embeddings into a database of its own, without the index,
 and runs the migration file there (`LOOM_CH_DATABASE`), so the server's workers never
@@ -269,3 +270,36 @@ def test_stubs_the_worker_filled_take_no_slot_from_those_it_has_not(
     _seed_backlog(ch_client, db, filled=400, waiting=25)
     waiting = [f"k{n:07d}" for n in range(25)]
     assert _stubs(ch_client, env, f"itest-dim-{uuid.uuid4().hex[:8]}") == waiting
+
+
+def test_past_the_key_cap_the_stub_read_skips_rows_older_than_every_stub(
+    ch_client: Any, copy: tuple[str, dict[str, str], Path]
+) -> None:
+    """More keys hold a stub than the primary index takes in a set: an import of 12,000,
+    filled but for 1,000, waits for a merge beside a populated namespace that holds one
+    fresh stub. The read takes the rows the two namespaces gained since the oldest stub,
+    not the populated namespace's older rows."""
+    db, env, mig_dir = copy
+    r = _migrate(env, mig_dir, wait_s=120)  # the embedding_dim index on every part below
+    assert r.returncode == 0, r.stdout + r.stderr
+    populated = 300_000
+    ch_client.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version) "
+        "SELECT 'itest-dim', 'populated', 'agent', '-', '-', "
+        "concat('p', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 768, now(), 0 "
+        f"FROM numbers({populated})"
+    )
+    ch_client.command(f"SYSTEM STOP MERGES {db}.memory_embeddings")
+    _seed_backlog(ch_client, db, filled=11_000, waiting=1_000)
+    ch_client.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version) "
+        "VALUES ('itest-dim', 'populated', 'agent', '-', '-', 'p0000007', 'fact', 'shared', "
+        "'m', 0, now(), 20000)"
+    )
+    tag = f"itest-dim-{uuid.uuid4().hex[:8]}"
+    keys = _stubs(ch_client, env, tag)
+    assert len(keys) == 100
+    assert set(keys) <= {f"k{n:07d}" for n in range(1_000)} | {"p0000007"}
+    assert _stub_rows_read(ch_client, tag) < populated / 2

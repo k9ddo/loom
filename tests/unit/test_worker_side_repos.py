@@ -167,7 +167,8 @@ async def test_find_embedding_stubs_skips_final_when_empty() -> None:
     assert "FINAL" not in sql
     assert params["cand_lim"] == 400
     assert "ORDER BY max(version) DESC" in sql
-    # past the cap the holders' keys filter the read, and only their namespaces prune it
+    # past the cap the holders' keys filter the read, and their namespaces and oldest
+    # version prune it
     assert ch.query_all_settings[0] == {"use_index_for_in_with_subqueries_max_values": 10_000}
 
 
@@ -188,9 +189,12 @@ async def test_find_embedding_stubs_judges_each_key_by_its_newest_version_before
     sql, _ = ch.query_all_calls[0]
     holders = sql.index("PREWHERE embedding_dim = 0")
     assert sql.index(" IN (") < holders < sql.index("GROUP BY")
-    # the holders' namespaces bound the read when their keys outnumber the index set
+    # the holders' namespaces and their oldest version bound the read when their keys
+    # outnumber the index set
     namespaces = sql.index("(org, namespace) IN (SELECT DISTINCT org, namespace")
-    assert namespaces < holders and sql.count("PREWHERE embedding_dim = 0") == 2
+    oldest = sql.index("version >= (SELECT min(version)")
+    assert namespaces < holders < oldest < sql.index("GROUP BY")
+    assert sql.count("PREWHERE embedding_dim = 0") == 3
     judged = sql.index("HAVING argMax(embedding_dim, version) = 0")
     assert holders < judged < sql.index("LIMIT {cand_lim:UInt32}")
     # argMax skips NULLs, so liveness is tested inside it: an older tombstoned row (a
