@@ -13,7 +13,7 @@ import pytest
 from server.cli import absorb_objects, move_ch
 from server.cli import consolidate_ch as cc
 from server.cli import consolidate_pg as cp
-from server.cli.secrets import PG_SEALED
+from server.cli.secrets import PG_SEALED, SEALED
 from server.code.domain.index import scip_jobs
 from server.erasure.store import org_scope
 from server.identity.domain import transfer_jobs
@@ -77,12 +77,75 @@ def test_the_tables_whose_rows_name_a_bucket_object_are_the_ones_that_can() -> N
 
 
 def test_every_sealed_carried_column_is_sealed_again() -> None:
-    carried = {t.removeprefix("loom.") for t, *_ in PG_SEALED} & cp.CARRIED
-    assert set(cp.sealed_columns()) == carried == {"org_oidc_connections"}
-    assert cp.sealed_columns()["org_oidc_connections"] == (
-        "client_secret_sealed",
-        "org_oidc_connections.client_secret",
+    """The Postgres registry's sealed columns, and those of the ClickHouse registry's tables
+    the Postgres authority holds in Postgres, each a column of its carried table there."""
+    sealed = cp.sealed_columns()
+    in_pg = {t.removeprefix("loom.") for t, *_ in PG_SEALED}
+    in_ch = {t.removeprefix("loom.") for t, _c, path, *_ in SEALED if not path}
+    assert set(sealed) == (in_pg | in_ch) & cp.CARRIED
+    assert set(sealed) == {
+        "org_oidc_connections",
+        "code_repos",
+        "knowledge_sources",
+        "knowledge_source_push",
+    }
+    bodies = _pg_org_tables()
+    for table, columns in sealed.items():
+        for column in columns:
+            assert re.search(rf"^\s*{column} ", bodies[table], re.M), f"{table}.{column}"
+    assert sealed["org_oidc_connections"] == {
+        "client_secret_sealed": "org_oidc_connections.client_secret"
+    }
+    assert sealed["knowledge_sources"] == {
+        "credential_enc": "knowledge_sources.credential",
+        "secret_enc": "knowledge_sources.secret",
+        "approval_enc": "knowledge_crawl.approval",
+    }
+    # cleared, as the ClickHouse copy clears it: the source is approved again here
+    assert ("knowledge_sources", "approval_enc") in cc.CLEARED
+
+
+def test_a_bot_lands_under_a_name_no_other_org_holds_here_and_never_with_platform_admin() -> None:
+    assert cp.where(cc.BOTS) == "org = ANY($1) AND NOT platform_admin AND name <> ALL($2)"
+    assert cp._args(cc.BOTS, ["globex"], ["deployer"]) == (["globex"], ["deployer"])
+    assert cp._args(cc.BOTS, ["globex"]) == (["globex"], [])  # the plan's and held's reads
+    assert cp._tally_sql(cp.PgTable(cc.BOTS, False, ("org", "name"), False), set()).endswith(
+        "WHERE org = ANY($1) AND NOT platform_admin AND name <> ALL($2)"
     )
+
+
+async def test_the_names_held_here_are_other_orgs_bots() -> None:
+    class Here:
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            assert sql == (
+                'SELECT DISTINCT name FROM "loom"."machine_identities" WHERE org <> ALL($1)'
+            )
+            assert args == (["globex"],)
+            return [{"name": "deployer"}]
+
+    assert await cp.held_bots(Here(), ["globex"]) == ["deployer"]
+
+
+async def test_each_org_whose_repositories_landed_is_marked_changed_here() -> None:
+    """The source's change seqs mean nothing here: a process whose cursor is past them
+    would never read the copied repositories."""
+
+    class Here:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, tuple[Any, ...]]] = []
+
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            assert "FROM loom.code_repos WHERE org = ANY($1)" in sql and args == (["a", "b"],)
+            return [{"org": "a"}]
+
+        async def execute(self, sql: str, *args: Any) -> None:
+            self.sent.append((sql, args))
+
+    here = Here()
+    await cp._rebuild(here, ["a", "b"])
+    lock, mark = here.sent
+    assert "pg_advisory_xact_lock" in lock[0]
+    assert "nextval('loom.code_repos_change_seq')" in mark[0] and mark[1] == ("a",)
 
 
 def test_a_source_that_owes_its_clickhouse_says_how_to_drain_it() -> None:
@@ -127,8 +190,42 @@ async def test_a_value_the_given_root_does_not_open_refuses_the_copy() -> None:
     src = _Rows([{"org": "globex", "client_secret_sealed": "sealed-there"}])
     with pytest.raises(move_ch.MoveRefused, match="does not open"):
         await cp._copy_resealed(
-            src, src, table, ["globex"], ("client_secret_sealed", "p"), lambda p, e: None
+            src, src, table, ["globex"], {"client_secret_sealed": "p"}, lambda p, e: None
         )
+
+
+async def test_a_connection_without_a_secret_lands_as_it_was() -> None:
+    table = cp.PgTable(
+        "org_oidc_connections", False, ("org", "client_secret_sealed", "enabled"), False
+    )
+    src = _Rows([{"org": "globex", "client_secret_sealed": "", "enabled": True}])
+    sealed = cp.sealed_columns()["org_oidc_connections"]
+    assert await cp._copy_resealed(src, src, table, ["globex"], sealed, None) == 1
+    assert src.copied == [("globex", "", True)]
+
+
+@pytest.mark.parametrize("secret", [True, False])
+async def test_a_document_source_lands_resealed_with_its_crawl_approval_cleared(
+    secret: bool,
+) -> None:
+    cols = ("org", "credential_enc", "secret_enc", "approval_enc", "url")
+    table = cp.PgTable("knowledge_sources", False, cols, False)
+    src = _Rows(
+        [
+            {
+                "org": "globex",
+                "credential_enc": "cred-there",
+                "secret_enc": "",
+                "approval_enc": "approval-there",
+                "url": "https://docs.example.com",
+            }
+        ]
+    )
+    reseal = (lambda purpose, enc: f"here:{purpose}:{enc}") if secret else None
+    sealed = cp.sealed_columns()["knowledge_sources"]
+    assert await cp._copy_resealed(src, src, table, ["globex"], sealed, reseal) == 1
+    cred = "here:knowledge_sources.credential:cred-there" if secret else ""
+    assert src.copied == [("globex", cred, "", "", "https://docs.example.com")]
 
 
 def test_the_postgres_copy_runs_once_before_the_first_identity_table(

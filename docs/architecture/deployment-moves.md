@@ -240,10 +240,16 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   table's count and row-hash sum with the source's, commit. Its record in
   `move_partitions` (table `postgres`) keeps a rerun from copying again once identity has
   landed. Every Postgres org table has one class, checked against the erasure's list:
-  carried; a queue to the source's ClickHouse, which must be empty (`OWED`: a delivery
-  there would name a ClickHouse whose copy is here already, and a re-sent task event
-  would land twice); left behind (the source's sends, claims, enrolled workers, replays,
-  cache counters); or derived (`task_counts`). The copy needs the journal's hourly
+  carried, each sealed value sealed again under this deployment's root (the registry's
+  columns, and those of the repository and document-source registries, whose heads hold
+  them in Postgres), a crawl approval cleared and a bot landed as in the ClickHouse copy;
+  a queue to the source's ClickHouse, which must be empty (`OWED`: a delivery there would
+  name a ClickHouse whose copy is here already, a re-sent task event would land twice, and
+  a security mirror the ClickHouse copy brings would stay behind its head); left behind
+  (the source's sends, claims, enrolled workers, replays, cache counters, sign-in state,
+  upstream budgets and read-your-writes marks); or derived (`task_counts`, and each org's
+  mark in `code_repos_changes`, taken from this deployment's sequence so that every
+  process reads the copied repositories). The copy needs the journal's hourly
   partitions for the rows' hours: its session holds the journal's partition lock, adds
   them with the partition worker's statements, and keeps the drops off until it commits.
   Each sequence is raised to the source's value, never lowered. A source of this shape

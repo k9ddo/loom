@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from server.cli import absorb_objects, move_pg
+from server.cli.consolidate_ch import BOTS, CLEARED
 from server.cli.move_ch import MoveRefused
 from server.cli.move_pg import PgTable
 
@@ -36,7 +37,11 @@ CARRIED: frozenset[str] = frozenset(
     {
         "budget_warning_claims",
         "chunk_vector_state",
+        "code_coverage_watches",
+        "code_repos",
+        "conflict_allowlist",
         "content_keys",
+        "conversation_states",
         "conversation_threads",
         "cursor_entries",
         "cursors",
@@ -44,6 +49,7 @@ CARRIED: frozenset[str] = frozenset(
         "document_uploaders",
         "erased_documents",
         "erased_memories",
+        "erased_messages",
         "erasure_ledger",
         "graph_writes",
         "job_memories",
@@ -53,10 +59,16 @@ CARRIED: frozenset[str] = frozenset(
         "knowledge_datasets",
         "knowledge_heads",
         "knowledge_jobs",
+        "knowledge_mirrors",
         "knowledge_schema_checks",
+        "knowledge_source_exclusions",
+        "knowledge_source_push",
+        "knowledge_source_retirements",
+        "knowledge_sources",
         "knowledge_uploads",
         "learning_candidates",
         "learning_supporters",
+        "machine_identities",
         "memory_current",
         "memory_journal",
         "memory_journal_floor",
@@ -64,11 +76,18 @@ CARRIED: frozenset[str] = frozenset(
         "memory_refusals",
         "memory_revisions",
         "memory_usage_counters",
+        "namespace_calibration",
+        "namespace_invites",
+        "namespaces",
         "org_admins",
         "org_oidc_connections",
         "org_token_issuers",
         "org_usage_counts",
+        "scim_users",
         "scope_generations",
+        "service_accounts",
+        "shared_current",
+        "shared_sources",
         "speaker_erasure_items",
         "suite_drafts",
         "suite_result_sets",
@@ -83,12 +102,12 @@ DRAINED: Mapping[str, str] = {
     "knowledge_deliveries": "documents owed to the source's ClickHouse; settled ones are swept",
     "audit_outbox": "audit rows owed to the source's ClickHouse",
     "task_outbox": "task events owed to the source's ClickHouse",
+    "mirror_deliveries": "security mirror rows owed to the source's ClickHouse, whose copy lands",
 }
 # The orgs' tables the copy leaves behind, each with why.
 LEFT_BEHIND: Mapping[str, str] = {
     "memory_unconfirmed": "markers of the source's ClickHouse replicas, which no read here asks",
     "memory_vector_stage": "vectors staged for deliveries, which the source owes none of",
-    "mirror_deliveries": "sends to the source's own mirrors",
     "summary_deliveries": "sends of the source's processes, none in flight once they stopped",
     "content_deliveries": "sends of the source's processes, none in flight once they stopped",
     "suite_sends": "sends of the source's processes, none in flight once they stopped",
@@ -106,10 +125,14 @@ LEFT_BEHIND: Mapping[str, str] = {
     "org_deletions": "an org deletion, which refuses the absorb (`OWED`)",
     "orgs": "a cell's registry; an absorb refuses cells",
     "tenancy": "a cell's placement; an absorb refuses cells",
+    "oauth_state": "the source's sign-in sessions and refresh grants: people sign in again",
+    "upstream_budgets": "the source's budgets of upstream calls, fenced by its processes",
+    "conversation_marks": "when the source's publications landed, for its own reads",
 }
 # Derived here from the copied rows.
 REBUILT: Mapping[str, str] = {
     "task_counts": "the triggers on loom.tasks count the copied tasks; a copy would count twice",
+    "code_repos_changes": "each org's mark takes this deployment's sequence, read past its cursor",
 }
 # Rows of the orgs that refuse the last pass, with what each is: the source owes them to
 # its ClickHouse or has them under way.
@@ -118,6 +141,7 @@ OWED: Mapping[str, tuple[str, str]] = {
     "knowledge_deliveries": ("NOT settled", "documents not yet in its ClickHouse"),
     "audit_outbox": ("true", "audit rows not yet in its ClickHouse"),
     "task_outbox": ("true", "task events not yet in its ClickHouse"),
+    "mirror_deliveries": ("true", "security mirror rows not yet in its ClickHouse"),
     "knowledge_jobs": ("state IN ('pending', 'processing')", "document ingestions under way"),
     "erasure_ledger": ("completed_at IS NULL AND abandoned_at IS NULL", "erasures under way"),
     "org_deletions": ("true", "org deletions"),
@@ -155,7 +179,12 @@ class PgAbsorbReport:
 
 
 def where(table: str) -> str:
-    """The rows of `table` the copy brings, for orgs `$1` (and the left job kinds `$2`)."""
+    """The rows of `table` the copy brings, for orgs `$1` (and the left job kinds, or the
+    bot names other orgs hold here, `$2`). A bot lands as in the ClickHouse copy
+    (`consolidate_ch.BOTS`): under a name no other org's bot holds here, and never one that
+    wields platform_admin, which reaches every org."""
+    if table == BOTS:
+        return "org = ANY($1) AND NOT platform_admin AND name <> ALL($2)"
     if table == "jobs":
         return "org = ANY($1) AND kind <> ALL($2)"
     if table in _JOB_CHILDREN:
@@ -166,19 +195,36 @@ def where(table: str) -> str:
     return "org = ANY($1)"
 
 
-def _args(table: str, orgs: list[str]) -> tuple[Any, ...]:
+def _args(table: str, orgs: list[str], bots: Sequence[str] = ()) -> tuple[Any, ...]:
+    if table == BOTS:
+        return (orgs, list(bots))
     return (orgs, list(LEFT_JOB_KINDS)) if table == "jobs" or table in _JOB_CHILDREN else (orgs,)
 
 
-def sealed_columns() -> dict[str, tuple[str, str]]:
-    """Carried table -> (sealed column, purpose), from the reseal registry."""
-    from server.cli.secrets import PG_SEALED
+async def held_bots(conn: Any, orgs: list[str]) -> list[str]:
+    """The bot names other orgs than `orgs` hold on this Postgres."""
+    rows = await conn.fetch(
+        f"SELECT DISTINCT name FROM {move_pg._qualified(BOTS)} WHERE org <> ALL($1)", orgs
+    )
+    return [str(r["name"]) for r in rows]
 
-    out = {}
+
+def sealed_columns() -> dict[str, dict[str, str]]:
+    """Carried table -> {sealed column: purpose}: the Postgres columns `loom secrets reseal`
+    seals again (PG_SEALED), and those of the tables the ClickHouse registry lists that the
+    Postgres authority holds in Postgres (the repository registry, the document-source
+    registry and its push setup), whose columns there keep their names."""
+    from server.cli.secrets import PG_SEALED, SEALED
+
+    out: dict[str, dict[str, str]] = {}
     for qualified, _keys, column, purpose, _filter in PG_SEALED:
         name = qualified.removeprefix("loom.")
         if name in CARRIED:
-            out[name] = (column, purpose)
+            out.setdefault(name, {})[column] = purpose
+    for qualified, column, path, purpose, _filter in SEALED:
+        name = qualified.removeprefix("loom.")
+        if name in CARRIED and not path:
+            out.setdefault(name, {})[column] = purpose
     return out
 
 
@@ -251,8 +297,10 @@ def _tally_sql(table: PgTable, skip: set[str]) -> str:
     )
 
 
-async def _tally(conn: Any, table: PgTable, orgs: list[str], skip: set[str]) -> tuple[int, int]:
-    row = await conn.fetchrow(_tally_sql(table, skip), *_args(table.name, orgs))
+async def _tally(
+    conn: Any, table: PgTable, orgs: list[str], skip: set[str], bots: Sequence[str] = ()
+) -> tuple[int, int]:
+    row = await conn.fetchrow(_tally_sql(table, skip), *_args(table.name, orgs, bots))
     return int(row["n"]), int(row["h"])
 
 
@@ -297,11 +345,12 @@ async def _copy(
     orgs: list[str],
     fmt: str,
     relocation: absorb_objects.Relocation | None = None,
+    bots: Sequence[str] = (),
 ) -> int:
     """`table`'s rows of the orgs from `src` into `dst`, in `dst`'s open transaction; a row
     naming an original's object names its copy here (`relocation`)."""
     pipe = move_pg._Pipe()
-    args = _args(table.name, orgs)
+    args = _args(table.name, orgs, bots)
     relocated = relocation is not None and table.name in absorb_objects.PG_TABLES
     exprs = []
     for c in table.columns:
@@ -337,40 +386,59 @@ async def _copy_resealed(
     dst: Any,
     table: PgTable,
     orgs: list[str],
-    sealed: tuple[str, str],
+    sealed: Mapping[str, str],
     reseal: Callable[[str, str], str | None] | None,
+    bots: Sequence[str] = (),
 ) -> int:
-    """`table`'s rows of the orgs with their sealed column sealed again under this
-    deployment's root; without the source's root, emptied, and what else `_UNSEALED_ALSO`
-    names changed with it."""
-    column, purpose = sealed
+    """`table`'s rows of the orgs with each sealed column (column: purpose) sealed again
+    under this deployment's root, and a `CLEARED` one written empty. Without the source's
+    root a value is emptied, and what else `_UNSEALED_ALSO` names changes with it."""
     cols = list(table.columns)
     rows = await src.fetch(
         f"SELECT {', '.join(move_pg._ident(c) for c in cols)} "
         f"FROM {move_pg._qualified(table.name)} WHERE {where(table.name)}",
-        *_args(table.name, orgs),
+        *_args(table.name, orgs, bots),
     )
     out = []
     for r in rows:
         row = dict(r)
-        enc = str(row[column] or "")
-        got = reseal(purpose, enc) if (reseal is not None and enc) else None
-        if enc and reseal is not None and got is None:
-            raise MoveRefused(
-                f"{table.name}.{column}: a value the source's root secret does not open: pass "
-                "the secret the source ran with"
-            )
-        if got is None:
-            row[column] = ""
+        lost = False
+        for column, purpose in sealed.items():
+            enc = str(row[column] or "")
+            if not enc:
+                continue
+            if (table.name, column) in CLEARED:
+                row[column] = ""
+                continue
+            got = reseal(purpose, enc) if reseal is not None else None
+            if reseal is not None and got is None:
+                raise MoveRefused(
+                    f"{table.name}.{column}: a value the source's root secret does not open: "
+                    "pass the secret the source ran with"
+                )
+            row[column] = got or ""
+            lost = lost or got is None
+        if lost:
             row.update(_UNSEALED_ALSO.get(table.name, {}))
-        else:
-            row[column] = got
         out.append(tuple(row[c] for c in cols))
     if out:
         await dst.copy_records_to_table(
             table.name, schema_name=move_pg.SCHEMA, columns=cols, records=out
         )
     return len(out)
+
+
+async def _rebuild(dst: Any, orgs: list[str]) -> None:
+    """`REBUILT`'s rows of the orgs, in the copy's transaction on `dst`: each org whose
+    repositories landed is marked changed under this deployment's sequence, so every process
+    reads them at its next read of the registry (`pg_code_repos.mark`). `task_counts` is
+    the triggers'."""
+    from server.core import pg_code_repos
+
+    for r in await dst.fetch(
+        "SELECT DISTINCT org FROM loom.code_repos WHERE org = ANY($1) ORDER BY org", orgs
+    ):
+        await pg_code_repos.mark(dst, str(r["org"]))
 
 
 async def _raise_sequences(src: Any, dst: Any) -> int:
@@ -431,6 +499,7 @@ async def absorb_postgres(
         same_major = src.get_server_version().major == dst.get_server_version().major
         fmt = "binary" if same_major else "text"
         sealed = sealed_columns()
+        bots = await held_bots(dst, orgs)
         await dst.execute(_PARTITION_LOCK)
         try:
             report.partitions_added = await _add_partitions(src, dst, orgs)
@@ -444,22 +513,21 @@ async def absorb_postgres(
                     for name in level:
                         if name in sealed:
                             n = await _copy_resealed(
-                                src, dst, target[name], orgs, sealed[name], reseal
+                                src, dst, target[name], orgs, sealed[name], reseal, bots
                             )
                         else:
-                            n = await _copy(src, dst, target[name], orgs, fmt, relocation)
+                            n = await _copy(src, dst, target[name], orgs, fmt, relocation, bots)
                         report.tables[name] = n
                         if n:
                             progress(f"  ✓ postgres {name}: {n:,} rows")
+                await _rebuild(dst, orgs)
                 mismatched = []
                 for name in names:
-                    skip = set(_UNSEALED_ALSO.get(name, {})) | (
-                        {sealed[name][0]} if name in sealed else set()
-                    )
+                    skip = set(_UNSEALED_ALSO.get(name, {})) | set(sealed.get(name, {}))
                     if relocation is not None and name in absorb_objects.PG_TABLES:
                         skip.add("location")
-                    want = await _tally(src, source[name], orgs, skip)
-                    got = await _tally(dst, target[name], orgs, skip)
+                    want = await _tally(src, source[name], orgs, skip, bots)
+                    got = await _tally(dst, target[name], orgs, skip, bots)
                     if want != got:
                         mismatched.append(f"{name} (source {want[0]} rows, here {got[0]})")
                 if mismatched:
