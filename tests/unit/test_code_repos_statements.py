@@ -37,6 +37,8 @@ ROOT = Path(__file__).resolve().parents[2]
 _NAMED = re.compile(r"loom\.code_repos(?!\w)")
 
 SITES = {
+    # An absorb's mark of each org whose repositories its Postgres copy landed.
+    "server/cli/consolidate_pg.py::_rebuild": "pg",
     "server/cli/instance_export.py::_left_behind": "ch_only",
     "server/cli/secrets.py::reseal_all": "ch_only",
     "server/cli/secrets.py::reseal_postgres": "pg",
