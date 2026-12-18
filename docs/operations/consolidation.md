@@ -121,7 +121,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   back its accounts, grants and sign-in links, so nobody signs in to an org still landing.
   Run it as often as wanted: each run copies again only the partitions whose parts changed.
   Without `--org` it brings every org the source holds, an org created there between runs
-  included.
+  included; a run that names every org the source holds is the same absorb. Once such an
+  absorb has begun, a run that names only some of its orgs is refused: finish it without
+  `--org`.
 - **The cutover.** With every process of the source stopped, `--apply` copies what changed
   since the last run, lands the accounts, grants and sign-in links, and checks each table's
   rows of the orgs by count and hash on both sides. A run that stops resumes where it

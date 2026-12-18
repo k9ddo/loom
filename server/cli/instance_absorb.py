@@ -141,14 +141,12 @@ def run_absorb(args: argparse.Namespace) -> int:
 
 
 def source_orgs(request: Request) -> list[str]:
-    """The orgs the request names, else every org its source holds."""
-    from server.cli import move_ch
-
+    """The orgs the request names, else every org its source holds, read once the source
+    passed the checks each pass runs first: a source of another version may hold none of
+    the tables they are read from."""
     if request.orgs:
         return sorted(set(request.orgs))
-    source = move_ch.server_endpoint(_address(request))
-    side = _PgSide(request.postgres, request.postgres_password, "") if request.postgres else None
-    return _held_there(move_ch.connect(source), source.database, side)
+    return _checked(request, print).held_there
 
 
 def _held_there(src: Any, database: str, side: _PgSide | None) -> list[str]:
@@ -168,11 +166,20 @@ def _address(request: Request) -> Any:
         raise AbsorbRefused(str(e)) from None
 
 
-def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda: False) -> Outcome:
-    """Run one absorb pass, a plan alone with `dry_run`; each line it reports goes to `say`.
-    `stop` is asked between partitions: true ends the pass where it is, to resume later.
-    The caller announces the orgs to this deployment's processes once they `landed`."""
-    from server.cli import consolidate_ch as cc
+@dataclass(frozen=True)
+class _Checked:
+    """A source that passed the checks each pass runs first, and the orgs it holds."""
+
+    there: tuple[Any, Any]  # the source's client and endpoint
+    here: tuple[Any, Any]  # this deployment's
+    pg_side: _PgSide | None  # under the Postgres authority
+    deployment_id: str
+    held_there: list[str]
+
+
+def _checked(request: Request, say: Say) -> _Checked:
+    """Refuse a source this deployment takes no orgs from: its own stores, a source of
+    another authority or version, or one a table rebuild left part way."""
     from server.cli import move_ch
     from server.settings import settings
 
@@ -196,8 +203,20 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
         raise AbsorbRefused(str(e)) from None
     _check_versions(src, source.database, dst, target.database, pg_side)
     held_there = _held_there(src, source.database, pg_side)
+    return _Checked((src, source), (dst, target), pg_side, deployment_id, held_there)
+
+
+def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda: False) -> Outcome:
+    """Run one absorb pass, a plan alone with `dry_run`; each line it reports goes to `say`.
+    `stop` is asked between partitions: true ends the pass where it is, to resume later.
+    The caller announces the orgs to this deployment's processes once they `landed`."""
+    from server.cli import consolidate_ch as cc
+
+    checked = _checked(request, say)
+    (src, source), (dst, target) = checked.there, checked.here
+    pg_side, held_there = checked.pg_side, checked.held_there
     orgs = _absorbed_orgs(request, held_there, source)
-    absorb_id = record_key(deployment_id, request, orgs)
+    absorb_id = record_key(checked.deployment_id, orgs, held_there)
     fence = _Fence((src, source.database), (dst, target.database), held_there, say)
     landed = _move_row(dst, target.database, absorb_id, "target")
     if landed and landed["state"] == "moved":
@@ -208,6 +227,8 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
         fence.write(landed, orgs)
         return Outcome(orgs, landed=True)
     done = cc.recorded(dst, target.database, absorb_id)
+    if not done and set(orgs) != set(held_there):
+        _refuse_beside_whole(dst, target.database, checked, source)
     _check_pass(request, done)
     owed = _preflight(request, (src, source), (dst, target), orgs, pg_side, bool(done), say)
     if request.dry_run:
@@ -220,12 +241,27 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     return copy.run(request, done, owed, say, stop)
 
 
-def record_key(deployment_id: str, request: Request, orgs: list[str]) -> str:
-    """The absorb's record: of the orgs the request names, else of every org the source
-    holds, however many it holds by the last pass. Each unit is recorded with the run's
-    orgs (`consolidate_ch.Absorb.org_set`), so an org that appeared since an earlier pass
-    has its rows copied by the next."""
-    return f"absorb:{deployment_id}:{','.join(orgs) if request.orgs else '*'}"
+def record_key(deployment_id: str, orgs: list[str], held_there: list[str]) -> str:
+    """The absorb's record: `*` for a pass that brings every org the source holds, named
+    or not, however many it holds by the last pass; else the orgs it brings. Each unit is
+    recorded with the run's orgs (`consolidate_ch.Absorb.org_set`), so an org that
+    appeared since an earlier pass has its rows copied by the next."""
+    whole = set(orgs) == set(held_there)
+    return f"absorb:{deployment_id}:{'*' if whole else ','.join(orgs)}"
+
+
+def _refuse_beside_whole(dst: Any, database: str, checked: _Checked, source: Any) -> None:
+    """Refuse a first pass of some of the source's orgs once an absorb of all of them was
+    begun here: that absorb copies these orgs already, and its last pass brings each org
+    the source holds by then."""
+    from server.cli import consolidate_ch as cc
+
+    every = checked.held_there
+    if cc.recorded(dst, database, record_key(checked.deployment_id, every, every)):
+        raise AbsorbRefused(
+            f"an absorb of every org {source.describe} holds was begun here: run it again "
+            "with no --org, which brings each org the source holds"
+        )
 
 
 def _check_pass(request: Request, done: Mapping[Any, Any]) -> None:

@@ -285,12 +285,56 @@ def test_an_org_suspended_for_another_reason_keeps_the_source_serving_its_rows()
 
 
 def test_every_org_the_source_holds_is_one_absorb_across_its_passes() -> None:
-    every = instance_absorb.Request(clickhouse="https://h")
-    named = instance_absorb.Request(clickhouse="https://h", orgs=("acme",))
-    # An org the source took on between passes leaves the record where it was.
-    assert instance_absorb.record_key("d1", every, ["acme"]) == "absorb:d1:*"
-    assert instance_absorb.record_key("d1", every, ["acme", "globex"]) == "absorb:d1:*"
-    assert instance_absorb.record_key("d1", named, ["acme"]) == "absorb:d1:acme"
+    key = instance_absorb.record_key
+    # An org the source took on between passes leaves the record where it was, and a pass
+    # that names every org the source holds, a live one did not, finds that record.
+    assert key("d1", ["acme"], ["acme"]) == "absorb:d1:*"
+    assert key("d1", ["acme", "globex"], ["globex", "acme"]) == "absorb:d1:*"
+    assert key("d1", ["acme"], ["acme", "globex"]) == "absorb:d1:acme"
+
+
+def test_a_pass_of_some_orgs_refuses_once_an_absorb_of_all_was_begun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    begun: dict[str, dict[tuple[str, str], cc.Done]] = {}
+    monkeypatch.setattr(cc, "recorded", lambda client, database, key: begun.get(key, {}))
+    checked = instance_absorb._Checked((None, None), (None, None), None, "d1", ["acme", "globex"])
+    source = argparse.Namespace(describe="the ClickHouse at team-a")
+    instance_absorb._refuse_beside_whole(None, "loom", checked, source)
+    begun["absorb:d1:*"] = {("memory", "all"): cc.Done("p1", 3, 7)}
+    with pytest.raises(
+        instance_absorb.AbsorbRefused,
+        match="an absorb of every org the ClickHouse at team-a holds was begun here: run it "
+        "again with no --org",
+    ):
+        instance_absorb._refuse_beside_whole(None, "loom", checked, source)
+
+
+def test_the_orgs_a_source_holds_are_read_once_its_version_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker names an absorb's orgs before its pass: a source of another version
+    refuses first, as the pass would, since it may hold none of the tables they are read
+    from."""
+    from server.cli import move_ch
+
+    def older(*args: object) -> None:
+        raise instance_absorb.AbsorbRefused("the source is on an older Loom version")
+
+    def unread(*args: object) -> list[str]:
+        raise AssertionError("the orgs were read before the version was checked")
+
+    monkeypatch.setattr(instance_absorb_pg(), "enabled", lambda: False)
+    monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
+    monkeypatch.setattr(move_ch, "refuse_rebuilding", lambda client, database: None)
+    monkeypatch.setattr(instance_absorb, "_source_checks", lambda client, database, pg: "d1")
+    monkeypatch.setattr(instance_absorb, "_check_versions", older)
+    monkeypatch.setattr(instance_absorb, "_held_there", unread)
+    every = instance_absorb.Request(clickhouse="https://team-a:8443/loom")
+    with pytest.raises(instance_absorb.AbsorbRefused, match="older Loom version"):
+        instance_absorb.source_orgs(every)
+    named = instance_absorb.Request(clickhouse="https://team-a:8443/loom", orgs=("b", "a", "b"))
+    assert instance_absorb.source_orgs(named) == ["a", "b"]
 
 
 def test_a_unit_recorded_for_other_orgs_is_judged_by_its_tally() -> None:

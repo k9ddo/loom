@@ -218,10 +218,11 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   `loom instance merge`.
 - **Passes and the cutover.** Each attached partition is recorded in `move_partitions`
   under the absorb's id with the source's part set and a digest of the run's orgs. The id
-  names the orgs a request names, or `*` for every org the source holds, which an org the
-  source takes on between passes leaves the same: that run's digest differs, so each
-  partition is judged by its tally over the run's orgs, and one holding the new org's rows
-  is copied again. A later run copies again only a partition whose parts or tally changed,
+  is `*` for a run that brings every org the source holds, whether it names them or not,
+  and the orgs it brings otherwise. An org the source takes on between passes leaves `*`
+  the same: that run's digest differs, so each partition is judged by its tally over the
+  run's orgs, and one holding the new org's rows is copied again. Once a `*` absorb has
+  begun, a first run of some of its orgs is refused, as it would copy them twice. A later run copies again only a partition whose parts or tally changed,
   after deleting the orgs' rows the earlier pass attached there (the orgs held nothing here
   before the first pass, so those rows are the absorb's own). A pass while the source serves (`--live`) holds back the identity tables
   (`IDENTITY_LAST`), so nobody signs in to an org still landing; the last pass, with the
@@ -285,7 +286,8 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   lost), the stop turns true and the worker waits for the thread, so no claim is let go
   while a copy runs, and the next run resumes from the record. The source's orgs are named
   in the transfer's org index before a row of them lands, so an erasure of one finds the
-  absorb. No replica serves or runs an absorb until every replica runs the migration that
+  absorb; they are read once the source passed the checks a pass runs first, so a source
+  of another version is refused for it before a table it may lack is read. No replica serves or runs an absorb until every replica runs the migration that
   adds the two columns (`ABSORB_MIGRATION`): an older worker would read one as an upload.
 - **Originals in a bucket.** An original the source keeps as an object is copied, inside
   the store, into this deployment's bucket under its own prefix, keeping the key's last
