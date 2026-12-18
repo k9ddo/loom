@@ -71,8 +71,8 @@ def test_a_call_goes_to_the_local_root_with_no_key(_setup: _Client) -> None:
     assert payload["model"] == "qwen2.5:3b"
     # Ollama ignores the newer cap field without refusing it.
     assert payload["max_tokens"] >= 10 and "max_completion_tokens" not in payload
-    # The one thinking switch a local server reads: Ollama, llama.cpp and vLLM turn a
-    # hybrid model's thinking off for it.
+    # The one thinking switch Loom sends a local server (the servers that read it:
+    # docs/architecture/llm-architecture.md).
     assert payload["reasoning_effort"] == "none"
     assert (result.text, result.provider, result.model) == ("ok", "local", "qwen2.5:3b")
 

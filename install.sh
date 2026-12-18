@@ -481,7 +481,7 @@ main() {
     # hosted model's judgment: both off rather than on the small model.
     set_env LOOM_MEMORY_EXTRACT_VERIFY_MODELS ""
     set_env LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED false
-    # A CPU reads Loom's extraction prompt for up to about 20 minutes; the hosted default
+    # A CPU can take many minutes to read Loom's extraction prompt; the hosted default
     # would cut it short. An attempt that long outlasts the retry budget, so a call that
     # timed out is not tried again, and the extraction queue's pass (its lease follows)
     # fits about two calls.
