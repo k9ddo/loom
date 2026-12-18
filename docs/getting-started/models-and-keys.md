@@ -28,22 +28,25 @@ carries; its other alias, `jina-v1-turbo`, is served once `LOOM_LOCAL_RERANKERS`
 and needs network when first named
 ([reranker](../concepts/retrieval-and-ranking.md#the-rank-expression)). The fake LLM
 does not produce meaningful extracted facts, summaries or generated answers. A
-checkout's `.env` selects `fake-ngram-3072` embeddings, which match on character
-overlap. An upgraded installation keeps the embedder its `~/.loom/.env` names; switching
-it to `local` requires [rebuilding stored embeddings](#apply-changes-and-check-the-result).
+checkout's stock `.env` selects the same `local` embedder; a server run from source needs
+the `local-embedder` extra for it, and refuses to start without one. An existing `.env`
+keeps the embedder it names (`fake-ngram-*` matches on character overlap); switching it to
+`local` requires [rebuilding stored embeddings](#apply-changes-and-check-the-result).
 
 To choose another embedding model, configure a supported local or hosted provider and
 [evaluate retrieval on your content](evaluate.md). For automatic fact extraction,
 summaries and generated answers, configure an LLM too. An LLM alone does not replace an
 embedding model; an embedding model alone does not generate answers. With no embedding
-configured, a checkout's server uses its fake embedder; it does not skip embedding.
+model set at all, a server uses the catalog's fake embedder (`fake-ngram-3072`); it does
+not skip embedding.
 
-Some hosted providers also fall back to fakes when their key is missing. Check
+A hosted embedder whose key is missing refuses to start, and its log line names the key;
+a hosted LLM whose key is missing falls back to the fake LLM. Check
 `fake_embedding`, `fake_llm`, `providers_degraded` and `problems` in `/v1/health`, then
 save and retrieve a test fact and try an answer. An invalid key or inaccessible model can
 still cause provider calls to fail; a running server is not proof of working model access.
-Use `LOOM_REQUIRE_REAL_PROVIDERS=true` in environment-based deployments to make fake or
-keyless providers a degraded-health condition.
+Use `LOOM_REQUIRE_REAL_PROVIDERS=true` in environment-based deployments to make a fake
+provider or a keyless LLM a degraded-health condition.
 
 ## Choose a setup
 
@@ -209,6 +212,7 @@ LOOM_EMBEDDING_PROVIDER=compatible
 LOOM_EMBEDDING_BASE_URL=https://embedding-provider.example/v1
 LOOM_EMBEDDING_MODEL=your-embedding-model
 LOOM_EMBEDDING_DIM=768
+# Only when the endpoint asks for a key; without one Loom sends no Authorization header:
 LOOM_EMBEDDING_API_KEY=<your embedding provider API key>
 # Enable only if the endpoint accepts the optional dimensions parameter:
 LOOM_EMBEDDING_SEND_DIMENSIONS=false
@@ -882,10 +886,9 @@ multiple servers, follow [the replica procedure](../operations/replicas.md#confi
    ```
 
    If you only changed the LLM or rotated a working API key, skip publication and
-   re-embedding. Adding a missing embedding key can switch the server from the fake
-   embedder to the configured model without drift. If `fake_embedding` changed from
-   true to false and there is no drift, skip publication and rebuild the stored
-   vectors in step 4.
+   re-embedding. Adding the key of an embedder that refused to start without it
+   changes no published setting: skip publication, and rebuild any vectors stored
+   under `fake-ngram-*` in step 4.
    If an unexpected setting differs, especially `LOOM_JWT_SECRET`, restore it and
    recreate the container.
 
@@ -947,7 +950,8 @@ curl -sS "$LOOM_BASE_URL/v1/health" | jq '{status, fake_llm, fake_embedding, pro
 ```
 
 The HTTP status checks ClickHouse availability; it does not prove model access.
-`fake_llm` and `fake_embedding` expose configured fakes or missing-key fallbacks.
+`fake_llm` exposes a configured fake LLM or an LLM's missing-key fallback;
+`fake_embedding` a fake embedder, or an embedder whose key is missing, so nothing embeds.
 They can both be false while a real provider fails: inspect `providers_degraded`, each
 provider's `failing` and `last_error`, and the fixes in `problems`.
 

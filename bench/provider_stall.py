@@ -609,8 +609,8 @@ def preflight(health: dict[str, Any]) -> list[str]:
     problems: list[str] = []
     if health.get("fake_embedding"):
         problems.append(
-            "the server fell back to the fake embedder: set LOOM_EMBEDDING_PROVIDER, "
-            "LOOM_EMBEDDING_BASE_URL and LOOM_EMBEDDING_API_KEY in its process environment"
+            "the server has no semantic embedder: set LOOM_EMBEDDING_PROVIDER=compatible "
+            "and LOOM_EMBEDDING_BASE_URL at the stub in its process environment"
         )
     if health.get("llm_provider") != "local":
         problems.append(

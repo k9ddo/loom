@@ -100,7 +100,7 @@ class OpenAIEmbedder:
         if not self._api_key and not gateway.keyless():
             raise RuntimeError(
                 "OPENAI_API_KEY not set; OpenAIEmbedder requires a key. "
-                "Use LOOM_EMBEDDING_MODEL=fake-ngram-3072 for local dev."
+                "LOOM_EMBEDDING_MODEL=local embeds on CPU with none."
             )
         # The billed count of the last single-text provider call. The span must
         # carry the provider's `usage` number, not a local estimate, or it and

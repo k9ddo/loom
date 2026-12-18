@@ -98,6 +98,33 @@ async def test_compatible_probe_uses_its_endpoint_and_separate_key(
 
 
 @pytest.mark.asyncio
+async def test_a_compatible_endpoint_without_a_key_is_probed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The endpoint is the operator's: it takes a key only if it asks for one, so a probe
+    with none is sent and the endpoint answers for itself."""
+    monkeypatch.setattr(validation.gateway, "keyless", lambda: False)
+    embed = AsyncMock()
+    monkeypatch.setattr(validation, "_probe_embedding", embed)
+    check = await validation._check(
+        "embedding", "compatible", "nomic-embed-text", "", 768, "http://127.0.0.1:11435/v1"
+    )
+    assert check.ready and check.code != "missing_key"
+    embed.assert_awaited_once_with(
+        "compatible", "nomic-embed-text", "", 768, "http://127.0.0.1:11435/v1", False
+    )
+    request = httpx.Request("POST", "http://127.0.0.1:11435/v1/embeddings")
+    refused = httpx.HTTPStatusError(
+        "401", request=request, response=httpx.Response(401, request=request)
+    )
+    monkeypatch.setattr(validation, "_probe_embedding", AsyncMock(side_effect=refused))
+    check = await validation._check(
+        "embedding", "compatible", "nomic-embed-text", "", 768, "http://127.0.0.1:11435/v1"
+    )
+    assert check.code == "invalid_credentials"
+
+
+@pytest.mark.asyncio
 async def test_advanced_models_require_their_own_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     llm, embed = AsyncMock(), AsyncMock()
     monkeypatch.setattr(validation, "_probe_llm", llm)

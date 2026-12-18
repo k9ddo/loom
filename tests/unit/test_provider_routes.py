@@ -356,3 +356,19 @@ def test_a_hosted_llm_with_its_key_and_the_local_embedder_counts_as_set_up(clien
     monkeypatch.setattr(routes, "environment_settings", lambda: env)
     monkeypatch.setattr(routes, "environment_embedding", lambda: ("local", "local"))
     assert not client.get("/v1/admin/models").json()["requires_setup"]
+
+
+def test_a_compatible_embedder_without_a_key_counts_as_set_up(client, monkeypatch):
+    # Its endpoint is the operator's and takes a key only if it asks for one.
+    monkeypatch.setattr(
+        routes,
+        "configurations",
+        AsyncMock(return_value=[{"state": "environment", "version": 127}]),
+    )
+    monkeypatch.setattr(routes, "environment_provider_key", lambda _: "")
+    env = {**routes.environment_settings(), "llm_provider": "local", "llm_model": "qwen2.5:3b"}
+    monkeypatch.setattr(routes, "environment_settings", lambda: env)
+    monkeypatch.setattr(routes, "environment_embedding", lambda: ("compatible", "nomic-embed-text"))
+    body = client.get("/v1/admin/models").json()
+    assert not body["configured_keys"].get("compatible")
+    assert not body["requires_setup"]

@@ -280,6 +280,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     from server.insights.app.provider_runtime import load_active_configuration, refresh_loop
 
     await load_active_configuration()
+    # The saved configuration's keys are installed now: a served embedder that cannot
+    # embed stops boot here, before this process takes the workers lease.
+    boot.require_embedder()
 
     emitter = get_emitter()
     await emitter.start()

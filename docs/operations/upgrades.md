@@ -370,6 +370,48 @@ Without it, the new pods stop at their preflight:
   no background loop runs (erasure recovery, retention, embeddings, code indexing) until
   an admin grants it.
 
+## Embedding key at boot
+
+Every Loom server and workers process refuses to boot when the embedder it serves needs a
+key it does not have: `text-embedding-3-*` without `OPENAI_API_KEY` (and no keyless
+inference gateway), or `gemini-embedding-001` without `GEMINI_API_KEY` or
+`GOOGLE_API_KEY`, neither in its environment nor in the configuration saved in Settings →
+Models & keys. The Helm chart's default embedder is `text-embedding-3-large`. An older
+build served such a process with the fake n-gram embedder and wrote its vectors under
+`fake-ngram-<LOOM_EMBEDDING_DIM>`, while its code-index reads asked for the configured
+model's label and found none of them
+([rolling upgrades](../architecture/rolling-upgrades.md), rule 575).
+
+Before the upgrade, check the running deployment: `/v1/health` lists
+`embedder_key_missing`, and `fake_embedding` is true. Or run `loom doctor` from the new
+image with the deployment's settings, whose `problem:embedder_key_missing` line fails
+with the key to set. The doctor reads the environment only: a key saved in Settings →
+Models & keys, which the server loads before its check, still fails that line, and the
+server starts.
+
+Without the key, the new pods stop at boot, with the key named in their log:
+
+- A rolling update of the web Deployment stalls while the old pods keep serving, until its
+  `progressDeadlineSeconds` marks the rollout failed.
+- With `cache.volume: existingClaim` the web Deployment uses the `Recreate` strategy: the
+  old pod stops first, and no op is served until the key is set.
+- With `workers.enabled` the workers StatefulSet has no progress deadline. Its pods are
+  replaced one at a time and the first new one stops, and with `workers.replicaCount: 1`
+  no background loop runs until the key is set.
+- A Compose stack's single server stops; nothing is served until the key is set.
+
+Two ways through:
+
+- Set the key (`secrets.extra.OPENAI_API_KEY` in the chart, the `.env` under Compose), or
+  save it in Settings → Models & keys on a server that still runs. The embedding settings
+  do not change, so the release rolls with no publication. Then run `loom reembed`, which
+  rebuilds the rows the older build wrote under `fake-ngram-<dim>`.
+- Keep serving those rows as they are: set `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` at the
+  width the tables store. That is a change of embedding space, so a Compose deployment
+  publishes it (`loom deployment publish --yes`) and a Helm upgrade carries a new
+  `mustMatchChange.publish` token ([kubernetes](./kubernetes.md)). Search ranks by
+  character overlap until a real embedder replaces it and its vectors are rebuilt.
+
 ## The document extractor
 
 The extractor holds no state, and a server reads only the capabilities and artifact fields it knows. When a release
@@ -774,7 +816,9 @@ Upgrading to the first release after 1.4 does not roll: it is
    embedder, a local LLM or an embedding-only configuration in Settings › Models & keys
    if the previous build cannot read that choice. A process of that
    build refuses to start on one, and one already running stops applying model changes
-   (rule 177).
+   (rule 177). The same holds for a `compatible` embedder saved without a key, when the
+   previous build requires one: its processes apply the configuration and serve the fake
+   n-gram embedder for it (rule 575).
 9. A deployment with `LOOM_CODE_ASK_MEMORY_NAMESPACE` set, now or at any time before,
    that moves from a build whose cached `code.ask` answers do not name the memory they
    quoted (one before `086_code_answer_memory_scope.sql`) to one that does, a roll

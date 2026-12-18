@@ -129,8 +129,10 @@ async def _check(
     if role == "llm" and provider == "local" and not settings.local_llm_allowed(base_url):
         check.code = "endpoint_not_allowed"
         return check
-    keyless = provider in ("bedrock", "local") or (
-        provider in ("openai", "anthropic", "compatible") and gateway.keyless()
+    # A compatible endpoint is the operator's: it takes a key only if it asks for one,
+    # and a probe without one sends no Authorization header, so it answers for itself.
+    keyless = provider in ("bedrock", "local", "compatible") or (
+        provider in ("openai", "anthropic") and gateway.keyless()
     )
     if not key.strip() and not keyless:
         check.code = "missing_key"

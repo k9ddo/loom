@@ -12983,6 +12983,35 @@ in ClickHouse as before.
      `tests/unit/test_slack_private_options.py` checks the gate; the mixed-version gate
      does not check this rule.
 
+575. **An embedder without its key refuses to start** (no migration; `PROVIDER_REFUSED`
+     gains a cause): N's server and workers stop at boot, once the saved model
+     configuration loads, when the served embedder's provider needs a key the process
+     lacks (`openai` without `OPENAI_API_KEY` and no keyless inference gateway, `gemini`
+     without `GEMINI_API_KEY` or `GOOGLE_API_KEY`), and when a `local` model has no
+     `fastembed`; a call that reaches such an embedder at runtime answers 503
+     `PROVIDER_REFUSED` (`EmbedderKeyMissing`). N-1 serves the fake n-gram embedder for
+     the missing key and writes its rows under `fake-ngram-<LOOM_EMBEDDING_DIM>`, while
+     its code-index reads ask for the configured model's label (`served_model_label`)
+     and find none of them. A rolling upgrade of such a deployment stalls at N's first
+     pod while N-1 keeps serving and writing fake rows; under the `Recreate` strategy, on
+     a single Compose server or with one workers replica nothing serves until the key is
+     set ([upgrades](../operations/upgrades.md#embedding-key-at-boot)). The key changes
+     no embedding-space field, so N then rolls, and `loom reembed` rebuilds the
+     `fake-ngram-<dim>` rows; `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` instead keeps
+     serving them and is published as any other embedding-space change. N's `compatible`
+     embedder needs no key, where N-1 serves a keyless one with the fake: while both
+     serve, N-1 writes `fake-ngram-<dim>` rows and N writes under the endpoint's model
+     label, and a search on either build matches only the rows of its own label, so the
+     two spaces are never mixed; `loom reembed` after the rollout rebuilds the fake rows.
+     A keyless `compatible` configuration saved in Settings → Models & keys on N is
+     applied by N-1 the same way, so it waits for the rollout to end. N refuses with 409
+     a reset of a saved configuration to the environment's while the environment's
+     embedder lacks its key on the serving process; N-1 applies it. A rollback to N-1
+     serves the fake again for a missing key and writes nothing N cannot read.
+     `tests/unit/test_embedder_key_refusal.py`, `tests/unit/test_provider_reset.py` and
+     `tests/unit/test_health_problems.py` check N's side; the mixed-version gate, which
+     runs `fake-ngram-1024`, does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

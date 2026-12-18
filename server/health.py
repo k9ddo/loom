@@ -93,10 +93,11 @@ def _health_provider_fields(
     """The provider block of `/v1/health` plus the shared problem list and the
     `status` derived from it.
 
-    `fake_embedding` / `fake_llm` say a fake is configured (or a keyed
-    provider's key is missing); `providers_degraded` also folds in the
-    observed outcome of real calls (the `provider_health` breaker), because a
-    total embedding outage leaves both fakes false. `problems` is the same
+    `fake_embedding` says no semantic embedder serves (a fake model, or a provider
+    whose key is missing, so nothing embeds); `fake_llm` says the LLM is the fake
+    client (configured, or an LLM whose key is missing). `providers_degraded` also
+    folds in the observed outcome of real calls (the `provider_health` breaker),
+    because a total embedding outage leaves both false. `problems` is the same
     list `loom doctor` prints and the dashboard banner renders, each entry with a
     fix; `status` is `degraded` when ClickHouse is down or any entry outside
     `NOT_DEPLOYMENT_FAULTS` is an error — a configured fake is a warn unless

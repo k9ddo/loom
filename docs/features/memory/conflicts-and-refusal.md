@@ -974,7 +974,7 @@ See the [configuration reference](../../reference/configuration.md#conflict-dete
   the same words with two short values, it answers from the later-written row whatever
   their sources. A row the read did not serve takes no part, and a flagged pair is left
   as it is.
-- **Fake embedders give string-similarity verdicts.** A checkout's fake embedder does not
+- **Fake embedders give string-similarity verdicts.** A `fake-ngram-*` embedder does not
   model meaning. With adaptivity off, re-bench the fallback thresholds after changing
   the embedder.
 - **`conflicts.resolve` is admin**, but for a workload trust's agent on its own

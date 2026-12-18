@@ -1796,11 +1796,13 @@ class ProviderUnavailableError(LoomServerError):
 
 class ProviderRefusedError(LoomServerError):
     """503 — a model or embedding provider refused the call as configured: 401 or 403 for
-    the deployment's credentials, 404 for a model it does not serve. Every later call fails
-    the same way until an operator fixes the key or the model name, so a resend changes
-    nothing. `provider` and `model` name the call, `provider_status` is what the provider answered
-    and `provider_code` the error code its body gave, left out when there is none; the
-    message never carries the provider's own text, which can quote part of the key."""
+    the deployment's credentials, 404 for a model it does not serve. Also the answer when
+    the served embedder's provider needs a key the server does not have, and nothing was
+    sent (`EmbedderKeyMissing`). Every later call fails the same way until an operator
+    fixes the key or the model name, so a resend changes nothing. `provider` and `model`
+    name the call, `provider_status` is what the provider answered and `provider_code` the
+    error code its body gave, each left out when there is none; the message never carries
+    the provider's own text, which can quote part of the key."""
 
     code = "PROVIDER_REFUSED"
     status_code = 503

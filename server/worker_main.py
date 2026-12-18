@@ -61,6 +61,7 @@ async def _start_services(ch: Any) -> list[asyncio.Task[None]]:
     with query_tag("boot.workers_child"):
         register_buffer_drainer("boot-writes", boot.drain_writes)
         await load_active_configuration()
+        boot.require_embedder()  # as the lifespan does, once the saved keys are installed
         await get_emitter().start()
         await registry_sources.refresh_db_sources(force=True, ch=ch)
         if not get_model_work_gate().closed:

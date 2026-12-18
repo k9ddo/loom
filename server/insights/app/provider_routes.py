@@ -125,7 +125,7 @@ def _status_values(saved: ProviderSetupInput | None) -> dict[str, Any]:
                 and not keys.get(llm_provider, False)
             )
             or (
-                embedding_provider not in ("local", "bedrock")
+                embedding_provider not in ("local", "bedrock", "compatible")
                 and not keys.get(embedding_provider, False)
             )
         ),

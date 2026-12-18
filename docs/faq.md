@@ -113,8 +113,8 @@ released Docker installation boots without a provider key: it embeds with the lo
 the image carries, and storage, the dashboard, structural code indexing and semantic
 search work. Fact extraction, summaries and generated answers need a real model, from a
 provider key on the server or a model server on your machine
-([models and keys](getting-started/models-and-keys.md)). A source checkout embeds with a
-fake model until that embedder is switched, so its search results are not meaningful.
+([models and keys](getting-started/models-and-keys.md)). A source checkout's stock `.env`
+embeds with the same local model.
 
 ### What is the fastest way to try Loom?
 
@@ -140,10 +140,10 @@ To start a Loom server, follow the [quickstart](getting-started/quickstart.md).
 
 ### Why are my search results nonsense?
 
-The install runs a fake embedder: its `.env` (a checkout's, or `~/.loom/.env`) names
-`fake-ngram-*`, whose vectors make retrieval meaningless. Switch its embedder, which
+The install runs a fake embedder: its `.env` (`.env` in a checkout, or `~/.loom/.env`)
+names `fake-ngram-*`, whose vectors make retrieval meaningless. Switch its embedder, which
 re-embeds what is stored ([Models and keys](getting-started/models-and-keys.md)); a fresh
-install of the released stack embeds with a local model already. A hosted embedder
+install, from the released stack or a checkout, embeds with a local model already. A hosted embedder
 retrieves better on paraphrase-heavy questions
 ([providers](operations/deployment.md#providers)).
 

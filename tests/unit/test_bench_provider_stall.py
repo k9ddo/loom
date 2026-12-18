@@ -313,7 +313,7 @@ def test_preflight_names_the_setting_that_keeps_the_server_off_the_stub() -> Non
     }
     assert ps.preflight(ready) == []
     fake = ps.preflight(ready | {"fake_embedding": True})
-    assert len(fake) == 1 and "LOOM_EMBEDDING_API_KEY" in fake[0]
+    assert len(fake) == 1 and "LOOM_EMBEDDING_BASE_URL" in fake[0]
     assert ps.preflight(ready | {"llm_provider": "openai"}) == [
         "the server's LLM is 'openai': set LOOM_LLM_PROVIDER=local"
     ]

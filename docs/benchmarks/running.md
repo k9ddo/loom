@@ -201,7 +201,7 @@ for arm, tally in counts.items():
 
 A bench on fake providers measures nothing
 ([why](./methodology.md#fake-providers-make-scores-meaningless)). The stock `.env` pins
-fakes, so swap the provider block first:
+the fake LLM and the local embedder, so swap the provider block first:
 
 ```bash
 # .env — the provider block the published results ran under
@@ -210,7 +210,7 @@ LOOM_EMBEDDING_DIM=3072
 LOOM_LLM_PROVIDER=openai
 LOOM_LLM_MODEL=gpt-4o-mini
 OPENAI_API_KEY=sk-...
-LOOM_REQUIRE_REAL_PROVIDERS=true   # a fake or key-less provider makes /v1/health "degraded"
+LOOM_REQUIRE_REAL_PROVIDERS=true   # a fake provider or a key-less LLM makes /v1/health "degraded"
 ```
 
 Start it (`make server` runs `:7777` from source; `make dev` builds the compose stack) and
@@ -376,7 +376,7 @@ export LOOM_MEMORY_ASK_RECENCY_WEIGHT=0
 export LOOM_LLM_PROVIDER=local LOOM_LOCAL_LLM_BASE_URL=http://127.0.0.1:17998/v1
 export LOOM_LLM_MODEL=stub
 export LOOM_EMBEDDING_PROVIDER=compatible LOOM_EMBEDDING_BASE_URL=http://127.0.0.1:17998/v1
-export LOOM_EMBEDDING_MODEL=stub-trigram LOOM_EMBEDDING_DIM=1024 LOOM_EMBEDDING_API_KEY=stub
+export LOOM_EMBEDDING_MODEL=stub-trigram LOOM_EMBEDDING_DIM=1024
 export LOOM_RERANK_ENDPOINTS_JSON='{"stub": "http://127.0.0.1:17998/rerank"}'
 export LOOM_BUILD_COMMIT=$(git rev-parse --short HEAD)
 ```

@@ -58,7 +58,7 @@ Embedders and LLMs are clients chosen by settings.
 - `EmbedderInputTooLarge` instead of a silent provider truncation;
 - `MalformedEmbedding` for an empty, wrong-width or non-finite vector.
 
-Wire it in `server/embedding/embedder.py`: provider inference from `LOOM_EMBEDDING_MODEL` (`_inferred_provider`), the `LOOM_EMBEDDING_PROVIDER` values, and the key variables in `KEY_ENVS`. A missing key falls back to the fake embedder and logs an error.
+Wire it in `server/embedding/embedder.py`: provider inference from `LOOM_EMBEDDING_MODEL` (`_inferred_provider`), the `LOOM_EMBEDDING_PROVIDER` values, and the key variables in `KEY_ENVS` of a provider that needs a key. A missing key raises `EmbedderKeyMissing`, and the server and workers refuse to start (`boot.require_embedder`).
 
 **An LLM** goes in `server/llm/` beside `openai.py`, `anthropic.py` and `fake.py` and implements `LLMClient` (`server/llm/client.py`). Wire it in `_build_llm_client` and in `DEFAULT_MODEL_BY_PROVIDER`, `KEY_ENV_BY_PROVIDER` and `resolve_llm_provider` (`server/core/llm_provider.py`).
 

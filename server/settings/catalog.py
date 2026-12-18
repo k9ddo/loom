@@ -5574,8 +5574,10 @@ class ModelSettings(BaseModel):
     # configuration and never fall back. "" = fail the op.
     llm_fallback_model: str = ""
     # Embeddings for memories, queries and code chunks. fake-ngram-3072 needs no
-    # network or key; production uses text-embedding-3-* (OPENAI_API_KEY). Change
-    # it together with `embedding_dim`; a new embedding space needs a full re-embed.
+    # network or key and ranks by character overlap; the stack's env files name local
+    # (bge-small on CPU), and text-embedding-3-* needs OPENAI_API_KEY, without which
+    # the server refuses to start. Change it together with `embedding_dim`; a new
+    # embedding space needs a full re-embed.
     embedding_model: str = "fake-ngram-3072"
     # Where `local` embedding models and `builtin:local` rerankers (under `rerank/`) live
     # (relative: under the working directory), one directory per alias and revision; a
@@ -6642,9 +6644,10 @@ class ProviderSettings(ModelSettings):
     # An explicit value wins. Bedrock and Vertex require a model and deployment credentials.
     # Run `make bench-quick` before making anthropic a default.
     llm_provider: str = ""
-    # A fake or key-less provider is a `warn` in /v1/health `problems`; true
-    # (production) makes it an `error` and `status: degraded`, which preflight
-    # and monitors catch. Never changes the HTTP code (503 is ClickHouse-only).
+    # A fake provider or a key-less LLM is a `warn` in /v1/health `problems`; true
+    # (production) makes it an `error` and `status: degraded`, which preflight and
+    # monitors catch. An embedder without its key refuses to start whatever this
+    # says. Never changes the HTTP code (503 is ClickHouse-only).
     require_real_providers: bool = False
     # What decided `llm_provider` — "LOOM_LLM_PROVIDER" when
     # explicit, else the evidence ("LOOM_LLM_MODEL=…", "OPENAI_API_KEY is set",

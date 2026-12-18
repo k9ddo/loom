@@ -103,6 +103,8 @@ def store(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(runtime, "_refresh_calibration", AsyncMock())
     monkeypatch.setattr(runtime, "environment_embedding", lambda: _ENV)
     monkeypatch.setattr(reset, "environment_embedding", lambda: _ENV)
+    # The environment's embedder has its key here, or a reset to it is refused.
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
     yield {"rows": rows, "envelopes": envelopes, "gate": gate, "settings": s}
     runtime.llm_client.reset()
     runtime.embedder.reset()

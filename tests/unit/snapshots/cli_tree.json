@@ -43526,7 +43526,7 @@
            "nargs": 0,
            "type": null,
            "required": false,
-           "help": "dev only: permit --embed with the fake n-gram fallback embedder",
+           "help": "dev only: permit --embed with a fake-ngram-* embedder",
            "metavar": null
           },
           {

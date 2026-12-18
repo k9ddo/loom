@@ -1,5 +1,6 @@
-"""`embedder_is_fake` says what `get_embedder` serves: the fake n-gram embedder for a fake
-model or provider and for a keyed model without its key, a real one otherwise."""
+"""`embedder_is_fake` says whether a semantic embedder serves: not for a fake model or
+provider (the n-gram embedder serves) nor for a model whose provider lacks its key (nothing
+serves: building it raises `EmbedderKeyMissing`, and no fake stands in)."""
 
 from __future__ import annotations
 
@@ -16,7 +17,6 @@ from server.settings import settings
     [
         ("fake-ngram-1024", "", "k", True),
         ("text-embedding-3-small", "fake", "k", True),
-        ("text-embedding-3-small", "", "", True),
         ("text-embedding-3-small", "", "k", False),
     ],
 )
@@ -32,8 +32,73 @@ def test_the_answer_matches_the_embedder_served(
     assert embedder.embedder_is_fake() is fake
     served = embedder._served(model)
     assert (type(served).__name__ == "FakeNGramEmbedder") is fake
-    if key or provider == "fake" or model.startswith("fake-ngram"):
-        assert served.model_name == embedder.served_model_label(model)
+    assert served.model_name == embedder.served_model_label(model)
+
+
+@pytest.mark.parametrize(
+    ("model", "provider", "keys"),
+    [
+        ("text-embedding-3-small", "openai", "OPENAI_API_KEY"),
+        ("gemini-embedding-001", "gemini", "GEMINI_API_KEY or GOOGLE_API_KEY"),
+    ],
+)
+def test_a_model_without_its_key_raises_and_serves_no_fake(
+    monkeypatch: pytest.MonkeyPatch, model: str, provider: str, keys: str
+) -> None:
+    built: list[str] = []
+    monkeypatch.setattr(settings, "embedding_model", model)
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(embedder, "provider_key", lambda p: "")
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    monkeypatch.setattr(embedder, "_build", lambda *a: built.append("built"))
+    monkeypatch.setattr(embedder, "_cached", None)
+    assert embedder.embedder_is_fake() is True  # no semantic embedder serves
+    with pytest.raises(embedder.EmbedderKeyMissing) as raised:
+        embedder.get_embedder()
+    assert f"LOOM_EMBEDDING_MODEL={model} needs {keys}, which is not set" in raised.value.message
+    assert "LOOM_EMBEDDING_MODEL=local" in raised.value.message
+    # Answered as a coded configuration refusal, never a 500.
+    assert raised.value.code == "PROVIDER_REFUSED" and raised.value.status_code == 503
+    assert raised.value.extra == {"provider": provider, "model": model}
+    assert built == [] and embedder._cached is None
+
+
+def test_the_first_call_after_the_key_is_installed_builds_the_embedder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from server.core.provider_keys import install_provider_keys
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-small")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_dim", 1536)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    monkeypatch.setattr(embedder, "_cached", None)
+    with pytest.raises(embedder.EmbedderKeyMissing):
+        embedder.get_embedder()
+    install_provider_keys({"openai": "sk-test-not-real"})
+    try:
+        assert type(embedder.get_embedder()).__name__ == "OpenAIEmbedder"
+    finally:
+        install_provider_keys({})
+        embedder.reset()
+
+
+def test_openai_behind_a_keyless_gateway_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(embedder, "provider_key", lambda p: "")
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: True)
+    assert embedder.missing_keys("openai") == ()
+    # The gateway stands in for OpenAI's key only; Gemini calls go to Google.
+    assert embedder.missing_keys("gemini") == ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+
+
+@pytest.mark.parametrize("provider", ["compatible", "local", "bedrock", "fake"])
+def test_a_provider_that_needs_no_key_misses_none(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    monkeypatch.setattr(embedder, "provider_key", lambda p: "")
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    assert embedder.missing_keys(provider) == ()
 
 
 def test_a_model_no_provider_serves_is_not_reported_fake(monkeypatch: pytest.MonkeyPatch) -> None:

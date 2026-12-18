@@ -200,11 +200,11 @@ lists the checks that prove a call reached the intended provider.
   or search ranks by character overlap.
 - **Cause:** the process runs on a fake provider: configured as fake
   (`LOOM_LLM_PROVIDER=fake`, which every stock `.env` sets, or `fake-ngram-*`
-  embeddings in a checkout's `.env` or an upgraded install), or configured as real
-  without its key.
+  embeddings in an `.env` that names them), or an LLM configured as real without its
+  key.
 - **Check:** `curl -s localhost:7777/v1/health | jq '.problems[].code'` shows
-  `llm_key_missing`, `embedder_key_missing`, `fake_llm` or `fake_embedder`
-  (`fake_llm: true`, `fake_embedding: true` in the body).
+  `llm_key_missing`, `fake_llm` or `fake_embedder` (`fake_llm: true`,
+  `fake_embedding: true` in the body).
 - **Fix:** set the key named in the problem's `fix` (`OPENAI_API_KEY`,
   `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) and the provider block in `.env`, then recreate
   the containers (`docker compose … up -d --force-recreate`). Setting a key alone does not
@@ -212,6 +212,34 @@ lists the checks that prove a call reached the intended provider.
   fixed when the tables are created, so switching from the fake embedder needs
   `make down-all && make dev`. Rows embedded by the fake embedder need `loom reembed`.
   Set `LOOM_REQUIRE_REAL_PROVIDERS=true` so this reads `status: degraded` next time.
+
+### The server refuses to start: the embedder needs a key
+
+- **Symptom:** the server or workers stop at boot with
+  `Embedder: LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set`
+  (or `GEMINI_API_KEY or GOOGLE_API_KEY` for `gemini-embedding-001`); an embedding command
+  such as `loom reembed` stops with the same message.
+- **Cause:** the embedder the process serves, from the environment or from the
+  configuration saved in Settings → Models & keys, needs a key the process has in
+  neither. No other embedder stands in for it.
+- **Check:** `loom doctor` with the deployment's settings shows
+  `problem:embedder_key_missing`. The doctor reads the environment only: with a
+  configuration saved in Settings → Models & keys, the server's own log line says which
+  embedder it loaded.
+- **Fix:** set the key in the environment of every server and workers process, or save
+  it in Settings → Models & keys, then restart. Or choose an embedder that needs no key
+  (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own endpoint); that is a new
+  vector space, so rebuild stored vectors ([models and keys](../getting-started/models-and-keys.md)).
+  Rows written under `fake-ngram-*` need `loom reembed` once a real embedder serves.
+
+### The server refuses to start: the local embedder lacks fastembed
+
+- **Symptom:** boot stops with `Embedder: LOOM_EMBEDDING_MODEL=local runs on the fastembed
+package, which this environment lacks`.
+- **Cause:** a server run from source without the `local-embedder` extra. The image
+  carries it.
+- **Fix:** `make install` (or `pip install -e ".[dev,local-embedder]"`, or
+  `uv sync --extra local-embedder` with your other extras), then start the server again.
 
 ### Search quality dropped after an embedder change
 

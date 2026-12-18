@@ -282,12 +282,11 @@ The checkout and release-bundle `.env` templates both select single-user mode.
 The release bundle sets `LOOM_IDENTITY_PROVIDER=single-user` explicitly; the checkout
 leaves it empty and infers the same mode from `LOOM_AUTH_REQUIRED=false`.
 
-| Setting                                                                      | Value         | Effect                                                                                                                              |
-| ---------------------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `LOOM_AUTH_REQUIRED=false`, `LOOM_IDENTITY_PROVIDER=single-user` (or empty)  | `single-user` | No login. Default namespace `dev/local`. SDK and MCP calls need no token.                                                           |
-| `LOOM_LLM_PROVIDER=fake`, `LOOM_LLM_MODEL=fake-echo-1`                       | fake LLM      | Deterministic output for development and tests; extraction can synthesize facts. Meaningful extraction needs a configured real LLM. |
-| `LOOM_EMBEDDING_MODEL=local`, `LOOM_EMBEDDING_DIM=384` (release bundle)      | bge-small     | Semantic search on CPU, from the model files the image carries.                                                                     |
-| `LOOM_EMBEDDING_MODEL=fake-ngram-3072`, `LOOM_EMBEDDING_DIM=3072` (checkout) | fake embedder | Search ranks by character n-grams. Enough to check wiring, not recall.                                                              |
+| Setting                                                                     | Value         | Effect                                                                                                                              |
+| --------------------------------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `LOOM_AUTH_REQUIRED=false`, `LOOM_IDENTITY_PROVIDER=single-user` (or empty) | `single-user` | No login. Default namespace `dev/local`. SDK and MCP calls need no token.                                                           |
+| `LOOM_LLM_PROVIDER=fake`, `LOOM_LLM_MODEL=fake-echo-1`                      | fake LLM      | Deterministic output for development and tests; extraction can synthesize facts. Meaningful extraction needs a configured real LLM. |
+| `LOOM_EMBEDDING_MODEL=local`, `LOOM_EMBEDDING_DIM=384`                      | bge-small     | Semantic search on CPU, from the model files the image carries; a server run from source fetches them on first use.                 |
 
 Both installers generate a unique `COMPOSE_PROJECT_NAME`, a random JWT signing secret, a
 random extractor token, and `LOOM_BIND_HOST=127.0.0.1`. Separate clones therefore do not
@@ -305,8 +304,8 @@ covers recovery if a later edit prevents startup.
 
 To use the environment on one server, replace the provider lines in `~/.loom/.env`
 (released stack) or `.env` (checkout). A key alone leaves the stock providers in use.
-Keep `LOOM_JWT_SECRET` and the existing `LOOM_EMBEDDING_DIM` (384 on the released
-stack, 3072 in a checkout). The model below accepts both widths. To change width
+Keep `LOOM_JWT_SECRET` and the existing `LOOM_EMBEDDING_DIM` (384 in a stock `.env`).
+The model below accepts 384 and 3072. To change width
 when local MergeTree tables already hold vectors, use **Settings → Models & keys**
 to [rebuild the tables](./models-and-keys.md).
 
@@ -327,8 +326,8 @@ intended. It publishes the container's settings and lets the server take the
 workers lease. Skip publication if there is no drift.
 
 Once the server is ready, run `loom reembed` to rebuild stored memory vectors.
-This also applies if adding a missing key switched the server from the fake
-embedder to the configured model without drift. Rebuilding can incur provider charges.
+Rebuilding can incur provider charges. A hosted embedder whose key is missing
+refuses to start, and the server log names the key.
 
 ```bash
 # Released stack
@@ -654,9 +653,8 @@ docker compose --project-directory "$HOME/.loom" exec loom loom code init --name
 docker compose --project-directory "$HOME/.loom" exec loom loom code backfill --namespace code-myrepo --org dev --embed
 ```
 
-`backfill --embed` runs on the released stack's local embedder. Under a fake embedder (a
-checkout's `.env`, or an upgraded install that still names `fake-ngram-*`) it refuses and
-exits; to try the wiring anyway, add `--allow-fake-embedder`. Choosing a model later in
+`backfill --embed` runs on the stock local embedder. Under a fake embedder (an `.env`
+that names `fake-ngram-*`) it refuses and exits; to try the wiring anyway, add `--allow-fake-embedder`. Choosing a model later in
 **Settings → Models & keys** re-embeds the code index; after an `.env` change it needs its
 own re-embedding, as [Models and keys](./models-and-keys.md) describes.
 

@@ -170,7 +170,7 @@ default is `off`) are not listed here.
 | `LOOM_READS_LLM_FREE` | True: reads call no LLM (ask synthesis: 409), skip the spelling-fix and set-expansion embeddings, and rerank only as named, since a reranker is a model call. |
 | `LOOM_READY_REQUIRES_MIRRORS` | True: /v1/health/ready also waits until the mirror warm-up has queued its clones and while a clone of this host's git mirrors is running or queued (a failed clone does not hold it). |
 | `LOOM_REFLECTION_DISTILL_ENABLED` | Reflection distillation: label recent sessions that carry no outcome (positive / negative / unclear into loom.session_outcomes_by_user), pair each confidently failed session with its nearest… |
-| `LOOM_REQUIRE_REAL_PROVIDERS` | A fake or key-less provider is a `warn` in /v1/health `problems`; true (production) makes it an `error` and `status: degraded`, which preflight and monitors catch. |
+| `LOOM_REQUIRE_REAL_PROVIDERS` | A fake provider or a key-less LLM is a `warn` in /v1/health `problems`; true (production) makes it an `error` and `status: degraded`, which preflight and monitors catch. |
 | `LOOM_SEARCH_TRACE_LOG_ENABLED` | Per-query recall telemetry into loom.search_trace_log (query, returned keys+scores, abstain, latency), fire-and-forget. |
 | `LOOM_SELF_SIGNUP_NEW_ORG` | Self-service org sign-up (POST /v1/auth/org-signup): a person names an org and an email, and the verified link creates the org with an owner claim. |
 | `LOOM_TRACKER_SELF_SERVICE_ALLOW_PRIVATE_HOSTS` | A registered host must resolve to a public address (no loopback, RFC 1918, link-local, CGNAT 100.64/10 or multicast); True lets a dev stack point at a local ClickHouse. |

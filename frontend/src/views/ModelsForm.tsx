@@ -312,7 +312,8 @@ export function ModelsForm({ status, onValidate, onSave }: Props) {
         )}
         <p className="text-sm text-text-muted">
           LLM and embedding models are configured separately. Bedrock uses the deployment's AWS credentials and local
-          models need no key; no AWS access keys are saved here. Other providers use API keys.
+          models need no key; no AWS access keys are saved here. An OpenAI-compatible endpoint takes a key only if it
+          asks for one. Other providers use API keys.
         </p>
         {configuration.embedding.provider === "local" && (
           <p className="text-sm text-text-muted">

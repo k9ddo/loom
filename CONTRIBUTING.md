@@ -105,10 +105,11 @@ cd loom
 #   Debian/Ubuntu:  sudo apt-get install -y build-essential python3-dev
 #   macOS:          xcode-select --install   (Python.h ships with python.org / Homebrew Python)
 
-# Python env (Python 3.12+)
+# Python env (Python 3.12+); `local-embedder` is the CPU embedder the stock .env
+# names (LOOM_EMBEDDING_MODEL=local) for `make server`
 python3 -m venv .venv
 . .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,local-embedder]"
 ```
 
 Documentation checks and unit tests need only this environment. No database, running
@@ -135,7 +136,7 @@ cp .env.example .env    # once; `make dev` does this for you
 docker compose --env-file .env -f compose.yaml -f dev/docker-compose.dev.yml --profile bundled up --build    # Loom + CH only
 ```
 
-`--env-file .env` makes compose read `.env` (see the note in `Makefile`). Without it you get the compose file's own fallbacks (auth on, OpenAI provider with no key), not the stack the [quickstart](./docs/getting-started/quickstart.md) describes.
+`--env-file .env` makes compose read `.env` (see the note in `Makefile`). Without it you get the compose file's own fallbacks and the catalog defaults (auth on, the fake embedder and LLM), not the stack the [quickstart](./docs/getting-started/quickstart.md) describes.
 
 ## Branch, change, check
 

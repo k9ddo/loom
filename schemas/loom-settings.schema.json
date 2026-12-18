@@ -3299,7 +3299,7 @@
         "embedding_model": {
           "default": "fake-ngram-3072",
           "type": "string",
-          "description": "Embeddings for memories, queries and code chunks. fake-ngram-3072 needs no network or key; production uses text-embedding-3-* (OPENAI_API_KEY). Change it together with `embedding_dim`; a new embedding space needs a full re-embed."
+          "description": "Embeddings for memories, queries and code chunks. fake-ngram-3072 needs no network or key and ranks by character overlap; the stack's env files name local (bge-small on CPU), and text-embedding-3-* needs OPENAI_API_KEY, without which the server refuses to start. Change it together with `embedding_dim`; a new embedding space needs a full re-embed."
         },
         "embedding_provider": {
           "default": "",
@@ -8177,7 +8177,7 @@
         "require_real_providers": {
           "default": false,
           "type": "boolean",
-          "description": "A fake or key-less provider is a `warn` in /v1/health `problems`; true (production) makes it an `error` and `status: degraded`, which preflight and monitors catch. Never changes the HTTP code (503 is ClickHouse-only)."
+          "description": "A fake provider or a key-less LLM is a `warn` in /v1/health `problems`; true (production) makes it an `error` and `status: degraded`, which preflight and monitors catch. An embedder without its key refuses to start whatever this says. Never changes the HTTP code (503 is ClickHouse-only)."
         },
         "restricted_audit_inline": {
           "default": true,

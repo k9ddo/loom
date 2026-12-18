@@ -484,8 +484,9 @@ async def _backfill_run(args: argparse.Namespace, stack: contextlib.AsyncExitSta
         embedder = get_embedder()
         if "fake" in embedder.model_name and not getattr(args, "allow_fake_embedder", False):
             print(
-                f"refusing to backfill with the fallback embedder {embedder.model_name!r}: "
-                "the vectors would be unusable. Set OPENAI_API_KEY (or a local model) "
+                f"refusing to backfill with the fake embedder {embedder.model_name!r}: "
+                "the vectors would be unusable. Set LOOM_EMBEDDING_MODEL to a real "
+                "embedder (local, or a hosted model with its key) "
                 "or pass --allow-fake-embedder for a dev run.",
                 file=sys.stderr,
             )

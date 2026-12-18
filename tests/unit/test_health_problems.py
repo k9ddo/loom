@@ -69,9 +69,25 @@ def _by_code(problems: list[Problem], code: str) -> Problem:
 # --- collect_problems: each condition -> code / severity / fix -------------
 
 
-def test_stock_dev_stack_has_two_warns_and_no_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The stock.env (fake embedder + fake LLM) must stay
-    `status: ok`: both fakes are warns, and each fix names the env var."""
+def test_stock_dev_stack_has_one_warn_and_no_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stock .env (local embedder + fake LLM) must stay `status: ok`: the fake LLM
+    is a warn whose fix names the env var, and the local embedder needs no key."""
+    s = _settings(
+        monkeypatch,
+        LOOM_EMBEDDING_MODEL="local",
+        LOOM_EMBEDDING_DIM="384",
+        LOOM_LLM_PROVIDER="fake",
+    )
+    problems = collect_problems(s, HealthState(env={}))
+    assert _codes(problems) == ["fake_llm"]
+    assert _by_code(problems, "fake_llm").severity == "warn"
+    assert "LOOM_LLM_PROVIDER=openai" in _by_code(problems, "fake_llm").fix
+    assert derive_status(True, problems) == "ok"
+
+
+def test_fake_providers_are_two_warns_and_no_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake embedder and fake LLM the tests and CI run stay `status: ok`: both fakes
+    are warns, and each fix names the env var."""
     s = _settings(
         monkeypatch,
         LOOM_EMBEDDING_MODEL="fake-ngram-1024",
@@ -113,14 +129,57 @@ def test_keyed_llm_without_key_is_reported_with_the_key_as_the_fix(
 
 
 def test_keyed_embedder_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No embedder stands in for a missing key, so it is an error: the message holds
+    for a running process and for the doctor, which reads no saved configuration."""
     s = _settings(
         monkeypatch, LOOM_EMBEDDING_MODEL="text-embedding-3-small", LOOM_LLM_PROVIDER="fake"
     )
-    p = _by_code(collect_problems(s, HealthState(env={})), "embedder_key_missing")
-    assert "OPENAI_API_KEY" in p.message and "set OPENAI_API_KEY" in p.fix
+    problems = collect_problems(s, HealthState(env={}))
+    p = _by_code(problems, "embedder_key_missing")
+    assert p.severity == "error"
+    assert "needs OPENAI_API_KEY, which is not set" in p.message
+    assert "refuses to start" in p.message and "embeds nothing" in p.message
+    assert "unless a configuration saved in Settings → Models & keys supplies the key" in (
+        p.message
+    )
+    assert "fake" not in p.message + p.fix  # nothing falls back
+    assert p.fix.startswith("Set OPENAI_API_KEY") and "LOOM_EMBEDDING_MODEL=local" in p.fix
+    assert derive_status(True, problems) == "degraded"
     assert "embedder_key_missing" not in _codes(
         collect_problems(s, HealthState(env={"OPENAI_API_KEY": "sk"}))
     )
+
+
+@pytest.mark.parametrize("require_real", ["false", "true"])
+def test_a_missing_embedder_key_is_an_error_whatever_require_real_says(
+    monkeypatch: pytest.MonkeyPatch, require_real: str
+) -> None:
+    s = _settings(
+        monkeypatch,
+        LOOM_EMBEDDING_MODEL="gemini-embedding-001",
+        LOOM_LLM_PROVIDER="fake",
+        LOOM_REQUIRE_REAL_PROVIDERS=require_real,
+    )
+    problems = collect_problems(s, HealthState(env={}))
+    assert _by_code(problems, "embedder_key_missing").severity == "error"
+    assert _by_code(problems, "fake_llm").severity == (
+        "error" if require_real == "true" else "warn"
+    )
+
+
+def test_a_compatible_embedder_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its endpoint is the operator's: LOOM_EMBEDDING_API_KEY is sent when set, and an
+    endpoint that needs one answers 401 for itself."""
+    s = _settings(
+        monkeypatch,
+        LOOM_EMBEDDING_PROVIDER="compatible",
+        LOOM_EMBEDDING_BASE_URL="http://127.0.0.1:11435/v1",
+        LOOM_EMBEDDING_MODEL="nomic-embed-text",
+        LOOM_EMBEDDING_DIM="768",
+        LOOM_LLM_PROVIDER="fake",
+    )
+    codes = _codes(collect_problems(s, HealthState(env={})))
+    assert "embedder_key_missing" not in codes and "fake_embedder" not in codes
 
 
 def test_gemini_embedder_accepts_either_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -659,7 +718,7 @@ def test_health_likely_cause_depends_on_the_embedder_only(
     assert body["adaptive_thresholds"]["likely_cause"] == "fake embedder"
 
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-small")
-    # The embedder's key is set (without it the fake would be served).
+    # The embedder's key is set (without it nothing embeds).
     monkeypatch.setattr("server.embedding.embedder.provider_key", lambda p: "key")
     body = health_client.get("/v1/health").json()
     assert body["fake_embedding"] is False
@@ -667,10 +726,11 @@ def test_health_likely_cause_depends_on_the_embedder_only(
     assert body["adaptive_thresholds"]["likely_cause"] == "probe error — check boot logs"
 
 
-def test_a_keyed_embedder_without_its_key_is_a_degraded_fake(
+def test_a_keyed_embedder_without_its_key_is_degraded_with_no_semantic_embedder(
     health_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The process serves the fake n-gram embedder then, and health says so."""
+    """Nothing embeds then: `fake_embedding` (no search by meaning, which the plugins'
+    gap line reads) and `providers_degraded` are true, and the problem is an error."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-small")
@@ -678,6 +738,9 @@ def test_a_keyed_embedder_without_its_key_is_a_degraded_fake(
     monkeypatch.setattr("server.embedding.embedder.gateway.keyless", lambda: False)
     body = health_client.get("/v1/health").json()
     assert body["fake_embedding"] is True and body["providers_degraded"] is True
+    assert body["status"] == "degraded"
+    missing = next(p for p in body["problems"] if p["code"] == "embedder_key_missing")
+    assert missing["severity"] == "error"
 
 
 def test_health_lists_out_of_date_gaps_as_counts_at_info(

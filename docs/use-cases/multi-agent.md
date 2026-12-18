@@ -126,7 +126,7 @@ Start with its indexed public repository and review-inbox setup.
 
 ### Check the handoff output
 
-In a run against an authenticated Loom server with [development providers](../development/local-development.md#fake-providers),
+In a run against an authenticated Loom server with [development providers](../development/local-development.md#stock-providers),
 the implementation and review agents use separate credentials to read the same
 [indexed source revision](https://github.com/pallets/itsdangerous/blob/672971d66a2ef9f85151e53283113f33d642dabd/src/itsdangerous/serializer.py#L309-L320).
 The reviewer retrieves the implementation agent's lesson, compares the returned function

@@ -20,8 +20,8 @@ Inside a container the settings are the container's environment. From a
 checkout, `loom` first loads the `.env` in the working directory (or the file
 `LOOM_ENV_FILE` names; empty for none) into the environment the way compose's
 `env_file` does, without overriding variables your shell already exports. That
-matters for provider keys: an embedding command run from a checkout without
-them would fall back to the fake embedder and write unusable vectors.
+matters for provider keys: an embedding command run from a checkout without the
+key its embedder needs stops with an error that names the key, and writes nothing.
 
 Commands fall into three kinds:
 

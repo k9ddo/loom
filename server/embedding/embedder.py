@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Protocol
 
 from server.core.embedding_space import inferred_provider
+from server.core.errors import ProviderRefusedError
 from server.core.provider_keys import provider_key
 from server.core.token_counter import TokenCounter
 from server.embedding.alias import PREFIX as ALIAS_PREFIX
@@ -77,20 +79,42 @@ def _inferred_provider(name: str) -> str:
     return _label_provider(name) or inferred_provider(name)
 
 
-# The API-key environment variables each keyed provider reads, any one of
-# which configures it. `/v1/health` and `loom doctor` read this table too.
+# The API-key environment variables each provider that needs a key reads, any one of
+# which configures it. `compatible` is not listed: it sends LOOM_EMBEDDING_API_KEY when
+# that is set, and its endpoint, the operator's, decides whether it needs one.
+# `/v1/health` and `loom doctor` read this table too.
 KEY_ENVS: dict[str, tuple[str, ...]] = {
     "openai": ("OPENAI_API_KEY",),
     "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-    "compatible": ("LOOM_EMBEDDING_API_KEY",),
 }
 
 
+class EmbedderKeyMissing(ProviderRefusedError):
+    """The served embedding model's provider needs a key this process does not have, so
+    nothing is sent and nothing embeds until the key is set. Answered as PROVIDER_REFUSED:
+    only an operator's fix ends it."""
+
+    def __init__(self, model: str, provider: str) -> None:
+        super().__init__(key_missing_message(model, provider), provider=provider, model=model)
+
+
+def key_missing_message(model: str, provider: str) -> str:
+    """What a missing embedding key says, at boot and on a call: the key, and the
+    embedders that need none."""
+    return (
+        f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(KEY_ENVS[provider])}, which is "
+        "not set. Set it in the server's environment or in Settings → Models & keys, or "
+        "choose an embedder that needs no key: LOOM_EMBEDDING_MODEL=local (bge-small on "
+        "CPU, 384 dimensions, the local-embedder extra), or fake-ngram-<dim> for tests."
+    )
+
+
 def embedder_is_fake() -> bool:
-    """True when the configured embedding model is served by the fake n-gram embedder
-    (no semantic vectors): a fake model or provider, or a keyed provider without its key.
-    False for a model name no provider serves: building its embedder fails, so no fake
-    serves it either."""
+    """True when no semantic embedder serves the configured model: a fake model or
+    provider (the n-gram embedder, which ranks by character overlap), or a provider that
+    needs a key this process lacks (building it raises `EmbedderKeyMissing`, so nothing
+    embeds). Capability checks read it: no search by meaning either way. False for a model
+    name no provider serves: building its embedder fails with its own error."""
     try:
         provider = provider_for(settings.embedding_model)
     except ValueError:
@@ -98,18 +122,37 @@ def embedder_is_fake() -> bool:
     return provider == "fake" or _key_missing(provider)
 
 
+def missing_keys(provider: str, key: Callable[[str], str] | None = None) -> tuple[str, ...]:
+    """The key variables `provider` reads when it needs a key and `key` finds none,
+    with no keyless gateway in front of an OpenAI call; () when nothing is missing.
+    `key` is the saved-then-environment lookup (`provider_key`) unless a caller names
+    another."""
+    keys = KEY_ENVS.get(provider, ())
+    if not keys or (key or provider_key)(provider):
+        return ()
+    return () if provider == "openai" and gateway.keyless() else keys
+
+
 def _key_missing(provider: str) -> bool:
-    """A keyed provider with none of its keys set and no keyless gateway in front."""
-    keyless = provider in ("openai", "compatible") and gateway.keyless()
-    return bool(KEY_ENVS.get(provider)) and not provider_key(provider) and not keyless
+    return bool(missing_keys(provider))
+
+
+def served_provider() -> tuple[str, str] | None:
+    """The stored label and provider of the configured model, or None for a name no
+    provider serves (building it raises its own error)."""
+    try:
+        name = served_model_label(settings.embedding_model)
+        return name, provider_for(name)
+    except ValueError:
+        return None
 
 
 def get_embedder() -> Embedder:
     """The configured text embedder, cached per process.
 
-    An OpenAI or Gemini model without its API key falls back to the fake
-    n-gram embedder at `LOOM_EMBEDDING_DIM` with an ERROR log, so the OSS dev
-    path boots keyless.
+    A provider that needs a key this process lacks raises `EmbedderKeyMissing`, and
+    nothing is cached, so the first call after the key is installed builds it. No
+    other embedder stands in for it.
     """
     global _cached
     if _cached is None:
@@ -118,7 +161,7 @@ def get_embedder() -> Embedder:
 
 
 def served_model_label(name: str) -> str:
-    """The configured stored label, without constructing a provider or key fallback."""
+    """The configured stored label, without constructing a provider."""
     provider = provider_for(name)
     if provider in ("prefix", "alias"):
         # Labels over the served model, never the served model itself.
@@ -136,21 +179,7 @@ def _served(name: str) -> Embedder:
     name = served_model_label(name)
     provider = provider_for(name)
     if _key_missing(provider):
-        logging.getLogger(__name__).error(
-            "No real embedder configured. LOOM_EMBEDDING_MODEL=%s but %s is not set — "
-            "falling back to fake-ngram-%d (NOT production-quality; will mis-rank "
-            "every search). Set the key, or use a keyless CPU embedder: "
-            "LOOM_EMBEDDING_MODEL=local:bge-small (384-dim) or local:bge-base (768-dim), "
-            "with the `local-embedder` extra (fastembed).",
-            name,
-            " / ".join(KEY_ENVS[provider]),
-            settings.embedding_dim,
-        )
-        from server.embedding.fake import FakeNGramEmbedder
-
-        # The configured width, like the explicit-fake branch: the
-        # schema's vector columns are sized from it.
-        return FakeNGramEmbedder(dim=settings.embedding_dim)
+        raise EmbedderKeyMissing(name, provider)
     if provider == "fake":
         from server.embedding.fake import FakeNGramEmbedder
 

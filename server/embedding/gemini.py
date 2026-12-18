@@ -68,8 +68,8 @@ class GeminiEmbedder:
         if not key:
             raise RuntimeError(
                 "neither GEMINI_API_KEY nor GOOGLE_API_KEY is set; "
-                "GeminiEmbedder requires a key. Use "
-                "LOOM_EMBEDDING_MODEL=fake-ngram-3072 for local dev."
+                "GeminiEmbedder requires a key. "
+                "LOOM_EMBEDDING_MODEL=local embeds on CPU with none."
             )
         self._api_key: str = key
         self._endpoint = f"{_API_ROOT}/{model}:embedContent"

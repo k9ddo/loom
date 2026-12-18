@@ -37,6 +37,10 @@ def dependencies(monkeypatch):
     monkeypatch.setattr(reset, "current_embedding", reset.environment_embedding)
     monkeypatch.setattr(reset, "environment_settings", lambda: {"llm_model": "gpt-environment"})
     monkeypatch.setattr(reset, "apply_environment_configuration", Mock())
+    # The environment's embedders have their keys here: a reset drops the saved ones.
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-key")
+    monkeypatch.setattr("server.embedding.embedder.gateway.keyless", lambda: False)
     return row
 
 
@@ -119,3 +123,69 @@ async def test_stale_replica_defers_environment_application_to_runtime_drain(
     result = await reset.reset_configuration(ProviderResetInput(expected_version="123"))
     assert result.state == "active"
     reset.apply_environment_configuration.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("embedding", "key", "named"),
+    [
+        (("openai", "text-embedding-test", 3072, "", False), "OPENAI_API_KEY", "OPENAI_API_KEY"),
+        (
+            ("gemini", "gemini-test", 3072, "", False),
+            "GEMINI_API_KEY",
+            "GEMINI_API_KEY or GOOGLE_API_KEY",
+        ),
+    ],
+)
+async def test_reset_refuses_an_environment_embedder_without_its_key(
+    dependencies, monkeypatch, embedding, key, named
+):
+    """The saved keys go with the saved configuration: a reset to an environment whose
+    embedder lacks its key would leave nothing embedding, so it is refused like a save
+    without a key, before anything is written or applied."""
+    monkeypatch.setattr(reset, "environment_embedding", lambda: embedding)
+    monkeypatch.delenv(key)
+    with pytest.raises(HTTPException) as error:
+        await reset.reset_configuration(ProviderResetInput(expected_version="123"))
+    assert error.value.status_code == 409
+    assert f"{embedding[1]}, needs {named}" in error.value.detail
+    reset.write_configuration.assert_not_awaited()
+    reset.apply_environment_configuration.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_saved_key_does_not_let_a_reset_through(dependencies, monkeypatch):
+    """The process's saved key is what the reset removes, so only the environment's
+    key counts."""
+    from server.core.provider_keys import install_provider_keys
+
+    monkeypatch.delenv("OPENAI_API_KEY")
+    install_provider_keys({"openai": "saved-key"})
+    try:
+        with pytest.raises(HTTPException) as error:
+            await reset.reset_configuration(ProviderResetInput(expected_version="123"))
+    finally:
+        install_provider_keys({})
+    assert error.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "embedding",
+    [
+        ("local", "local", 384, "", False),
+        ("compatible", "nomic-embed-text", 768, "http://127.0.0.1:11435/v1", False),
+        ("openai", "text-embedding-test", 3072, "", False),
+    ],
+    ids=["local", "compatible", "openai-behind-a-keyless-gateway"],
+)
+async def test_reset_to_an_embedder_that_needs_no_key_here_goes_through(
+    dependencies, monkeypatch, embedding
+):
+    monkeypatch.setattr(reset, "environment_embedding", lambda: embedding)
+    monkeypatch.setattr(reset, "current_embedding", lambda: embedding)
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setattr("server.embedding.embedder.gateway.keyless", lambda: True)
+    result = await reset.reset_configuration(ProviderResetInput(expected_version="123"))
+    assert result.state in ("active", "queued")
+    reset.write_configuration.assert_awaited_once()

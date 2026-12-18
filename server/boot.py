@@ -95,6 +95,10 @@ class InsecureBindRefused(RuntimeError):
     """A server others can reach would start without its safeguards."""
 
 
+class EmbedderRefused(RuntimeError):
+    """The served embedder cannot embed in this process, so the process does not start."""
+
+
 def require_safe_bind(
     *,
     bind_host: str,
@@ -1940,6 +1944,37 @@ def install_drain_on_sigterm() -> bool:
 
     signal.signal(signal.SIGTERM, _handler)
     return True
+
+
+def require_embedder() -> None:
+    """Refuse to start a process whose served embedder cannot embed, rather than serve
+    with every embedding call failing: a provider that needs a key this process lacks
+    (`EmbedderKeyMissing`; an OpenAI model behind a keyless inference gateway needs none),
+    or the local embedder without the `fastembed` package of the local-embedder extra.
+    Runs once the saved model configuration is loaded, the first point its keys are
+    known. Logged first, so the reason heads the startup failure's traceback. A model name
+    no provider serves is left to its build, which raises on each use."""
+    import importlib.util
+
+    from server.embedding.embedder import EmbedderKeyMissing, missing_keys, served_provider
+
+    served = served_provider()
+    if served is None:
+        return
+    name, provider = served
+    if missing_keys(provider):
+        refused = EmbedderKeyMissing(name, provider)
+        logging.getLogger(__name__).error("Embedder: %s", refused.message)
+        raise refused
+    if provider == "local" and importlib.util.find_spec("fastembed") is None:
+        message = (
+            f"LOOM_EMBEDDING_MODEL={name} runs on the fastembed package, which this "
+            "environment lacks. Install the server with its local-embedder extra (in a "
+            "checkout: make install), or choose another embedder: a hosted model with "
+            "its key, or fake-ngram-<dim> for tests."
+        )
+        logging.getLogger(__name__).error("Embedder: %s", message)
+        raise EmbedderRefused(message)
 
 
 def build_embedder() -> None:

@@ -67,7 +67,9 @@ so the first install takes a few minutes. The startup probe allows 15 minutes
 
 The embedding settings go through `embedding.*`, and the root secret and its previous
 value through `secrets.jwtSecret` and `secrets.jwtSecretPrevious`; the chart guards these
-(below). The root secret can instead live in the `secrets.existingSecret` Secret, whose
+(below). The default embedder, `text-embedding-3-large`, needs `OPENAI_API_KEY` in
+`secrets.extra` (or a key saved in Settings → Models & keys): without one the pods refuse
+to start and log the key ([upgrades](./upgrades.md#embedding-key-at-boot)). The root secret can instead live in the `secrets.existingSecret` Secret, whose
 contents the chart cannot check. The chart refuses all of them in `env`, `extraEnv`,
 `settingsFile` and `secrets.extra`, and an `envFrom` source must not carry them either. The
 deployment probe port goes through `cellProbe.port` below. Every other

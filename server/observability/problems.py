@@ -225,8 +225,9 @@ def _embedder_provider(model: str) -> str:
 
 
 def _fake_severity(settings: Any) -> Severity:
-    """A configured fake is a `warn` so the stock dev stack stays `status: ok`;
-    `LOOM_REQUIRE_REAL_PROVIDERS=true` (production) makes it an `error`."""
+    """A configured fake, or an LLM that falls back to one, is a `warn` so the stock dev
+    stack stays `status: ok`; `LOOM_REQUIRE_REAL_PROVIDERS=true` (production) makes it an
+    `error`."""
     return "error" if bool(settings.require_real_providers) else "warn"
 
 
@@ -253,16 +254,23 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
     else:
         keys = _embedder_key_envs(provider)
         missing = keys and not state.saved_keys.get(provider, any(state.env.get(k) for k in keys))
-        missing = missing and not (provider in ("openai", "compatible") and _keyless())
+        missing = missing and not (provider == "openai" and _keyless())
         if missing:
+            # An error whatever LOOM_REQUIRE_REAL_PROVIDERS says: no embedder stands in for
+            # it. Worded for both readers: a running process (nothing embeds) and the doctor,
+            # which reads the environment without a configuration saved in the dashboard.
             out.append(
                 Problem(
                     "embedder_key_missing",
-                    _fake_severity(settings),
+                    "error",
                     f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}, which is not "
-                    "set — the process falls back to the fake n-gram embedder.",
-                    f"Add the key in Settings → Models & keys, or set {keys[0]}, or "
-                    "LOOM_EMBEDDING_MODEL=fake-ngram-3072 to make the fake explicit.",
+                    "set: a server or workers process refuses to start, and a running one "
+                    "embeds nothing, unless a configuration saved in Settings → Models & "
+                    "keys supplies the key.",
+                    f"Set {keys[0]} in the server's environment or add it in Settings → "
+                    "Models & keys, or choose an embedder that needs no key "
+                    "(LOOM_EMBEDDING_MODEL=local); vectors stored under another model need "
+                    "`loom reembed`.",
                 )
             )
     if state.probed_dim is not None and state.probed_dim != int(settings.embedding_dim):

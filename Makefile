@@ -561,7 +561,7 @@ check-alerts:
 	$(PYTHON) -m scripts.gates.alerts_promtool
 
 install:
-	pip install -e ".[dev]"
+	pip install -e ".[dev,local-embedder]"
 
 clean: down-all
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
