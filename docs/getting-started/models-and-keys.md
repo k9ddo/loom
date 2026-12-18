@@ -493,26 +493,27 @@ setting names the same model.
   `LOOM_INFERENCE_GATEWAY_HOSTS` lists) the server may bill, so the assistant needs a
   verified price reference in `LOOM_ASSISTANT_PRICE_MODEL`; a missing price refuses model
   calls rather than recording an unknown cost as zero.
-- **Thinking.** Loom asks a local server for no reasoning (`reasoning_effort: none`)
-  unless `LOOM_LLM_OPENAI_REASONING_EFFORT` pins one. Ollama 0.12.4 or later, vLLM 0.22.0
-  or later and llama.cpp's `llama-server` from build b10121 turn a hybrid model's
-  thinking off for it, and an instruct build, such as the default, never thinks. A
-  thinking-only build reasons anyway; Ollama's bare `qwen3:4b` (Qwen3-4B-Thinking-2507)
-  is one. On Ollama its JSON-format replies skip the reasoning, but every call that asks
-  for no format (memory rerank, `memory.ask` answers) spends hundreds to thousands of
-  tokens on it. Its chat template opens the reasoning block in the prompt, so the reply
-  holds the reasoning with no `<think>` and ends it with `</think>` on a line of its own.
-  Loom drops the text up to that line, but a reply cut before it, as a short call's is,
-  is read as the answer: rerank keeps its input order, and a capped `memory.ask` answer
-  is the reasoning. A reply whose block opens with `<think>` and is cut inside it is sent
-  once more with room, which on a CPU can take up to the request timeout. Use an instruct
-  build or a hybrid one; a `LOOM_LLM_OPENAI_REASONING_EFFORT` pin above `none` turns a
-  hybrid model's thinking back on.
+- **Thinking.** Every model job but the assistant asks a local server for no reasoning
+  (`reasoning_effort: none`) unless `LOOM_LLM_OPENAI_REASONING_EFFORT` pins one. Ollama
+  0.12.4 or later, vLLM 0.22.0 or later and llama.cpp's `llama-server` from build b10121
+  turn a hybrid model's thinking off for it, and an instruct build, such as the default,
+  never thinks. A thinking-only build reasons anyway; Ollama's bare `qwen3:4b`
+  (Qwen3-4B-Thinking-2507) is one. On Ollama its JSON-format replies skip the reasoning,
+  but every call that asks for no format (memory rerank, `memory.ask` answers) spends
+  hundreds to thousands of tokens on it. Its chat template opens the reasoning block in
+  the prompt, so the reply holds the reasoning with no `<think>`, and Loom reads it as
+  the answer: rerank, cut at its cap inside the reasoning, keeps its input order, and a
+  `memory.ask` answer holds the reasoning. A reply whose block opens with `<think>` and
+  is cut inside it is sent once more with room, which on a CPU can take up to the
+  request timeout. Use an instruct build or a hybrid one; a
+  `LOOM_LLM_OPENAI_REASONING_EFFORT` pin above `none` turns a hybrid model's thinking
+  back on.
 - **A larger model.** With 16 GB of memory or more, `LOOM_LLM_MODEL=qwen3:8b` (a 5.2 GB
   pull, about 10 GB of memory at a 32,768-token window) is the model Loom Lite's Ask AI
   runs, so where the assistant runs on the same Ollama, one loaded model serves both. It
   is a hybrid build, so it needs a server that turns thinking off for
-  `reasoning_effort: none`, such as Ollama 0.12.4 or later.
+  `reasoning_effort: none`, such as Ollama 0.12.4 or later. The assistant sends no
+  effort, so the model thinks on the assistant's turns.
 - **Quality and speed.** Loom's prompts and thresholds are tuned on hosted models, and no
   published benchmark covers a local one, so treat a small model as a way to try Loom
   with no key or to keep everything on the machine, not as an equal: expect extraction,

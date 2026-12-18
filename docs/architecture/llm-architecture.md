@@ -475,12 +475,11 @@ A chat-completions reply's text is the message `content` after a reasoning block
 server without a reasoning parser leaves at its start. A reply that opens with `<think>`
 loses everything up to the first `</think>`; a reply cut inside a block it opened with
 `<think>` has no text, so a capped one is a starved reply and is re-sent once with room.
+Any other reply is kept whole, since a `</think>` in it can be text that quotes the tag.
 A thinking-only Qwen3 build's chat template opens the block in the prompt, so its reply
-holds no `<think>` and ends the block with `</think>` on a line of its own: the text up
-to that line is dropped, unless `<think>` comes before it, as in text that quotes a
-whole block. A `</think>` inside a line is text quoting the tag and stays, so prose and
-JSON that quote it come back whole. Such a reply cut before its closing line cannot be
-told from an answer and is read as one. Reasoning a server returns in a field of its own
+holds no `<think>`, and its reasoning is read as the answer; the [local-model
+guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)
+names such builds as unsuitable. Reasoning a server returns in a field of its own
 (`reasoning`, `reasoning_content`) is never read.
 
 **Structured output.** Callers pass `response_format={"type": "json_object"}` (or a

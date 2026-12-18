@@ -285,12 +285,8 @@ def _content(text: str, finish: str = "stop") -> dict:
     [
         ('<think>plan the facts</think>\n\n{"a": 1}', '{"a": 1}'),
         ("\n  <think>\n</think>\n\nTitle", "Title"),
-        # A thinking-only Qwen3 build: its chat template opens the block in the prompt,
-        # so the reply holds only the closing tag, on a line of its own (as Ollama
-        # returned it).
-        ("We are given a query and three passages.\n</think>\n\n2,3,1", "2,3,1"),
-        ("\n</think>\n\nTitle", "Title"),
-        ("The user wants the facts.\n</think>", ""),
+        ("<think>the plan</think>", ""),
+        ("<think>The user wants the facts. First, the", ""),
     ],
 )
 def test_a_reasoning_block_left_in_the_content_is_not_the_answer(content: str, answer: str) -> None:
@@ -306,16 +302,20 @@ def test_a_reasoning_block_left_in_the_content_is_not_the_answer(content: str, a
         "Strip everything up to </think> and keep the rest.",
         "- Qwen3 thinking builds end with `</think>`.\n- Loom drops it.",
         '```json\n{"text": "the reasoning ends at </think>"}\n```',
-        # A whole block quoted in text: the opening tag comes before the closing line.
         "A thinking build writes:\n<think>\nthe plan\n</think>\nand then its answer.",
+        # The closing tag on a line of its own, quoted in an answer.
+        "The fixture holds the reply Ollama returned:\n</think>\n\n2,3,1",
+        # A thinking-only Qwen3 build: its chat template opens the block in the prompt,
+        # so the reply holds the reasoning with no opening tag (as Ollama returned it).
+        "We are given a query and three passages.\n</think>\n\n2,3,1",
     ],
 )
-def test_a_reply_that_only_quotes_the_tag_is_kept_whole(content: str) -> None:
+def test_a_reply_that_does_not_open_with_the_tag_is_kept_whole(content: str) -> None:
     assert ChatCompletions().reply(_content(content)).text == content
 
 
-def test_a_reply_cut_before_the_end_of_a_block_it_never_opened_is_read_as_the_answer() -> None:
-    # With no opening tag and no closing line, reasoning looks like any other text.
+def test_a_capped_reply_that_does_not_open_with_the_tag_is_not_starved() -> None:
+    # A thinking-only build cut inside its reasoning: the text is there, so no re-send.
     reply = ChatCompletions().reply(_content("We are given a query and three", "length"))
     assert (reply.text, reply.starved) == ("We are given a query and three", False)
 

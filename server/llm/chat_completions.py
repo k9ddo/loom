@@ -10,7 +10,6 @@ start (`_answer`); reasoning a server returns in its own field is never read.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -23,27 +22,20 @@ CAP_FIELD = "max_completion_tokens"
 
 # The tags of a reasoning block a server without a reasoning parser leaves in `content`.
 _OPEN, _CLOSE = "<think>", "</think>"
-# A chat template that opens the block in the prompt leaves only its end in the reply,
-# on a line of its own; a `</think>` inside a line is text quoting the tag.
-_CLOSE_LINE = re.compile(r"(?:\A|\n)</think>(?:\n|\Z)")
 
 
 def _answer(content: str) -> str:
     """`content` after a reasoning block at its start. A reply that opens with
     `<think>` loses everything up to the first `</think>`, and a reply cut inside that
     block has no answer yet, so a capped one reads as starved and is re-sent with room.
-    A reply with no opening tag, as thinking-only Qwen3 builds give when their chat
-    template opened the block in the prompt, loses the text up to a `</think>` line,
-    unless `<think>` comes before it, as in text that quotes a whole block. Cut before
-    that line, such a reply cannot be told from an answer and is kept whole."""
+    Any other reply is kept whole, since a `</think>` in it can be text quoting the
+    tag; so the reasoning of a thinking-only build, whose chat template opens the block
+    in the prompt, is read as its answer."""
     text = content.lstrip()
-    if text.startswith(_OPEN):
-        _reasoning, close, rest = text.partition(_CLOSE)
-        return rest.lstrip() if close else ""
-    end = _CLOSE_LINE.search(text)
-    if end is None or _OPEN in text[: end.start()]:
+    if not text.startswith(_OPEN):
         return content
-    return text[end.end() :].lstrip()
+    _reasoning, close, rest = text.partition(_CLOSE)
+    return rest.lstrip() if close else ""
 
 
 @dataclass(frozen=True)
