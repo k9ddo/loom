@@ -1434,8 +1434,9 @@ NO_MEMORY_CONTENT: dict[str, str] = {
         "no tenant data."
     ),
     "loom.move_partitions": (
-        "the partitions a `loom deployment move` copied: table name, partition id (a hash for "
-        "a tenant key), the source part set's hash, row count and checksum; no tenant data."
+        "the partitions a `loom deployment move` or `loom instance absorb` copied: table "
+        "name, partition id (a hash for a tenant key), the source part set's hash, row count "
+        "and checksum, and the org names an absorb copied; no tenant data."
     ),
     "loom.authority_copy": (
         "whether a `loom authority migrate` pre-copy exists, its deployment id and copy id; "

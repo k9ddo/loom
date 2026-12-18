@@ -11,6 +11,7 @@ orgs held nothing before the first run."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -44,6 +45,9 @@ IDENTITY_LAST: tuple[str, ...] = (
     "namespaces",
     "org_directory",
 )
+# The row of an absorb's record in `move_partitions` that lists, as JSON in `source_parts`,
+# the orgs its passes copied rows of here: table '' names no table.
+ORGS_RECORD = ("", "orgs")
 # Keyed by name across the deployment: a source bot is copied only under a name this
 # deployment does not hold, and never one that wields platform_admin, which spans every org.
 BOTS = "machine_identities"
@@ -448,15 +452,8 @@ class _Unit:
         """Delete the orgs' rows an earlier pass attached to this unit: the orgs were not
         here before the absorb's first pass, so every such row is the absorb's own copy."""
         n, _ = org_tally(self.dst, self.a.target.database, self.table, self.a.orgs, pid)
-        if not n:
-            return
-        where, params = _where(self.a.orgs, None)
-        scope = "" if pid is None else " IN PARTITION ID {p:String}"
-        self.dst.command(
-            f"ALTER TABLE {self._q(self.table.name)} DELETE{scope} WHERE {where}",
-            parameters={**params, **({} if pid is None else {"p": pid})},
-            settings={"mutations_sync": 2},
-        )
+        if n:
+            _delete_orgs(self.dst, self.a.target.database, self.table.name, self.a.orgs, pid)
 
     def _stage(self, pid: str | None, staging: str) -> None:
         """The orgs' rows of one source unit, written to staging: sealed values sealed
@@ -546,6 +543,49 @@ class _Unit:
         )
 
 
+def _delete_orgs(dst: Any, database: str, table: str, orgs: Sequence[str], pid: str | None) -> None:
+    """Delete the orgs' rows of one table here, of one partition with `pid`."""
+    where, params = _where(orgs, None)
+    scope = "" if pid is None else " IN PARTITION ID {p:String}"
+    dst.command(
+        f"ALTER TABLE {move_ch.quoted(database)}.{move_ch.quoted(table)} DELETE{scope} "
+        f"WHERE {where}",
+        parameters={**params, **({} if pid is None else {"p": pid})},
+        settings={"mutations_sync": 2},
+    )
+
+
+def copied_objects(dst: Any, database: str, orgs: Sequence[str], root: str) -> list[str]:
+    """The objects under this deployment's root that rows of `orgs` here name: the copies
+    an absorb made of the source's, as the orgs were new here at its first pass."""
+    out: set[str] = set()
+    for table in absorb_objects.CH_TABLES:
+        out |= {
+            str(r[0])
+            for r in dst.query(
+                f"SELECT DISTINCT location FROM {move_ch.quoted(database)}."
+                f"{move_ch.quoted(table)} WHERE org IN {{orgs:Array(String)}} "
+                "AND startsWith(location, {root:String})",
+                parameters={"orgs": list(orgs), "root": root + "/"},
+            ).result_rows
+        }
+    return sorted(out)
+
+
+def drop_orgs(dst: Any, database: str, orgs: Sequence[str]) -> dict[str, int]:
+    """Delete every row of `orgs` from this deployment's tables an absorb copies: those an
+    absorb's earlier passes copied of orgs the source no longer holds, which never landed
+    here and which no one but the absorb wrote (the orgs were new here at its first pass,
+    and nothing of theirs is served before the last pass lands them). Table -> rows."""
+    out = {}
+    for name, table in org_tables(dst, database).items():
+        n, _ = org_tally(dst, database, table, orgs, None)
+        if n:
+            _delete_orgs(dst, database, name, orgs, None)
+            out[name] = n
+    return out
+
+
 def _org_partitions(
     client: Any, database: str, table: str, orgs: Sequence[str], extra: Filter = NO_FILTER
 ) -> dict[str, int]:
@@ -598,6 +638,31 @@ class Done:
     parts: str
     rows: int
     checksum: int
+
+
+def recorded_orgs(done: Mapping[tuple[str, str], Done]) -> list[str]:
+    """The orgs an absorb's passes copied rows of here, from its record (`ORGS_RECORD`)."""
+    held = done.get(ORGS_RECORD)
+    return [str(o) for o in json.loads(held.parts)] if held else []
+
+
+def record_orgs(dst: Any, database: str, absorb_id: str, orgs: Iterable[str]) -> None:
+    """Write the absorb's record of the orgs it copied rows of here."""
+    names = sorted(set(orgs))
+    dst.insert(
+        f"{database}.{move_ch.PARTITIONS_TABLE}",
+        [[absorb_id, *ORGS_RECORD, json.dumps(names), len(names), 0, datetime.now(UTC)]],
+        column_names=[
+            "move_id",
+            "table_name",
+            "partition_id",
+            "source_parts",
+            "rows",
+            "checksum",
+            "copied_at",
+        ],
+        settings={"async_insert": 0},
+    )
 
 
 def recorded(client: Any, database: str, absorb_id: str) -> dict[tuple[str, str], Done]:

@@ -6,6 +6,8 @@
 -- verified, with the sha256 of the source's active part names at its read. A later run of
 -- the same move copies again only a partition whose part set changed, so a stopped run
 -- resumes and a pass made while the source served leaves the cutover only what changed.
+-- An absorb's record also holds one row of table '' (partition `orgs`) whose
+-- `source_parts` lists, as JSON, the orgs its passes copied rows of.
 CREATE TABLE IF NOT EXISTS loom.move_partitions
 (
     `move_id` String,

@@ -10,7 +10,8 @@ SERVER = Path(__file__).resolve().parents[2] / "server"
 
 # The modules that name the table: its repositories in both stores, the erasure steps and
 # census rows that cover it, an org deletion's batch of it, its class in the authority
-# migration, and the delete paths on it the governance journal classifies.
+# migration, the delete paths on it the governance journal classifies, and its class in an
+# absorb's Postgres copy, which copies its rows unread.
 _NAMES_THE_TABLE = {
     "knowledge/store/schema_checks.py",
     "knowledge/store/pg_schema_checks.py",
@@ -20,6 +21,7 @@ _NAMES_THE_TABLE = {
     "erasure/store/org_scope.py",
     "core/authority_copy.py",
     "core/governance_journal.py",
+    "cli/consolidate_pg.py",
 }
 # The modules whose own names hold the table's: the module that registers the command, the
 # command that calls the op group over HTTP, and the boot that names the first Postgres

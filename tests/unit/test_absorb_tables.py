@@ -4,6 +4,7 @@ keyed across orgs would let a copied row replace another org's, so each one is n
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -298,17 +299,117 @@ def test_a_pass_of_some_orgs_refuses_once_an_absorb_of_all_was_begun(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     begun: dict[str, dict[tuple[str, str], cc.Done]] = {}
+    states: dict[str, str] = {}
     monkeypatch.setattr(cc, "recorded", lambda client, database, key: begun.get(key, {}))
+    monkeypatch.setattr(
+        instance_absorb,
+        "_move_row",
+        lambda client, db, key, role: {"state": states[key]} if key in states else None,
+    )
     checked = instance_absorb._Checked((None, None), (None, None), None, "d1", ["acme", "globex"])
     source = argparse.Namespace(describe="the ClickHouse at team-a")
     instance_absorb._refuse_beside_whole(None, "loom", checked, source)
     begun["absorb:d1:*"] = {("memory", "all"): cc.Done("p1", 3, 7)}
+    states["absorb:d1:*"] = "copying"
     with pytest.raises(
         instance_absorb.AbsorbRefused,
         match="an absorb of every org the ClickHouse at team-a holds was begun here: run it "
         "again with no --org",
     ):
         instance_absorb._refuse_beside_whole(None, "loom", checked, source)
+    # Once it landed, an org the source took on since comes by its own absorb.
+    states["absorb:d1:*"] = "moved"
+    instance_absorb._refuse_beside_whole(None, "loom", checked, source)
+
+
+def test_a_landed_absorb_of_every_org_names_the_orgs_the_source_took_on_since() -> None:
+    instance_absorb._refuse_taken_on(["acme", "globex"], ["acme", "globex"])
+    instance_absorb._refuse_taken_on(["acme", "globex"], ["acme"])
+    with pytest.raises(
+        instance_absorb.AbsorbRefused,
+        match="landed acme, globex here; it holds initech, umbrella since: bring them with "
+        "--org initech --org umbrella",
+    ):
+        instance_absorb._refuse_taken_on(["acme", "globex"], ["acme", "initech", "umbrella"])
+
+
+class _Recorder:
+    """This deployment's ClickHouse as an absorb's org record and deletes see it."""
+
+    def __init__(self, done: dict[tuple[str, str], cc.Done]) -> None:
+        self.done = done
+        self.records: list[list[str]] = []
+
+    def insert(self, table: str, rows: list[list[Any]], **kw: Any) -> None:
+        assert table == "loom.move_partitions" and rows[0][1:3] == ["", "orgs"]
+        self.records.append(json.loads(rows[0][3]))
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_an_org_that_left_the_source_between_passes_takes_what_was_copied_of_it(
+    monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    from server.core import object_store
+
+    done = {cc.ORGS_RECORD: cc.Done(json.dumps(["acme", "globex"]), 2, 0)}
+    dst = _Recorder(done)
+    deleted: list[Any] = []
+    monkeypatch.setattr(
+        cc, "drop_orgs", lambda client, db, orgs: deleted.append(("rows", orgs)) or {"memory": 4}
+    )
+    monkeypatch.setattr(
+        cc,
+        "copied_objects",
+        lambda client, db, orgs, root: (deleted.append(("named", orgs, root)), ["s3://c/o"])[1],
+    )
+
+    async def delete_locations(locations: list[str]) -> None:
+        deleted.append(("objects", locations))
+
+    monkeypatch.setattr(object_store, "delete_locations", delete_locations)
+    monkeypatch.setattr(
+        absorb_objects, "here", lambda: absorb_objects.Relocation("s3://central/loom")
+    )
+
+    class Side:
+        def drop_worker_state(self, orgs: list[str]) -> int:
+            deleted.append(("state", orgs))
+            return 1
+
+    landing = instance_absorb._Landing(
+        there=(None, None),
+        here=(dst, argparse.Namespace(database="loom")),
+        orgs=["acme", "initech"],
+        absorb_id="absorb:d1:*",
+        landed=None,
+        side=Side(),  # type: ignore[arg-type]
+        fence=None,  # type: ignore[arg-type]
+    )
+    lines: list[str] = []
+    if committed:
+        with pytest.raises(instance_absorb.AbsorbRefused, match="no longer holds globex"):
+            landing._track_orgs(done, True, lines.append)
+        assert (dst.records, deleted) == ([], [])
+        return
+    landing._track_orgs(done, False, lines.append)
+    # The new org is recorded before a row of it lands, the one that left after its rows go.
+    assert dst.records == [["acme", "globex", "initech"], ["acme", "initech"]]
+    assert deleted == [
+        ("named", ["globex"], "s3://central/loom"),
+        ("objects", ["s3://c/o"]),
+        ("rows", ["globex"]),
+        ("state", ["globex"]),
+    ]
+    assert lines == [
+        "  globex left the source since an earlier pass; deleted what was copied of them "
+        "here: 4 rows, 1 objects in this deployment's bucket, 1 vector state rows"
+    ]
+    # A later pass with the same orgs writes nothing.
+    dst.records.clear()
+    landing._track_orgs(
+        {cc.ORGS_RECORD: cc.Done(json.dumps(["acme", "initech"]), 2, 0)}, False, lines.append
+    )
+    assert dst.records == []
 
 
 def test_the_orgs_a_source_holds_are_read_once_its_version_matches(

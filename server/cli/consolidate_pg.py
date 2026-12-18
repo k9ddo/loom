@@ -310,6 +310,19 @@ async def _located(conn: Any, orgs: list[str]) -> list[tuple[str, str]]:
     return sorted((str(r["location"]), str(r["kind"])) for r in await conn.fetch(union, orgs))
 
 
+async def drop_worker_state(conn: Any, orgs: list[str]) -> int:
+    """Delete the state this deployment's workers wrote of `orgs` (`WORKER_STATE`) from the
+    chunks an absorb's earlier passes landed, once those chunks are deleted: the orgs left
+    the source before any Postgres copy. How many rows."""
+    n = 0
+    for table in WORKER_STATE:
+        done = await conn.execute(
+            f"DELETE FROM {move_pg._qualified(table)} WHERE org = ANY($1)", orgs
+        )
+        n += int(done.split()[-1])
+    return n
+
+
 async def held(conn: Any, orgs: list[str]) -> dict[str, int]:
     """Carried tables of this Postgres holding rows of the orgs, but for the state its own
     workers write (`WORKER_STATE`): table -> rows."""

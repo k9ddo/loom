@@ -243,17 +243,20 @@ GENERIC_SQL_EXCLUSIONS = {
     },
     # `loom instance absorb`: its staging copy of each Loom table, the attach of the orgs'
     # rows to this deployment's table, and the delete of the rows an earlier pass attached
-    # there before a partition is copied again; a cell refuses the absorb.
+    # there before a partition is copied again, or of every row copied of an org the
+    # source no longer holds; a cell refuses the absorb.
     "server/cli/consolidate_ch.py": {
         ("_Unit.absorb", "DROP TABLE IF EXISTS", "{self._q(staging)}"): 1,
         ("_Unit._copy", "TRUNCATE TABLE", "{self._q(staging)}"): 1,
         ("_Unit._copy", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
-        ("_Unit._drop_ours", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
+        ("_delete_orgs", "ALTER TABLE", "{move_ch.quoted(database)}"): 1,
     },
     # Its Postgres copy: the absorbed orgs' rows of the state this deployment's workers
-    # write, each written over this deployment's row of its key (`WORKER_STATE`).
+    # write, each written over this deployment's row of its key (`WORKER_STATE`), and the
+    # delete of that state for an org the source no longer holds, before any copy.
     "server/cli/consolidate_pg.py": {
         ("_copy_over", "INSERT INTO", "{move_pg._qualified(table.name)}"): 1,
+        ("drop_worker_state", "DELETE FROM", "{move_pg._qualified(table)}"): 1,
     },
     "server/cli/move_pg.py": {
         ("_add_partitions", "CREATE TABLE", "{_qualified(name)}"): 1,
