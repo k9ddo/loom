@@ -8,6 +8,46 @@ Every op is served at `POST /v1/<op>` over HTTP and, unless its line says otherw
 
 <!-- prettier-ignore-start -->
 
+## `instance.absorb`
+
+Queue an absorb of another deployment's orgs, read from its stores: a plan, a pass while it serves (`live`), or the last pass with it stopped, which lands its accounts and fences it (platform admin).
+
+`POST /v1/instance.absorb` · not served over MCP · role `platform_admin` · write · audited
+
+| Input field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `from_clickhouse` | `str` | required | The source's ClickHouse, https://user@host:8443[/database] (http:// for no TLS); on the same release as this deployment. |
+| `clickhouse_password` | `str` | `''` | Its password; kept sealed until the pass ends, never returned. |
+| `from_postgres` | `str` | `''` | The source's Postgres, postgres://user@host:5432/database, when both deployments run the Postgres memory authority; empty under the ClickHouse one. |
+| `postgres_password` | `str` | `''` | Its password; kept sealed until the pass ends, never returned. |
+| `orgs` | `list[str]` | *(computed)* | The source's orgs to bring, new here; empty brings every org it holds. |
+| `source_secret` | `str` | `''` | The source's root secret (its LOOM_JWT_SECRET): the credentials it sealed are sealed again here; without it they stay behind. |
+| `live` | `bool` | `False` | Copy while the source serves, holding back its accounts, grants and sign-in links; run it as often as wanted, then once with false and the source stopped. |
+| `apply` | `bool` | `False` | Copy; false (the default) only plans, reporting what the orgs hold and what the source still owes. |
+
+| Output field | Type | Meaning |
+| --- | --- | --- |
+| `id` | `str` | The transfer's id. |
+| `kind` | `Literal['export', 'upload', 'import', 'absorb']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here; `absorb`: another deployment's orgs copied here from its stores (`source`)… |
+| `status` | `Literal['receiving', 'queued', 'running', 'ready', 'expired', 'done', 'failed', 'deleted']` | `receiving` (an upload taking parts), `queued`, `running`, `ready` (a bundle is stored: download or import it), `expired` (its retention ran out), `done` (an import ran), `failed`, `deleted`. |
+| `requested_by` | `str` | The platform admin who asked; an import writes as them. |
+| `orgs` | `list[str]` | The orgs the bundle carries; an import's are its bundle's. |
+| `namespaces` | `list[str]` | The namespaces an export selected; empty selects every one of `orgs`. |
+| `bundle_id` | `str` | An import's bundle: the export or upload that stored it. |
+| `map_yaml` | `str` | An import's map file (YAML): how source orgs, namespaces and subjects land; empty in a list. |
+| `apply` | `bool` | An import that writes once its plan is `expect_plan`. |
+| `expect_plan` | `str` | The plan digest an applying import was reviewed as. |
+| `parts` | `int` | The stored bundle's part count, once stored or received. |
+| `size` | `int` | The stored bundle's tar size in bytes, once `ready`. |
+| `sha256` | `str` | The SHA-256 (hex) of the stored bundle's tar, once `ready`. |
+| `result` | `dict[str, Any]` | An export's or upload's manifest summary, an import's plan lines, digest and, once written, receipt, or an absorb's report lines (`lines`), the rows it copied (`rows`), whether the orgs are served here now (`landed`) and what the source's… |
+| `error` | `str` | Why it failed, or the error its last run stopped with; empty while a run is under way and after a run that was cut off. |
+| `attempts` | `int` | How many runs it took; the third that stops fails it. |
+| `created_at` | `datetime` | When it was asked for (UTC). |
+| `updated_at` | `datetime` | When it last changed (UTC). |
+| `expires_at` | `datetime` | When a stored bundle's parts expire (UTC): the retention from when an export stored them, or from an upload's first part. |
+| `source` | `AbsorbSource \| None` | An absorb's source deployment; null for other kinds. |
+
 ## `instance.bundle.get_part`
 
 One part of a stored bundle's tar, base64 (platform admin).
@@ -43,7 +83,7 @@ Store one part of an uploaded bundle's tar; the last queues its check (platform 
 | Output field | Type | Meaning |
 | --- | --- | --- |
 | `id` | `str` | The transfer's id. |
-| `kind` | `Literal['export', 'upload', 'import']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here. |
+| `kind` | `Literal['export', 'upload', 'import', 'absorb']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here; `absorb`: another deployment's orgs copied here from its stores (`source`)… |
 | `status` | `Literal['receiving', 'queued', 'running', 'ready', 'expired', 'done', 'failed', 'deleted']` | `receiving` (an upload taking parts), `queued`, `running`, `ready` (a bundle is stored: download or import it), `expired` (its retention ran out), `done` (an import ran), `failed`, `deleted`. |
 | `requested_by` | `str` | The platform admin who asked; an import writes as them. |
 | `orgs` | `list[str]` | The orgs the bundle carries; an import's are its bundle's. |
@@ -55,12 +95,13 @@ Store one part of an uploaded bundle's tar; the last queues its check (platform 
 | `parts` | `int` | The stored bundle's part count, once stored or received. |
 | `size` | `int` | The stored bundle's tar size in bytes, once `ready`. |
 | `sha256` | `str` | The SHA-256 (hex) of the stored bundle's tar, once `ready`. |
-| `result` | `dict[str, Any]` | An export's or upload's manifest summary, or an import's plan lines, digest and, once written, receipt; empty in a list. |
+| `result` | `dict[str, Any]` | An export's or upload's manifest summary, an import's plan lines, digest and, once written, receipt, or an absorb's report lines (`lines`), the rows it copied (`rows`), whether the orgs are served here now (`landed`) and what the source's… |
 | `error` | `str` | Why it failed, or the error its last run stopped with; empty while a run is under way and after a run that was cut off. |
 | `attempts` | `int` | How many runs it took; the third that stops fails it. |
 | `created_at` | `datetime` | When it was asked for (UTC). |
 | `updated_at` | `datetime` | When it last changed (UTC). |
 | `expires_at` | `datetime` | When a stored bundle's parts expire (UTC): the retention from when an export stored them, or from an upload's first part. |
+| `source` | `AbsorbSource \| None` | An absorb's source deployment; null for other kinds. |
 
 ## `instance.export`
 
@@ -76,7 +117,7 @@ Queue an export of whole orgs into a bundle the server stores (platform admin).
 | Output field | Type | Meaning |
 | --- | --- | --- |
 | `id` | `str` | The transfer's id. |
-| `kind` | `Literal['export', 'upload', 'import']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here. |
+| `kind` | `Literal['export', 'upload', 'import', 'absorb']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here; `absorb`: another deployment's orgs copied here from its stores (`source`)… |
 | `status` | `Literal['receiving', 'queued', 'running', 'ready', 'expired', 'done', 'failed', 'deleted']` | `receiving` (an upload taking parts), `queued`, `running`, `ready` (a bundle is stored: download or import it), `expired` (its retention ran out), `done` (an import ran), `failed`, `deleted`. |
 | `requested_by` | `str` | The platform admin who asked; an import writes as them. |
 | `orgs` | `list[str]` | The orgs the bundle carries; an import's are its bundle's. |
@@ -88,12 +129,13 @@ Queue an export of whole orgs into a bundle the server stores (platform admin).
 | `parts` | `int` | The stored bundle's part count, once stored or received. |
 | `size` | `int` | The stored bundle's tar size in bytes, once `ready`. |
 | `sha256` | `str` | The SHA-256 (hex) of the stored bundle's tar, once `ready`. |
-| `result` | `dict[str, Any]` | An export's or upload's manifest summary, or an import's plan lines, digest and, once written, receipt; empty in a list. |
+| `result` | `dict[str, Any]` | An export's or upload's manifest summary, an import's plan lines, digest and, once written, receipt, or an absorb's report lines (`lines`), the rows it copied (`rows`), whether the orgs are served here now (`landed`) and what the source's… |
 | `error` | `str` | Why it failed, or the error its last run stopped with; empty while a run is under way and after a run that was cut off. |
 | `attempts` | `int` | How many runs it took; the third that stops fails it. |
 | `created_at` | `datetime` | When it was asked for (UTC). |
 | `updated_at` | `datetime` | When it last changed (UTC). |
 | `expires_at` | `datetime` | When a stored bundle's parts expire (UTC): the retention from when an export stored them, or from an upload's first part. |
+| `source` | `AbsorbSource \| None` | An absorb's source deployment; null for other kinds. |
 
 ## `instance.import`
 
@@ -111,7 +153,7 @@ Queue an import of a stored bundle: a plan, or the reviewed plan written (platfo
 | Output field | Type | Meaning |
 | --- | --- | --- |
 | `id` | `str` | The transfer's id. |
-| `kind` | `Literal['export', 'upload', 'import']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here. |
+| `kind` | `Literal['export', 'upload', 'import', 'absorb']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here; `absorb`: another deployment's orgs copied here from its stores (`source`)… |
 | `status` | `Literal['receiving', 'queued', 'running', 'ready', 'expired', 'done', 'failed', 'deleted']` | `receiving` (an upload taking parts), `queued`, `running`, `ready` (a bundle is stored: download or import it), `expired` (its retention ran out), `done` (an import ran), `failed`, `deleted`. |
 | `requested_by` | `str` | The platform admin who asked; an import writes as them. |
 | `orgs` | `list[str]` | The orgs the bundle carries; an import's are its bundle's. |
@@ -123,12 +165,13 @@ Queue an import of a stored bundle: a plan, or the reviewed plan written (platfo
 | `parts` | `int` | The stored bundle's part count, once stored or received. |
 | `size` | `int` | The stored bundle's tar size in bytes, once `ready`. |
 | `sha256` | `str` | The SHA-256 (hex) of the stored bundle's tar, once `ready`. |
-| `result` | `dict[str, Any]` | An export's or upload's manifest summary, or an import's plan lines, digest and, once written, receipt; empty in a list. |
+| `result` | `dict[str, Any]` | An export's or upload's manifest summary, an import's plan lines, digest and, once written, receipt, or an absorb's report lines (`lines`), the rows it copied (`rows`), whether the orgs are served here now (`landed`) and what the source's… |
 | `error` | `str` | Why it failed, or the error its last run stopped with; empty while a run is under way and after a run that was cut off. |
 | `attempts` | `int` | How many runs it took; the third that stops fails it. |
 | `created_at` | `datetime` | When it was asked for (UTC). |
 | `updated_at` | `datetime` | When it last changed (UTC). |
 | `expires_at` | `datetime` | When a stored bundle's parts expire (UTC): the retention from when an export stored them, or from an upload's first part. |
+| `source` | `AbsorbSource \| None` | An absorb's source deployment; null for other kinds. |
 
 ## `instance.transfer.delete`
 
@@ -143,7 +186,7 @@ Drop an instance transfer's stored bundle, map and result (platform admin).
 | Output field | Type | Meaning |
 | --- | --- | --- |
 | `id` | `str` | The transfer's id. |
-| `kind` | `Literal['export', 'upload', 'import']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here. |
+| `kind` | `Literal['export', 'upload', 'import', 'absorb']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here; `absorb`: another deployment's orgs copied here from its stores (`source`)… |
 | `status` | `Literal['receiving', 'queued', 'running', 'ready', 'expired', 'done', 'failed', 'deleted']` | `receiving` (an upload taking parts), `queued`, `running`, `ready` (a bundle is stored: download or import it), `expired` (its retention ran out), `done` (an import ran), `failed`, `deleted`. |
 | `requested_by` | `str` | The platform admin who asked; an import writes as them. |
 | `orgs` | `list[str]` | The orgs the bundle carries; an import's are its bundle's. |
@@ -155,12 +198,13 @@ Drop an instance transfer's stored bundle, map and result (platform admin).
 | `parts` | `int` | The stored bundle's part count, once stored or received. |
 | `size` | `int` | The stored bundle's tar size in bytes, once `ready`. |
 | `sha256` | `str` | The SHA-256 (hex) of the stored bundle's tar, once `ready`. |
-| `result` | `dict[str, Any]` | An export's or upload's manifest summary, or an import's plan lines, digest and, once written, receipt; empty in a list. |
+| `result` | `dict[str, Any]` | An export's or upload's manifest summary, an import's plan lines, digest and, once written, receipt, or an absorb's report lines (`lines`), the rows it copied (`rows`), whether the orgs are served here now (`landed`) and what the source's… |
 | `error` | `str` | Why it failed, or the error its last run stopped with; empty while a run is under way and after a run that was cut off. |
 | `attempts` | `int` | How many runs it took; the third that stops fails it. |
 | `created_at` | `datetime` | When it was asked for (UTC). |
 | `updated_at` | `datetime` | When it last changed (UTC). |
 | `expires_at` | `datetime` | When a stored bundle's parts expire (UTC): the retention from when an export stored them, or from an upload's first part. |
+| `source` | `AbsorbSource \| None` | An absorb's source deployment; null for other kinds. |
 
 ## `instance.transfer.get`
 
@@ -175,7 +219,7 @@ One instance transfer, with its map and result (platform admin).
 | Output field | Type | Meaning |
 | --- | --- | --- |
 | `id` | `str` | The transfer's id. |
-| `kind` | `Literal['export', 'upload', 'import']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here. |
+| `kind` | `Literal['export', 'upload', 'import', 'absorb']` | `export`: the server writes a bundle of `orgs`; `upload`: a bundle sent in parts; `import`: a stored bundle (`bundle_id`) planned, and written with `apply`, here; `absorb`: another deployment's orgs copied here from its stores (`source`)… |
 | `status` | `Literal['receiving', 'queued', 'running', 'ready', 'expired', 'done', 'failed', 'deleted']` | `receiving` (an upload taking parts), `queued`, `running`, `ready` (a bundle is stored: download or import it), `expired` (its retention ran out), `done` (an import ran), `failed`, `deleted`. |
 | `requested_by` | `str` | The platform admin who asked; an import writes as them. |
 | `orgs` | `list[str]` | The orgs the bundle carries; an import's are its bundle's. |
@@ -187,12 +231,13 @@ One instance transfer, with its map and result (platform admin).
 | `parts` | `int` | The stored bundle's part count, once stored or received. |
 | `size` | `int` | The stored bundle's tar size in bytes, once `ready`. |
 | `sha256` | `str` | The SHA-256 (hex) of the stored bundle's tar, once `ready`. |
-| `result` | `dict[str, Any]` | An export's or upload's manifest summary, or an import's plan lines, digest and, once written, receipt; empty in a list. |
+| `result` | `dict[str, Any]` | An export's or upload's manifest summary, an import's plan lines, digest and, once written, receipt, or an absorb's report lines (`lines`), the rows it copied (`rows`), whether the orgs are served here now (`landed`) and what the source's… |
 | `error` | `str` | Why it failed, or the error its last run stopped with; empty while a run is under way and after a run that was cut off. |
 | `attempts` | `int` | How many runs it took; the third that stops fails it. |
 | `created_at` | `datetime` | When it was asked for (UTC). |
 | `updated_at` | `datetime` | When it last changed (UTC). |
 | `expires_at` | `datetime` | When a stored bundle's parts expire (UTC): the retention from when an export stored them, or from an upload's first part. |
+| `source` | `AbsorbSource \| None` | An absorb's source deployment; null for other kinds. |
 
 ## `instance.transfer.list`
 

@@ -9,8 +9,10 @@ surface user. The chart itself is in [Kubernetes](kubernetes.md), the authority 
 
 The overlay `deploy/helm/loom/values-clickhouse-cloud.yaml` layers on the EKS one. It is for
 a deployment on an empty ClickHouse: the authority is chosen at a deployment's first boot,
-and on a ClickHouse that already holds memory the pods refuse to start, as no migration
-moves memory from the ClickHouse authority to Postgres.
+and on a ClickHouse that already holds memory under the ClickHouse authority the pods
+refuse to start. To bring an existing deployment (Loom Lite, the bundled ClickHouse, a
+self-managed one) onto these services, move it first with `loom deployment move`
+([moving a deployment to other stores](deployment-moves.md)).
 
 ## The services
 

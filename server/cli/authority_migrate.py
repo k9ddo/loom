@@ -12,6 +12,7 @@ from collections.abc import Awaitable
 from typing import Any
 
 from server.cli._ch import reads, run_connected, writes
+from server.cli.authority_switch import add_parser as add_switch_parser
 
 NEXT_PASSWORD_ENV = "LOOM_MIGRATE_NEXT_CH_PASSWORD"
 
@@ -19,6 +20,7 @@ NEXT_PASSWORD_ENV = "LOOM_MIGRATE_NEXT_CH_PASSWORD"
 def add_parser(sub: Any) -> None:
     authority = sub.add_parser("authority", help="The deployment's memory authority.")
     asub = authority.add_subparsers(dest="authority_cmd", required=True)
+    add_switch_parser(asub)
     p = asub.add_parser(
         "migrate",
         help="Move the memory authority from ClickHouse to Postgres. Run it under a "

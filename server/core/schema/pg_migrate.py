@@ -32,7 +32,7 @@ from server.core import pg
 from server.core.background import retrieve_task
 from server.core.ch import set_query_tag
 from server.core.paths import PG_MIGRATIONS_DIR
-from server.core.schema import pg_online_index
+from server.core.schema import pg_online_index, upgrade_floor
 from server.core.schema.journal import migration_number, sorted_migrations
 
 log = logging.getLogger(__name__)
@@ -244,6 +244,9 @@ async def _applied(conn: Any, schema: str, files: list[Path]) -> dict[str, str]:
     rows = await conn.fetch(f"SELECT filename, checksum FROM {schema}.pg_migrations")
     applied = {r["filename"]: r["checksum"] for r in rows}
     plan(applied, files)
+    if schema == "loom" and files and files[0].parent.resolve() == PG_MIGRATIONS_DIR.resolve():
+        if older := upgrade_floor.refusal("Postgres", applied, upgrade_floor.POSTGRES):
+            raise SystemExit(older)
     return applied
 
 

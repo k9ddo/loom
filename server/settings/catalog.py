@@ -8793,11 +8793,14 @@ OP_BUDGETS_P99_MS: dict[str, int] = {
     "insights.sql_access": 300,
     # A ledger row or two, a part one 4 MiB insert or read; a delete adds a lease and two
     # lightweight DELETEs. An import parses its map and reads the orgs its keys name, in a
-    # thread (about 1.2 s at the 1,000,000-character cap).
+    # thread (about 1.2 s at the 1,000,000-character cap). An absorb parses two addresses,
+    # seals its credentials and reads the fleet's migrations before its row.
+    "instance.absorb": 200,
     "instance.export": 200,
     "instance.import": 2000,
     "instance.transfer.get": 50,
     "instance.transfer.list": 100,
+    "deployment.status": 200,
     "instance.transfer.delete": 200,
     "instance.bundle.put_part": 2000,
     "instance.bundle.get_part": 2000,

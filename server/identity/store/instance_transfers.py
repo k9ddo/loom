@@ -46,6 +46,8 @@ COLUMNS = (
     "created_at",
     "updated_at",
     "expires_at",
+    "source",
+    "sealed",
 )
 # An upload that took no part for this long was left: it is failed and its parts dropped. Not
 # a setting: far longer than any client waits between parts.
@@ -85,6 +87,8 @@ def new_row(
         "created_at": now,
         "updated_at": now,
         "expires_at": now + timedelta(hours=retention_hours),
+        "source": "",
+        "sealed": "",
     }
     if unknown := set(fields) - set(row):
         raise TypeError(f"not a transfer column: {sorted(unknown)}")
@@ -125,10 +129,11 @@ async def get(transfer_id: str, *, ch: _CHClient | None = None) -> dict[str, Any
 
 
 async def recent(limit: int, *, ch: _CHClient | None = None) -> list[dict[str, Any]]:
-    """The newest transfers first, deleted ones left out, each without its map and
-    result: a list never reads them."""
+    """The newest transfers first, deleted ones left out, each without its map, result
+    and credentials: a list never reads them."""
     ch = ch or _default_client()
-    listed = ", ".join("'' AS " + c if c in ("map_yaml", "result") else c for c in COLUMNS)
+    blank = ("map_yaml", "result", "sealed")
+    listed = ", ".join("'' AS " + c if c in blank else c for c in COLUMNS)
     with own_write_reads():  # the dashboard lists right after its own export or upload
         rows: list[dict[str, Any]] = await ch.query_all(
             f"SELECT {listed} FROM {LEDGER} FINAL WHERE status != 'deleted' "
@@ -192,8 +197,9 @@ async def open_transfers(
 async def leftovers(limit: int, *, ch: _CHClient | None = None) -> list[dict[str, Any]]:
     """What a run cut off after its transfer ended left behind: the id, kind, status and
     version of each deleted or failed transfer that still holds parts, of each deleted one
-    that still has an older version, and of each import that ended with no map (an
-    erasure reached it) while an older version still holds one."""
+    that still has an older version, of each import that ended with no map (an erasure
+    reached it) while an older version still holds one, and of each absorb that ended while
+    an older version still holds its sealed credentials."""
     ch = ch or _default_client()
     with own_write_reads():
         rows: list[dict[str, Any]] = await ch.query_all(
@@ -203,6 +209,8 @@ async def leftovers(limit: int, *, ch: _CHClient | None = None) -> list[dict[str
             f"(SELECT id FROM {LEDGER} WHERE version < {{deleted:UInt64}})) "
             f"OR (status = 'failed' AND kind = 'import' AND map_yaml = '' AND id IN "
             f"(SELECT id FROM {LEDGER} WHERE map_yaml != '')) "
+            f"OR (kind = 'absorb' AND sealed = '' AND id IN "
+            f"(SELECT id FROM {LEDGER} WHERE sealed != '')) "
             "LIMIT {limit:UInt32}",
             params={"deleted": DELETED_VERSION, "limit": limit},
         )

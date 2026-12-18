@@ -147,6 +147,9 @@ applies, or stage them in ClickHouse, where the next, rolling release could not 
    pull request raises `MIN_SERVER_VERSION` in
    `integrations/claude-code-plugin/lib/server-version.mjs` to this version, syncs it into the
    Codex plugin and bumps both plugin versions: clients get it only through a new plugin version.
+   A release that starts a new line (X.Y.0) sets `server/core/schema/upgrade_floor.py` to the
+   line it follows: its name and the newest ClickHouse and Postgres migration that line shipped,
+   below which `loom migrate` refuses an upgrade ([upgrades](../operations/upgrades.md#which-release-upgrades-to-which)).
    Merge it with `gh pr merge <n> -R ClickHouse/loom --squash --subject "Release X.Y.Z (#<n>)"`:
    a one-commit pull request's squash title is otherwise its commit's subject, and only the
    release title makes the merge commit's docker-smoke run gate.

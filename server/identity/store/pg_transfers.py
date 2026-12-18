@@ -41,9 +41,9 @@ _CARRIED_STATES = {
 _KEPT_PAST_EXPIRY = timedelta(days=30)  # not a setting: the ledger's TTL
 
 _GET = "SELECT id, payload FROM loom.jobs WHERE org = $1 AND kind = $2 AND id = $3"
-# The newest first, deleted ones left out, each without its map and result.
+# The newest first, deleted ones left out, each without its map, result and credentials.
 _RECENT = (
-    "SELECT id, payload || jsonb_build_object('map_yaml', '', 'result', '') "
+    "SELECT id, payload || jsonb_build_object('map_yaml', '', 'result', '', 'sealed', '') "
     "AS payload FROM loom.jobs WHERE org = $1 AND kind = $2 AND state <> 'cancelled' "
     "ORDER BY created_at DESC LIMIT $3"
 )
@@ -137,10 +137,18 @@ def payload(row: Mapping[str, Any]) -> dict[str, Any]:
     return _held({f: row[f] for f in FIELDS})
 
 
+# The fields a payload written before the absorb's columns (a build N-1 serving beside
+# this one) lacks, read as an empty column reads.
+_ABSORB_FIELDS = {"source": "", "sealed": ""}
+
+
 def _row(job_id: Any, held: Mapping[str, Any]) -> dict[str, Any]:
     row: dict[str, Any] = {"id": str(job_id)}
     for f in FIELDS:
-        row[f] = to_naive_utc(datetime.fromisoformat(held[f])) if f in _TIMES else held[f]
+        if f in _TIMES:
+            row[f] = to_naive_utc(datetime.fromisoformat(held[f]))
+        else:
+            row[f] = held[f] if f in held or f not in _ABSORB_FIELDS else _ABSORB_FIELDS[f]
     return row
 
 
@@ -266,7 +274,8 @@ async def fail(transfer_id: str, error: str) -> None:
 
 
 async def delete(transfer_id: str) -> dict[str, Any] | None:
-    """Delete the transfer: its row stays, `deleted` with no map, result or error, until
+    """Delete the transfer: its row stays, `deleted` with no map, result, error or
+    credentials, until
     the retention sweep. None when no job holds it; TransferRunning while a run holds it
     under a lease that has not passed. A run cut off (its lease passed) is deleted as a
     queued transfer is, and its token raised, so it writes nothing more."""
@@ -282,6 +291,7 @@ async def delete(transfer_id: str) -> dict[str, Any] | None:
         if found["held"]:
             raise TransferRunning(transfer_id)
         gone = {**row, "status": "deleted", "map_yaml": "", "result": "", "error": ""}
+        gone["sealed"] = ""
         gone["updated_at"] = naive_utc_now()
         done = await conn.fetchrow(_DELETE, ORG, KIND, job_id, payload(gone))
     return _row(done["id"], done["payload"])

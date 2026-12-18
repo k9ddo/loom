@@ -55,15 +55,21 @@ def _cmd_lite(args: argparse.Namespace) -> int:
 
     from server.cli import lite
 
-    if args.ephemeral and (args.path or args.restore_cleanup):
-        # An ephemeral start makes the directory it removes: it never removes a named one.
-        print("loom lite: --ephemeral goes without --path and --restore-cleanup", file=sys.stderr)
+    if sum((args.restore_cleanup, args.move, args.export)) > 1:
+        print(
+            "loom lite: --restore-cleanup, --move and --export are separate runs", file=sys.stderr
+        )
+        return 2
+    misplaced = _lite_misplaced(args)
+    if misplaced:
+        print(f"loom lite: {misplaced}", file=sys.stderr)
         return 2
     if args.restore_cleanup:
         return lite.restore_cleanup(args)
-    if args.apply:
-        print("loom lite: --apply goes with --restore-cleanup", file=sys.stderr)
-        return 2
+    if args.move:
+        return lite.move(args)
+    if args.export:
+        return lite.export(args)
     return lite.run(args)
 
 
@@ -99,6 +105,20 @@ def _add_lite_service(parser: argparse.ArgumentParser) -> None:
     commands.add_parser("uninstall", help="Stop and remove the service, keeping the data.")
     logs = commands.add_parser("logs", help="Show recent service logs.")
     logs.add_argument("--follow", action="store_true", help="Keep printing new log lines.")
+
+
+def _lite_misplaced(args: argparse.Namespace) -> str:
+    """A `loom lite` flag given without the mode it goes with."""
+    if args.ephemeral and (args.path or args.restore_cleanup or args.move or args.export):
+        # An ephemeral start makes the directory it removes: it never removes a named one.
+        return "--ephemeral goes without --path, --restore-cleanup, --move and --export"
+    if args.apply and not (args.restore_cleanup or args.move):
+        return "--apply goes with --restore-cleanup or --move"
+    if (args.to_clickhouse or args.to_postgres) and not args.move:
+        return "--to-clickhouse and --to-postgres go with --move"
+    if (args.out or args.orgs or args.namespaces) and not args.export:
+        return "--out, --org and --namespace go with --export"
+    return ""
 
 
 # `loom migrate` mirrors server/core/schema/migrate.py's flags explicitly:
@@ -242,7 +262,51 @@ def _add_serve_and_migrate_parsers(sub: Any) -> None:
         "apply either way; serves nothing",
     )
     p_lite.add_argument(
-        "--apply", action="store_true", help="With --restore-cleanup: apply the cleanup"
+        "--move",
+        action="store_true",
+        help="With Lite stopped: move its data directory onto a ClickHouse server "
+        "(--to-clickhouse), with the Postgres memory authority beside it or not "
+        "(--to-postgres), every row with it: `loom deployment move` under Lite's settings "
+        "and key. A dry run unless --apply; serves nothing",
+    )
+    p_lite.add_argument(
+        "--to-clickhouse",
+        metavar="URL",
+        help="With --move: the target ClickHouse, https://user@host:8443[/database]; its "
+        "password from the URL or LOOM_MOVE_CH_PASSWORD",
+    )
+    p_lite.add_argument(
+        "--to-postgres",
+        metavar="DSN",
+        help="With --move: the target Postgres, or set LOOM_MOVE_PG_DSN to keep the "
+        "password out of the process list",
+    )
+    p_lite.add_argument(
+        "--apply",
+        action="store_true",
+        help="With --restore-cleanup: apply the cleanup; with --move: move",
+    )
+    p_lite.add_argument(
+        "--export",
+        action="store_true",
+        help="With Lite stopped: write its orgs into a bundle directory (--out) for `loom "
+        "instance merge --from-bundle` or `loom instance import` on another deployment, "
+        "under Lite's settings and key; serves nothing",
+    )
+    p_lite.add_argument("--out", metavar="DIR", help="With --export: a new or empty directory")
+    p_lite.add_argument(
+        "--org",
+        dest="orgs",
+        action="append",
+        default=None,
+        help="With --export: an org to export (repeat; default: Lite's own)",
+    )
+    p_lite.add_argument(
+        "--namespace",
+        dest="namespaces",
+        action="append",
+        default=None,
+        help="With --export: only this namespace (repeat; default: every one)",
     )
     p_lite.set_defaults(func=_cmd_lite)
     _add_lite_service(p_lite)

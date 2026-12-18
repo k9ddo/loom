@@ -259,6 +259,8 @@ _CLIENT_MODULES = {
     "server/core/schema/migrate.py",
     "server/core/schema/preflight.py",
     "server/observability/otel_exporters.py",
+    # A deployment move's source and target, each naming its own database for the alias.
+    "server/cli/move_ch.py",
 }
 # Clients that name no Loom table, or name one with its database: the reader-login probe,
 # the login of a SQL user of the surface (its login check, and the probe user that reads the

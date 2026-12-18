@@ -320,12 +320,18 @@ describe("operator entries", () => {
       "admin:orgs",
       "admin:settings",
       "admin:transfers",
+      "admin:deployment",
     ]);
     expect(operatorItems(who(["admin"]))).toEqual([]);
   });
   it("leave out Orgs with auth off, where the server refuses the org ops", () => {
     const off = { authenticated: false } as never;
-    expect(operatorItems(off).map((i) => i.id)).toEqual(["admin:users", "admin:settings", "admin:transfers"]);
+    expect(operatorItems(off).map((i) => i.id)).toEqual([
+      "admin:users",
+      "admin:settings",
+      "admin:transfers",
+      "admin:deployment",
+    ]);
     expect(isDrawerView("admin:orgs")).toBe(true);
   });
   it("file Deployment settings under Deployment, for every org", () => {

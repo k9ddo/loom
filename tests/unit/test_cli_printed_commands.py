@@ -78,6 +78,7 @@ _FILE = "the text of a file `loom install` writes"
 _OTHER_PROGRAM = "the words of another program's command"
 _NO_OPTIONS = {
     "_client.<module>": _SENTENCE,
+    "authority_switch.check_erasures_ended": _SENTENCE,
     "code_backfill._record_manual_pass": _LABEL,
     "demo._cmd_demo": _SENTENCE,
     "init._cmd_init": _SENTENCE,

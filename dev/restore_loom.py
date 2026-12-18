@@ -78,7 +78,6 @@ import secrets
 import sys
 import time
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache, partial
 from pathlib import Path
@@ -88,6 +87,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dev._ch_target import TargetError, add_target_args, resolve_target
 from dev.backup_loom import BACKUP_VERSION, MANIFEST, in_load_order
+from server.core.schema.staging_tables import (
+    NO_CODEC,
+    codec_settings,
+    create_statement,
+    staging_ddl,
+)
 
 if TYPE_CHECKING:
     from server.core.schema.vector_codec_ddl import CodecSettings
@@ -335,12 +340,6 @@ def print_plan(target_desc: str, database: str, plans: list[TablePlan], state: T
         print(f"  {p.name:<20} {p.rows:>10} rows  ({have})")
 
 
-# A replicated engine and its Keeper path and replica name, when written out.
-_REPLICATED = re.compile(
-    r"\bReplicated(\w*MergeTree)\(\s*(?:'(?:[^'\\]|\\.)*'\s*,\s*'(?:[^'\\]|\\.)*'\s*,?\s*)?"
-)
-
-
 # The written-out path and replica name of a replicated engine, as groups, and
 # whether more engine arguments follow (a version column).
 _REPLICA_ARGS = re.compile(
@@ -455,33 +454,6 @@ def target_ddl(ddl: str, database: str, table: str, identity: ReplicaIdentity | 
     return f"{out[: m.start()]}{m.group(1)}{out[m.end() :]}"
 
 
-def staging_engine_ddl(create_query: str, staging: str) -> str | None:
-    """The table's CREATE statement for `staging` with its replicated engine made
-    local, or None when the engine is not replicated. A copy would register a
-    second table at the same Keeper path (REPLICA_ALREADY_EXISTS); the staging
-    table is filled and drained on this server only, and its parts attach to the
-    replicated table, which replicates them."""
-    if not _REPLICATED.search(create_query):
-        return None
-    head, n = _CREATE_HEAD.subn(f"CREATE TABLE {staging} ", create_query, 1)
-    if n != 1:
-        return None
-    return _REPLICATED.sub(lambda m: f"{m.group(1)}(", head, 1)
-
-
-_NO_CODEC = (
-    "need the Quantized codec, which this user cannot have on here "
-    "(enable_quantized_codec absent, or held at 0)"
-)
-
-
-def codec_settings(client: Any) -> CodecSettings:
-    """How the target takes the codec settings, read before any is sent."""
-    from server.core.schema.vector_codec_ddl import CODEC_SETTINGS_SQL, CodecSettings
-
-    return CodecSettings.from_rows(client.query(CODEC_SETTINGS_SQL).result_rows)
-
-
 def check_codec(client: Any, plans: list[TablePlan]) -> CodecSettings | None:
     """The target's codec settings when the backup holds coded vector tables, None
     when it holds none. Refused, before anything is written, where those tables
@@ -496,42 +468,8 @@ def check_codec(client: Any, plans: list[TablePlan]) -> CodecSettings | None:
             f"could not read the codec settings the coded tables {coded} need: {e}"
         ) from e
     if not codec.codec:
-        raise Refused(f"the coded tables {coded} {_NO_CODEC}")
+        raise Refused(f"the coded tables {coded} {NO_CODEC}")
     return codec
-
-
-def create_statement(ddl: str, codec: Callable[[], CodecSettings]) -> tuple[str, dict[str, int]]:
-    """`ddl` as the target can run it, and the settings it is sent with
-    (`CodecSettings.statement`, ClickHouse 26.8+): a general codec after
-    Quantized is dropped where the target refuses it. `codec` is asked only for a
-    coded table; a target table coded already, where the codec can no longer be
-    on, fails its staging copy here."""
-    if "Quantized(" not in ddl:
-        return ddl, {}
-    settings = codec()
-    if not settings.codec:
-        raise RuntimeError(f"a coded vector table and its staging copy {_NO_CODEC}")
-    return settings.statement(ddl)
-
-
-def staging_ddl(
-    client: Any, database: str, table: str, staging: str, codec: Callable[[], CodecSettings]
-) -> tuple[str, dict[str, int]]:
-    """The statement that creates `table`'s staging copy, and its settings (an
-    `AS` copy carries the source's codecs). A Replicated database names each
-    table's Keeper path itself, so a copy there is safe as it is."""
-    row = client.query(
-        "SELECT d.engine, t.create_table_query FROM system.tables AS t "
-        "JOIN system.databases AS d ON d.name = t.database "
-        "WHERE t.database = {db:String} AND t.name = {t:String}",
-        parameters={"db": database, "t": table},
-    ).result_rows
-    source = str(row[0][1]) if row else ""
-    if row and row[0][0] != "Replicated":
-        local = staging_engine_ddl(source, staging)
-        if local is not None:
-            return create_statement(local, codec)
-    return f"CREATE TABLE {staging} AS `{database}`.`{table}`", create_statement(source, codec)[1]
 
 
 def staging_prefix(run_id: str) -> str:

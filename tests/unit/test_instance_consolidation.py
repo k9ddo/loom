@@ -32,11 +32,20 @@ from server.cli.instance_import import merge_patterns
 from server.cli.instance_plan import NsDecision, TargetOrg, plan
 from server.core import org_quota
 from server.core.naming import new_mirror_name
+from server.core.schema.status import repo_migrations
 from server.identity.domain.instance_map import MapError, parse_map, quoted
 from server.memory.app.blacklist_guard import match_value
 from tests.unit.clickhouse_local import CLICKHOUSE, ddl, run
 
 SOURCE = "dep-1"
+# The source an export of this build records on ClickHouse: its type, and the migrations
+# its store applied, which an import matches.
+AT_THIS_VERSION = {
+    "deployment_id": SOURCE,
+    "authority": "clickhouse",
+    "shape": "clickhouse",
+    "migrations": {"clickhouse": repo_migrations()},
+}
 EMPTY = TargetOrg({}, frozenset())
 # A source row's created_at as the bundle holds it; its landed row reads back naive UTC.
 AT = "2025-03-04T05:06:07Z"
@@ -591,7 +600,9 @@ async def test_the_plan_runs_off_the_event_loop(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(imp, "load_target", load_target)
     monkeypatch.setattr(imp, "check", check)
     monkeypatch.setattr(imp, "plan_lines", lambda *_: [])
-    bundle: Any = SimpleNamespace(manifest={"namespaces": {}}, arecords=lambda _: _aiter([]))
+    bundle: Any = SimpleNamespace(
+        manifest={"namespaces": {}, "source": AT_THIS_VERSION}, arecords=lambda _: _aiter([])
+    )
     await imp.plan_import(None, bundle, parse_map(None))
     assert planned_in and planned_in[0] is not threading.main_thread()
 
@@ -686,7 +697,9 @@ async def test_the_plan_reads_every_section_before_any_write() -> None:
         return {}, {}
 
     plan = SimpleNamespace(problems=[], digest="d1")
-    bundle = SimpleNamespace(manifest={"namespaces": {"a": ["n"]}}, arecords=arecords)
+    bundle = SimpleNamespace(
+        manifest={"namespaces": {"a": ["n"]}, "source": AT_THIS_VERSION}, arecords=arecords
+    )
     with pytest.MonkeyPatch.context() as mp:
         for name, fake in (("load_target", nothing), ("check", nothing)):
             mp.setattr(imp, name, fake)
@@ -2406,7 +2419,7 @@ def test_an_original_changed_since_the_dry_run_stops_the_apply(
 
     plan = SimpleNamespace(problems=[], digest="d1")
     # The orgs the plan reads are the manifest's namespaces', whatever its orgs list says.
-    manifest = {"orgs": ["a"], "namespaces": {"a": ["n"], "b": ["m"]}}
+    manifest = {"orgs": ["a"], "namespaces": {"a": ["n"], "b": ["m"]}, "source": AT_THIS_VERSION}
     opened = SimpleNamespace(manifest=manifest, arecords=lambda _: _aiter([]))
     monkeypatch.setattr(Bundle, "open", lambda _: opened)
     monkeypatch.setattr(_ch, "run_connected", lambda run, orgs: asyncio.run(run(None)))
@@ -2417,7 +2430,7 @@ def test_an_original_changed_since_the_dry_run_stops_the_apply(
     monkeypatch.setattr(imp, "build_plan", lambda *_: plan)
     monkeypatch.setattr(imp, "plan_lines", lambda *_: ["plan d1"])
     stale = argparse.Namespace(bundle="b", map=None, dry_run=False, expect_plan="d0")
-    assert instance._cmd_import(stale) == 2 and accepted == []  # `apply` would raise
+    assert instance.cmd_import(stale) == 2 and accepted == []  # `apply` would raise
     assert loaded == [["a", "b"]]
     # Outside the run the value is refused as too long to check, without the regex run.
     assert asyncio.run(blacklist_guard.find_match(org="t", namespace="n", value=over))
@@ -2425,7 +2438,7 @@ def test_an_original_changed_since_the_dry_run_stops_the_apply(
     assert said.out == "plan d1\n" and "--expect-plan 'd0' is not this plan (d1)" in said.err
     args = argparse.Namespace(bundle="b", map=None, dry_run=False, expect_plan="d1")
     with pytest.raises(SystemExit, match="ab12.*the import stopped part way; run it again"):
-        instance._cmd_import(args)
+        instance.cmd_import(args)
 
 
 def test_the_import_command_names_the_bundle_whose_record_it_refuses(
@@ -2447,7 +2460,7 @@ def test_the_import_command_names_the_bundle_whose_record_it_refuses(
     args = argparse.Namespace(bundle="b", map=None, dry_run=True, expect_plan="")
     said = "^b: section 'memories' holds a record that is not a JSON object$"
     with pytest.raises(SystemExit, match=said):
-        instance._cmd_import(args)
+        instance.cmd_import(args)
 
 
 def test_the_import_command_names_the_bundle_it_could_not_open(tmp_path: Path) -> None:
@@ -2458,7 +2471,7 @@ def test_the_import_command_names_the_bundle_it_could_not_open(tmp_path: Path) -
     args = argparse.Namespace(bundle=tmp_path, map=None, dry_run=True, expect_plan="")
     said = f"^{re.escape(str(tmp_path))}: the bundle has no manifest.json: "
     with pytest.raises(SystemExit, match=said):
-        instance._cmd_import(args)
+        instance.cmd_import(args)
 
 
 async def test_a_landing_holds_to_its_recorded_created_at_and_its_resume_to_the_plan(

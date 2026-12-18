@@ -34,7 +34,8 @@ from server.core.errors import AuthInsufficientError, IdentityIncompleteError
 from server.core.grant_cache import GrantMap
 from server.erasure.api.erasure import ErasureExportInput, ErasureRequestInput
 from server.erasure.app import handlers as erasure
-from server.identity.app import conversation_logging, instance_transfers
+from server.identity.api.models_deployment import DeploymentStatusInput
+from server.identity.app import conversation_logging, deployment_status, instance_transfers
 from server.identity.app import namespace as namespace_app
 from server.identity.app import namespace_classification as classification
 from server.identity.app import orgs as org_admin
@@ -687,6 +688,9 @@ NOTED: dict[str, Callable[[AuthInfo], Any]] = {
     ),
     "instance transfer": lambda a: _auth_on(instance_transfers._admin),
     "org administration": lambda a: _auth_on(org_admin._admin),
+    "deployment status": lambda a: _auth_on(
+        lambda: deployment_status.handle_deployment_status(DeploymentStatusInput())
+    ),
     "usage month": lambda a: _auth_on(
         lambda: usage.handle_usage_month(UsageMonthInput(month="2026-03"))
     ),
@@ -902,6 +906,7 @@ NOTE_DECIDERS: dict[str, tuple[str, ...]] = {
     "server/auth/authz.py:require_platform_admin": (
         "instance transfer",
         "org administration",
+        "deployment status",
         "usage month",
     ),
     "server/auth/authz.py:scope_refusal": ("coverage watch", "memory copy, the target"),
@@ -926,6 +931,7 @@ NOTE_DECIDERS: dict[str, tuple[str, ...]] = {
         "erasure of a namespace list",
     ),
     "server/identity/app/conversation_logging.py:check_may_set_logging": ("recording switch",),
+    "server/identity/app/deployment_status.py:handle_deployment_status": ("deployment status",),
     "server/knowledge/app/conversations.py:_authorize_session_delete": (
         "part-written session delete",
     ),

@@ -12,6 +12,11 @@ const api = vi.hoisted(() => ({
   deleteTransfer: vi.fn(),
   uploadBundle: vi.fn(),
   downloadBundle: vi.fn(),
+  exportRemote: vi.fn(),
+  getRemoteTransfer: vi.fn(),
+  deleteRemoteTransfer: vi.fn(),
+  relayBundle: vi.fn(),
+  absorbDeployment: vi.fn(),
 }));
 vi.mock("../../api/instance", async (orig) => ({ ...(await orig<typeof import("../../api/instance")>()), ...api }));
 // The confirm dialog renders in the app shell, not here: every confirmation says yes.
@@ -73,6 +78,126 @@ afterEach(() => {
 });
 
 describe("Transfers", () => {
+  it("brings another Loom's orgs in: the export there, its parts here, and the copy there deleted", async () => {
+    api.exportRemote.mockResolvedValue(transfer({ id: "e1", status: "queued" }));
+    api.getRemoteTransfer.mockResolvedValue(transfer({ id: "e1", status: "ready", parts: 3 }));
+    api.deleteRemoteTransfer.mockResolvedValue(transfer({ id: "e1", status: "deleted" }));
+    api.relayBundle.mockResolvedValue(transfer({ id: "u1", kind: "upload", status: "queued" }));
+    vi.spyOn((await import("../../api/instance")).partClock, "sleep").mockResolvedValue(undefined);
+    render(<Transfers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bring in from another Loom" }));
+    fireEvent.change(screen.getByLabelText("The other deployment's address"), {
+      target: { value: "https://team-a.example.com/" },
+    });
+    fireEvent.change(screen.getByLabelText(/A token of that deployment/), { target: { value: "tok-a" } });
+    fireEvent.change(screen.getByLabelText("Orgs (comma separated)"), { target: { value: "acme" } });
+    fireEvent.click(screen.getByRole("button", { name: "Bring in" }));
+    const remote = { url: "https://team-a.example.com", token: "tok-a" };
+    await waitFor(() => expect(api.deleteRemoteTransfer).toHaveBeenCalledWith(remote, "e1"));
+    expect(api.exportRemote).toHaveBeenCalledWith(remote, ["acme"], []);
+    expect(api.relayBundle).toHaveBeenCalledWith(
+      remote,
+      expect.objectContaining({ id: "e1", parts: 3 }),
+      expect.any(Function),
+    );
+    await waitFor(() => expect(screen.queryByLabelText(/A token of that deployment/)).toBeNull());
+  });
+
+  it("names an export the source could not finish, and keeps no copy there", async () => {
+    api.exportRemote.mockResolvedValue(transfer({ id: "e1", status: "failed", error: "org acme is not held" }));
+    api.deleteRemoteTransfer.mockResolvedValue(transfer({ id: "e1", status: "deleted" }));
+    render(<Transfers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Bring in from another Loom" }));
+    fireEvent.change(screen.getByLabelText("The other deployment's address"), { target: { value: "https://h" } });
+    fireEvent.change(screen.getByLabelText(/A token of that deployment/), { target: { value: "t" } });
+    fireEvent.change(screen.getByLabelText("Orgs (comma separated)"), { target: { value: "acme" } });
+    fireEvent.click(screen.getByRole("button", { name: "Bring in" }));
+    expect(await screen.findByText("org acme is not held")).toBeInTheDocument();
+    expect(api.relayBundle).not.toHaveBeenCalled();
+    expect(api.deleteRemoteTransfer).toHaveBeenCalledWith({ url: "https://h", token: "t" }, "e1");
+  });
+
+  it("absorbs a deployment: a plan, a pass while it serves, then the last one, the passwords typed once", async () => {
+    const absorb = (over: Partial<Transfer>) =>
+      transfer({
+        id: "a1",
+        kind: "absorb",
+        status: "done",
+        orgs: ["globex"],
+        source: { clickhouse: "https://loom@ch.team-a:8443/loom", postgres: "", live: true },
+        ...over,
+      });
+    api.absorbDeployment
+      .mockResolvedValueOnce(absorb({ result: { lines: ["absorb globex from ClickHouse", "  memory: 12 rows"] } }))
+      .mockResolvedValueOnce(absorb({ apply: true, result: { lines: ["✓ copied 12 rows of globex"], rows: 12 } }))
+      .mockResolvedValueOnce(
+        absorb({
+          apply: true,
+          source: { clickhouse: "https://loom@ch.team-a:8443/loom", postgres: "", live: false },
+          result: { lines: ["✓ absorbed. The source now refuses to start"], rows: 3, landed: true },
+        }),
+      );
+    render(<Transfers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Absorb a deployment" }));
+    fireEvent.change(screen.getByLabelText("The source's ClickHouse"), {
+      target: { value: " https://loom@ch.team-a:8443/loom " },
+    });
+    fireEvent.change(screen.getAllByLabelText("Its password")[0], { target: { value: "ch-pw" } });
+    fireEvent.change(screen.getByLabelText(/^Orgs \(optional/), { target: { value: "globex" } });
+    fireEvent.change(screen.getByLabelText(/root secret/), { target: { value: "team-a-root" } });
+    const sent = {
+      fromClickhouse: " https://loom@ch.team-a:8443/loom ",
+      clickhousePassword: "ch-pw",
+      fromPostgres: "",
+      postgresPassword: "",
+      orgs: ["globex"],
+      sourceSecret: "team-a-root",
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    expect(await screen.findByText(/memory: 12 rows/)).toBeInTheDocument();
+    expect(api.absorbDeployment).toHaveBeenLastCalledWith({ ...sent, live: true, apply: false });
+    fireEvent.click(screen.getByRole("button", { name: "Copy while it serves" }));
+    expect(await screen.findByText(/copied 12 rows of globex/)).toBeInTheDocument();
+    expect(api.absorbDeployment).toHaveBeenLastCalledWith({ ...sent, live: true, apply: true });
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    expect(await screen.findByText(/Absorbed: the orgs are served here/)).toBeInTheDocument();
+    expect(api.absorbDeployment).toHaveBeenLastCalledWith({ ...sent, live: false, apply: true });
+  });
+
+  it("follows a queued absorb to its end and names what the source still owes", async () => {
+    api.absorbDeployment.mockResolvedValue(transfer({ id: "a2", kind: "absorb", status: "queued", result: {} }));
+    api.getTransfer.mockResolvedValue(
+      transfer({
+        id: "a2",
+        kind: "absorb",
+        status: "done",
+        result: { lines: ["  ✗ owed by the source: 4 memory deliveries"], owed: { "memory deliveries": 4 } },
+      }),
+    );
+    render(<Transfers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Absorb a deployment" }));
+    fireEvent.change(screen.getByLabelText("The source's ClickHouse"), { target: { value: "https://h" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    expect(await screen.findByText(/still owes 4 memory deliveries/, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(api.getTransfer).toHaveBeenCalledWith("a2", expect.anything());
+  });
+
+  it("names a refused absorb and keeps what was typed for the next try", async () => {
+    api.absorbDeployment.mockRejectedValue(
+      new ApiError({
+        status: 422,
+        code: "validation_error",
+        message: "a ClickHouse URL reads https://user@host:8443[/database]",
+      }),
+    );
+    render(<Transfers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Absorb a deployment" }));
+    fireEvent.change(screen.getByLabelText("The source's ClickHouse"), { target: { value: "ftp://h" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    expect(await screen.findByText(/a ClickHouse URL reads/)).toBeInTheDocument();
+    expect(screen.getByLabelText("The source's ClickHouse")).toHaveValue("ftp://h");
+  });
+
   it("is a platform admin's alone", () => {
     useStore.setState({ whoami: { authenticated: true, roles: ["org_admin"] } as never });
     render(<Transfers />);

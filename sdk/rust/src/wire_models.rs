@@ -1731,11 +1731,13 @@ pub(crate) const OP_POLICIES: &[OperationPolicy] = &[
     ("admin.users", true, false, &["org"], &[]),
     ("instance.export", false, false, &[], &[]),
     ("instance.import", false, false, &[], &[]),
+    ("instance.absorb", false, false, &[], &[]),
     ("instance.transfer.get", true, false, &[], &[]),
     ("instance.transfer.list", true, false, &[], &[]),
     ("instance.transfer.delete", true, false, &[], &[]),
     ("instance.bundle.put_part", true, false, &[], &[]),
     ("instance.bundle.get_part", true, false, &[], &[]),
+    ("deployment.status", true, false, &[], &[]),
     ("org.create", true, false, &[], &[]),
     ("org.get", true, false, &[], &[]),
     ("org.list", true, false, &[], &[]),
@@ -35725,6 +35727,180 @@ impl DecisionReviewQueueInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum DeploymentStatusOutputShape {
+    #[serde(rename = "lite")]
+    Lite,
+    #[serde(rename = "clickhouse")]
+    Clickhouse,
+    #[serde(rename = "clickhouse+postgres")]
+    ClickhousePostgres,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DeploymentStatusOutputAuthority {
+    #[serde(rename = "clickhouse")]
+    Clickhouse,
+    #[serde(rename = "postgres")]
+    Postgres,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DeploymentStoreKind {
+    #[serde(rename = "chdb")]
+    Chdb,
+    #[serde(rename = "clickhouse")]
+    Clickhouse,
+    #[serde(rename = "postgres")]
+    Postgres,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeploymentStore {
+    pub kind: DeploymentStoreKind,
+    pub address: String,
+    pub version: String,
+    pub secure: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DeploymentMoveRole {
+    #[serde(rename = "source")]
+    Source,
+    #[serde(rename = "target")]
+    Target,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DeploymentMoveFromShape {
+    #[serde(rename = "lite")]
+    Lite,
+    #[serde(rename = "clickhouse")]
+    Clickhouse,
+    #[serde(rename = "clickhouse+postgres")]
+    ClickhousePostgres,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DeploymentMoveToShape {
+    #[serde(rename = "lite")]
+    Lite,
+    #[serde(rename = "clickhouse")]
+    Clickhouse,
+    #[serde(rename = "clickhouse+postgres")]
+    ClickhousePostgres,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DeploymentMoveState {
+    #[serde(rename = "copying")]
+    Copying,
+    #[serde(rename = "copied")]
+    Copied,
+    #[serde(rename = "moved")]
+    Moved,
+    #[serde(rename = "released")]
+    Released,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeploymentMove {
+    pub move_id: String,
+    pub role: DeploymentMoveRole,
+    pub source: String,
+    pub target: String,
+    pub from_shape: DeploymentMoveFromShape,
+    pub to_shape: DeploymentMoveToShape,
+    pub state: DeploymentMoveState,
+    pub started_at: String,
+    pub updated_at: String,
+    pub actor: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DeploymentNextMoveToShape {
+    #[serde(rename = "lite")]
+    Lite,
+    #[serde(rename = "clickhouse")]
+    Clickhouse,
+    #[serde(rename = "clickhouse+postgres")]
+    ClickhousePostgres,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeploymentNextMove {
+    pub to_shape: DeploymentNextMoveToShape,
+    pub what: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeploymentBringIn {
+    pub what: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeploymentStatusOutput {
+    pub shape: DeploymentStatusOutputShape,
+    pub deployment_id: String,
+    pub authority: DeploymentStatusOutputAuthority,
+    pub authority_epoch: Integer,
+    pub clickhouse: DeploymentStore,
+    #[serde(deserialize_with = "required_nullable")]
+    pub postgres: Option<DeploymentStore>,
+    pub version: String,
+    pub build_commit: String,
+    pub moves: Vec<DeploymentMove>,
+    pub next_moves: Vec<DeploymentNextMove>,
+    pub bring_in: Vec<DeploymentBringIn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct DeploymentStatusInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub moves_limit: Option<Integer>,
+}
+impl Default for DeploymentStatusInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl DeploymentStatusInput {
+    pub fn new() -> Self {
+        Self { moves_limit: None }
+    }
+    pub fn moves_limit(mut self, moves_limit: impl Into<Integer>) -> Self {
+        self.moves_limit = Some(moves_limit.into());
+        self
+    }
+    pub async fn send(
+        self,
+        client: &crate::Client,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<DeploymentStatusOutput>, crate::CallFailure> {
+        client.call("deployment.status", &self, options).await
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DecisionViewDecision {
     #[serde(rename = "same")]
     Same,
@@ -41369,6 +41545,171 @@ impl InsightsSqlAccessInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TransferKind {
+    #[serde(rename = "export")]
+    Export,
+    #[serde(rename = "upload")]
+    Upload,
+    #[serde(rename = "import")]
+    Import,
+    #[serde(rename = "absorb")]
+    Absorb,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TransferStatus {
+    #[serde(rename = "receiving")]
+    Receiving,
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "expired")]
+    Expired,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "deleted")]
+    Deleted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AbsorbSource {
+    pub clickhouse: String,
+    pub postgres: String,
+    pub live: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Transfer {
+    pub id: String,
+    pub kind: TransferKind,
+    pub status: TransferStatus,
+    pub requested_by: String,
+    pub orgs: Vec<String>,
+    pub namespaces: Vec<String>,
+    pub bundle_id: String,
+    pub map_yaml: String,
+    pub apply: bool,
+    pub expect_plan: String,
+    pub parts: Integer,
+    pub size: Integer,
+    pub sha256: String,
+    pub result: std::collections::HashMap<String, Value>,
+    pub error: String,
+    pub attempts: Integer,
+    pub created_at: String,
+    pub updated_at: String,
+    pub expires_at: String,
+    #[serde(default = "default_transfer_source")]
+    pub source: Option<AbsorbSource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct InstanceAbsorbInput {
+    pub from_clickhouse: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub clickhouse_password: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub from_postgres: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub postgres_password: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub orgs: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub source_secret: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub live: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub apply: Option<bool>,
+}
+impl InstanceAbsorbInput {
+    pub fn new(from_clickhouse: impl Into<String>) -> Self {
+        Self {
+            from_clickhouse: from_clickhouse.into(),
+            clickhouse_password: None,
+            from_postgres: None,
+            postgres_password: None,
+            orgs: None,
+            source_secret: None,
+            live: None,
+            apply: None,
+        }
+    }
+    pub fn clickhouse_password(mut self, clickhouse_password: impl Into<String>) -> Self {
+        self.clickhouse_password = Some(clickhouse_password.into());
+        self
+    }
+    pub fn from_postgres(mut self, from_postgres: impl Into<String>) -> Self {
+        self.from_postgres = Some(from_postgres.into());
+        self
+    }
+    pub fn postgres_password(mut self, postgres_password: impl Into<String>) -> Self {
+        self.postgres_password = Some(postgres_password.into());
+        self
+    }
+    pub fn orgs(mut self, orgs: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.orgs = Some(orgs.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn source_secret(mut self, source_secret: impl Into<String>) -> Self {
+        self.source_secret = Some(source_secret.into());
+        self
+    }
+    pub fn live(mut self, live: bool) -> Self {
+        self.live = Some(live);
+        self
+    }
+    pub fn apply(mut self, apply: bool) -> Self {
+        self.apply = Some(apply);
+        self
+    }
+    pub async fn send(
+        self,
+        client: &crate::Client,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<Transfer>, crate::CallFailure> {
+        client.call("instance.absorb", &self, options).await
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BundlePart {
@@ -41400,62 +41741,6 @@ impl BundleGetPartInput {
             .call("instance.bundle.get_part", &self, options)
             .await
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum TransferKind {
-    #[serde(rename = "export")]
-    Export,
-    #[serde(rename = "upload")]
-    Upload,
-    #[serde(rename = "import")]
-    Import,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum TransferStatus {
-    #[serde(rename = "receiving")]
-    Receiving,
-    #[serde(rename = "queued")]
-    Queued,
-    #[serde(rename = "running")]
-    Running,
-    #[serde(rename = "ready")]
-    Ready,
-    #[serde(rename = "expired")]
-    Expired,
-    #[serde(rename = "done")]
-    Done,
-    #[serde(rename = "failed")]
-    Failed,
-    #[serde(rename = "deleted")]
-    Deleted,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct Transfer {
-    pub id: String,
-    pub kind: TransferKind,
-    pub status: TransferStatus,
-    pub requested_by: String,
-    pub orgs: Vec<String>,
-    pub namespaces: Vec<String>,
-    pub bundle_id: String,
-    pub map_yaml: String,
-    pub apply: bool,
-    pub expect_plan: String,
-    pub parts: Integer,
-    pub size: Integer,
-    pub sha256: String,
-    pub result: std::collections::HashMap<String, Value>,
-    pub error: String,
-    pub attempts: Integer,
-    pub created_at: String,
-    pub updated_at: String,
-    pub expires_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41654,6 +41939,8 @@ pub enum TransferListOutputTransferKind {
     Upload,
     #[serde(rename = "import")]
     Import,
+    #[serde(rename = "absorb")]
+    Absorb,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41699,6 +41986,8 @@ pub struct TransferListOutputTransfer {
     pub created_at: String,
     pub updated_at: String,
     pub expires_at: String,
+    #[serde(default = "default_transfer_list_output_transfer_source")]
+    pub source: Option<AbsorbSource>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -121773,6 +122062,12 @@ fn default_insights_sql_access_output_restricted() -> bool {
 }
 fn default_insights_sql_access_output_restricted_in_configuration_only() -> bool {
     serde_json::from_str("false").expect("schema default")
+}
+fn default_transfer_source() -> Option<AbsorbSource> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_transfer_list_output_transfer_source() -> Option<AbsorbSource> {
+    serde_json::from_str("null").expect("schema default")
 }
 fn default_knowledge_bulk_add_output_unchanged() -> Vec<String> {
     serde_json::from_str("[]").expect("schema default")

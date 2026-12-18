@@ -439,6 +439,7 @@ NO_SHARED_CONTENT: dict[str, str] = _named_once(
         (
             "admin.users",
             "curator.status",
+            "deployment.status",
             "erasure.speaker_preview",
             "erasure.suppressions_list",
             "grants.list_invites",
@@ -564,6 +565,7 @@ NO_SHARED_CONTENT: dict[str, str] = _named_once(
             "grants.unshare_agent",
             "inbox.policy_set",
             "inbox.register",
+            "instance.absorb",
             "instance.bundle.get_part",
             "instance.bundle.put_part",
             "instance.export",

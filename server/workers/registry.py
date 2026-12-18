@@ -533,7 +533,8 @@ _WORKERS: tuple[_Worker, ...] = (
         max_pass_attr="MAX_PASS_S",
         runs_under="postgres",
     ),
-    # Always on: the exports and imports a platform admin queued over the API, one a pass.
+    # Always on: the exports, imports and absorbs a platform admin queued over the API, one a
+    # pass.
     _Worker(
         "instance_transfers",
         "server.cli.instance_jobs",

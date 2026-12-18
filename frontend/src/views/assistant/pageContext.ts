@@ -38,6 +38,7 @@ export const PAGE_NAMES: Record<View, string> = {
   "admin:orgs": "Orgs",
   "admin:settings": "Deployment settings",
   "admin:transfers": "Instance transfers",
+  "admin:deployment": "Stores and moves",
 };
 
 /** What one question carries about the page: the chip's words and the line sent with it. */

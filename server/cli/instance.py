@@ -1,5 +1,5 @@
-"""`loom instance export` and `loom instance import`: move orgs from one deployment into
-another (`docs/operations/consolidation.md`)."""
+"""`loom instance export`, `loom instance import` and `loom instance merge`: move orgs from
+one deployment into another (`docs/operations/consolidation.md`)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from server.cli._apply import add_apply_flags
+from server.cli.instance_absorb import add_absorb_parser
+from server.cli.instance_merge import add_merge_parser, run_merge
 
 
 def register_instance_cli(sub: Any) -> None:
@@ -52,7 +54,9 @@ def register_instance_cli(sub: Any) -> None:
         help="The digest the dry run printed: --apply refuses a plan that changed since",
     )
     add_apply_flags(i, writes="write the plan")
-    i.set_defaults(func=_cmd_import, apply_gated=False)  # its own hint names the digest
+    i.set_defaults(func=cmd_import, apply_gated=False)  # its own hint names the digest
+    add_merge_parser(isub, run_merge)
+    add_absorb_parser(isub)
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
@@ -85,7 +89,8 @@ def _cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_import(args: argparse.Namespace) -> int:
+def cmd_import(args: argparse.Namespace) -> int:
+    """`loom instance import`, and the import `loom instance merge` runs."""
     from server.cli._ch import check_acceptance, check_mode_steps, run_connected
     from server.cli.instance_bundle import Bundle, BundleError, TransferRefused
     from server.cli.instance_import import apply, plan_import

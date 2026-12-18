@@ -272,12 +272,13 @@ export const ADMIN_OPERATOR_ONLY: NavItem[] = [{ id: "admin:users", label: "User
 // The deployment's orgs: the org ops serve a platform admin with auth on alone.
 const ORGS_ITEM: NavItem = { id: "admin:orgs", label: "Orgs", icon: "building", scope: "deployment" };
 /** Platform-admin-only items: the deployment's orgs; its own settings, which apply to every
- *  org and which `/v1/admin/settings.*` serves to a platform admin alone; and its instance
- *  transfers, which move whole orgs. */
+ *  org and which `/v1/admin/settings.*` serves to a platform admin alone; its instance
+ *  transfers, which move whole orgs; and its stores and moves (`deployment.status`). */
 export const ADMIN_PLATFORM_ONLY: NavItem[] = [
   ORGS_ITEM,
   { id: "admin:settings", label: "Deployment settings", icon: "settings", scope: "deployment" },
   { id: "admin:transfers", label: "Instance transfers", icon: "share-network", scope: "deployment" },
+  { id: "admin:deployment", label: "Stores and moves", icon: "database", scope: "deployment" },
 ];
 /** The drawer's Access group: the operator entries shown to platform / org admins. */
 const ACCESS_GROUP: NavGroup = { label: "Access", items: ADMIN_OPERATOR_ONLY };

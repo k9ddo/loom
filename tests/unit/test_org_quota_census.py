@@ -46,6 +46,10 @@ PG_SITES: dict[tuple[str, str], str] = {
     ("cli/authority_mover.py", "_copy_memory"): (
         "the pre-copy's memory heads, inserted by copy_scope: covered by the recount"
     ),
+    ("cli/authority_switch.py", "_copy_heads"): (
+        "covered by the recount: the switch writes into a Postgres that serves no write "
+        "yet, whose org_usage_counts is empty by design"
+    ),
     ("core/authority_copy.py", "_forget"): (
         "covered by the recount: the pre-copy Postgres serves no write"
     ),

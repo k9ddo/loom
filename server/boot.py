@@ -481,6 +481,17 @@ def operator_orgs() -> set[str]:
     return repos.operator_orgs() | sources.operator_orgs()
 
 
+async def refuse_moved_away(ch: Any) -> None:
+    """Refuse to serve stores `loom deployment move` moved the deployment away from
+    (`server.core.moved_away`), before any migration writes to them."""
+    from server.core import moved_away
+
+    refusal = await moved_away.moved_refusal(ch)
+    if refusal is not None:
+        logging.getLogger(__name__).error("%s", refusal)
+        raise RuntimeError(refusal)
+
+
 async def require_storage_authority(ch: Any) -> None:
     """The memory authority this replica is configured for, checked against the
     deployment's record (`server.core.pg_profile`), once `start_postgres` and the

@@ -146,26 +146,35 @@ async def add_partition(hour: datetime) -> bool:
     taken within LOCK_TIMEOUT."""
     import asyncpg
 
-    name = partition_name(hour)
     try:
         async with pg.connection() as conn, conn.transaction():
             await conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
-            await conn.execute(_PARTITION_LOCK)
-            state = await conn.fetchval(_STATE, f"loom.{name}")
-            if state == "attached":
-                return True
-            if state == "pending":
-                await conn.execute(_detach(name, "FINALIZE"))
-            elif state is None:
-                # No insert-triggered vacuum: a partition is written once and dropped
-                # whole, so it would only set a visibility map nothing reads.
-                await conn.execute(
-                    f"CREATE TABLE loom.{name} (LIKE loom.memory_journal INCLUDING DEFAULTS) "
-                    "WITH (autovacuum_vacuum_insert_threshold = -1)"
-                )
-            await conn.execute(_attach(name))
+            await add_partition_in(conn, hour)
     except asyncpg.exceptions.LockNotAvailableError:
         return False
+    return True
+
+
+async def add_partition_in(conn: Any, hour: datetime) -> bool:
+    """`add_partition`'s statements on `conn`, in its open transaction: the partition lock,
+    then the create and the attach. An absorb's copy (`server/cli/consolidate_pg.py`) runs
+    them on its own session, which holds the lock as a session lock already. True when it
+    attached a partition."""
+    name = partition_name(hour)
+    await conn.execute(_PARTITION_LOCK)
+    state = await conn.fetchval(_STATE, f"loom.{name}")
+    if state == "attached":
+        return False
+    if state == "pending":
+        await conn.execute(_detach(name, "FINALIZE"))
+    elif state is None:
+        # No insert-triggered vacuum: a partition is written once and dropped whole, so it
+        # would only set a visibility map nothing reads.
+        await conn.execute(
+            f"CREATE TABLE loom.{name} (LIKE loom.memory_journal INCLUDING DEFAULTS) "
+            "WITH (autovacuum_vacuum_insert_threshold = -1)"
+        )
+    await conn.execute(_attach(name))
     return True
 
 

@@ -54,7 +54,8 @@ export type View =
   | "admin:users"
   | "admin:orgs"
   | "admin:settings"
-  | "admin:transfers";
+  | "admin:transfers"
+  | "admin:deployment";
 
 export const ALL_VIEWS: View[] = [
   "memories",
@@ -85,6 +86,7 @@ export const ALL_VIEWS: View[] = [
   "admin:orgs",
   "admin:settings",
   "admin:transfers",
+  "admin:deployment",
 ];
 
 /** A page's URL reads like its label. The view ids stay (they are the stable keys in

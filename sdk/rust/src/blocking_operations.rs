@@ -5685,6 +5685,23 @@ impl crate::blocking::Client {
     ) -> Result<crate::CallResult<crate::Transfer>, crate::CallFailure> {
         self.call("instance.import", &request, options)
     }
+    /// Call `instance.absorb`.
+    pub fn instance_absorb(
+        &self,
+        request: crate::InstanceAbsorbInput,
+    ) -> Result<crate::Transfer, crate::Error> {
+        self.instance_absorb_with_options(request, crate::CallOptions::default())
+            .map(|result| result.data)
+            .map_err(|failure| failure.error)
+    }
+    /// Call `instance.absorb` with per-request options and metadata.
+    pub fn instance_absorb_with_options(
+        &self,
+        request: crate::InstanceAbsorbInput,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<crate::Transfer>, crate::CallFailure> {
+        self.call("instance.absorb", &request, options)
+    }
     /// Call `instance.transfer.get`.
     pub fn instance_transfer_get(
         &self,
@@ -5769,6 +5786,23 @@ impl crate::blocking::Client {
         options: crate::CallOptions,
     ) -> Result<crate::CallResult<crate::BundlePart>, crate::CallFailure> {
         self.call("instance.bundle.get_part", &request, options)
+    }
+    /// Call `deployment.status`.
+    pub fn deployment_status(
+        &self,
+        request: crate::DeploymentStatusInput,
+    ) -> Result<crate::DeploymentStatusOutput, crate::Error> {
+        self.deployment_status_with_options(request, crate::CallOptions::default())
+            .map(|result| result.data)
+            .map_err(|failure| failure.error)
+    }
+    /// Call `deployment.status` with per-request options and metadata.
+    pub fn deployment_status_with_options(
+        &self,
+        request: crate::DeploymentStatusInput,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<crate::DeploymentStatusOutput>, crate::CallFailure> {
+        self.call("deployment.status", &request, options)
     }
     /// Call `org.create`.
     pub fn org_create(

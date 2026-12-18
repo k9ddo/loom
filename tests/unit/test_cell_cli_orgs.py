@@ -28,8 +28,10 @@ _CONNECTS = {
     "_connected",
 }
 # `.connect()` receivers that are not the deployment's ClickHouse writer: the setup
-# command's own admin client and SQLite files an importer reads.
-_OTHER_CLIENTS = {"preflight", "sqlite3"}
+# command's own admin client, SQLite files an importer reads, and a deployment move's or an
+# absorb's clients on the source and target stores it copies between (`move_ch.connect`,
+# and `asyncpg` in `move_pg.connect` on the two Postgres DSNs, which an absorb calls).
+_OTHER_CLIENTS = {"preflight", "sqlite3", "move_ch", "asyncpg", "move_pg"}
 
 
 @pytest.fixture(autouse=True)

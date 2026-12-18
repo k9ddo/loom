@@ -4,7 +4,7 @@ const post = vi.hoisted(() => vi.fn());
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), post }));
 
 import { ApiError } from "../lib/errors";
-import { downloadBundle, partClock, uploadBundle, type Transfer } from "./instance";
+import { downloadBundle, partClock, relayBundle, remoteAddress, uploadBundle, type Transfer } from "./instance";
 
 afterEach(() => vi.clearAllMocks());
 
@@ -79,5 +79,51 @@ describe("bundle parts", () => {
     post.mockRejectedValue(new ApiError({ status: 409, code: "PRECONDITION_FAILED", detail: { retryable: false } }));
     await expect(uploadBundle(new Blob([new Uint8Array([1])]))).rejects.toBeInstanceOf(ApiError);
     expect(post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("bringing a bundle in from another Loom", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("takes a deployment's address alone", () => {
+    expect(remoteAddress(" https://loom.example.com/ ")).toEqual({ url: "https://loom.example.com" });
+    expect(remoteAddress("http://localhost:7777")).toEqual({ url: "http://localhost:7777" });
+    for (const text of ["loom.example.com", "ftp://h", "https://u:p@h", "https://h/v1/instance.export"]) {
+      expect(remoteAddress(text)).toHaveProperty("refused");
+    }
+  });
+
+  it("reads each part there and puts it here before the next, with the source's token alone", async () => {
+    const asked: { url: string; auth: string; body: { seq: number } }[] = [];
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      asked.push({ url, auth: new Headers(init.headers).get("Authorization") ?? "", body });
+      expect(init.credentials).toBe("omit");
+      return new Response(JSON.stringify({ data_b64: btoa(["ab", "c"][body.seq]) }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    post.mockImplementation(async (_path: string, body: { seq: number }) => ({ id: "u1", parts: body.seq + 1 }));
+    const remote = { url: "https://team-a.example.com", token: "tok-a" };
+    const got: number[] = [];
+    const t = await relayBundle(remote, { id: "e1", parts: 2, size: 3 } as Transfer, (n) => got.push(n));
+    expect(t.id).toBe("u1");
+    expect(asked.map((a) => [a.url, a.auth, a.body])).toEqual([
+      ["https://team-a.example.com/v1/instance.bundle.get_part", "Bearer tok-a", { transfer_id: "e1", seq: 0 }],
+      ["https://team-a.example.com/v1/instance.bundle.get_part", "Bearer tok-a", { transfer_id: "e1", seq: 1 }],
+    ]);
+    expect(post.mock.calls.map(([path, b]) => [path, b.transfer_id, b.seq, atob(b.data_b64), b.last])).toEqual([
+      ["/v1/instance.bundle.put_part", "", 0, "ab", false],
+      ["/v1/instance.bundle.put_part", "u1", 1, "c", true],
+    ]);
+    expect(got).toEqual([1, 2]);
+  });
+
+  it("stops at a refusal of the source, naming it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ detail: { code: "AUTH_INSUFFICIENT" } }), { status: 403 })),
+    );
+    await expect(relayBundle({ url: "https://h", token: "t" }, { id: "e1", parts: 1 } as Transfer)).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
   });
 });

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WhoAmI } from "../api";
 import { operatorItems } from "../layout/Sidebar";
 import { Setup } from "../views/Setup";
+import { Deployment } from "../views/admin/Deployment";
 import { DeploymentSettings } from "../views/admin/DeploymentSettings";
 import { ErasuresPanel } from "../views/admin/Erasures";
 import { Health } from "../views/admin/Health";
@@ -39,7 +40,7 @@ const HOLDS_ONLY: WhoAmI = { ...base, roles: ["PLATFORM_ADMIN"], wielded_roles: 
 // A platform admin's whoami from an older replica, which answers without the field.
 const OLDER_REPLICA: WhoAmI = { ...base, roles: ["PLATFORM_ADMIN"] };
 
-const PLATFORM_ONLY = /\/v1\/(admin\/|instance\.|org\.(list|get|create|update|delete)\b)/;
+const PLATFORM_ONLY = /\/v1\/(admin\/|instance\.|deployment\.|org\.(list|get|create|update|delete)\b)/;
 const ORG_WIDE = "One user id, across the org";
 
 function sent(): string[] {
@@ -76,6 +77,10 @@ async function offered() {
   const orgs = screen.queryByText("Platform admins only") === null;
   await settle();
   cleanup();
+  render(<Deployment />);
+  const deployment = screen.queryByText("Platform admins only") === null;
+  await settle();
+  cleanup();
   render(<Setup />);
   const models = (await screen.findAllByRole("tab")).some((t) => t.textContent === "Models & keys");
   cleanup();
@@ -84,7 +89,7 @@ async function offered() {
   const dialog = await screen.findByRole("dialog", { name: "Erase data" });
   const orgWide = within(dialog).queryByText(ORG_WIDE) !== null;
   cleanup();
-  return { workers, settings, transfers, orgs, models, orgWide };
+  return { workers, settings, transfers, orgs, deployment, models, orgWide };
 }
 
 beforeEach(() => {
@@ -104,6 +109,13 @@ beforeEach(() => {
             changes: [],
             entries: [],
             ...EMPTY_NAMESPACE_HEALTH,
+            // deployment.status
+            shape: "clickhouse",
+            clickhouse: { kind: "clickhouse", address: "ch:8123/loom", version: "26.11", secure: false },
+            postgres: null,
+            moves: [],
+            next_moves: [],
+            bring_in: [],
           }),
           {
             status: 200,
@@ -127,6 +139,7 @@ describe("platform pages follow the roles the server counts", () => {
       settings: false,
       transfers: false,
       orgs: false,
+      deployment: false,
       models: false,
       orgWide: false,
     });
@@ -143,12 +156,14 @@ describe("platform pages follow the roles the server counts", () => {
       "admin:orgs",
       "admin:settings",
       "admin:transfers",
+      "admin:deployment",
     ]);
     expect(await offered()).toEqual({
       workers: true,
       settings: true,
       transfers: true,
       orgs: true,
+      deployment: true,
       models: true,
       orgWide: true,
     });
@@ -157,6 +172,7 @@ describe("platform pages follow the roles the server counts", () => {
       "/v1/admin/workers.status",
       "/v1/admin/settings.list",
       "/v1/instance.transfer.list",
+      "/v1/deployment.status",
       "/v1/org.list",
     ]) {
       expect(platform.some((u) => u.endsWith(path))).toBe(true);

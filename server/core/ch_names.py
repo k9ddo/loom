@@ -155,12 +155,25 @@ _INSERT_METHODS = frozenset({"insert", "create_insert_context", "insert_df", "in
 class NamedClient:
     """A clickhouse-connect client, sync or async, whose statements and insert targets
     name the configured databases: `qualify` applied where each call reaches the
-    driver. Every other attribute is the client's own."""
+    driver. Every other attribute is the client's own. On a client of a ClickHouse
+    that holds another deployment's schema (a deployment move's source or target),
+    `schema` is the database the `loom` alias names there."""
 
-    __slots__ = ("_inner",)
+    __slots__ = ("_inner", "_schema")
 
-    def __init__(self, inner: Any) -> None:
+    def __init__(self, inner: Any, *, schema: str | None = None) -> None:
         object.__setattr__(self, "_inner", inner)
+        object.__setattr__(self, "_schema", schema)
+
+    def _qualify(self, sql: str) -> str:
+        if self._schema is None:
+            return qualify(sql)
+        return _translate(sql, [(SCHEMA, self._schema)])
+
+    def _physical(self, db: str) -> str:
+        if self._schema is None:
+            return physical(db)
+        return self._schema if db == SCHEMA else db
 
     def __getattr__(self, name: str) -> Any:
         attr = getattr(self._inner, name)
@@ -172,11 +185,11 @@ class NamedClient:
 
         def run(*args: Any, **kwargs: Any) -> Any:
             if args and isinstance(args[0], str):
-                args = (qualify(args[0]), *args[1:])
+                args = (self._qualify(args[0]), *args[1:])
             elif isinstance(kwargs.get(keyword), str):
-                kwargs[keyword] = qualify(kwargs[keyword])
+                kwargs[keyword] = self._qualify(kwargs[keyword])
             if keyword == "table" and kwargs.get("database"):
-                kwargs["database"] = physical(str(kwargs["database"]))
+                kwargs["database"] = self._physical(str(kwargs["database"]))
             return attr(*args, **kwargs)
 
         return run

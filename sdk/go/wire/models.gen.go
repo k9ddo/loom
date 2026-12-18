@@ -5,14 +5,11 @@ package wire
 
 import "encoding/json"
 
-// AccessListIn is a model used by Loom operations.
-type AccessListIn struct {
-	Emails          *[]string        `json:"emails,omitempty"`
-	Groups          *[]string        `json:"groups,omitempty"`
-	Domains         *[]string        `json:"domains,omitempty"`
-	Anyone          *bool            `json:"anyone,omitempty"`
-	CheckedAt       string           `json:"checked_at"`
-	Discoverability Optional[string] `json:"discoverability,omitempty"`
+// AbsorbSource is a model used by Loom operations.
+type AbsorbSource struct {
+	Clickhouse string `json:"clickhouse"`
+	Postgres   string `json:"postgres"`
+	Live       bool   `json:"live"`
 }
 
 // ActiveRun is a model used by Loom operations.
@@ -7003,6 +7000,65 @@ type DemonstrationRow struct {
 	Similarity float64 `json:"similarity"`
 }
 
+// DeploymentBringIn is a model used by Loom operations.
+type DeploymentBringIn struct {
+	What    string `json:"what"`
+	Command string `json:"command"`
+}
+
+// DeploymentMove is a model used by Loom operations.
+type DeploymentMove struct {
+	MoveID    string `json:"move_id"`
+	Role      string `json:"role"`
+	Source    string `json:"source"`
+	Target    string `json:"target"`
+	FromShape string `json:"from_shape"`
+	ToShape   string `json:"to_shape"`
+	State     string `json:"state"`
+	StartedAt string `json:"started_at"`
+	UpdatedAt string `json:"updated_at"`
+	Actor     string `json:"actor"`
+}
+
+// DeploymentNextMove is a model used by Loom operations.
+type DeploymentNextMove struct {
+	ToShape string `json:"to_shape"`
+	What    string `json:"what"`
+	Command string `json:"command"`
+}
+
+// DeploymentStatusInput is the request to deployment.status.
+type DeploymentStatusInput struct {
+	MovesLimit *int64 `json:"moves_limit,omitempty"`
+}
+
+// DeploymentStatusOutput is the response from deployment.status.
+type DeploymentStatusOutput struct {
+	IgnoredArgs    *[]string            `json:"ignored_args,omitempty"`
+	DidYouMean     *map[string]string   `json:"did_you_mean,omitempty"`
+	Mirrored       *bool                `json:"mirrored,omitempty"`
+	Degraded       *[]string            `json:"degraded,omitempty"`
+	Shape          string               `json:"shape"`
+	DeploymentID   string               `json:"deployment_id"`
+	Authority      string               `json:"authority"`
+	AuthorityEpoch int64                `json:"authority_epoch"`
+	Clickhouse     DeploymentStore      `json:"clickhouse"`
+	Postgres       *DeploymentStore     `json:"postgres"`
+	Version        string               `json:"version"`
+	BuildCommit    string               `json:"build_commit"`
+	Moves          []DeploymentMove     `json:"moves"`
+	NextMoves      []DeploymentNextMove `json:"next_moves"`
+	BringIn        []DeploymentBringIn  `json:"bring_in"`
+}
+
+// DeploymentStore is a model used by Loom operations.
+type DeploymentStore struct {
+	Kind    string `json:"kind"`
+	Address string `json:"address"`
+	Version string `json:"version"`
+	Secure  bool   `json:"secure"`
+}
+
 // DerivedFromIn is a model used by Loom operations.
 type DerivedFromIn struct {
 	Namespace Optional[string] `json:"namespace,omitempty"`
@@ -9009,6 +9065,21 @@ type InspectView struct {
 	Newest         *[]InspectRow    `json:"newest,omitempty"`
 	Complete       *bool            `json:"complete,omitempty"`
 }
+
+// InstanceAbsorbInput is the request to instance.absorb.
+type InstanceAbsorbInput struct {
+	FromClickhouse     string    `json:"from_clickhouse"`
+	ClickhousePassword *string   `json:"clickhouse_password,omitempty"`
+	FromPostgres       *string   `json:"from_postgres,omitempty"`
+	PostgresPassword   *string   `json:"postgres_password,omitempty"`
+	Orgs               *[]string `json:"orgs,omitempty"`
+	SourceSecret       *string   `json:"source_secret,omitempty"`
+	Live               *bool     `json:"live,omitempty"`
+	Apply              *bool     `json:"apply,omitempty"`
+}
+
+// InstanceAbsorbOutput is the response from instance.absorb.
+type InstanceAbsorbOutput = TransferHTTPResponse
 
 // InstanceBundleGetPartInput is the request to instance.bundle.get_part.
 type InstanceBundleGetPartInput = BundleGetPartInput
@@ -24568,6 +24639,7 @@ type Transfer struct {
 	CreatedAt   string                     `json:"created_at"`
 	UpdatedAt   string                     `json:"updated_at"`
 	ExpiresAt   string                     `json:"expires_at"`
+	Source      Optional[AbsorbSource]     `json:"source,omitempty"`
 }
 
 // TransferDeleteInput is a model used by Loom operations.
@@ -24605,6 +24677,7 @@ type TransferHTTPResponse struct {
 	CreatedAt   string                     `json:"created_at"`
 	UpdatedAt   string                     `json:"updated_at"`
 	ExpiresAt   string                     `json:"expires_at"`
+	Source      Optional[AbsorbSource]     `json:"source,omitempty"`
 }
 
 // TransferListInput is a model used by Loom operations.

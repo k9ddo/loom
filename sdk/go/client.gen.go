@@ -8,8 +8,8 @@ import (
 	"github.com/ClickHouse/loom/sdk/go/wire"
 )
 
-// AccessListIn is a model used by Loom operations.
-type AccessListIn = wire.AccessListIn
+// AbsorbSource is a model used by Loom operations.
+type AbsorbSource = wire.AbsorbSource
 
 // ActiveRun is a model used by Loom operations.
 type ActiveRun = wire.ActiveRun
@@ -1598,6 +1598,24 @@ type DefinitionException = wire.DefinitionException
 // DemonstrationRow is a model used by Loom operations.
 type DemonstrationRow = wire.DemonstrationRow
 
+// DeploymentBringIn is a model used by Loom operations.
+type DeploymentBringIn = wire.DeploymentBringIn
+
+// DeploymentMove is a model used by Loom operations.
+type DeploymentMove = wire.DeploymentMove
+
+// DeploymentNextMove is a model used by Loom operations.
+type DeploymentNextMove = wire.DeploymentNextMove
+
+// DeploymentStatusInput is the request to deployment.status.
+type DeploymentStatusInput = wire.DeploymentStatusInput
+
+// DeploymentStatusOutput is the response from deployment.status.
+type DeploymentStatusOutput = wire.DeploymentStatusOutput
+
+// DeploymentStore is a model used by Loom operations.
+type DeploymentStore = wire.DeploymentStore
+
 // DerivedFromIn is a model used by Loom operations.
 type DerivedFromIn = wire.DerivedFromIn
 
@@ -2101,6 +2119,12 @@ type InspectSettings = wire.InspectSettings
 
 // InspectView is a model used by Loom operations.
 type InspectView = wire.InspectView
+
+// InstanceAbsorbInput is the request to instance.absorb.
+type InstanceAbsorbInput = wire.InstanceAbsorbInput
+
+// InstanceAbsorbOutput is the response from instance.absorb.
+type InstanceAbsorbOutput = wire.InstanceAbsorbOutput
 
 // InstanceBundleGetPartInput is the request to instance.bundle.get_part.
 type InstanceBundleGetPartInput = wire.InstanceBundleGetPartInput
@@ -6375,6 +6399,7 @@ type Client struct {
 	Cost             CostService
 	Curator          CuratorService
 	Decision         DecisionService
+	Deployment       DeploymentService
 	Entity           EntityService
 	Erasure          ErasureService
 	Experiment       ExperimentService
@@ -6435,6 +6460,7 @@ func (c *Client) initServices() {
 	c.Cost = CostService{client: c.clientTransport}
 	c.Curator = CuratorService{client: c.clientTransport}
 	c.Decision = DecisionService{client: c.clientTransport}
+	c.Deployment = DeploymentService{client: c.clientTransport}
 	c.Entity = EntityService{client: c.clientTransport}
 	c.Erasure = ErasureService{client: c.clientTransport}
 	c.Experiment = ExperimentService{client: c.clientTransport}
@@ -6523,6 +6549,9 @@ type CuratorService struct{ client *clientTransport }
 
 // DecisionService provides the operations on Client.Decision.
 type DecisionService struct{ client *clientTransport }
+
+// DeploymentService provides the operations on Client.Deployment.
+type DeploymentService struct{ client *clientTransport }
 
 // EntityService provides the operations on Client.Entity.
 type EntityService struct{ client *clientTransport }
@@ -8546,6 +8575,13 @@ func (s DecisionService) ReviewQueue(ctx context.Context, opts ...Option[Decisio
 	return callOperation[DecisionReviewQueueOutput](s.client, ctx, "decision.review_queue", in)
 }
 
+// Status calls deployment.status.
+// Use WithInput to supply additional request fields.
+func (s DeploymentService) Status(ctx context.Context, opts ...Option[DeploymentStatusInput]) (*DeploymentStatusOutput, error) {
+	in := applyOptions(opts)
+	return callOperation[DeploymentStatusOutput](s.client, ctx, "deployment.status", in)
+}
+
 // Decide calls entity.decide.
 // Use WithInput to supply additional request fields.
 func (s EntityService) Decide(ctx context.Context, decision string, opts ...Option[EntityDecideInput]) (*EntityDecideOutput, error) {
@@ -9061,6 +9097,14 @@ func (s InsightsService) SQLAccess(ctx context.Context, opts ...Option[InsightsS
 		in.Org = s.client.identity.Org
 	}
 	return callOperation[InsightsSQLAccessOutput](s.client, ctx, "insights.sql_access", in)
+}
+
+// Absorb calls instance.absorb.
+// Use WithInput to supply additional request fields.
+func (s InstanceService) Absorb(ctx context.Context, fromClickhouse string, opts ...Option[InstanceAbsorbInput]) (*InstanceAbsorbOutput, error) {
+	in := applyOptions(opts)
+	in.FromClickhouse = fromClickhouse
+	return callOperation[InstanceAbsorbOutput](s.client, ctx, "instance.absorb", in)
 }
 
 // BundleGetPart calls instance.bundle.get_part.
@@ -14492,6 +14536,7 @@ var operationPolicies = map[string]operationPolicy{
 	"decision.record":                        {idempotent: true, readOnly: false, replays: true},
 	"decision.review":                        {idempotent: true, readOnly: false, replays: true},
 	"decision.review_queue":                  {idempotent: true, readOnly: true, replays: true},
+	"deployment.status":                      {idempotent: true, readOnly: false, replays: true},
 	"entity.decide":                          {idempotent: true, readOnly: false, replays: true},
 	"entity.history":                         {idempotent: true, readOnly: true, replays: true},
 	"erasure.export":                         {idempotent: true, readOnly: false, replays: true},
@@ -14532,6 +14577,7 @@ var operationPolicies = map[string]operationPolicy{
 	"insights.catalog":                       {idempotent: true, readOnly: true, replays: true},
 	"insights.query":                         {idempotent: true, readOnly: true, replays: true},
 	"insights.sql_access":                    {idempotent: true, readOnly: true, replays: true},
+	"instance.absorb":                        {idempotent: false, readOnly: false, replays: false},
 	"instance.bundle.get_part":               {idempotent: true, readOnly: false, replays: false},
 	"instance.bundle.put_part":               {idempotent: true, readOnly: false, replays: false},
 	"instance.export":                        {idempotent: false, readOnly: false, replays: false},

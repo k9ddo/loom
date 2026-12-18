@@ -1790,6 +1790,7 @@ def test_no_transfer_answer_is_kept_in_the_replay_cache() -> None:
 
     by_name = {o.name: o for o in OPERATIONS}
     assert {n for n, o in by_name.items() if not o.idempotent} == {
+        "instance.absorb",
         "instance.export",
         "instance.import",
     }
@@ -1804,6 +1805,7 @@ def test_every_op_that_queues_drops_or_serves_a_bundle_is_audited() -> None:
 
     by_name = {o.name: o for o in OPERATIONS}
     assert {n for n, o in by_name.items() if o.audit} == {
+        "instance.absorb",
         "instance.export",
         "instance.import",
         "instance.transfer.delete",

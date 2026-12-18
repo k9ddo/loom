@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 
 from dev import backup_loom, restore_loom  # noqa: E402
 from dev._ch_target import CHTarget  # noqa: E402
+from server.core.schema import staging_tables  # noqa: E402
 from server.core.schema.vector_codec_ddl import CODEC_SETTINGS_SQL  # noqa: E402
 from tests.unit.codec_states import PAIRS, SENT, USABLE, codec_rows, settings  # noqa: E402
 
@@ -464,16 +465,16 @@ def test_a_replicated_tables_staging_copy_is_local() -> None:
         "CREATE TABLE drill.t (`k` UInt32, `ver` UInt64) ENGINE = "
         "ReplicatedReplacingMergeTree('/clickhouse/tables/t', 'r1', ver) ORDER BY k"
     )
-    out = restore_loom.staging_engine_ddl(ddl, "`drill`.`_restore_t`")
+    out = staging_tables.staging_engine_ddl(ddl, "`drill`.`_restore_t`")
     assert out == (
         "CREATE TABLE `drill`.`_restore_t` (`k` UInt32, `ver` UInt64) ENGINE = "
         "ReplacingMergeTree(ver) ORDER BY k"
     )
     plain = "ReplicatedMergeTree('/p/{uuid}', '{replica}') ORDER BY k"
-    assert restore_loom.staging_engine_ddl(f"CREATE TABLE d.t (k UInt8) ENGINE = {plain}", "s") == (
-        "CREATE TABLE s (k UInt8) ENGINE = MergeTree() ORDER BY k"
-    )
-    assert restore_loom.staging_engine_ddl(ddl.replace("Replicated", ""), "s") is None
+    assert staging_tables.staging_engine_ddl(
+        f"CREATE TABLE d.t (k UInt8) ENGINE = {plain}", "s"
+    ) == ("CREATE TABLE s (k UInt8) ENGINE = MergeTree() ORDER BY k")
+    assert staging_tables.staging_engine_ddl(ddl.replace("Replicated", ""), "s") is None
 
 
 def test_the_restore_stages_a_replicated_table_locally_unless_the_database_is_replicated(

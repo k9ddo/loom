@@ -68,6 +68,19 @@ def open_sealed(purpose: str, enc: str) -> str | None:
         return None
 
 
+def sealed_from(purpose: str, enc: str, root: str) -> str | None:
+    """`enc`, sealed under another deployment's root secret `root`, sealed again under this
+    one's: what an absorb writes for a value it brings (`server/cli/instance_absorb.py`).
+    None when `root` does not open it."""
+    from cryptography.fernet import InvalidToken
+
+    try:
+        plain = _fernet(purpose, root).decrypt(enc.encode())
+    except InvalidToken:
+        return None
+    return str(_fernet(purpose, str(settings.jwt_secret)).encrypt(plain).decode())
+
+
 def resealed(purpose: str, enc: str) -> str | None:
     """`enc` sealed again under the root secret when only
     LOOM_JWT_SECRET_PREVIOUS opens it; None when it already opens with the

@@ -388,13 +388,13 @@ async def _require_carried(ids: list[str], ch: _CHClient) -> None:
 
 async def _end_ledger_transfers(ids: list[str], ch: _CHClient) -> None:
     """Leave each transfer of `ids` deleted in the ledger, at the version no later write
-    replaces, with no map, result, error or older version."""
+    replaces, with no map, result, error, credentials or older version."""
     params = {"ids": ids, "deleted": DELETED_VERSION}
     await ch.execute(
         "INSERT INTO loom.instance_transfers SELECT * REPLACE ("
         "{deleted:UInt64} AS version, 'deleted' AS status, '' AS map_yaml, "
-        "'' AS result, '' AS error) FROM (SELECT * FROM loom.instance_transfers FINAL "
-        "WHERE id IN {ids:Array(String)})",
+        "'' AS result, '' AS error, '' AS sealed) "
+        "FROM (SELECT * FROM loom.instance_transfers FINAL WHERE id IN {ids:Array(String)})",
         params=params,
     )
     # The org rows are the only way back to a transfer: keep them until every

@@ -148,7 +148,7 @@ async def ch_record(ch: Any) -> dict[str, Any]:
     if ch_authority["authority"] == "migrating":
         raise Refused(
             "ClickHouse records `migrating`: the switch has begun; finish it with "
-            "`loom authority migrate --apply`, or undo it with `--abort`"
+            "`loom authority switch --apply`, or undo it with `loom authority switch --abort`"
         )
     if ch_authority["authority"] != "clickhouse":
         raise Refused(f"this deployment's memory authority is already {ch_authority['authority']}")

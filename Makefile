@@ -1,4 +1,4 @@
-.PHONY: bootstrap dev dev-cloud down down-all migrate migrate-status migrate-dry schema-dump schema-check bench-matrix server frontend-build frontend-dev init onboard test test-unit test-integration test-integration-lite test-sdk-adapters test-mixed-version write-shapes write-parity test-unit-cov ingest bench bench-quick bench-algorithm-gate bench-capture-precision bench-quality-gate bench-revision bench-revision-dry bench-raw-vs-extracted bench-code-intel-dry bench-code-portability-dry bench-code-intel bench-code-legs bench-clickgap-replay bench-living-docs lint format format-check typecheck mypy-gate install clean bench-clickgap-golden check-alerts
+.PHONY: bootstrap dev dev-cloud down down-all migrate migrate-status migrate-dry schema-dump schema-check bench-matrix server frontend-build frontend-dev init onboard test test-unit test-integration test-integration-lite test-sdk-adapters test-mixed-version test-deployment-moves write-shapes write-parity test-unit-cov ingest bench bench-quick bench-algorithm-gate bench-capture-precision bench-quality-gate bench-revision bench-revision-dry bench-raw-vs-extracted bench-code-intel-dry bench-code-portability-dry bench-code-intel bench-code-legs bench-clickgap-replay bench-living-docs lint format format-check typecheck mypy-gate install clean bench-clickgap-golden check-alerts
 
 # Interpreter for the python-invoking targets: the local .venv, which CI also
 # builds from uv.lock (`uv sync --locked`).
@@ -198,6 +198,14 @@ test-sdk-adapter-%:
 # instead).
 test-mixed-version:
 	$(PYTHON) scripts/gates/mixed_version.py $(if $(BASE),--base $(BASE),) $(if $(REQUIRE),--require,)
+
+# The upgrade from the newest release (BASE overrides it), every move up the deployment
+# ladder and team deployments absorbed into a central one of each shape, on throwaway
+# ClickHouse and Postgres containers (docker), the same data read back after each; BULK
+# adds that many memories and agent events, STAGES picks some of ladder, lite, consolidate
+# and consolidate-pg.
+test-deployment-moves:
+	$(PYTHON) scripts/gates/deployment_moves.py $(if $(BASE),--base $(BASE),) $(if $(BULK),--bulk $(BULK),) $(if $(REQUIRE),--require,) $(foreach s,$(STAGES),--stage $(s))
 
 # Rewrites the statement-shape snapshots of the storage authority the server at
 # LOOM_BASE_URL runs (tests/snapshots/mode_shapes/<authority>/): the ClickHouse

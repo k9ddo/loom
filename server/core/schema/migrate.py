@@ -66,6 +66,7 @@ from server.core.schema import (
     partition_layout,
     preflight,
     table_rebuild,
+    upgrade_floor,
     vector_index_ddl,
     view_cutover,
 )
@@ -1222,6 +1223,11 @@ def main(
     if report.stranded:
         # Fail closed: running the baseline would skip the replaced files this
         # database lacks, and recording it would claim their schema.
+        return 1
+    if mig_dir.resolve() == MIGRATIONS_DIR.resolve() and (
+        older := upgrade_floor.refusal("ClickHouse", applied, upgrade_floor.CLICKHOUSE)
+    ):
+        print(f"  ✗ {older}", file=sys.stderr)
         return 1
 
     if _plain_install_refused(ch):

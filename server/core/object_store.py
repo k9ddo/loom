@@ -532,6 +532,25 @@ async def read(loc: Location) -> bytes | None:
             raise _failed("read", loc.uri(), e) from e
 
 
+def copy_between(src: Location, dst: Location) -> None:
+    """Copy the object at `src` to `dst` inside the store, no bytes passing through this
+    process, with this deployment's client, off any event loop: an absorb's copy of the
+    original another deployment keeps (`server/cli/absorb_objects.py`)."""
+    try:
+        _client().copy({"Bucket": src.bucket, "Key": src.key}, dst.bucket, dst.key)
+    except _store_errors() as e:
+        raise _failed("copy", src.uri(), e) from e
+
+
+def readable(loc: Location) -> bool:
+    """Whether this deployment's client reads the object at `loc`, off any event loop."""
+    try:
+        _client().head_object(Bucket=loc.bucket, Key=loc.key)
+    except _store_errors():
+        return False
+    return True
+
+
 async def stream(loc: Location) -> AsyncGenerator[bytes, None]:
     """The object's bytes as chunks, under one of the stream slots; none when it
     is gone. A store that fails partway raises, as a failed read does."""

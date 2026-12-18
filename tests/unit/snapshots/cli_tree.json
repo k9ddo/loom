@@ -57541,16 +57541,466 @@
            "metavar": null
           }
          ]
+        },
+        "status": {
+         "prog": "loom deployment status",
+         "usage": null,
+         "description": null,
+         "epilog": null,
+         "formatter_class": "argparse:HelpFormatter",
+         "add_help": true,
+         "allow_abbrev": true,
+         "defaults": {
+          "func": "server.cli.deployment:_cmd_status"
+         },
+         "groups": [
+          {
+           "title": "positional arguments",
+           "description": null,
+           "dests": []
+          },
+          {
+           "title": "options",
+           "description": null,
+           "dests": [
+            "help",
+            "json",
+            "moves"
+           ]
+          }
+         ],
+         "mutually_exclusive": [],
+         "arguments": [
+          {
+           "option_strings": [
+            "-h",
+            "--help"
+           ],
+           "dest": "help",
+           "action": "_HelpAction",
+           "default": "==SUPPRESS==",
+           "const": null,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "show this help message and exit",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--json"
+           ],
+           "dest": "json",
+           "action": "_StoreTrueAction",
+           "default": false,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "Print the deployment.status answer",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--moves"
+           ],
+           "dest": "moves",
+           "action": "_StoreAction",
+           "default": 20,
+           "const": null,
+           "choices": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59,
+            60,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            69,
+            70,
+            71,
+            72,
+            73,
+            74,
+            75,
+            76,
+            77,
+            78,
+            79,
+            80,
+            81,
+            82,
+            83,
+            84,
+            85,
+            86,
+            87,
+            88,
+            89,
+            90,
+            91,
+            92,
+            93,
+            94,
+            95,
+            96,
+            97,
+            98,
+            99,
+            100,
+            101,
+            102,
+            103,
+            104,
+            105,
+            106,
+            107,
+            108,
+            109,
+            110,
+            111,
+            112,
+            113,
+            114,
+            115,
+            116,
+            117,
+            118,
+            119,
+            120,
+            121,
+            122,
+            123,
+            124,
+            125,
+            126,
+            127,
+            128,
+            129,
+            130,
+            131,
+            132,
+            133,
+            134,
+            135,
+            136,
+            137,
+            138,
+            139,
+            140,
+            141,
+            142,
+            143,
+            144,
+            145,
+            146,
+            147,
+            148,
+            149,
+            150,
+            151,
+            152,
+            153,
+            154,
+            155,
+            156,
+            157,
+            158,
+            159,
+            160,
+            161,
+            162,
+            163,
+            164,
+            165,
+            166,
+            167,
+            168,
+            169,
+            170,
+            171,
+            172,
+            173,
+            174,
+            175,
+            176,
+            177,
+            178,
+            179,
+            180,
+            181,
+            182,
+            183,
+            184,
+            185,
+            186,
+            187,
+            188,
+            189,
+            190,
+            191,
+            192,
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200
+           ],
+           "nargs": null,
+           "type": "builtins:int",
+           "required": false,
+           "help": "The latest moves listed, 1 to 200 (default 20)",
+           "metavar": "N"
+          }
+         ]
+        },
+        "move": {
+         "prog": "loom deployment move",
+         "usage": null,
+         "description": null,
+         "epilog": null,
+         "formatter_class": "argparse:HelpFormatter",
+         "add_help": true,
+         "allow_abbrev": true,
+         "defaults": {
+          "func": "server.cli.deployment_move:_cmd_move"
+         },
+         "groups": [
+          {
+           "title": "positional arguments",
+           "description": null,
+           "dests": []
+          },
+          {
+           "title": "options",
+           "description": null,
+           "dests": [
+            "help",
+            "to_clickhouse",
+            "to_postgres",
+            "parallel",
+            "verify",
+            "allow_live",
+            "release_source",
+            "apply"
+           ]
+          }
+         ],
+         "mutually_exclusive": [],
+         "arguments": [
+          {
+           "option_strings": [
+            "-h",
+            "--help"
+           ],
+           "dest": "help",
+           "action": "_HelpAction",
+           "default": "==SUPPRESS==",
+           "const": null,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "show this help message and exit",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--to-clickhouse"
+           ],
+           "dest": "to_clickhouse",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "the target ClickHouse, https://user@host:8443[/database]; its password from the URL or LOOM_MOVE_CH_PASSWORD. Omitted: the deployment stays on its ClickHouse",
+           "metavar": "URL"
+          },
+          {
+           "option_strings": [
+            "--to-postgres"
+           ],
+           "dest": "to_postgres",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "the target Postgres (the memory authority), or set LOOM_MOVE_PG_DSN to keep the password out of the process list",
+           "metavar": "DSN"
+          },
+          {
+           "option_strings": [
+            "--parallel"
+           ],
+           "dest": "parallel",
+           "action": "_StoreAction",
+           "default": 4,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "builtins:int",
+           "required": false,
+           "help": "tables copied at once (default 4)",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--verify"
+           ],
+           "dest": "verify",
+           "action": "_StoreAction",
+           "default": "hash",
+           "const": null,
+           "choices": [
+            "hash",
+            "count"
+           ],
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "check each copied partition by its row count and a sum of row hashes (hash, the default) or by its row count alone",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--allow-live"
+           ],
+           "dest": "allow_live",
+           "action": "_StoreTrueAction",
+           "default": false,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "copy while the source serves: a pre-copy pass, which records the partitions it copied; the run without it, with the source stopped, copies only what changed since and completes the move",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--release-source"
+           ],
+           "dest": "release_source",
+           "action": "_StoreTrueAction",
+           "default": false,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "let this deployment's stores serve again after they were moved away from",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--apply"
+           ],
+           "dest": "apply",
+           "action": "_StoreTrueAction",
+           "default": false,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "move; without it the plan is printed and nothing written",
+           "metavar": null
+          }
+         ]
         }
        },
        "aliases_of": {
-        "publish": "loom deployment publish"
+        "publish": "loom deployment publish",
+        "status": "loom deployment status",
+        "move": "loom deployment move"
        },
        "choices_help": [
         {
          "dest": "publish",
          "help": "Publish this env's configuration as the deployment's, replacing its root secret or LOOM_EMBEDDING_MODEL/DIM on purpose.",
          "metavar": "publish"
+        },
+        {
+         "dest": "status",
+         "help": "The deployment's shape, stores, memory authority and moves, and the moves open to it with their commands.",
+         "metavar": "status"
+        },
+        {
+         "dest": "move",
+         "help": "Move this deployment onto another ClickHouse, add Postgres, or both, every row with it: Loom Lite to a ClickHouse server, a server to ClickHouse Cloud, ClickHouse to ClickHouse and Postgres. Dry run by default.",
+         "metavar": "move"
         }
        ]
       }
@@ -59412,7 +59862,7 @@
          "defaults": {
           "dry_run": true,
           "apply_gated": false,
-          "func": "server.cli.instance:_cmd_import"
+          "func": "server.cli.instance:cmd_import"
          },
          "groups": [
           {
@@ -59535,11 +59985,436 @@
            "metavar": null
           }
          ]
+        },
+        "merge": {
+         "prog": "loom instance merge",
+         "usage": null,
+         "description": null,
+         "epilog": null,
+         "formatter_class": "argparse:HelpFormatter",
+         "add_help": true,
+         "allow_abbrev": true,
+         "defaults": {
+          "dry_run": true,
+          "apply_gated": false,
+          "func": "server.cli.instance_merge:run_merge"
+         },
+         "groups": [
+          {
+           "title": "positional arguments",
+           "description": null,
+           "dests": []
+          },
+          {
+           "title": "options",
+           "description": null,
+           "dests": [
+            "help",
+            "from_lite",
+            "from_env",
+            "from_url",
+            "from_bundle",
+            "from_token_file",
+            "orgs",
+            "namespaces",
+            "map",
+            "work",
+            "expect_plan",
+            "dry_run",
+            "dry_run"
+           ]
+          }
+         ],
+         "mutually_exclusive": [
+          {
+           "required": true,
+           "dests": [
+            "from_lite",
+            "from_env",
+            "from_url",
+            "from_bundle"
+           ]
+          },
+          {
+           "required": false,
+           "dests": [
+            "dry_run",
+            "dry_run"
+           ]
+          }
+         ],
+         "arguments": [
+          {
+           "option_strings": [
+            "-h",
+            "--help"
+           ],
+           "dest": "help",
+           "action": "_HelpAction",
+           "default": "==SUPPRESS==",
+           "const": null,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "show this help message and exit",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--from-lite"
+           ],
+           "dest": "from_lite",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "pathlib:Path",
+           "required": false,
+           "help": "A stopped Loom Lite's data directory, exported under its own settings and key",
+           "metavar": "PATH"
+          },
+          {
+           "option_strings": [
+            "--from-env"
+           ],
+           "dest": "from_env",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "pathlib:Path",
+           "required": false,
+           "help": "The settings file of a deployment whose stores this host reaches, exported under those settings",
+           "metavar": "FILE"
+          },
+          {
+           "option_strings": [
+            "--from"
+           ],
+           "dest": "from_url",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "A running deployment's address: its servers export the bundle for the token in --from-token-file",
+           "metavar": "URL"
+          },
+          {
+           "option_strings": [
+            "--from-bundle"
+           ],
+           "dest": "from_bundle",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "pathlib:Path",
+           "required": false,
+           "help": "A bundle `loom instance export` or `loom lite --export` wrote",
+           "metavar": "DIR"
+          },
+          {
+           "option_strings": [
+            "--from-token-file"
+           ],
+           "dest": "from_token_file",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "pathlib:Path",
+           "required": false,
+           "help": "With --from: a file holding a token that wields platform_admin on the source",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--org"
+           ],
+           "dest": "orgs",
+           "action": "_AppendAction",
+           "default": [],
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "A source org to bring, and the org it lands in when that is another name (repeat; default: Lite's org with --from-lite, the bundle's with --from-bundle)",
+           "metavar": "ORG[=TARGET]"
+          },
+          {
+           "option_strings": [
+            "--namespace"
+           ],
+           "dest": "namespaces",
+           "action": "_AppendAction",
+           "default": [],
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "Bring only this namespace of the orgs (repeat; default: every one)",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--map"
+           ],
+           "dest": "map",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "pathlib:Path",
+           "required": false,
+           "help": "A map file for namespaces and subjects; the --org renames are added to it",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--work"
+           ],
+           "dest": "work",
+           "action": "_StoreAction",
+           "default": "PosixPath('loom-merge')",
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "pathlib:Path",
+           "required": false,
+           "help": "Where the dry run keeps the bundle and map for --apply (default: ./loom-merge)",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--expect-plan"
+           ],
+           "dest": "expect_plan",
+           "action": "_StoreAction",
+           "default": "",
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "The digest the dry run printed: --apply refuses a plan that changed since",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--apply"
+           ],
+           "dest": "dry_run",
+           "action": "_StoreFalseAction",
+           "default": true,
+           "const": false,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "write the plan (default: dry run)",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--dry-run"
+           ],
+           "dest": "dry_run",
+           "action": "_StoreTrueAction",
+           "default": true,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "report what --apply would write, write nothing (the default)",
+           "metavar": null
+          }
+         ]
+        },
+        "absorb": {
+         "prog": "loom instance absorb",
+         "usage": null,
+         "description": null,
+         "epilog": null,
+         "formatter_class": "argparse:HelpFormatter",
+         "add_help": true,
+         "allow_abbrev": true,
+         "defaults": {
+          "dry_run": true,
+          "apply_gated": true,
+          "func": "server.cli.instance_absorb:_cli"
+         },
+         "groups": [
+          {
+           "title": "positional arguments",
+           "description": null,
+           "dests": []
+          },
+          {
+           "title": "options",
+           "description": null,
+           "dests": [
+            "help",
+            "from_clickhouse",
+            "from_postgres",
+            "orgs",
+            "source_secret_file",
+            "live",
+            "dry_run",
+            "dry_run"
+           ]
+          }
+         ],
+         "mutually_exclusive": [
+          {
+           "required": false,
+           "dests": [
+            "dry_run",
+            "dry_run"
+           ]
+          }
+         ],
+         "arguments": [
+          {
+           "option_strings": [
+            "-h",
+            "--help"
+           ],
+           "dest": "help",
+           "action": "_HelpAction",
+           "default": "==SUPPRESS==",
+           "const": null,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "show this help message and exit",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--from-clickhouse"
+           ],
+           "dest": "from_clickhouse",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": true,
+           "help": "The source's ClickHouse, https://user@host:8443[/database]; its password from the URL or LOOM_ABSORB_CH_PASSWORD",
+           "metavar": "URL"
+          },
+          {
+           "option_strings": [
+            "--from-postgres"
+           ],
+           "dest": "from_postgres",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "The source's Postgres, when it runs the Postgres memory authority (as this deployment must); its password from the DSN or LOOM_ABSORB_PG_PASSWORD",
+           "metavar": "DSN"
+          },
+          {
+           "option_strings": [
+            "--org"
+           ],
+           "dest": "orgs",
+           "action": "_AppendAction",
+           "default": [],
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": null,
+           "required": false,
+           "help": "An org of the source to bring (repeat; default: every org it holds)",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--source-secret-file"
+           ],
+           "dest": "source_secret_file",
+           "action": "_StoreAction",
+           "default": null,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "pathlib:Path",
+           "required": false,
+           "help": "A file holding the source's root secret (its LOOM_JWT_SECRET): the credentials it sealed are sealed again here; without it they stay behind",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--live"
+           ],
+           "dest": "live",
+           "action": "_StoreTrueAction",
+           "default": false,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "Copy while the source serves, holding back its accounts, grants and sign-in links; a later run without --live, with the source stopped, finishes",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--apply"
+           ],
+           "dest": "dry_run",
+           "action": "_StoreFalseAction",
+           "default": true,
+           "const": false,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "copy (default: dry run)",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--dry-run"
+           ],
+           "dest": "dry_run",
+           "action": "_StoreTrueAction",
+           "default": true,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "report what --apply would write, write nothing (the default)",
+           "metavar": null
+          }
+         ]
         }
        },
        "aliases_of": {
         "export": "loom instance export",
-        "import": "loom instance import"
+        "import": "loom instance import",
+        "merge": "loom instance merge",
+        "absorb": "loom instance absorb"
        },
        "choices_help": [
         {
@@ -59551,6 +60426,16 @@
          "dest": "import",
          "help": "Plan a bundle's import against this deployment and print it; with --apply and the plan's digest, write it.",
          "metavar": "import"
+        },
+        {
+         "dest": "merge",
+         "help": "Bring another installation's orgs here in one command: fetch its bundle, plan the import, and with --apply and the plan's digest write it.",
+         "metavar": "merge"
+        },
+        {
+         "dest": "absorb",
+         "help": "Bring every row of another deployment's orgs here, history included: copy while it serves (--live), then a last pass with it stopped lands its accounts and fences it.",
+         "metavar": "absorb"
         }
        ]
       }
@@ -60939,7 +61824,14 @@
         "ready_file",
         "stop_on_stdin_close",
         "restore_cleanup",
-        "apply"
+        "move",
+        "to_clickhouse",
+        "to_postgres",
+        "apply",
+        "export",
+        "out",
+        "orgs",
+        "namespaces"
        ]
       }
      ],
@@ -61068,6 +61960,51 @@
       },
       {
        "option_strings": [
+        "--move"
+       ],
+       "dest": "move",
+       "action": "_StoreTrueAction",
+       "default": false,
+       "const": true,
+       "choices": null,
+       "nargs": 0,
+       "type": null,
+       "required": false,
+       "help": "With Lite stopped: move its data directory onto a ClickHouse server (--to-clickhouse), with the Postgres memory authority beside it or not (--to-postgres), every row with it: `loom deployment move` under Lite's settings and key. A dry run unless --apply; serves nothing",
+       "metavar": null
+      },
+      {
+       "option_strings": [
+        "--to-clickhouse"
+       ],
+       "dest": "to_clickhouse",
+       "action": "_StoreAction",
+       "default": null,
+       "const": null,
+       "choices": null,
+       "nargs": null,
+       "type": null,
+       "required": false,
+       "help": "With --move: the target ClickHouse, https://user@host:8443[/database]; its password from the URL or LOOM_MOVE_CH_PASSWORD",
+       "metavar": "URL"
+      },
+      {
+       "option_strings": [
+        "--to-postgres"
+       ],
+       "dest": "to_postgres",
+       "action": "_StoreAction",
+       "default": null,
+       "const": null,
+       "choices": null,
+       "nargs": null,
+       "type": null,
+       "required": false,
+       "help": "With --move: the target Postgres, or set LOOM_MOVE_PG_DSN to keep the password out of the process list",
+       "metavar": "DSN"
+      },
+      {
+       "option_strings": [
         "--apply"
        ],
        "dest": "apply",
@@ -61078,7 +62015,67 @@
        "nargs": 0,
        "type": null,
        "required": false,
-       "help": "With --restore-cleanup: apply the cleanup",
+       "help": "With --restore-cleanup: apply the cleanup; with --move: move",
+       "metavar": null
+      },
+      {
+       "option_strings": [
+        "--export"
+       ],
+       "dest": "export",
+       "action": "_StoreTrueAction",
+       "default": false,
+       "const": true,
+       "choices": null,
+       "nargs": 0,
+       "type": null,
+       "required": false,
+       "help": "With Lite stopped: write its orgs into a bundle directory (--out) for `loom instance merge --from-bundle` or `loom instance import` on another deployment, under Lite's settings and key; serves nothing",
+       "metavar": null
+      },
+      {
+       "option_strings": [
+        "--out"
+       ],
+       "dest": "out",
+       "action": "_StoreAction",
+       "default": null,
+       "const": null,
+       "choices": null,
+       "nargs": null,
+       "type": null,
+       "required": false,
+       "help": "With --export: a new or empty directory",
+       "metavar": "DIR"
+      },
+      {
+       "option_strings": [
+        "--org"
+       ],
+       "dest": "orgs",
+       "action": "_AppendAction",
+       "default": null,
+       "const": null,
+       "choices": null,
+       "nargs": null,
+       "type": null,
+       "required": false,
+       "help": "With --export: an org to export (repeat; default: Lite's own)",
+       "metavar": null
+      },
+      {
+       "option_strings": [
+        "--namespace"
+       ],
+       "dest": "namespaces",
+       "action": "_AppendAction",
+       "default": null,
+       "const": null,
+       "choices": null,
+       "nargs": null,
+       "type": null,
+       "required": false,
+       "help": "With --export: only this namespace (repeat; default: every one)",
        "metavar": null
       },
       {
@@ -65933,6 +66930,107 @@
        "help": null,
        "metavar": null,
        "subcommands": {
+        "switch": {
+         "prog": "loom authority switch",
+         "usage": null,
+         "description": null,
+         "epilog": null,
+         "formatter_class": "argparse:HelpFormatter",
+         "add_help": true,
+         "allow_abbrev": true,
+         "defaults": {
+          "func": "server.cli.authority_switch:_cmd_switch"
+         },
+         "groups": [
+          {
+           "title": "positional arguments",
+           "description": null,
+           "dests": []
+          },
+          {
+           "title": "options",
+           "description": null,
+           "dests": [
+            "help",
+            "threads",
+            "apply",
+            "abort"
+           ]
+          }
+         ],
+         "mutually_exclusive": [
+          {
+           "required": false,
+           "dests": [
+            "apply",
+            "abort"
+           ]
+          }
+         ],
+         "arguments": [
+          {
+           "option_strings": [
+            "-h",
+            "--help"
+           ],
+           "dest": "help",
+           "action": "_HelpAction",
+           "default": "==SUPPRESS==",
+           "const": null,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "show this help message and exit",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--threads"
+           ],
+           "dest": "threads",
+           "action": "_StoreAction",
+           "default": 4,
+           "const": null,
+           "choices": null,
+           "nargs": null,
+           "type": "builtins:int",
+           "required": false,
+           "help": "ClickHouse read threads (default 4)",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--apply"
+           ],
+           "dest": "apply",
+           "action": "_StoreTrueAction",
+           "default": false,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "switch; without it the checks run and nothing is written",
+           "metavar": null
+          },
+          {
+           "option_strings": [
+            "--abort"
+           ],
+           "dest": "abort",
+           "action": "_StoreTrueAction",
+           "default": false,
+           "const": true,
+           "choices": null,
+           "nargs": 0,
+           "type": null,
+           "required": false,
+           "help": "undo a switch cut off before Postgres took the authority: ClickHouse records its own authority again, one epoch up, and the deployment serves as before",
+           "metavar": null
+          }
+         ]
+        },
         "migrate": {
          "prog": "loom authority migrate",
          "usage": null,
@@ -66100,9 +67198,15 @@
         }
        },
        "aliases_of": {
+        "switch": "loom authority switch",
         "migrate": "loom authority migrate"
        },
        "choices_help": [
+        {
+         "dest": "switch",
+         "help": "Switch a stopped deployment's memory authority from ClickHouse to the Postgres LOOM_PG_DSN names, copying what Postgres holds; run with LOOM_STORAGE_AUTHORITY=clickhouse. `loom deployment move --to-postgres` runs it.",
+         "metavar": "switch"
+        },
         {
          "dest": "migrate",
          "help": "Move the memory authority from ClickHouse to Postgres. Run it under a ClickHouse user of its own, with the deployment's LOOM_PG_DSN; every replica runs this build with that LOOM_PG_DSN before the first --precopy.",
@@ -72797,7 +73901,7 @@
     },
     {
      "dest": "deployment",
-     "help": "The configuration every replica checks itself against.",
+     "help": "The configuration every replica checks itself against, and moving the deployment onto other stores.",
      "metavar": "deployment"
     },
     {

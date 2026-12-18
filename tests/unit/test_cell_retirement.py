@@ -440,6 +440,7 @@ async def test_server_enrolls_after_pair_verification_before_first_cell_read(mon
     monkeypatch.setattr(main, "get_client", lambda: SimpleNamespace(connect=AsyncMock()))
     monkeypatch.setattr(boot, "require_clickhouse_ready", AsyncMock())
     monkeypatch.setattr(boot, "register_readiness_checks", lambda ch: None)
+    monkeypatch.setattr(boot, "refuse_moved_away", AsyncMock())
     monkeypatch.setattr(boot, "run_fenced_boot_migrations", migrations)
     monkeypatch.setattr(boot, "require_keeper", AsyncMock())
     monkeypatch.setattr(boot, "require_storage_authority", paired)

@@ -1,0 +1,324 @@
+# Deployment moves
+
+`loom deployment move` (`server/cli/deployment_move.py`) moves a deployment onto other
+stores with every row it holds, verified: up the ladder of shapes (Loom Lite, a ClickHouse
+server, ClickHouse beside the Postgres memory authority) or sideways onto other servers of
+the same shape, such as ClickHouse Cloud and ClickHouse Managed Postgres. The operator's
+procedure is in [moving a deployment](../operations/deployment-moves.md).
+
+## Why a copy of the stores
+
+A deployment is the rows of its stores: ClickHouse, and under the Postgres authority the
+Postgres schema `loom` ([storage authority](storage-authority.md)). Copying them whole
+keeps every identifier, hash chain, key, token and timestamp, so nothing has to be mapped,
+re-keyed or re-signed, and the copy can be checked row for row. The alternatives each lose
+something:
+
+| Alternative                                                                                    | Cost                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `loom instance merge`, `export` and `import` ([consolidation](../operations/consolidation.md)) | built to merge orgs into a deployment that serves others: it maps subjects to the target's accounts and leaves history, runs, tasks and conversations behind |
+| the portable dump (`dev/backup_loom.py`, `dev/restore_loom.py`)                                | ClickHouse over HTTP only (no chDB, no Postgres), files on the operator's disk                                                                               |
+| `pg_dump` and `clickhouse-backup`                                                              | client tools of the databases' versions on the operator's host, and no check that what landed is what was read                                               |
+| ClickHouse's `remote()` table function                                                         | the target must reach the source (Cloud rarely reaches a laptop's Lite), and an `INSERT … SELECT` fires the target's views                                   |
+
+The move streams each store's rows through the process that runs it, so the source and
+the target never connect to each other, and a Lite directory, a server behind a firewall
+and a managed service are all reachable.
+
+## Shapes and the ladder
+
+A shape is `lite`, `clickhouse` or `clickhouse+postgres`. A move goes up or sideways,
+never down (`check_direction`): moving from Postgres back to ClickHouse alone would
+rebuild the ClickHouse authority's tables from Postgres, a second migration with its own
+verification that no deployment needs. Lite moves only to a server. A cell of a cells
+deployment refuses: its placement in the router's directory moves with `loom cell`.
+
+From the source and the target, `steps_for` picks three steps: copy ClickHouse (the
+targets name another ClickHouse), copy Postgres (the source runs the Postgres authority)
+and switch the authority (the source runs the ClickHouse authority and the target names a
+Postgres).
+
+The shapes and the moves open to each are defined once, in
+`server/identity/domain/deployment_shapes.py`, which the CLI's direction check and
+`deployment.status` both read. Loom Lite keeps its settings file and root secret in its data
+directory, so `loom lite --move` runs the move as a child under them, holding Lite's lock;
+`loom deployment move` refuses a Lite source with the development secret, since its
+children would migrate and record under another root than the one that sealed Lite's
+saved credentials.
+
+`deployment.status` (and `loom deployment status`) reads the shape from the settings, the
+authority record, each store's version, and `loom.deployment_moves`, and lists the moves
+open to the shape with their commands. It answers a token that wields platform_admin, or
+anyone with auth off, as the admin routes do: the store addresses it names are no
+credential, and with auth off every route is open. It starts nothing. A move needs every
+process of the deployment stopped, the one serving the request included, and the copy runs
+for as long as the data takes, so it stays a CLI command; the alternative, a job a worker
+of the target runs, would need the target's settings before the target serves and a
+second way to stop the source.
+
+Bringing two installations into one is not a move. Their rows are sealed and signed under
+two root secrets, some keys derive from org names, and deployment-wide rows (accounts keyed
+by email, bot names, OAuth clients, revocations) collide, so a row copy would have to
+re-seal every sealed column and re-sign every chain. `loom instance merge` wraps the
+logical export and import instead, which map orgs, namespaces and subjects and write
+through the target's own write paths. It fetches the bundle from a Lite directory, a
+settings file or a running deployment's servers, and keeps it between the reviewed dry run
+and the apply: a second export would be a later bundle, with another plan digest.
+
+## Versions
+
+A deployment's version is what its stores applied: each store's migration ledger against
+the files a build carries (`server/identity/domain/deployment_versions.py`, read by
+`server/cli/deployment_version.py`). Three rules follow, so that no step changes a type and
+a version at once and none reads rows another version wrote:
+
+- **An upgrade keeps the type**, from the release line before (`server/core/schema/upgrade_floor.py`):
+  `loom migrate` and the boot refuse stores whose ledger stops short of that line's newest
+  migration, and name the release to upgrade to first. An empty ledger is a new deployment.
+  Each release sets the floor to the line it follows.
+- **A move changes the type of a deployment at this version.** `loom deployment move`
+  reads the source's ClickHouse and Postgres ledgers before its plan and refuses any
+  pending or unknown migration, and never migrates the source itself. A move run with
+  the build the deployment runs copies tables whose columns match by construction, and an
+  upgrade that failed half way cannot hide inside a move.
+- **A consolidation joins one type and one version.** An absorb compares the source's
+  ledgers and this deployment's with its build, and the two shapes; an export records the
+  source's shape and ledgers in the bundle manifest, and every import plan (the CLI's, the
+  transfer worker's, `loom instance merge`'s) refuses another shape or version. A merge
+  from a running deployment compares the servers' release before it asks them to export.
+  Each refusal names the upgrade or the move that settles it.
+
+The alternative, translating rows between versions or types inside an absorb or a merge,
+would put a second migration path beside the one every upgrade runs, for data that the
+ordinary upgrade and move already carry.
+
+## The ClickHouse copy
+
+`server/cli/move_ch.py` holds two clickhouse-connect clients of its own: one on the source
+(chDB's in-process client for Lite) and one on the target. The process's one client
+(`server/core/ch.py`) binds the deployment's server and decodes rows; the move never
+decodes a row, so no datetime is read in the host's zone.
+
+- **Both sides run this build's schema.** The source is migrated first, and the target is
+  prepared by this build's `loom ch-setup` and migrations, run as child processes under
+  the target's settings and the source's authority. `check_columns` refuses a table whose
+  stored columns differ.
+- **What is copied.** Every MergeTree-family and KeeperMap table of the database, except
+  the runner's ledgers and locks, the live process tables, the target's own analyst key
+  and the move's records (`NOT_COPIED`, each with its reason;
+  `tests/unit/test_deployment_move.py`). Views are not copied: the target's migrations
+  created them, and their target tables are copied as tables.
+- **A partition at a time.** A partition is read from the source in ClickHouse's Native
+  format and written as it arrives into a staging copy of the target's table, then replaces
+  the target's partition (`REPLACE PARTITION`). No materialized view fires on the target,
+  so a row lands once, in its own table, and a partition copied twice is replaced, not
+  doubled. The insert keeps materialized columns as stored and turns off deduplication and
+  merging on insert; merges are stopped on the staging table.
+- **Verified.** The source partition's active part set is read before and after the read:
+  unchanged, the read saw exactly those parts (else it is read again, up to five times).
+  The rows written must equal the rows a read of the source partition returns: the parts'
+  stored count, or a `count()` where a lightweight delete masked rows the parts still
+  store until a merge (`has_lightweight_delete`). The target partition must match the
+  source by its row count and a sum of `cityHash64` over every stored column. A collapsing
+  engine whose staging copy merged on arrival is checked by its `FINAL` count instead.
+- **Recorded.** Each verified partition is recorded on the target in
+  `loom.move_partitions` with the hash of the source part set it was read from. A later run
+  of the same move copies only partitions whose part set changed, and drops target
+  partitions the source no longer holds. That makes a stopped run resumable and a pass
+  made while the source serves (`--allow-live`) a pre-copy that leaves the stop only what
+  changed since.
+- **Another partition layout.** Under the Postgres authority the migrations create the
+  memory tables and the tenant tables without a partition key
+  ([partitioning](clickhouse.md#partitioning-and-ttl)), so a table can be partitioned on
+  one side and not the other. Such a table is copied whole into one staging copy of the
+  target's table, whose partitions then replace the target's; it is checked and recorded
+  whole, under the partition id `*`.
+- **KeeperMap tables** are copied key by key after the target's keys are removed, and
+  checked by their key count.
+
+## The Postgres copy
+
+`server/cli/move_pg.py` copies schema `loom` between two Postgres databases on asyncpg
+connections of its own:
+
+- The target is migrated by this build's Postgres migrations on a session of its own
+  (`pg_migrate.migrate` with the move's connection): the deployment check of `loom
+migrate` would refuse a database that records no authority yet.
+- Every copied table on the target is emptied in one `TRUNCATE`, then each is copied
+  whole with `COPY`, its binary form between servers of one major version and its text
+  form otherwise. The tables a foreign key references are copied in an earlier round than
+  the tables that reference them. Each table's copy is one transaction with its user
+  triggers off: a copied row already holds what a trigger derived at the source, and the
+  task counters' statement triggers would count every task twice.
+- A partitioned table's partitions the target lacks (the journal's past hours) are created
+  first with the source's bounds; generated columns are left to the target.
+- Every sequence takes the source's value, and every table is checked by its row count
+  and a sum of `hashtextextended` over its row's text, rendered in fixed session forms on
+  both sides.
+- Not copied: the migration ledger (the target's own), the process leases and heartbeats,
+  and the cell tables, which a deployment that is not a cell leaves empty (the move refuses
+  one that is not empty).
+
+## The switch to Postgres
+
+Moving a ClickHouse deployment to `clickhouse+postgres` runs `loom authority switch`
+([the offline switch](authority-migration.md#the-offline-switch)) under the target's
+ClickHouse and the target Postgres, then `loom migrate` under the Postgres authority, which
+runs the first boot's one-time steps. A target ClickHouse is migrated under the source's
+authority, so the switched deployment keeps the partitions its tables had, as a switch in
+place does.
+
+## Records and fences
+
+Each store keeps `loom.deployment_moves`, one row per move and role (`source`, `target`),
+replaced as the move's state changes: `copying`, then `moved`, and for the source
+`released` once the operator lets it serve again. Two fences keep two copies of one
+deployment from serving at once:
+
+- **The source's ClickHouse.** At boot, before Postgres or the migrations, a server whose
+  ClickHouse records itself the source of a completed move refuses to start, naming the
+  target (`server/core/moved_away.py`). `loom deployment move --release-source` writes
+  `released`.
+- **The authority epoch.** A Postgres copy gives the target's authority record the next
+  epoch, in the target ClickHouse first and then the target Postgres. A process pointed at
+  the target ClickHouse and the source Postgres (one setting changed, another forgotten)
+  finds two epochs and refuses (`pg.same_deployment`). The epoch fences the source's
+  Postgres where only Postgres moved and the ClickHouse is shared.
+
+Nothing is deleted from the source.
+
+## Absorbing an installation
+
+`loom instance absorb` (`server/cli/instance_absorb.py`, `server/cli/consolidate_ch.py`)
+copies every row some orgs hold in another deployment's ClickHouse into this deployment's
+tables, which serve other orgs. It is the move's copy narrowed to the orgs and appending
+instead of replacing:
+
+- **Which tables.** Every table with an `org` column the live schema has, read from
+  `system.columns`, as an org's erasure reads them, except `NOT_CARRIED`: the move's own
+  records, leases and claims of the source's processes, caches, request replays and
+  sign-in sessions. A KeeperMap table holds only leases and is skipped.
+- **Appending.** The orgs are new here (`held_orgs` refuses one this deployment holds),
+  so their rows collide with none: ids are random, every content key starts with `org`,
+  and accounts are rows of their org. Each source partition's rows of the orgs are read
+  into a staging copy of this deployment's table and attached with `ATTACH PARTITION …
+FROM`, which appends parts beside the other orgs' and fires no materialized view; the
+  views' own tables are copied as tables. A table the two sides partition differently is
+  copied whole.
+- **Values tied to a deployment.** A credential sealed under the source's root secret is
+  opened with it and sealed again under this one's (`secrets_at_rest.sealed_from`); the
+  crawl approval names the source's scope and signing authority and is cleared. A bot is
+  keyed by name across the deployment, so one is copied only under a name no other org's
+  bot holds here, and never one that wields platform_admin, which reaches every org. Values
+  derived from the org's name (person tags, personal collection names, suppression hashes,
+  `audit_log.row_hash`) stay valid because the org keeps its name; renaming an org on the
+  way in would have to recompute each of them, so a rename goes through
+  `loom instance merge`.
+- **Passes and the cutover.** Each attached partition is recorded in `move_partitions`
+  under the absorb's id with the source's part set. A later run copies again only a
+  partition whose parts changed, after deleting the orgs' rows the earlier pass attached
+  there (the orgs held nothing here before the first pass, so those rows are the absorb's
+  own). A pass while the source serves (`--live`) holds back the identity tables
+  (`IDENTITY_LAST`), so nobody signs in to an org still landing; the last pass, with the
+  source stopped, attaches them and records the absorb in this deployment's
+  `deployment_moves` (state `moved`). A later run of the same absorb reads that row and
+  copies nothing: a copy then would bring the source's fence along.
+- **Fencing the source.** Once no active org of the source is left, the source's
+  `deployment_moves` takes the row a move writes (role `source`, state `moved`), and its
+  boot refuses. When it keeps other orgs, the absorbed ones are suspended in its own org
+  directory (`loom.org_directory`, as `org.update` would write them), which its gate and
+  workers already refuse with auth on, and its row takes state `copied`, which no boot
+  reads. Either is written after this deployment's record, so a run that stopped between
+  the two finishes the fence on its rerun; a source with a row for the absorb already is
+  left as it stands, so a released source stays released.
+- **Under the Postgres authority** (`server/cli/consolidate_pg.py`), both sides run it
+  and the last pass also copies the orgs' Postgres rows, before the identity tables land
+  (`Absorb.before_identity`), so nobody of the orgs has written here when it runs. It is
+  one transaction on this deployment's Postgres: delete the orgs' rows an earlier run that
+  stopped committed, copy each carried table's rows of the orgs in foreign-key order with
+  the triggers on (the task counts are derived from the copied tasks), compare each
+  table's count and row-hash sum with the source's, commit. Its record in
+  `move_partitions` (table `postgres`) keeps a rerun from copying again once identity has
+  landed. Every Postgres org table has one class, checked against the erasure's list:
+  carried; a queue to the source's ClickHouse, which must be empty (`OWED`: a delivery
+  there would name a ClickHouse whose copy is here already, and a re-sent task event
+  would land twice); left behind (the source's sends, claims, enrolled workers, replays,
+  cache counters); or derived (`task_counts`). The copy needs the journal's hourly
+  partitions for the rows' hours: its session holds the journal's partition lock, adds
+  them with the partition worker's statements, and keeps the drops off until it commits.
+  Each sequence is raised to the source's value, never lowered. A source of this shape
+  is absorbed whole: off a cell it keeps no org directory, so it could not refuse the
+  orgs it gave away. A ClickHouse-only source moves up to this shape first: building an
+  org's Postgres rows from ClickHouse is the authority switch's work, not the absorb's.
+- **The caches.** The landing ends as a write of the orgs' grants does
+  (`grant_cache.changed` for each kind, and under the Postgres authority a bump of the
+  orgs' cache generations with its notices), so this deployment's processes serve the
+  orgs without a restart.
+- **On the servers.** `instance.absorb` queues the same absorb as an instance transfer of
+  kind `absorb`, which the `instance_transfers` worker runs, one transfer at a time, with
+  `instance_absorb.absorb` in a thread: the engine takes the request whole
+  (`instance_absorb.Request`) and reports each line to a callback, which the worker saves
+  in the transfer's `result` every 30 seconds. The transfer keeps the source's addresses
+  with no password in `source` and the passwords and root secret in `sealed`, sealed under
+  this deployment's root secret (`absorb_source.SEALED_PURPOSE`). A pass that ends, done
+  or failed, writes `sealed` empty and drops the row's earlier versions; a delete and an
+  erasure blank it as they blank an import's map. The thread asks `Absorb.stop` before
+  each table and partition: when the worker's wait ends early (its pass cut off, its claim
+  lost), the stop turns true and the worker waits for the thread, so no claim is let go
+  while a copy runs, and the next run resumes from the record. The source's orgs are named
+  in the transfer's org index before a row of them lands, so an erasure of one finds the
+  absorb. No replica serves or runs an absorb until every replica runs the migration that
+  adds the two columns (`ABSORB_MIGRATION`): an older worker would read one as an upload.
+- **Originals in a bucket.** An original the source keeps as an object is copied, inside
+  the store, into this deployment's bucket under its own prefix, keeping the key's last
+  four segments (`<org>/<namespace>/<sha256>/<write id>`), before the row naming it lands;
+  the row's `location` names the copy (`server/cli/absorb_objects.py`, one expression in
+  ClickHouse and one in Postgres, the same mapping as the Python one). This deployment then
+  reads and erases its own objects, and the source deleting its copy of an org deletes
+  none of them. A copy whose rows took longer than half of `document_blob_min_age_seconds`
+  to land is copied again, since the blob GC deletes an original no row names once it is
+  that old.
+- **What it refuses.** Two deployments of different types or versions, originals in a
+  bucket this deployment has no bucket to copy into, cannot read, or shares keys with (an
+  erasure deletes an org's originals by prefix), and an org or namespace with retention of
+  its own, whose rows this deployment's TTLs would expire by its defaults until its
+  reconcile installed the source's values.
+
+## Tests
+
+- `tests/unit/test_deployment_move.py`: the ladder, the steps, the URL, the tables each
+  copy leaves out, the row hash, the Postgres copy order, and the record rows.
+- `scripts/gates/deployment_scenario.py`: seeds a deployment over the API (memory with
+  revisions, a delete, a pin, a blacklist entry, a document and its original file, a
+  grant, a run, an inbox task, a conversation, a procedure) and a volume of each kind
+  (memories spread over many end users, a grant per member, documents with their original
+  files), and verifies it on another, with a new write read back. Each move and upgrade
+  path runs it before and after.
+- `scripts/gates/deployment_moves.py` (CI job `deployment-moves`,
+  `make test-deployment-moves`): the newest release seeds an empty ClickHouse of the
+  release its chart pins and indexes a repository, a move with this build refuses the
+  deployment until it is upgraded, and this build upgrades it in place; 200,000 agent events over
+  three months and 3,000 memories are added; then the deployment moves onto another
+  ClickHouse, takes Postgres beside it through the switch, and moves onto another
+  ClickHouse and a newer Postgres major. After each step the target serves, the scenario
+  verifies, a sample of the memories and the event count read back, and the stores moved
+  away from refuse to boot. A Loom Lite installation moves to ClickHouse and Postgres in
+  one command, once CI installs the chDB engine Lite pins. Team deployments are then
+  absorbed into a central one that serves an org of its own: on ClickHouse, one by a pass
+  while it serves and a last one once it stopped, one org at a time from a team that keeps
+  serving its other org, which then refuses the absorbed one, and a third merged in by its
+  address under another org name; on ClickHouse and Postgres, a team whose queues drained
+  before it stopped. A team that started on the newest release is refused until it is
+  upgraded in place (on ClickHouse and Postgres, the upgrade of that type). The teams keep
+  their originals in buckets of their own or under prefixes of their own, which they
+  empty once absorbed. Every org reads back on the central deployment without a restart,
+  an absorbed one whole with its code index and original files, and each source left
+  empty refuses to boot.
+- `tests/unit/test_absorb_tables.py`, `tests/unit/test_absorb_postgres.py`: each table an
+  absorb copies, leaves behind or derives, the refusals, the source's fence, and the order
+  of the Postgres copy. `tests/unit/test_instance_absorb_op.py`: `instance.absorb`'s
+  sealed credentials, the worker's run and report, a refusal, and the stop of a pass cut
+  off. `tests/unit/test_absorb_objects.py`: the originals' key mapping in Python and in
+  ClickHouse, the roots that share keys, and the copies made before the rows.
+  `tests/unit/test_deployment_versions.py`: the version and type rules, the upgrade
+  floor in both migrators, the move's and the import's refusals.

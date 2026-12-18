@@ -8,6 +8,32 @@ is the operator side. How a client sees unknown and removed fields is in the [HT
 reference](../reference/http-api.md#unknown-and-removed-fields). Which releases get fixes, and which
 SDK works with which server: [supported versions](./supported-versions.md).
 
+An upgrade keeps the deployment's stores and its type. Moving it onto others (Loom Lite to
+a ClickHouse server, a self-managed ClickHouse to ClickHouse Cloud, adding the Postgres
+memory authority) is a [deployment move](./deployment-moves.md), run with the build you
+upgraded to. The two never run at once: a ClickHouse deployment on 1.4 upgrades in place
+to this release, then moves to ClickHouse and Postgres, and `loom deployment move` refuses
+stores that are not at its build's version.
+
+## Which release upgrades to which
+
+A release upgrades from the release line before it (N-1), on the type the deployment has.
+This release upgrades from 1.4: every 1.4 build ends at ClickHouse migration 119 and
+Postgres migration 014. `loom migrate` and the boot refuse stores whose migration ledger
+stops short of those, with `this deployment is older than Loom 1.4, the release this
+version upgrades from`: upgrade to the newest 1.4 release first and let it migrate, then
+to this one. A new deployment, with no ledger yet, is not an upgrade. From 1.4, a
+deployment that holds a code index runs the table rebuild of `loom.code_chunks` (migration
+165) in step 2 of the [upgrade procedure](#upgrade-procedure) before the new build boots:
+the boot refuses the file while the old table holds rows. The deployment-moves gate
+(`scripts/gates/deployment_moves.py`) upgrades a ClickHouse deployment and a ClickHouse and
+Postgres deployment from the last release, with every kind of state, a volume of users,
+memories and documents with their original files, and an indexed repository, runs that
+rebuild, and reads them all back.
+
+[Consolidating installations](./consolidation.md) joins deployments of one type and one
+version: upgrade each team's deployment in place first.
+
 ## How migrations run
 
 The journal, numbering, runner directives and the rules for writing a migration are in
@@ -2149,4 +2175,5 @@ changed between two builds with `scripts/codegen/wire_changelog.py <previous> <n
 - [Deployment](./deployment.md#zero-downtime-pair): the pair that makes an upgrade a swap
 - [Migrations](../development/migrations.md): the rules a new migration follows
 - [Rolling upgrades](../architecture/rolling-upgrades.md): the rules for builds N-1 and N
+- [Deployment moves](./deployment-moves.md): onto other stores, with every row
 - [Troubleshooting](./troubleshooting.md#migrations-pending-or-checksum-drift)

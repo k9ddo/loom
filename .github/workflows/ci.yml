@@ -2515,7 +2515,8 @@ jobs:
     env:
       # Off until the chdb-core release Lite pins (lite/pyproject.toml) is on PyPI, where
       # every install of Lite comes from. The pull request that turns the check on deletes
-      # this switch and the conditions on it, and is the check's first run.
+      # this switch, the one in deployment-moves and the conditions on them, and is the
+      # check's first run.
       CHDB_CHECK: "off"
     steps:
       - name: The chdb check is off
@@ -2595,6 +2596,56 @@ jobs:
       # head migrates a schema the published build created.
       - name: Published build event-view compatibility
         run: python scripts/gates/mixed_version.py --require --base 47b479dcdae4c089aef2690428fa4c9a8f54554c --schema-from-head
+
+  # The upgrade from the newest release, every move up the deployment ladder, and team
+  # deployments absorbed into a central one of each shape, the same data read back after each
+  # (scripts/gates/deployment_moves.py). The release runs on the ClickHouse its chart pins;
+  # the moves' targets on the resolved release.
+  deployment-moves:
+    needs: [validate-ref, clickhouse]
+    name: upgrade from the last release, deployment moves and an absorb
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LOOM_CLICKHOUSE_IMAGE: ${{ needs.clickhouse.outputs.image }}
+      # The Loom Lite stage waits for the chdb-core release Lite pins to be on PyPI, as
+      # tenant isolation (chdb) does; the pull request that turns that check on turns
+      # this one on too.
+      CHDB_CHECK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the release tags
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Install Loom from uv.lock
+        env:
+          PYTHON_PATH: ${{ steps.python.outputs.python-path }}
+        run: |
+          uv sync --locked --python "${PYTHON_PATH}" --extra dev --extra code
+          if [ "$CHDB_CHECK" = on ]; then
+            engine=$(sed -n 's/^ *"\(chdb-core==[^"]*\)".*/\1/p' lite/pyproject.toml)
+            uv pip install --python "$PWD/.venv/bin/python" "$engine"
+          fi
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Upgrade, moves and an absorb, with 3000 memories and 200000 agent events
+        run: >-
+          python scripts/gates/deployment_moves.py --require --bulk 200000
+          --work "$RUNNER_TEMP/moves" --stage ladder --stage consolidate --stage consolidate-pg
+          $([ "$CHDB_CHECK" = on ] && echo --stage lite)
+      - name: Upload the logs on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deployment-moves-logs
+          path: ${{ runner.temp }}/moves/*.log
 
   sdk-rust:
     needs: validate-ref

@@ -1982,9 +1982,34 @@ async def _reindex(orgs: list[str]) -> None:
             )
 
 
+def check_source_version(source: Mapping[str, Any]) -> None:
+    """Refuse a bundle another type or version of Loom wrote: a consolidation brings in a
+    deployment of this deployment's type and version (`deployment_versions`)."""
+    from server.cli.deployment_version import clickhouse_standing, postgres_standing
+    from server.core import pg
+    from server.identity.domain import deployment_versions as rules
+    from server.identity.domain.deployment_shapes import POSTGRES, shape_of
+    from server.settings import settings
+
+    shape, migrations = source.get("shape"), source.get("migrations")
+    if not isinstance(shape, str) or not isinstance(migrations, dict):
+        raise TransferRefused(
+            "the bundle does not name the Loom version and type that wrote it, as a release "
+            "before this one exports it: upgrade the source to this version, then export again"
+        )
+    if why := rules.shape_refusal(shape, shape_of(settings.storage, pg.authority())):
+        raise TransferRefused(why)
+    standings = [clickhouse_standing(list(migrations.get("clickhouse") or []))]
+    if shape == POSTGRES:
+        standings.append(postgres_standing(list(migrations.get("postgres") or [])))
+    if why := rules.source_refusal(standings):
+        raise TransferRefused(why)
+
+
 async def plan_import(ch: Any, bundle: Bundle, rules: MapFile) -> Planned:
     """The plan of importing `bundle` by `rules`, checked against the target: the CLI's
     and the transfer worker's, which write it with `apply`."""
+    check_source_version(bundle.manifest["source"])
     # The orgs the plan reads: the manifest's namespaces name them.
     orgs = sorted({rules.orgs.get(o, o) for o in bundle.manifest["namespaces"]})
     targets, signs_in = await load_target(ch, orgs)

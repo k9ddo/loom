@@ -127,6 +127,8 @@ ORG_LESS: dict[str, tuple[OrgLessClass, str]] = {
     ),
     "loom.signing_keys": ("deployment", "the deployment's token signing keys."),
     "loom.storage_authority": ("deployment", "the deployment's memory authority and epoch."),
+    "loom.deployment_moves": ("deployment", "the deployment moves this store took part in."),
+    "loom.move_partitions": ("deployment", "the partitions a deployment move copied here."),
     "loom.worker_status": ("deployment", "each worker pass's outcome and counts."),
     "loom.namespace_write_keys": (
         "dropped",

@@ -227,6 +227,43 @@ GENERIC_SQL_EXCLUSIONS = {
         ("_record_online", "INSERT INTO", "{schema}"): 1,
         ("_apply", "INSERT INTO", "{schema}"): 1,
     },
+    # `loom deployment move`: its staging copies and the target's partitions of the copied
+    # Loom tables, on the target's own ClickHouse, and the partitions and triggers of the
+    # copied Postgres tables, on the target's own Postgres; a cell refuses the move.
+    "server/cli/move_ch.py": {
+        ("_copy_table", "ALTER TABLE", "{quoted(target.database)}"): 1,
+        ("_copy_table", "DROP TABLE IF EXISTS", "{_staged(target, staging)}"): 1,
+        ("create_staging", "DROP TABLE IF EXISTS", "{staging}"): 1,
+        ("_copy_partition", "TRUNCATE TABLE", "{staging}"): 1,
+        ("_copy_partition", "ALTER TABLE", "{quoted(target.database)}"): 2,
+        ("_copy_relaid", "TRUNCATE TABLE", "{staging}"): 1,
+        ("_copy_relaid", "ALTER TABLE", "{quoted(target.database)}"): 2,
+        ("_copy_relaid", "DROP TABLE IF EXISTS", "{staging}"): 1,
+        ("_copy_keys", "TRUNCATE TABLE", "{target}"): 1,
+    },
+    # `loom instance absorb`: its staging copy of each Loom table, the attach of the orgs'
+    # rows to this deployment's table, and the delete of the rows an earlier pass attached
+    # there before a partition is copied again; a cell refuses the absorb.
+    "server/cli/consolidate_ch.py": {
+        ("_Unit.absorb", "DROP TABLE IF EXISTS", "{self._q(staging)}"): 1,
+        ("_Unit._copy", "TRUNCATE TABLE", "{self._q(staging)}"): 1,
+        ("_Unit._copy", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
+        ("_Unit._drop_ours", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
+    },
+    # Its Postgres copy: the delete of the orgs' rows a run that stopped committed, in the
+    # copy's transaction; a cell refuses the absorb.
+    "server/cli/consolidate_pg.py": {
+        ("absorb_postgres", "DELETE FROM", "{move_pg._qualified(name)}"): 1,
+    },
+    "server/cli/move_pg.py": {
+        ("_add_partitions", "CREATE TABLE", "{_qualified(name)}"): 1,
+        ("_copy_table", "ALTER TABLE", "{_qualified(table.name)}"): 2,
+    },
+    # A restore's and a move's staging table, built from the target table's own DDL.
+    "server/core/schema/staging_tables.py": {
+        ("staging_engine_ddl", "CREATE TABLE", "{staging}"): 1,
+        ("staging_ddl", "CREATE TABLE", "{staging}"): 1,
+    },
     # The vector index's ALTER over a fixed list of index tables, and the state rows of
     # an index spec's state table.
     "server/core/schema/vector_index_ddl.py": {
@@ -573,7 +610,7 @@ GENERIC_SQL_EXCLUSIONS = {
     # The memory journal's hourly partitions, each named from its hour: the next one made,
     # one past the horizon dropped.
     "server/memory/store/pg_journal.py": {
-        ("add_partition", "CREATE TABLE", "loom.{name}"): 1,
+        ("add_partition_in", "CREATE TABLE", "loom.{name}"): 1,
         ("_drop", "DROP TABLE", "loom.{name}"): 1,
     },
     # A reconcile's ClickHouse scratch table, and its bulk republication from it into the

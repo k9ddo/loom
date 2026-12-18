@@ -1,5 +1,5 @@
-"""The `instance.*` operations: a platform admin's exports, uploads and imports of whole
-orgs, which the transfer worker runs. Wire models are in models_instance.py."""
+"""The `instance.*` operations: a platform admin's exports, uploads, imports and absorbs of
+whole orgs, which the transfer worker runs. Wire models are in models_instance.py."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from server.identity.api.models_instance import (
     BundleGetPartInput,
     BundlePart,
     BundlePutPartInput,
+    InstanceAbsorbInput,
     InstanceExportInput,
     InstanceImportInput,
     Transfer,
@@ -35,6 +36,16 @@ def _import_subject(inp: InstanceImportInput, response: Any) -> dict[str, Any]:
     }
 
 
+def _absorb_subject(inp: InstanceAbsorbInput, response: Any) -> dict[str, Any]:
+    """The source's addresses as the transfer keeps them: no password, nor its root secret."""
+    return {
+        "transfer_id": response["id"],
+        "orgs": inp.orgs,
+        "source": response["source"],
+        "apply": inp.apply,
+    }
+
+
 def _part_subject(inp: BundleGetPartInput | BundlePutPartInput, response: Any) -> dict[str, Any]:
     """An upload's first part names no transfer: it is the one the part started."""
     return {"transfer_id": inp.transfer_id or response["id"], "seq": inp.seq}
@@ -56,7 +67,7 @@ def _op(name: str, inp: Any, out: Any, handler: Any, **kw: Any) -> Operation:
 
 # Their answers name other orgs' rows (a map, a plan, a bundle's bytes): the replay cache,
 # filed under the admin's org, keeps none of them (`replays`), so an erasure of those orgs
-# leaves no copy. A resent export or import starts another transfer.
+# leaves no copy. A resent export, import or absorb starts another transfer.
 OPERATIONS: list[Operation] = [
     _op(
         "instance.export",
@@ -77,6 +88,16 @@ OPERATIONS: list[Operation] = [
         replays=False,
         audit=True,
         audit_subject=_import_subject,
+    ),
+    _op(
+        "instance.absorb",
+        InstanceAbsorbInput,
+        Transfer,
+        h.handle_absorb,
+        idempotent=False,
+        replays=False,
+        audit=True,
+        audit_subject=_absorb_subject,
     ),
     # The rest change nothing a replay must reproduce.
     _op(

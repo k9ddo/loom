@@ -165,6 +165,8 @@ def booting(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "get_client", lambda: SimpleNamespace(connect=AsyncMock()))
     monkeypatch.setattr(boot, "require_clickhouse_ready", AsyncMock())
     monkeypatch.setattr(boot, "register_readiness_checks", lambda ch: None)
+    # The moved-away check has its own tests (test_deployment_move.py).
+    monkeypatch.setattr(boot, "refuse_moved_away", AsyncMock())
     monkeypatch.setattr(boot, "run_fenced_boot_migrations", unfenced)
     monkeypatch.setattr(settings, "boot_migrate", True)
 
