@@ -273,6 +273,68 @@ def test_the_reply_reads_text_usage_and_stop_reason() -> None:
     assert (reply.cached_in, reply.hidden, reply.stop_reason) == (50, 4, "content_filter")
 
 
+def _content(text: str, finish: str = "stop") -> dict:
+    return {
+        "choices": [{"message": {"content": text}, "finish_reason": finish}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+
+
+@pytest.mark.parametrize(
+    ("content", "answer"),
+    [
+        ('<think>plan the facts</think>\n\n{"a": 1}', '{"a": 1}'),
+        ("\n  <think>\n</think>\n\nTitle", "Title"),
+        # A thinking-only Qwen3 build: its chat template opens the block in the prompt,
+        # so the reply holds only the closing tag (as Ollama returned it).
+        ("We are given a query and three passages.\n</think>\n\n2,3,1", "2,3,1"),
+    ],
+)
+def test_a_reasoning_block_left_in_the_content_is_not_the_answer(content: str, answer: str) -> None:
+    assert ChatCompletions().reply(_content(content)).text == answer
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"facts": [{"text": "Qwen ends its reasoning with </think>"}]}',
+        '[{"text": "the tag </think> closes a block"}]',
+        "  plain text with no tags",
+    ],
+)
+def test_a_reply_that_only_quotes_the_tag_is_kept_whole(content: str) -> None:
+    assert ChatCompletions().reply(_content(content)).text == content
+
+
+def test_a_reply_cut_inside_its_reasoning_is_sent_once_more_with_room(monkeypatch) -> None:
+    from server.settings import settings
+
+    cut = _Resp(200, _content("<think>The user wants the facts. First, the", "length"))
+    sent = _complete("qwen3:4b", monkeypatch, [cut, _Resp(200, _OK)])
+    assert len(sent) == 2
+    # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
+    assert sent[1]["max_tokens"] == 100 + settings.llm_hidden_reasoning_reserve_max
+
+
+def test_a_capped_judge_verdict_that_quotes_the_tag_is_not_starved() -> None:
+    from bench.judges import achat
+
+    # Cut at the cap inside a value: the text is there, so no re-send.
+    verdict = '{"verdict": "no", "reason": "the answer stops at </think>'
+    sent: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=_content(verdict, "length"))
+
+    async def run() -> tuple[str, dict[str, int]]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await achat(client, "gpt-judge", "q", max_tokens=8, api_key="k")
+
+    assert asyncio.run(run())[0] == verdict
+    assert len(sent) == 1
+
+
 def test_the_bench_judge_shapes_its_chat_request_with_this_wire() -> None:
     from bench.judges import achat
 

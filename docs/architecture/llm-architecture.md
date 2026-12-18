@@ -471,6 +471,14 @@ A reply whose status is `failed` raises the HTTP error that its `error.code` sta
 (`server_error` a 500, `rate_limit_exceeded` a 429, any other code a 400), so the
 retries, the fallback and provider health treat it as that error.
 
+A chat-completions reply's text is the message `content` after a reasoning block a
+server without a reasoning parser leaves at its start: `<think>…</think>`, or text that
+ends at `</think>` when the model's chat template opened the block in the prompt, as
+thinking-only Qwen3 builds do. A reply that starts with `{` or `[` is kept whole, so
+JSON that quotes the tag in a value survives. A reply cut inside an opened block has no
+text, so a capped one is a starved reply and is re-sent once with room. Reasoning a
+server returns in a field of its own (`reasoning`, `reasoning_content`) is never read.
+
 **Structured output.** Callers pass `response_format={"type": "json_object"}` (or a
 `json_schema` format) in chat completions' shape. The local client passes it through; the
 OpenAI client sends it as the Responses `text.format`, a schema's `name`, `schema` and
@@ -517,6 +525,13 @@ traits once per model per process:
   reports become the model's reserve (twice the most seen, at most
   `LOOM_LLM_HIDDEN_REASONING_RESERVE_MAX`), added to every caller's cap. A reply that hit
   the cap with no visible text is re-sent once with the ceiling as its reserve.
+
+On a local server the lowest effort, `none`, is the thinking switch: Ollama 0.12.4 or
+later maps it to `think: false`, llama.cpp's server turns reasoning off, and vLLM sets
+`enable_thinking: false`. Loom sends no other thinking control (no `think` field,
+`/no_think` suffix or `chat_template_kwargs`), and a thinking-only model ignores this
+one. Ollama reports no reasoning tokens, so a model it serves learns no reserve; only the
+starved re-send gives a thinking model room there.
 
 The Vertex AI client sends an output cap with the same hidden-reasoning reserve, sends
 no reasoning effort and learns no other traits from its responses.

@@ -3,6 +3,9 @@
 `LocalLLMClient` speaks it to a server the operator runs, and the bench readers and
 judges (`bench/judges.py`) build their requests with it. The `openai` provider speaks
 the Responses API (server/llm/openai.py); the call around either is shared there.
+
+A reply's text is the message content after any reasoning block the server left at its
+start (`_answer`); reasoning a server returns in its own field is never read.
 """
 
 from __future__ import annotations
@@ -16,6 +19,24 @@ from server.llm.openai import Call, Reply, count, effort_for
 
 # The output cap's field OpenAI reads first.
 CAP_FIELD = "max_completion_tokens"
+
+# The tags of a reasoning block a server without a reasoning parser leaves in `content`.
+_OPEN, _CLOSE = "<think>", "</think>"
+
+
+def _answer(content: str) -> str:
+    """`content` after a reasoning block at its start: `<think>...</think>`, or text
+    that ends at `</think>` when the chat template opened the block in the prompt, as
+    thinking-only Qwen3 builds do. A reply cut inside an opened block has no answer yet,
+    so a capped one reads as starved and is re-sent with room. A reply that starts with
+    `{` or `[` is kept whole, so JSON that quotes the tag in a value survives; plain text
+    that quotes `</think>` loses what comes before it."""
+    text = content.lstrip()
+    opened = text.startswith(_OPEN)
+    _reasoning, close, rest = text.partition(_CLOSE)
+    if close and (opened or not text.startswith(("{", "["))):
+        return rest.lstrip()
+    return "" if opened else content
 
 
 @dataclass(frozen=True)
@@ -66,7 +87,7 @@ class ChatCompletions:
         tokens_in = count(data, "usage", "prompt_tokens")
         cached_in = count(data, "usage", "prompt_tokens_details", "cached_tokens")
         return Reply(
-            text=str((choice.get("message") or {}).get("content") or ""),
+            text=_answer(str((choice.get("message") or {}).get("content") or "")),
             tokens_in=tokens_in,
             tokens_out=count(data, "usage", "completion_tokens"),
             cached_in=min(cached_in, tokens_in),
