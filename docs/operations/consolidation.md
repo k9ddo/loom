@@ -343,8 +343,12 @@ answers 503 until every replica serves the absorb's columns.
 ```python
 admin = loom.Agent(org="ops", api_key=PLATFORM_ADMIN_TOKEN, base_url=CENTRAL)
 t = await admin.client.instance.absorb(
-    {"from_clickhouse": "https://loom@team-a-ch:8443/loom", "clickhouse_password": PW,
-     "live": True, "apply": True}
+    {
+        "from_clickhouse": "https://loom@team-a-ch:8443/loom",
+        "clickhouse_password": PW,
+        "live": True,
+        "apply": True,
+    }
 )
 t = await admin.instance.wait(t["id"])
 print("\n".join(t["result"]["lines"]))
