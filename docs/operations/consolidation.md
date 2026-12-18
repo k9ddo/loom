@@ -688,6 +688,18 @@ holds then, and leaves no row for a later run to find: as after a
 [restore](backup-and-recovery.md#undoing-changes-inside-a-namespace), run the same
 erasure again once the import finishes.
 
+## Where to use it
+
+Where a person or a program reaches each operation of this page that is not served the same
+way everywhere: the dashboard, the command line and MCP. HTTP and the five SDKs serve every
+operation.
+
+- `instance.absorb` ([reference](../reference/operations/instance.md#instanceabsorb)): in the
+  dashboard, **Absorb a deployment** under Deployment › Instance transfers;
+  `loom instance absorb`, which copies from this host, or `loom call instance.absorb`, which
+  queues the pass for the server's worker. Not served over MCP: it takes the source's
+  passwords and root secret, and a credential never passes through a chat.
+
 ## Related
 
 - [Backup and recovery](backup-and-recovery.md): full backups, and moving a deployment

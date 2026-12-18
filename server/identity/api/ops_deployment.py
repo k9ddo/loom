@@ -15,10 +15,13 @@ deployment_status = Operation(
     handler=handle_deployment_status,
     idempotent=True,
     # A platform admin's, on no namespace: with auth on the handler refuses any other
-    # token; with auth off it serves, as the admin routes do.
+    # token; with auth off it serves, as the admin routes do. It reads the deployment's own
+    # facts, so a token with a role map, at most admin on a namespace, is refused for its
+    # role rather than for naming no namespace.
     required_role=Role.PLATFORM_ADMIN,
     audit=False,
     skip_namespace_authz=True,
+    deployment_scoped=True,
 )
 
 OPERATIONS: list[Operation] = [deployment_status]

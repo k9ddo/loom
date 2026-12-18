@@ -53,6 +53,8 @@ def _part_subject(inp: BundleGetPartInput | BundlePutPartInput, response: Any) -
 
 def _op(name: str, inp: Any, out: Any, handler: Any, **kw: Any) -> Operation:
     # Every one is a platform admin's, on no namespace; the handler refuses any other token.
+    # Each acts on the deployment, so a token with a role map, at most admin on a namespace,
+    # is refused for its role rather than for naming no namespace.
     return Operation(
         name=name,
         input_model=inp,
@@ -60,6 +62,7 @@ def _op(name: str, inp: Any, out: Any, handler: Any, **kw: Any) -> Operation:
         handler=handler,
         required_role=Role.PLATFORM_ADMIN,
         skip_namespace_authz=True,
+        deployment_scoped=True,
         maturity="experimental",
         **kw,
     )

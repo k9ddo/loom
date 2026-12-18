@@ -433,6 +433,16 @@ _INSTEAD: dict[str, str] = {
     "knowledge.source.list_org": operator_read(
         "on the dashboard's Health → Sources page", "the CLI's `loom call` with this operation"
     ),
+    "deployment.status": operator_read(
+        "on the dashboard's Stores and moves page", "`loom deployment status`"
+    ),
+    # The source's passwords and root secret: an absorb's credentials never pass a chat.
+    "instance.absorb": _credential_instead(
+        "a platform admin enters them in Absorb a deployment on the dashboard's Instance "
+        "transfers page, or runs `loom instance absorb`, which reads the passwords from "
+        "LOOM_ABSORB_CH_PASSWORD and LOOM_ABSORB_PG_PASSWORD and the root secret from "
+        "--source-secret-file"
+    ),
     "erasure.suppressions_remove": (
         "a namespace admin removes a words-kept-out entry on the Erasures tab of Holds and "
         "erasures, under Words kept out after erasures, or with `loom erasure suppressions "

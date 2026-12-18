@@ -79,10 +79,12 @@ CENSUS_OPS: dict[str, Literal["new", "changed"]] = {
             "delegation.grant",
             "delegation.list",
             "delegation.revoke",
+            "deployment.status",
             "entity.suggestions",
             "governance.declassify",
             "governance.labelled_list",
             "identity.members_in",
+            "instance.absorb",
             "knowledge.access.explain",
             "knowledge.catalog",
             "knowledge.composite.approve",
@@ -140,6 +142,12 @@ CENSUS_OPS: dict[str, Literal["new", "changed"]] = {
             "grants.create",
             "grants.revoke",
             "insights.query",
+            "instance.bundle.put_part",
+            "instance.export",
+            "instance.import",
+            "instance.transfer.delete",
+            "instance.transfer.get",
+            "instance.transfer.list",
             "knowledge.bulk_add",
             "knowledge.citations.check",
             "knowledge.get",
@@ -195,7 +203,12 @@ CENSUS_OPS: dict[str, Literal["new", "changed"]] = {
 # A new op whose answer holds no stored row, so no row out of the caller's reach can show in
 # it: the op → what it writes and what it answers. Every other new op has an out-of-reach
 # case under tests/integration/, and so does one an org-wide id alone addresses.
-WRITE_ONLY: dict[str, str] = {}
+WRITE_ONLY: dict[str, str] = {
+    "instance.absorb": (
+        "it queues one absorb transfer and answers that row alone, the one it wrote; it "
+        "reads no transfer it did not write"
+    ),
+}
 
 # A hidden op that no command finishes, only a page in the person's browser: its refusal
 # names the place alone. The op → why no command finishes it.

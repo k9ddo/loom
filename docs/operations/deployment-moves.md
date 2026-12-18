@@ -42,8 +42,9 @@ in, the moves open to it, and the ways to bring another installation into it
 same in the dashboard under
 **Deployment › Stores and moves**, and over the API as
 [`deployment.status`](../reference/operations/deployment.md#deploymentstatus); with auth
-off, as on Loom Lite, the page and the op answer the one user. No page or op starts a move or
-an absorb: each runs from the CLI, a move with every process of the deployment stopped.
+off, as on Loom Lite, the page and the op answer the one user. No page or op starts a move: it
+runs from the CLI with every process of the deployment stopped. An absorb also runs from the
+dashboard and the API ([absorb from the dashboard](consolidation.md#absorb-from-the-dashboard-or-the-api)).
 
 ## Before you move
 
@@ -203,6 +204,17 @@ same bucket settings.
 | `the source Postgres belongs to a cell`                       | a cell moves with `loom cell`                                                                     |
 | `partition ... kept changing while it was read`               | a process still writes to the source: stop it                                                     |
 | `a table rebuild runs on the source, or stopped part way`     | finish or clear it with the tool that made it (its `--dry-run` names the step)                    |
+
+## Where to use it
+
+Where a person or a program reaches each operation of this page that is not served the same
+way everywhere: the dashboard, the command line and MCP. HTTP and the five SDKs serve every
+operation.
+
+- `deployment.status` ([reference](../reference/operations/deployment.md#deploymentstatus)):
+  in the dashboard under Deployment › Stores and moves; `loom deployment status`, which reads
+  the stores itself, or `loom call deployment.status`. Not served over MCP: a platform admin
+  reads it outside the chat.
 
 ## Related
 

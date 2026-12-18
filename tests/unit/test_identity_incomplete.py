@@ -66,6 +66,27 @@ def test_deployment_scoped_op_admits_a_scoped_token_by_its_best_role() -> None:
         asyncio.run(check_authorized(_scoped(), Role.VIEWER, org="acme", namespace=None))
 
 
+@pytest.mark.parametrize("role", ["admin", "org_admin", "platform_admin"])
+def test_a_scoped_token_is_refused_for_its_role_on_a_platform_admins_deployment_op(
+    role: str,
+) -> None:
+    """A map entry is at most admin: one naming org_admin or platform_admin confers
+    nothing, so no scoped token passes a platform admin's deployment op."""
+    tok = mint_token(
+        "sa:bot", "acme", namespaces=["priv"], roles=[], ns_roles={"priv": role}, secret=_SECRET
+    )
+    with pytest.raises(PermissionError, match="PLATFORM_ADMIN required"):
+        asyncio.run(
+            check_authorized(
+                verify_token(tok, secret=_SECRET),
+                Role.PLATFORM_ADMIN,
+                org="acme",
+                namespace=None,
+                deployment_scoped=True,
+            )
+        )
+
+
 def test_exactly_these_ops_pass_a_scoped_token_on_its_best_role() -> None:
     """The ops the gate checks no namespace for that a scoped token reaches: each names
     no namespace, or names namespaces only its handler can authorize. Whoever adds one
@@ -96,6 +117,9 @@ def test_exactly_these_ops_pass_a_scoped_token_on_its_best_role() -> None:
     # A copy names two namespaces, and the registration and membership ops one the caller
     # may not hold yet: each handler acts for a scoped token only where its role map
     # reaches (tests/unit/test_scoped_token_cross_namespace_ops.py).
+    # A platform admin's deployment ops (the deployment's status and the instance
+    # transfers) name no namespace and act on the whole deployment: a scoped token, at most
+    # admin on a namespace, is refused for its role there, never admitted.
     assert scoped == [
         "code.agent_sessions",
         "code.agent_use",
@@ -106,9 +130,18 @@ def test_exactly_these_ops_pass_a_scoped_token_on_its_best_role() -> None:
         "code.session_timeline",
         "collection.create",
         "collection.list",
+        "deployment.status",
         "grants.pending_for_me",
         "help.get",
         "help.search",
+        "instance.absorb",
+        "instance.bundle.get_part",
+        "instance.bundle.put_part",
+        "instance.export",
+        "instance.import",
+        "instance.transfer.delete",
+        "instance.transfer.get",
+        "instance.transfer.list",
         "memory.copy_to",
         "memory.cross_promote",
         "mentor.guide",

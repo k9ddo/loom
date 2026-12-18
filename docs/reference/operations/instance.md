@@ -12,7 +12,7 @@ Every op is served at `POST /v1/<op>` over HTTP and, unless its line says otherw
 
 Queue an absorb of another deployment's orgs, read from its stores: a plan, a pass while it serves (`live`), or the last pass with it stopped, which lands its accounts and fences it (platform admin).
 
-`POST /v1/instance.absorb` · not served over MCP · role `platform_admin` · write · audited
+`POST /v1/instance.absorb` · not served over MCP · role `platform_admin` · write · audited · experimental
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
