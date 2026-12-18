@@ -196,12 +196,14 @@ async def find_embedding_stubs(
     #            the versions the worker has filled are newer than those it has not.
     #            The newest `batch_size` x 4 by version. The holders' keys prune
     #            this read through the primary index up to _INDEX_SET_MAX_KEYS of
-    #            them. Past that, two bounds prune it at any backlog: the holders'
-    #            (org, namespace) pairs, and the oldest holder row's version
-    #            through the `version` minmax index. A row older than every
-    #            holder's stub is never a holder's newest, so no verdict changes:
-    #            the read takes the rows the holders' namespaces gained since the
-    #            oldest stub, not the namespaces.
+    #            them. Past that, the holders' (org, namespace) pairs prune it to
+    #            their namespaces, and the oldest holder row's version prunes those
+    #            through the `version` minmax index: a row older than every holder
+    #            row is never a holder's newest, so no verdict changes. The read
+    #            takes the rows those namespaces gained since the oldest stub; one
+    #            floor serves them all, so a stub as old as the namespaces (held
+    #            at its version, or queued at its memory's) makes it read them
+    #            whole, never the vectors.
     # The second is the FINAL read of those keys, pruned by the primary index to their
     # granules: the oldest `batch_size` by `created_at`.
     holding = f"""
