@@ -320,6 +320,193 @@ def test_a_partition_a_lightweight_delete_masked_expects_the_rows_a_read_returns
     assert plain.sent == []
 
 
+class _Rows:
+    def __init__(self, rows: list[list[Any]]) -> None:
+        self.result_rows = rows
+
+
+class _Store:
+    """A ClickHouse holding tables of rows in one partition each, read by the copy's
+    statements: the part set, the tallies, and a stream that hands the target the rows the
+    source holds as it is read."""
+
+    def __init__(self, tables: dict[str, list[tuple[Any, ...]]]) -> None:
+        self.tables = tables
+        self.parts: dict[str, list[str]] = {t: [f"all_1_1_0_{t}"] for t in tables}
+        self.sent: list[str] = []
+        self.tallied: list[str] = []
+        self.inserts: list[tuple[str, list[list[Any]]]] = []
+        self.on_parts: list[Any] = []  # callables run as the part set is read, one a read
+        self.feed: Any = None  # the source the target's insert reads, as it streams
+
+    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Rows:
+        if "FROM system.parts" in sql:
+            if self.on_parts:
+                self.on_parts.pop(0)()
+            t = parameters["t"]
+            if not self.tables.get(t):
+                return _Rows([])
+            return _Rows([["all", self.parts[t], len(self.tables[t]), 10, 0, 1]])
+        table = re.search(r"FROM `loom`\.`([^`]+)`", sql)
+        assert table is not None, sql
+        rows = self.tables.get(table.group(1), [])
+        self.tallied.append(table.group(1))
+        if sql.startswith("SELECT count(), "):
+            return _Rows([[len(rows), sum(hash(r) & 0xFFFF for r in rows)]])
+        return _Rows([[len(rows)]])
+
+    def command(self, sql: str, parameters: Any = None, settings: Any = None) -> None:
+        self.sent.append(sql)
+        if sql.startswith("TRUNCATE TABLE"):
+            self.tables[sql.split(".")[-1].strip("`")] = []
+
+    def raw_stream(self, sql: str, **_: Any) -> Any:
+        return type("S", (), {"read": lambda self, n: b"", "close": lambda self: None})()
+
+    def raw_insert(self, *, table: str, insert_block: Any, **_: Any) -> Any:
+        list(insert_block)
+        rows = list(self.feed.tables["t"])
+        self.tables[table.split(".")[-1].strip("`")] = rows
+        return type("Summary", (), {"written_rows": len(rows)})()
+
+    def insert(self, table: str, rows: list[list[Any]], **_: Any) -> None:
+        self.inserts.append((table, rows))
+
+
+def _copy_one(src: _Store, dst: _Store) -> move_ch.TableReport:
+    table = Table("t", "MergeTree", (Column("a", "UInt64", ""),), "tuple()")
+    clients = type("C", (), {"source": src, "target": dst})()
+    dst.feed = src
+    tr = move_ch.TableReport("t")
+    options = move_ch.CopyOptions("m1", "r1")
+    move_ch._copy_partition(
+        clients, _endpoint("src"), _endpoint("dst"), table, "all", "_move_r1_t", options, tr
+    )
+    return tr
+
+
+def test_a_copy_is_checked_in_staging_and_the_target_s_partition_is_not_read_back() -> None:
+    # The target's own refreshable view appends to its table on its schedule, so a read of
+    # the target's partition after the replace may hold more than the copy.
+    src = _Store({"t": [(1,), (2,), (3,)]})
+    dst = _Store({"t": [(9,)] * 5})
+    tr = _copy_one(src, dst)
+    assert "t" not in dst.tallied
+    assert dst.tallied == ["_move_r1_t"]
+    assert any("REPLACE PARTITION ID {p:String} FROM `loom`.`_move_r1_t`" in s for s in dst.sent)
+    [(_, [record])] = dst.inserts
+    read = move_ch.partitions(src, "loom", "t")["all"].parts
+    assert record[:5] == ["m1", "t", "all", read, 3]
+    assert (tr.partitions, tr.rows) == (1, 3)
+
+
+def test_a_source_that_changed_while_it_was_read_and_checked_is_read_again() -> None:
+    src = _Store({"t": [(1,), (2,)]})
+    dst = _Store({"t": []})
+
+    def appended() -> None:
+        # A view of the source folds what it took last, after the stream and the check.
+        src.tables["t"].append((3,))
+        src.parts["t"] = ["all_1_2_1"]
+
+    src.on_parts = [lambda: None, appended]
+    tr = _copy_one(src, dst)
+    assert sum(s.startswith("TRUNCATE TABLE") for s in dst.sent) == 2
+    [(_, [record])] = dst.inserts
+    assert record[4] == 3 and tr.rows == 3
+
+
+def test_a_staging_copy_that_differs_from_the_source_is_refused_before_the_replace() -> None:
+    src = _Store({"t": [(1,), (2,)]})
+    dst = _Store({"t": []})
+
+    class Short(_Store):
+        def raw_insert(self, *, table: str, insert_block: Any, **_: Any) -> Any:
+            list(insert_block)
+            self.tables[table.split(".")[-1].strip("`")] = [(1,), (7,)]
+            return type("Summary", (), {"written_rows": 2})()
+
+    short = Short({"t": []})
+    with pytest.raises(RuntimeError, match="the copy holds 2 rows"):
+        _copy_one(src, short)
+    assert not any("REPLACE PARTITION" in s for s in short.sent)
+    assert short.inserts == [] and dst.inserts == []
+
+
+def test_a_lite_store_s_running_refreshes_finish_then_every_view_stops() -> None:
+    class Engine:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        def query(self, sql: str, **_: Any) -> _Rows:
+            assert "system.view_refreshes" in sql
+            return _Rows([["loom", "agent_cost_rollup_refresh"], ["loom_telemetry", "sli"]])
+
+        def command(self, sql: str, **_: Any) -> None:
+            self.sent.append(sql)
+            if "agent_cost_rollup_refresh" in sql:
+                raise RuntimeError("Code: 1001. the previous refresh failed")
+
+    engine = Engine()
+    move_ch.hold_views(engine)
+    assert engine.sent == [
+        "SYSTEM WAIT VIEW `loom`.`agent_cost_rollup_refresh`",
+        "SYSTEM WAIT VIEW `loom_telemetry`.`sli`",
+        "SYSTEM STOP VIEWS",
+    ]
+
+
+def test_the_lite_endpoint_holds_the_store_s_views_before_it_hands_out_a_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from server.core import chdb
+
+    held: list[Any] = []
+    client = object()
+    monkeypatch.setattr(chdb, "sync_client", lambda **_: client)
+    monkeypatch.setattr(move_ch, "hold_views", held.append)
+    assert move_ch.lite_endpoint("/data/lite").driver() is client
+    assert held == [client]
+
+
+class _Refreshes:
+    """A stopped server whose views fold what its processes took last after `lagging`
+    reads of its refreshes."""
+
+    def __init__(self, lagging: list[list[str]], fail: bool = False) -> None:
+        self.lagging = lagging
+        self.fail = fail
+        self.sent: list[Any] = []
+
+    def query(self, sql: str, parameters: Any = None, **_: Any) -> _Rows:
+        if self.fail:
+            raise RuntimeError("Code: 497. Not enough privileges")
+        self.sent.append((sql, parameters))
+        return _Rows([[v] for v in (self.lagging.pop(0) if self.lagging else [])])
+
+
+def test_a_last_pass_waits_until_the_source_s_roll_ups_fold_what_it_took_last() -> None:
+    client = _Refreshes([["agent_cost_rollup_refresh"], ["a"]])
+    said: list[str] = []
+    slept: list[float] = []
+    behind = move_ch.settle_roll_ups(client, "loom", said.append, sleep=slept.append)
+    assert behind == [] and len(slept) == 2
+    assert said == [
+        "  waiting for the source's roll-ups to fold its last rows: agent_cost_rollup_refresh"
+    ]
+    sql, params = client.sent[0]
+    assert "APPEND TO" in sql and "max(heartbeat_at) FROM `loom`.instances" in sql
+    assert params == {"db": "loom", "lag": move_ch.FOLD_LAG_S}
+
+
+def test_a_source_s_roll_ups_still_behind_at_the_deadline_are_named_and_the_copy_goes_on() -> None:
+    client = _Refreshes([["v"]] * 3)
+    assert move_ch.settle_roll_ups(client, "loom", lambda _: None, timeout_s=0) == ["v"]
+    said: list[str] = []
+    assert move_ch.settle_roll_ups(_Refreshes([], fail=True), "loom", said.append) == []
+    assert said[0].startswith("  the source's view refreshes could not be read")
+
+
 # ---- the Postgres copy -------------------------------------------------------------------
 
 

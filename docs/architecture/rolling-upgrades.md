@@ -10442,6 +10442,7 @@ in ClickHouse as before.
      leaves nothing behind. `tests/unit/test_mirror_reader_identity.py` and
      `frontend/src/lib/errorWords.test.ts` check N's side; the mixed-version gate does not
      check this rule.
+
 501. **`admin.users` says who is a person, and how many org admins the org has**
      (`UserSummary.is_service_account`, `AdminUsersOutput.org_admin_count`; no
      migration): without `include_service_accounts`, N leaves out, by form, the service

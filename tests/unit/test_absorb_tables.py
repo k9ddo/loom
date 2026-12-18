@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -76,9 +77,74 @@ def test_every_sealed_org_table_is_sealed_again_or_left_behind() -> None:
     assert ("knowledge_sources", "approval_enc") in cc.CLEARED
 
 
-def test_identity_lands_last_in_its_order() -> None:
-    got = cc.ordered(["namespaces", "memory", "namespace_grants", "agent_runs", "sso_links"])
-    assert got == ["agent_runs", "memory", "namespace_grants", "sso_links", "namespaces"]
+def test_identity_lands_after_the_content_and_the_originals_after_it_in_order() -> None:
+    names = ["namespaces", "memory", "namespace_grants", "agent_runs", "sso_links"]
+    got = cc.ordered([*names, "document_blobs", "blob_uploads"], absorb_objects.CH_TABLES)
+    assert got == [
+        "agent_runs",
+        "memory",
+        "namespace_grants",
+        "sso_links",
+        "namespaces",
+        "blob_uploads",
+        "document_blobs",
+    ]
+    # Under the ClickHouse authority the originals are content.
+    assert cc.ordered([*names, "document_blobs"])[:3] == ["agent_runs", "document_blobs", "memory"]
+
+
+def _watermarks_across_orgs() -> set[tuple[str, str]]:
+    """(table, column) of each refreshable view that appends to a table with an `org`
+    column and reads its watermark as `max(column)` of that table with no condition."""
+    out = set()
+    for stmt in re.split(r";\s*\n", SCHEMA.read_text()):
+        target = re.search(r"REFRESH [^\n]* APPEND TO loom\.(\w+)", stmt)
+        if not target or target.group(1) not in _org_tables():
+            continue
+        t = target.group(1)
+        for col in re.findall(rf"SELECT max\((\w+)\)\s+FROM loom\.{t}\s*\)", stmt):
+            out.add((t, col))
+    return out
+
+
+def test_a_watermark_read_across_orgs_is_reset_on_every_row_an_absorb_copies() -> None:
+    # memory_doc_stats and the other roll-ups keep theirs in a sentinel row of org '',
+    # which no absorb copies.
+    assert _watermarks_across_orgs() == set(cc.RESET)
+    assert ("memory_exposure_breadth_hourly", "ts_hwm") in cc.RESET
+
+
+def test_a_reset_column_is_set_in_the_copy_and_left_out_of_its_tallies() -> None:
+    table = move_ch.Table(
+        "memory_exposure_breadth_hourly",
+        "AggregatingMergeTree",
+        tuple(
+            move_ch.Column(n, t, "")
+            for n, t in (("hour", "DateTime"), ("org", "String"), ("ts_hwm", "DateTime"))
+        ),
+        "toYYYYMM(hour)",
+    )
+    read: list[str] = []
+
+    class Src:
+        def raw_stream(self, sql: str, **kw: Any) -> Any:
+            read.append(sql)
+            return argparse.Namespace(read=lambda n: b"", close=lambda: None)
+
+    class Dst:
+        def raw_insert(self, *, insert_block: Any, **kw: Any) -> Any:
+            list(insert_block)
+            return argparse.Namespace(written_rows=0)
+
+    endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
+    a = cc.Absorb(endpoint, endpoint, ["globex"], "r", "absorb:d:*", None)
+    unit = cc._Unit(a, Src(), Dst(), table, table, None)
+    assert unit.rewritten == {"ts_hwm"}
+    assert unit._stage("202612", "staging") == 0
+    [sql] = read
+    assert sql.startswith(
+        "SELECT `hour`, `org`, toDateTime(0) AS `ts_hwm` FROM `loom`.`memory_exposure_breadth"
+    )
 
 
 def test_a_filter_joins_the_org_condition() -> None:
@@ -322,15 +388,25 @@ def test_a_pass_of_some_orgs_refuses_once_an_absorb_of_all_was_begun(
     instance_absorb._refuse_beside_whole(None, "loom", checked, source)
 
 
-def test_a_landed_absorb_of_every_org_names_the_orgs_the_source_took_on_since() -> None:
-    instance_absorb._refuse_taken_on(["acme", "globex"], ["acme", "globex"])
-    instance_absorb._refuse_taken_on(["acme", "globex"], ["acme"])
+@pytest.mark.parametrize(
+    ("postgres", "how"),
+    [
+        (False, "bring them with --org initech --org umbrella"),
+        # An absorb under the Postgres authority brings every org the source holds.
+        (True, "merge them with `loom instance merge`"),
+    ],
+)
+def test_a_landed_absorb_of_every_org_names_the_orgs_the_source_took_on_since(
+    postgres: bool, how: str
+) -> None:
+    refuse = instance_absorb._refuse_taken_on
+    refuse(["acme", "globex"], ["acme", "globex"], postgres=postgres)
+    refuse(["acme", "globex"], ["acme"], postgres=postgres)
     with pytest.raises(
         instance_absorb.AbsorbRefused,
-        match="landed acme, globex here; it holds initech, umbrella since: bring them with "
-        "--org initech --org umbrella",
+        match=re.escape(f"landed acme, globex here; it holds initech, umbrella since: {how}"),
     ):
-        instance_absorb._refuse_taken_on(["acme", "globex"], ["acme", "initech", "umbrella"])
+        refuse(["acme", "globex"], ["acme", "initech", "umbrella"], postgres=postgres)
 
 
 class _Recorder:
@@ -566,86 +642,172 @@ def test_originals_both_stores_name_are_planned_once_and_each_root_is_probed_onc
     ]
 
 
-def _units_after_copy(
+@dataclass
+class _U:
+    """One unit of a table's absorb, as the source and this deployment hold it."""
+
+    source: tuple[int, int]  # the source's tally of the orgs' rows now
+    parts: str = "p"  # the source's part set now
+    mark: int = 5  # the highest block number or mutation version of its parts now
+    record: str | None = None  # None, "same" (its parts now), "was" (others), "fewer" (orgs)
+    was_mark: int = 5  # the mark the record holds
+    was_tally: tuple[int, int] = (0, 0)  # the tally the record holds
+    held: bool = True  # the source holds rows of the orgs there
+    exists: bool = True  # the source holds the partition
+    here_all: bool = False  # every row of it is here already
+
+
+def _absorb_units(
     monkeypatch: pytest.MonkeyPatch,
     committed: bool,
-    units: dict[str, tuple[Any, ...]],
+    units: dict[str, _U],
     orgs: tuple[str, ...] = ("globex",),
-) -> tuple[list[str], list[str], list[str]]:
-    """Drive one table's absorb over `units`: partition id -> (the record an earlier pass
-    left: "same" parts, "old" ones, "fewer" (the same parts, copied by a pass of the first
-    org alone) or None; the source's parts; the source's tally; this deployment's tally,
-    which a record holds). The partitions copied, the records written,
-    and the partitions this deployment deleted from."""
-    src, dst = object(), argparse.Namespace(command=lambda *a, **k: None)
+    table_name: str = "memory",
+) -> dict[str, list[str]]:
+    """Drive one table's absorb over `units`, by partition id: what it copied from the
+    source, attached here, recorded and deleted here."""
+    src = object()
+    out: dict[str, list[str]] = {"copied": [], "attached": [], "recorded": [], "dropped": []}
+
+    def command(sql: str, parameters: Any = None, **kw: Any) -> None:
+        if "ATTACH PARTITION" in sql:
+            out["attached"].append(parameters["p"])
+
+    dst = argparse.Namespace(command=command)
     endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
     a = cc.Absorb(endpoint, endpoint, list(orgs), "r", "absorb:d:*", None)
+    a.after_copy = frozenset(absorb_objects.CH_TABLES)
     fewer = cc.Absorb(endpoint, endpoint, list(orgs[:1]), "r", "absorb:d:*", None).org_set
     a.committed = committed
-    table = move_ch.Table("memory", "MergeTree", (), "toYYYYMM(created_at)")
-    parts = {p: move_ch.Partition(p, f"{a.org_set}/{u[1]}", 1, 1) for p, u in units.items()}
-    copied: list[str] = []
-    recorded: list[str] = []
-    dropped: list[str] = []
+    table = move_ch.Table(table_name, "ReplacingMergeTree", (), "toYYYYMM(created_at)")
 
-    def tally(client: Any, db: str, t: Any, orgs: Any, part: Any, **kw: Any) -> tuple[int, int]:
-        return units[part][2] if client is src else units[part][3]
+    def now(pid: str) -> move_ch.Partition:
+        return move_ch.Partition(pid, units[pid].parts, 1, 1, False, units[pid].mark)
+
+    def was(pid: str) -> str:
+        u = units[pid]
+        if u.record == "same":
+            return cc.unit_parts(a.org_set, {pid: now(pid)})
+        if u.record == "fewer":
+            return cc.unit_parts(fewer, {pid: now(pid)})
+        then = move_ch.Partition(pid, "older", 1, 1, False, u.was_mark)
+        return cc.unit_parts(a.org_set, {pid: then})
+
+    staged: list[str] = []
+
+    def stage_checked(self: Any, pid: str, staging: str) -> tuple[int, int]:
+        out["copied"].append(pid)
+        staged.append(pid)
+        return units[pid].source
 
     monkeypatch.setattr(
-        move_ch,
-        "partitions",
-        lambda c, db, t: {p: move_ch.Partition(p, u[1], 1, 1) for p, u in units.items()},
+        move_ch, "partitions", lambda c, db, t: {p: now(p) for p, u in units.items() if u.exists}
     )
     monkeypatch.setattr(
-        cc, "_org_partitions", lambda c, db, t, orgs, extra: dict.fromkeys(units, 1)
+        cc,
+        "_org_partitions",
+        lambda c, db, t, orgs, extra: {p: 1 for p, u in units.items() if u.held},
     )
-    monkeypatch.setattr(cc, "org_tally", tally)
-    monkeypatch.setattr(cc, "record", lambda d, a, t, pid, sets, tally: recorded.append(pid))
+    monkeypatch.setattr(cc, "org_tally", lambda client, db, t, orgs, part, **kw: units[part].source)
+    monkeypatch.setattr(cc, "record", lambda d, a, t, pid, sets, tally: out["recorded"].append(pid))
     monkeypatch.setattr(move_ch, "create_staging", lambda *a: "staging")
-    monkeypatch.setattr(cc._Unit, "_stage", lambda self, pid, staging: None)
-    monkeypatch.setattr(cc, "_staged_partitions", lambda *a: [])
-    monkeypatch.setattr(cc._Unit, "_drop_ours", lambda self, pid: dropped.append(pid))
-    monkeypatch.setattr(cc._Unit, "_verify", lambda self, pid: (copied.append(pid), (1, 1))[1])
-    marks = {"same": lambda p: parts[p].parts, "old": lambda p: "old"}
-    marks["fewer"] = lambda p: f"{fewer}/{units[p][1]}"
-    done = {p: cc.Done(marks[u[0]](p), *u[3]) for p, u in units.items() if u[0]}
+    monkeypatch.setattr(cc._Unit, "_stage_checked", stage_checked)
+    monkeypatch.setattr(cc, "_staged_partitions", lambda *a: [staged[-1]])
+    monkeypatch.setattr(cc._Unit, "_landed", lambda self, staging, part: units[part].here_all)
+    monkeypatch.setattr(cc._Unit, "_drop_ours", lambda self, pid: out["dropped"].append(pid))
+    done = {p: cc.Done(was(p), *u.was_tally) for p, u in units.items() if u.record}
     unit = cc._Unit(a, src, dst, table, table, None)
-    unit.absorb(done, cc.TableReport("memory"))
-    return copied, recorded, dropped
+    unit.absorb(done, cc.TableReport(table_name))
+    return {k: sorted(v) for k, v in out.items()}
 
 
-def test_once_the_postgres_copy_committed_no_unit_deletes_a_row_of_the_orgs_here(
+def test_a_unit_whose_source_only_merged_or_expired_rows_stands_after_the_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    landing = {
-        "unchanged": ("same", "p1", (3, 7), (3, 7)),
-        "merged": ("old", "p2", (3, 7), (3, 7)),
-        "new": (None, "p3", (2, 5), (0, 0)),
-        "attached": (None, "p4", (2, 5), (2, 5)),
+    """A merge collapses a ReplacingMergeTree's versions and a TTL deletes rows: the
+    source's tally changes with no write, and no part takes a number above the mark."""
+    units = {
+        "unchanged": _U((3, 7), record="same", was_tally=(3, 7)),
+        "renamed": _U((3, 7), record="was", was_tally=(3, 7)),
+        "merged": _U((2, 5), record="was", was_tally=(3, 7)),
+        "expired": _U((1, 2), mark=4, record="was", was_tally=(3, 7)),
+        "dropped-by-ttl": _U((0, 0), record="was", was_tally=(3, 7), held=False, exists=False),
     }
-    copied, recorded, dropped = _units_after_copy(monkeypatch, True, landing)
-    assert (copied, sorted(recorded), dropped) == (["new"], ["attached", "merged", "new"], [])
-    # Before the commit, the same units are copied over what an earlier pass attached.
-    copied, recorded, dropped = _units_after_copy(monkeypatch, False, landing)
-    assert (sorted(copied), sorted(dropped)) == (["attached", "new"], ["attached", "new"])
+    got = _absorb_units(monkeypatch, True, units)
+    assert got == {
+        "copied": [],
+        "attached": [],
+        "recorded": ["dropped-by-ttl", "expired", "merged", "renamed"],
+        "dropped": [],
+    }
+    # Before the commit the units whose rows changed are copied over what was attached.
+    got = _absorb_units(monkeypatch, False, units)
+    assert got["copied"] == got["dropped"] == ["dropped-by-ttl", "expired", "merged"]
 
 
 @pytest.mark.parametrize(
     "unit",
     [
-        ("old", "p2", (4, 9), (3, 7)),  # the source wrote since the copy
-        (None, "p3", (2, 5), (1, 4)),  # this deployment wrote rows of the orgs there
+        _U((4, 9), mark=6, record="was", was_tally=(3, 7)),  # an insert since the copy
+        _U((2, 5), mark=9, record="was", was_tally=(3, 7)),  # a mutation (a delete) since
+        _U((0, 0), mark=9, record="was", was_tally=(3, 7), held=False),  # every row deleted
+        _U((2, 5)),  # a content unit the run that committed did not copy: written since
     ],
-    ids=["source", "here"],
+    ids=["insert", "mutation", "deleted", "unrecorded"],
 )
-def test_a_unit_that_diverged_after_the_postgres_copy_refuses_and_copies_nothing(
-    monkeypatch: pytest.MonkeyPatch, unit: tuple[Any, ...]
+def test_a_unit_the_source_wrote_to_after_the_commit_refuses_and_copies_nothing(
+    monkeypatch: pytest.MonkeyPatch, unit: _U
 ) -> None:
-    units = {"new": (None, "p1", (2, 5), (0, 0)), "diverged": unit}
+    units = {"new": _U((2, 5), record="same", was_tally=(1, 1)), "diverged": unit}
     with pytest.raises(cc.Diverged, match="memory: .* in diverged changed since the Postgres"):
-        _units_after_copy(monkeypatch, True, units)
-    copied, _, dropped = _units_after_copy(monkeypatch, False, units)
-    assert sorted(copied) == ["diverged", "new"]
+        _absorb_units(monkeypatch, True, units)
+    got = _absorb_units(monkeypatch, False, units)
+    assert "diverged" in got["copied"] or not unit.held
+
+
+def test_a_late_unit_lands_beside_what_this_deployment_wrote_since_the_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A sign-in here between the Postgres commit and the sign-in links' unit writes a link
+    of the orgs: the source's rows join it, and nothing here is deleted. A staged partition
+    whose every row is here already (a run stopped between its attach and its record) is
+    recorded and not attached again."""
+    units = {"202611": _U((2, 5)), "202612": _U((3, 7), here_all=True)}
+    got = _absorb_units(monkeypatch, True, units, table_name="sso_links")
+    assert got == {
+        "copied": ["202611", "202612"],
+        "attached": ["202611"],
+        "recorded": ["202611", "202612"],
+        "dropped": [],
+    }
+    # Before the commit, a late unit replaces what an earlier pass attached of the orgs.
+    got = _absorb_units(monkeypatch, False, units, table_name="sso_links")
+    assert got["attached"] == got["dropped"] == ["202611", "202612"]
+
+
+def test_a_unit_recorded_for_other_orgs_diverges_after_the_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    units = {"p1": _U((5, 9), record="fewer", was_tally=(3, 7))}
+    with pytest.raises(cc.Diverged):
+        _absorb_units(monkeypatch, True, units, ("acme", "globex"))
+
+
+def test_a_write_raises_a_partition_s_mark_and_a_merge_or_ttl_does_not() -> None:
+    def p(pid: str, mark: int) -> move_ch.Partition:
+        return move_ch.Partition(pid, "x", 1, 1, False, mark)
+
+    rec = cc.unit_parts("o", {"1": p("1", 5), "2": p("2", 8)})
+    assert rec.split("/")[0] == "o" and rec.endswith("/1:5,2:8")
+    whole = move_ch.WHOLE
+    assert not cc.wrote_since(rec, {"1": p("1", 5), "2": p("2", 8)}, whole)
+    assert not cc.wrote_since(rec, {"1": p("1", 3)}, whole)  # a partition expired whole
+    assert cc.wrote_since(rec, {"1": p("1", 6), "2": p("2", 8)}, whole)
+    assert cc.wrote_since(rec, {"1": p("1", 5), "2": p("2", 8), "3": p("3", 1)}, whole)
+    one = cc.unit_parts("o", {"2": p("2", 8)})
+    assert not cc.wrote_since(one, {"1": p("1", 99), "2": p("2", 8)}, "2")
+    assert cc.wrote_since(one, {"2": p("2", 9)}, "2")
+    assert not cc.wrote_since(one, {}, "2")
 
 
 def test_a_unit_copied_before_an_org_appeared_is_copied_again_when_it_holds_that_org(
@@ -656,9 +818,9 @@ def test_a_unit_copied_before_an_org_appeared_is_copied_again_when_it_holds_that
     by their tally over this run's orgs: one holding globex's rows is copied again, one
     without them is recorded for this run's orgs and left as it is."""
     units = {
-        "holds-globex": ("fewer", "p1", (5, 9), (3, 7)),
-        "acme-alone": ("fewer", "p2", (3, 7), (3, 7)),
+        "holds-globex": _U((5, 9), record="fewer", was_tally=(3, 7)),
+        "acme-alone": _U((3, 7), record="fewer", was_tally=(3, 7)),
     }
-    copied, recorded, dropped = _units_after_copy(monkeypatch, False, units, ("acme", "globex"))
-    assert (copied, dropped) == (["holds-globex"], ["holds-globex"])
-    assert sorted(recorded) == ["acme-alone", "holds-globex"]
+    got = _absorb_units(monkeypatch, False, units, ("acme", "globex"))
+    assert got["copied"] == got["dropped"] == ["holds-globex"]
+    assert got["recorded"] == ["acme-alone", "holds-globex"]

@@ -126,9 +126,11 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   Once such an absorb has begun, a run that names only some of its orgs is refused: finish
   it without `--org`. Once it landed, an org the team creates after (with the source
   released) comes with `--org`, and a run without `--org` names it.
-- **The cutover.** With every process of the source stopped, `--apply` copies what changed
-  since the last run, lands the accounts, grants and sign-in links, and checks each table's
-  rows of the orgs by count and hash on both sides. A run that stops resumes where it
+- **The cutover.** With every process of the source stopped, `--apply` waits, up to three
+  minutes after the stop, for the source's roll-ups (costs, search statistics) to fold
+  what it took last, copies what changed since the last run, lands the accounts, grants
+  and sign-in links, and checks each table's rows of the orgs by count and hash against
+  the source's. A run that stops resumes where it
   stopped; a run after the cutover copies nothing. Once no active org of the source is
   left, the source records that it moved and refuses to start; `loom deployment move
 --release-source` on it undoes that.
@@ -140,8 +142,8 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
 - **Under the Postgres authority.** Name the team's Postgres too, and absorb every org it
   holds: with no org directory, a source of this shape cannot refuse the orgs it gave
   away. The passes while it serves copy ClickHouse alone, all but the originals; the last
-  one copies the orgs' Postgres rows in one transaction, then their originals, then their
-  accounts. So the stop lasts as long as the originals take to copy: this deployment
+  one copies the orgs' Postgres rows in one transaction, then their accounts, then their
+  originals. So the stop lasts as long as the originals take to copy: this deployment
   deletes an original's row that no Postgres catalog row names, and the catalog comes with
   the Postgres copy. It refuses while the team still owes its own ClickHouse a revision, a
   document, an audit row, a task event or a record write, or runs an ingestion or an
@@ -149,8 +151,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   nothing owed, then stop them and run the last pass. From the first last pass on, the
   orgs act here, so keep the team stopped: a `--live` run is refused, and a later last
   pass compares the team's Postgres with what the copy recorded and refuses, naming the
-  tables, if the team wrote since. What the orgs write here after the copy is never
-  deleted: a run that stopped after it finishes without copying over their rows.
+  tables, if the team wrote since; a merge or an expiry on the team's ClickHouse is not a
+  write. What the orgs write here after the copy is never deleted: a run that stopped
+  after it lands the rest beside their rows.
 
   ```bash
   export LOOM_ABSORB_PG_PASSWORD=...         # the team's Postgres password

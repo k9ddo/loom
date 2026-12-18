@@ -8,8 +8,9 @@ both sides (`check_columns` refuses otherwise). A partition is read from the sou
 ClickHouse's Native format and written as it arrives into a staging copy of the target's
 table, which then replaces the target's partition (`REPLACE PARTITION`): no materialized
 view fires on the target, so a row lands once, in its own table, and a partition copied
-twice is replaced, not doubled. Each partition is verified by its row count and a sum of
-row hashes on both sides, and recorded with the source's part set
+twice is replaced, not doubled. Each partition's staging copy is verified against the
+source partition as the stream read it, by its row count and a sum of row hashes, before
+it replaces the target's, and recorded with the source's part set
 (`loom.move_partitions`), so a later run copies again only the partitions whose parts
 changed: a run that stopped resumes, and a pass made while the source still serves
 leaves the cutover only what changed since.
@@ -29,7 +30,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import cache, partial
 from typing import Any
@@ -110,13 +111,84 @@ def connect(endpoint: Endpoint) -> Any:
 
 def lite_endpoint(path: str, database: str = "loom") -> Endpoint:
     """The engine of a Loom Lite directory. Opening it takes the directory's lock, so a
-    running Lite refuses the move (`server.core.chdb`)."""
+    running Lite refuses the move (`server.core.chdb`), and starts the store's refreshable
+    views, which this process then holds still (`hold_views`)."""
     from server.core import chdb
 
     def driver() -> Any:
-        return chdb.sync_client(database=database)
+        client = chdb.sync_client(database=database)
+        hold_views(client)
+        return client
 
     return Endpoint(f"Loom Lite at {path}", database, driver, "chdb")
+
+
+def hold_views(client: Any) -> None:
+    """Let each refreshable view of an engine this process opened finish the refresh it
+    runs, then stop them all. An engine starts its views as it opens and runs every one
+    that is due, so a Lite store the move reads would take the roll-ups of what Lite took
+    last in the middle of the copy. Waited for, they land before the first read; stopped,
+    the store holds still while it is read. The stop lasts as long as this process: Lite
+    starts the views again when it next opens the directory."""
+    for db, view in client.query("SELECT database, view FROM system.view_refreshes").result_rows:
+        try:
+            client.command(f"SYSTEM WAIT VIEW {quoted(str(db))}.{quoted(str(view))}")
+        except Exception:  # noqa: BLE001 — a refresh that failed is the store's own; the copy reads what it holds
+            pass
+    client.command("SYSTEM STOP VIEWS")
+
+
+# What a refresh leaves to a later one: the rows its source tables took this long before it
+# started (the widest of the views' lags, `agent_cost_rollup_refresh`'s 70 s).
+FOLD_LAG_S = 70
+# How long a last pass waits for a source's roll-ups before it goes on without them.
+SETTLE_S = 180.0
+_SETTLE_POLL_S = 5.0
+
+
+def unsettled_views(client: Any, database: str) -> list[str]:
+    """The views of a stopped store that append roll-ups and have not refreshed since its
+    processes stopped by more than the fold lag: their tables may lack the roll-ups of what
+    the processes took last, which a refresh may append in the middle of a copy."""
+    return [
+        str(r[0])
+        for r in client.query(
+            "SELECT view FROM system.view_refreshes WHERE database = {db:String} "
+            "AND view IN (SELECT name FROM system.tables WHERE database = {db:String} "
+            "AND engine = 'MaterializedView' AND create_table_query LIKE '% APPEND TO %') "
+            "AND (last_success_time IS NULL OR last_success_time < "
+            f"(SELECT max(heartbeat_at) FROM {quoted(database)}.instances) "
+            "+ toIntervalSecond({lag:UInt32})) ORDER BY view",
+            parameters={"db": database, "lag": FOLD_LAG_S},
+        ).result_rows
+    ]
+
+
+def settle_roll_ups(
+    client: Any,
+    database: str,
+    say: Callable[[str], None],
+    *,
+    timeout_s: float = SETTLE_S,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Wait until the roll-ups of a stopped ClickHouse server fold what its processes took
+    last (`unsettled_views`), up to `timeout_s`; the views still behind then. A server runs
+    its views when Loom is stopped, so without the wait a last pass right after the stop
+    can copy a roll-up's partitions from either side of a refresh, and the target's own
+    views fold again what the copied rows hold, or never fold what they lack."""
+    deadline = time.monotonic() + timeout_s
+    try:
+        behind = unsettled_views(client, database)
+        if behind:
+            say(f"  waiting for the source's roll-ups to fold its last rows: {', '.join(behind)}")
+        while behind and time.monotonic() < deadline:
+            sleep(_SETTLE_POLL_S)
+            behind = unsettled_views(client, database)
+    except Exception as e:  # noqa: BLE001 — a login that cannot read the refreshes copies without the wait
+        say(f"  the source's view refreshes could not be read; the copy does not wait: {e}")
+        return []
+    return behind
 
 
 @dataclass(frozen=True)
@@ -309,12 +381,17 @@ class Partition:
     rows: int  # stored rows, those a lightweight delete masked included
     bytes: int
     masked: bool = False  # a part holds rows a lightweight delete masked, which no read returns
+    # The highest block number or mutation version of its parts. An insert, an attach and a
+    # mutation (a lightweight delete or update included) take a number above every one the
+    # partition holds; a merge, a TTL deletion and a dropped part never raise it.
+    mark: int = 0
 
 
 def partitions(client: Any, database: str, table: str) -> dict[str, Partition]:
     rows = client.query(
         "SELECT partition_id, arraySort(groupArray(name)), sum(rows), sum(bytes_on_disk), "
-        "max(has_lightweight_delete) FROM system.parts "
+        "max(has_lightweight_delete), max(greatest(max_block_number, data_version)) "
+        "FROM system.parts "
         "WHERE database = {db:String} AND table = {t:String} AND active GROUP BY partition_id",
         parameters={"db": database, "t": table},
     ).result_rows
@@ -325,8 +402,9 @@ def partitions(client: Any, database: str, table: str) -> dict[str, Partition]:
             int(n),
             int(b),
             bool(masked),
+            int(mark),
         )
-        for pid, names, n, b, masked in rows
+        for pid, names, n, b, masked, mark in rows
     }
 
 
@@ -350,9 +428,9 @@ def quoted(name: str) -> str:
     return f"`{name.replace('`', '``')}`"
 
 
-def hash_expr(columns: tuple[Column, ...]) -> str:
-    """A sum of row hashes over the stored columns, which no row order changes. An
-    aggregate state has no hash, and a JSON or dynamic value is hashed as its text."""
+def row_hash(columns: tuple[Column, ...]) -> str | None:
+    """A row's hash over the stored columns; None with none it can hash. An aggregate state
+    has no hash, and a JSON or dynamic value is hashed as its text."""
     parts = []
     for c in columns:
         if c.type.startswith("AggregateFunction("):
@@ -362,8 +440,14 @@ def hash_expr(columns: tuple[Column, ...]) -> str:
         else:
             parts.append(quoted(c.name))
     # One tuple: a NULL inside it is hashed, where a Nullable argument alone makes the
-    # hash NULL, which the sum would skip.
-    return f"sum(cityHash64(tuple({', '.join(parts)})))" if parts else "toUInt64(0)"
+    # hash NULL, which a sum would skip.
+    return f"cityHash64(tuple({', '.join(parts)}))" if parts else None
+
+
+def hash_expr(columns: tuple[Column, ...]) -> str:
+    """A sum of row hashes over the stored columns, which no row order changes."""
+    h = row_hash(columns)
+    return f"sum({h})" if h else "toUInt64(0)"
 
 
 @dataclass(frozen=True)
@@ -611,7 +695,7 @@ def _copy_table(
                 continue
             if staging is None:
                 staging = create_staging(c.target, target.database, table.name, options.run_id)
-            _copy_partition(c, source, target, table, pid, _staged(target, staging), options, tr)
+            _copy_partition(c, source, target, table, pid, staging, options, tr)
         for pid in sorted(set(theirs) - set(ours)):
             # The source no longer holds it: the target is the source's copy.
             c.target.command(
@@ -660,25 +744,26 @@ def _copy_partition(
     options: CopyOptions,
     tr: TableReport,
 ) -> None:
-    """Read one source partition into staging, replace the target's partition with it
-    and verify it. The source's part set is read before and after: unchanged, the read
-    saw exactly those parts."""
+    """Read one source partition into staging, check the copy, and replace the target's
+    partition with it. The source's part set is read before the read and after the check:
+    unchanged, the stream and the source's tally saw exactly those parts."""
     sql, params = _select(source.database, table, pid)
     cols = [c_.name for c_ in table.stored]
+    staged = _staged(target, staging)
     for _attempt in range(_READ_TRIES):
         before = partitions(c.source, source.database, table.name).get(pid)
         if before is None:
             return  # gone since it was listed: the next pass drops the target's copy
-        # Read between the two part sets: an unchanged set is the parts the stream read.
         expected = readable_rows(c.source, source.database, table.name, before, pid)
-        c.target.command(f"TRUNCATE TABLE {staging}")
+        c.target.command(f"TRUNCATE TABLE {staged}")
         summary = c.target.raw_insert(
-            table=staging,
+            table=staged,
             column_names=cols,
             insert_block=stream(c.source, sql, params),
             fmt="Native",
             settings=dict(INSERT_SETTINGS),
         )
+        ours, problem, note = _check_staged(c, source, target, table, staging, pid, options)
         after = partitions(c.source, source.database, table.name).get(pid)
         if after is not None and after.parts == before.parts:
             break
@@ -690,10 +775,14 @@ def _copy_partition(
     written = int(getattr(summary, "written_rows", 0) or 0)
     if written != expected:
         raise RuntimeError(f"partition {pid}: wrote {written} rows, the source reads {expected}")
+    if problem:
+        raise RuntimeError(problem)
+    if note:
+        tr.notes.append(note)
     if written:
         c.target.command(
             f"ALTER TABLE {quoted(target.database)}.{quoted(table.name)} "
-            f"REPLACE PARTITION ID {{p:String}} FROM {staging}",
+            f"REPLACE PARTITION ID {{p:String}} FROM {staged}",
             parameters={"p": pid},
         )
     else:
@@ -704,40 +793,45 @@ def _copy_partition(
             "DROP PARTITION ID {p:String}",
             parameters={"p": pid},
         )
-    ours = _verify(c, source, target, table, pid, options, tr)
     _record(c.target, target.database, options.move_id, table.name, before, ours)
     tr.partitions += 1
     tr.rows += ours.rows
     tr.bytes += before.bytes
 
 
-def _verify(
+def _check_staged(
     c: _Clients,
     source: Endpoint,
     target: Endpoint,
     table: Table,
+    staging: str,
     pid: str | None,
     options: CopyOptions,
-    tr: TableReport,
-) -> Tally:
-    """Check one copied partition (the whole table with None) against the source; the
-    source's tally."""
+) -> tuple[Tally, str | None, str | None]:
+    """The source's tally of one partition (the whole table with None), what keeps the
+    staging copy from matching it (None when it matches), and a note. The copy is checked
+    in staging, before it replaces the target's partition: the target's own refreshable
+    views append to their tables on their schedule, so its partition can change between
+    the replace and any later read. The replace attaches the checked parts as they are."""
     what = "the table" if pid is None else f"partition {pid}"
-    theirs = tally(c.target, target.database, table, pid, hashed=options.hashed)
     ours = tally(c.source, source.database, table, pid, hashed=options.hashed)
+    staged = replace(table, name=staging)
+    theirs = tally(c.target, target.database, staged, None, hashed=options.hashed)
     if theirs.rows != ours.rows and table.collapsing:
-        # The staging copy merged before the attach: the rows a read sees must agree.
-        f_theirs = final_count(c.target, target.database, table.name, pid)
+        # The staging copy merged: the rows a read sees must agree.
+        f_theirs = final_count(c.target, target.database, staging, None)
         f_ours = final_count(c.source, source.database, table.name, pid)
         if f_theirs != f_ours:
-            raise RuntimeError(f"{what}: the target reads {f_theirs} rows, the source {f_ours}")
-        tr.notes.append(f"{what} merged on arrival; its FINAL counts agree")
-    elif theirs.rows != ours.rows or theirs.checksum != ours.checksum:
-        raise RuntimeError(
-            f"{what}: the target holds {theirs.rows} rows (hash {theirs.checksum}), "
-            f"the source {ours.rows} (hash {ours.checksum})"
+            return ours, f"{what}: the copy reads {f_theirs} rows, the source {f_ours}", None
+        return ours, None, f"{what} merged on arrival; its FINAL counts agree"
+    if theirs.rows != ours.rows or theirs.checksum != ours.checksum:
+        return (
+            ours,
+            f"{what}: the copy holds {theirs.rows} rows (hash {theirs.checksum}), "
+            f"the source {ours.rows} (hash {ours.checksum})",
+            None,
         )
-    return ours
+    return ours, None, None
 
 
 # The partition id a table copied whole is recorded under (`_copy_relaid`).
@@ -795,6 +889,7 @@ def _copy_relaid(
                 fmt="Native",
                 settings=dict(INSERT_SETTINGS),
             )
+            ours_tally, problem, note = _check_staged(c, source, target, table, name, None, options)
             after = part_sets(partitions(c.source, source.database, table.name))
             if after.parts == before.parts:
                 break
@@ -806,6 +901,10 @@ def _copy_relaid(
         written = int(getattr(summary, "written_rows", 0) or 0)
         if written != expected:
             raise RuntimeError(f"wrote {written} rows, the source reads {expected}")
+        if problem:
+            raise RuntimeError(problem)
+        if note:
+            tr.notes.append(note)
         staged = partitions(c.target, target.database, name)
         for pid in sorted(staged):
             c.target.command(
@@ -822,7 +921,6 @@ def _copy_relaid(
             tr.dropped += 1
     finally:
         c.target.command(f"DROP TABLE IF EXISTS {staging} SYNC")
-    ours_tally = _verify(c, source, target, table, None, options, tr)
     _record(c.target, target.database, options.move_id, table.name, before, ours_tally)
     tr.partitions += len(staged)
     tr.rows += ours_tally.rows

@@ -1,19 +1,21 @@
 """The ClickHouse half of an absorb: every row some orgs hold in another deployment's
-ClickHouse, appended to this deployment's tables (docs/architecture/consolidation.md).
+ClickHouse, appended to this deployment's tables
+(docs/architecture/deployment-moves.md#absorbing-an-installation).
 
 The orgs are new here, so their rows collide with none: each source partition's rows of
-the orgs are read into a staging copy of this deployment's table and attached to it
-(`ATTACH PARTITION … FROM`), which appends parts beside the other orgs' and fires no
-materialized view (the views' own tables are copied as tables). Each attach is checked by
-the orgs' row count and hash on both sides and recorded, so a run resumes; a partition
-that holds the orgs' rows here without a record was attached before a crash, since the
-orgs held nothing before the first run."""
+the orgs are read into a staging copy of this deployment's table, checked there against
+the source by the orgs' row count and hash, and attached (`ATTACH PARTITION … FROM`),
+which appends parts beside the other orgs' and fires no materialized view (the views' own
+tables are copied as tables). Each unit is recorded once attached, so a run resumes. Until
+the orgs are served here, a unit copied again replaces the orgs' rows an earlier pass
+attached, since the orgs held nothing here before the first pass; once they are served
+here (the Postgres copy committed), no unit deletes a row of theirs (`_Unit._after_commit`)."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -35,7 +37,8 @@ NOT_CARRIED: Mapping[str, str] = {
     "instance_transfer_orgs": "the source's own instance transfers",
     "instance_transfer_parts": "the source's own instance transfers",
 }
-# Copied last, so nobody signs in to, or is granted, an org whose content is still landing.
+# Copied after the content tables, so nobody signs in to, or is granted, an org whose
+# content is still landing; in this order.
 IDENTITY_LAST: tuple[str, ...] = (
     "service_accounts",
     "principal_groups",
@@ -56,6 +59,13 @@ BOTS = "machine_identities"
 # approved again here, so the value is cleared.
 CLEARED: Mapping[tuple[str, str], str] = {
     ("knowledge_sources", "approval_enc"): "approve each crawled source again",
+}
+# A column a refreshable view reads its watermark from across every org (`max(col)` of its
+# own table with no `org = ''` sentinel), set to this value on each row copied here: a
+# source's newer mark would move this deployment's past rows it has not folded yet, which
+# no refresh then folds (`tests/unit/test_absorb_tables.py`).
+RESET: Mapping[tuple[str, str], str] = {
+    ("memory_exposure_breadth_hourly", "ts_hwm"): "toDateTime(0)",
 }
 
 
@@ -114,14 +124,14 @@ def org_tables(client: Any, database: str) -> dict[str, Table]:
     }
 
 
-def ordered(tables: Iterable[str], late: Iterable[str] = ()) -> list[str]:
-    """Content first, then the `late` tables, then the identity tables in `IDENTITY_LAST`'s
-    order."""
-    names, after = set(tables), set(late) - set(IDENTITY_LAST)
+def ordered(tables: Iterable[str], after: Iterable[str] = ()) -> list[str]:
+    """Content first, then the identity tables in `IDENTITY_LAST`'s order, then the `after`
+    tables."""
+    names, last = set(tables), set(after) - set(IDENTITY_LAST)
     return (
-        sorted(names - set(IDENTITY_LAST) - after)
-        + sorted(names & after)
+        sorted(names - set(IDENTITY_LAST) - last)
         + [t for t in IDENTITY_LAST if t in names]
+        + sorted(names & last)
     )
 
 
@@ -205,18 +215,21 @@ class Absorb:
     run_id: str
     absorb_id: str  # the record key: a rerun of the same absorb resumes it
     reseal: Callable[[str, str], str | None] | None  # (purpose, value) -> resealed value
-    final: bool = True  # False: a pass while the source serves, the identity tables held back
+    final: bool = True  # False: a pass while the source serves, the late tables held back
     progress: Callable[[str], None] = print
     filters: dict[str, Filter] = field(default_factory=dict)  # table: rows it copies of the orgs'
-    # Run once in the last pass before the first identity table lands: what must be here
-    # before anyone of the orgs can sign in (the Postgres copy).
-    before_identity: Callable[[], None] | None = None
-    # Tables that land in the last pass alone, after `before_identity`: under the Postgres
+    # Run once in the last pass, after the content tables and before the first late one
+    # (`late`): the Postgres copy, from whose commit the orgs are served here. The tables
+    # that grant anyone a way into an org under the Postgres authority (its namespaces,
+    # grants, admins, accounts, bots and sign-in connections) are Postgres's, so nobody
+    # reaches the orgs here before it.
+    commit: Callable[[], None] | None = None
+    # Tables that land in the last pass alone, after the identity tables: under the Postgres
     # authority the originals' rows, as this deployment's blob GC deletes a ClickHouse bytes
     # row no Postgres catalog row names, and the catalog comes with the Postgres copy.
     after_copy: frozenset[str] = frozenset()
-    # The Postgres copy committed, in an earlier run or by `before_identity` in this one: the
-    # orgs are served here from then on, so no unit deletes their rows here (`_Unit.absorb`).
+    # The Postgres copy committed, in an earlier run or by `commit` in this one: the orgs
+    # are served here from then on, so no unit deletes their rows here (`_Unit.absorb`).
     committed: bool = False
     # Asked before each table and partition: true ends the pass there (its worker's pass was
     # cut off), and a later run resumes from what the record holds.
@@ -224,6 +237,11 @@ class Absorb:
     # Where the originals the source keeps as objects are copied to here; None when this
     # deployment has no bucket, which the absorb refuses before a pass if any such is held.
     relocation: absorb_objects.Relocation | None = None
+
+    @property
+    def late(self) -> frozenset[str]:
+        """The tables a pass while the source serves holds back to the last pass."""
+        return frozenset(IDENTITY_LAST) | self.after_copy
 
     @property
     def org_set(self) -> str:
@@ -242,8 +260,8 @@ class Stopped(RuntimeError):
 
 
 class Diverged(move_ch.MoveRefused):
-    """A side wrote rows of the orgs after the Postgres copy committed, from when they are
-    served here: no run copies over either side, so a rerun refuses alike."""
+    """The source wrote rows of the orgs after the Postgres copy committed, from when they
+    are served here: no run copies over either side, so a rerun refuses alike."""
 
 
 def bot_filter(dst: Any, database: str, orgs: Sequence[str]) -> Filter:
@@ -277,12 +295,11 @@ def absorb_all(a: Absorb) -> AbsorbReport:
         a.filters[BOTS] = bot_filter(dst, a.target.database, a.orgs)
     done = recorded(dst, a.target.database, a.absorb_id)
     report = AbsorbReport()
-    late = set(IDENTITY_LAST) | a.after_copy
     names = ordered((n for n in source_tables if n in target_tables), a.after_copy)
-    first = a.before_identity if a.final else None
-    for name in names if a.final else [n for n in names if n not in late]:
+    first = a.commit if a.final else None
+    for name in names if a.final else [n for n in names if n not in a.late]:
         a.check_stop()
-        if first is not None and name in late:
+        if first is not None and name in a.late:
             hook, first = first, None
             hook()
         tr = TableReport(name)
@@ -329,9 +346,14 @@ class _Unit:
         return {"location"} if held else set()
 
     @property
+    def reset(self) -> dict[str, str]:
+        """The columns set to a constant on each row copied here (`RESET`)."""
+        return {c: v for (t, c), v in RESET.items() if t == self.table.name}
+
+    @property
     def rewritten(self) -> set[str]:
         """The columns that differ here from the source's, which the tallies leave out."""
-        return self.resealed | self.relocated
+        return self.resealed | self.relocated | set(self.reset)
 
     def absorb(self, done: Mapping[str, Done], tr: TableReport) -> None:
         parts = move_ch.partitions(self.src, self.a.source.database, self.table.name)
@@ -341,13 +363,9 @@ class _Unit:
             )
         )
         if self.by_partition:
-            units = {p: parts[p].parts for p in held if p in parts}
+            units = {p: unit_parts(self.a.org_set, {p: parts[p]}) for p in held if p in parts}
         else:
-            units = {move_ch.WHOLE: move_ch.part_sets(parts).parts} if held else {}
-        # A unit recorded for other orgs (an org the source took on between passes of an
-        # absorb of every org it holds) is judged by its tally over this run's orgs, not by
-        # its unchanged parts: the org's rows may sit in parts copied before.
-        units = {p: f"{self.a.org_set}/{sets}" for p, sets in units.items()}
+            units = {move_ch.WHOLE: unit_parts(self.a.org_set, parts)} if held else {}
         # A unit copied before whose rows of the orgs the source no longer holds.
         gone = {p: "" for p in done if p not in units and done[p].rows}
         todo: dict[str, str] = {}
@@ -357,16 +375,19 @@ class _Unit:
                 continue
             if pid in done and sets:
                 # A merge on the source renames parts without changing a row: the orgs'
-                # rows read alike, so the copy here stands and only its record moves on.
+                # rows read alike, so the copy here stands and only its record moves on. A
+                # unit recorded for other orgs (an org the source took on between passes of
+                # an absorb of every org it holds) is judged by its tally over this run's
+                # orgs too: the org's rows may sit in parts copied before.
                 now = self._tally(pid)
                 if (now[0], now[1]) == (done[pid].rows, done[pid].checksum):
                     record(self.dst, self.a, self.table.name, pid, sets, now)
                     continue
             if self.a.committed:
-                verdict = self._after_copy(pid, sets, done)
+                verdict = self._after_commit(pid, sets, done, parts)
                 if verdict == "diverged":
                     diverged.append(pid)
-                elif verdict == "copy":
+                elif verdict == "land":
                     todo[pid] = sets
                 continue
             todo[pid] = sets
@@ -374,9 +395,8 @@ class _Unit:
             raise Diverged(
                 f"{self.table.name}: the source's rows of these orgs in "
                 f"{', '.join(sorted(diverged)[:5])} changed since the Postgres copy "
-                "committed, or this deployment wrote rows of them there. The orgs have been "
-                "served here since that copy, so neither side is overwritten: keep the source "
-                "stopped from the last pass on"
+                "committed, from when they are served here, so neither side is "
+                "overwritten: keep the source stopped from the last pass on"
             )
         if not todo:
             return
@@ -393,35 +413,42 @@ class _Unit:
         finally:
             self.dst.command(f"DROP TABLE IF EXISTS {self._q(staging)} SYNC")
 
-    def _after_copy(
-        self, pid: str, sets: str, done: Mapping[str, Done]
-    ) -> Literal["copy", "kept", "diverged"]:
+    def _after_commit(
+        self,
+        pid: str,
+        sets: str,
+        done: Mapping[str, Done],
+        parts: Mapping[str, move_ch.Partition],
+    ) -> Literal["land", "kept", "diverged"]:
         """What becomes of a unit whose source parts changed or that no run recorded, once
         the Postgres copy committed and the orgs are served here, so that no unit deletes a
-        row of theirs. A recorded one whose source rows changed diverged. An unrecorded one
-        is copied where this deployment holds none of the orgs' rows, kept and recorded
-        where it holds the source's alone (a run that stopped between its attach and its
-        record), and diverged where it holds others."""
-        if pid in done:
-            return "diverged"
-        part = None if pid == move_ch.WHOLE else pid
-        db = self.a.target.database
-        here = org_tally(self.dst, db, self.table, self.a.orgs, part, skip=self.rewritten)
-        if not here[0]:
-            return "copy"
-        if here != self._tally(pid):
-            return "diverged"
-        record(self.dst, self.a, self.table.name, pid, sets, here)
-        return "kept"
+        row of theirs here.
 
-    def _tally(self, pid: str) -> tuple[int, int]:
+        A recorded unit stands while the source took no write there since its copy: its
+        parts changed by the engine's own merges and TTL alone, which raise no part's
+        block number or mutation version (`wrote_since`), and it is recorded again as it
+        reads now. One the source wrote to since, or recorded for other orgs, diverged.
+        A unit no run recorded lands when its table lands after the commit (`Absorb.late`):
+        its rows join what this deployment wrote of the orgs since the commit (`_copy`).
+        Any other diverged: the run that committed copied every content unit before it, so
+        the source wrote this one since."""
+        if pid in done:
+            was = done[pid].parts
+            if was.split("/", 1)[0] != self.a.org_set or wrote_since(was, parts, pid):
+                return "diverged"
+            now = self._tally(pid) if sets else (done[pid].rows, done[pid].checksum)
+            record(self.dst, self.a, self.table.name, pid, sets, now)
+            return "kept"
+        return "land" if self.table.name in self.a.late else "diverged"
+
+    def _tally(self, pid: str | None) -> tuple[int, int]:
         """The orgs' rows of a source unit, by count and hash, as the record keeps them."""
         return org_tally(
             self.src,
             self.a.source.database,
             self.table,
             self.a.orgs,
-            None if pid == move_ch.WHOLE else pid,
+            None if pid in (None, move_ch.WHOLE) else pid,
             skip=self.rewritten,
             extra=self.extra,
         )
@@ -430,15 +457,17 @@ class _Unit:
         return f"{move_ch.quoted(self.a.target.database)}.{move_ch.quoted(name)}"
 
     def _copy(self, pid: str | None, staging: str) -> tuple[int, int]:
-        """Replace the orgs' rows of one unit here with the source's; their tally. Once the
-        Postgres copy committed, the unit holds none of their rows here (`_after_copy`), and
-        what this deployment writes there meanwhile stays: the check after the attach then
-        fails, and a rerun refuses."""
+        """Land the source's rows of the orgs of one unit here; their tally. Until the
+        orgs are served here, they replace what an earlier pass attached of them. Once the
+        Postgres copy committed they join what this deployment wrote of the orgs since: a
+        staged partition is attached unless every row of it is here already, as when a
+        run stopped between its attach and its record."""
         if not self.a.committed:
             self._drop_ours(pid)
-        self.dst.command(f"TRUNCATE TABLE {self._q(staging)}")
-        self._stage(pid, staging)
+        tally = self._stage_checked(pid, staging)
         for part in _staged_partitions(self.dst, self.a.target.database, staging):
+            if self.a.committed and self._landed(staging, part):
+                continue
             self.dst.command(
                 f"ALTER TABLE {self._q(self.table.name)} ATTACH PARTITION ID {{p:String}} "
                 f"FROM {self._q(staging)}",
@@ -447,7 +476,7 @@ class _Unit:
         if self.relocated:
             assert self.a.relocation is not None
             self.a.relocation.landed()
-        return self._verify(pid)
+        return tally
 
     def _drop_ours(self, pid: str | None) -> None:
         """Delete the orgs' rows an earlier pass attached to this unit: the orgs were not
@@ -456,17 +485,87 @@ class _Unit:
         if n:
             _delete_orgs(self.dst, self.a.target.database, self.table.name, self.a.orgs, pid)
 
-    def _stage(self, pid: str | None, staging: str) -> None:
-        """The orgs' rows of one source unit, written to staging: sealed values sealed
-        again under this deployment's root, cleared ones emptied, and each original the
-        source keeps as an object copied into this deployment's bucket first, its row
-        naming the copy."""
+    def _source_parts(self, pid: str | None) -> str | None:
+        parts = move_ch.partitions(self.src, self.a.source.database, self.table.name)
+        if pid is None:
+            return move_ch.part_sets(parts).parts
+        held = parts.get(pid)
+        return held.parts if held else None
+
+    def _stage_checked(self, pid: str | None, staging: str) -> tuple[int, int]:
+        """Write the orgs' rows of one source unit to staging and check them there against
+        the source; their tally. The source's part set is read before the read and after
+        the check: unchanged, the stream and the tally saw the same rows. The copy is
+        checked in staging, not here: this deployment's own refreshable views append to
+        their tables on their schedule, and once the orgs are served here its rows of them
+        are not the source's alone. The attach then moves the checked parts as they are."""
+        what = f"{self.table.name} partition {pid or move_ch.WHOLE}"
+        for _attempt in range(move_ch._READ_TRIES):
+            before = self._source_parts(pid)
+            self.dst.command(f"TRUNCATE TABLE {self._q(staging)}")
+            written = self._stage(pid, staging)
+            ours = self._tally(pid)
+            problem = self._staged_differs(pid, staging, ours, written)
+            if self._source_parts(pid) == before:
+                break
+        else:
+            raise RuntimeError(
+                f"{what} kept changing while it was read ({move_ch._READ_TRIES} tries): "
+                "stop every process of the source"
+            )
+        if problem:
+            raise RuntimeError(f"{what}: {problem}: stop every process of the source")
+        return ours
+
+    def _staged_differs(
+        self, pid: str | None, staging: str, ours: tuple[int, int], written: int
+    ) -> str | None:
+        """What keeps a staged unit from matching the source's rows of the orgs; None when
+        it matches."""
+        if written != ours[0]:
+            return f"wrote {written} rows, the source reads {ours[0]}"
+        db, staged = self.a.target.database, replace(self.table, name=staging)
+        theirs = org_tally(self.dst, db, staged, self.a.orgs, None, skip=self.rewritten)
+        if theirs == ours:
+            return None
+        if self.table.collapsing and _final_rows(
+            self.src, self.a.source.database, self.table, self.a.orgs, pid, self.extra
+        ) == _final_rows(self.dst, db, staged, self.a.orgs, None):
+            return None  # the staging copy merged on arrival: the rows a read sees agree
+        return (
+            f"the copy holds {theirs[0]} of the orgs' rows (hash {theirs[1]}), "
+            f"the source {ours[0]} (hash {ours[1]})"
+        )
+
+    def _landed(self, staging: str, part: str) -> bool:
+        """Whether every row of a staged partition is here already, by its hash over the
+        columns the copy does not rewrite."""
+        h = move_ch.row_hash(tuple(c for c in self.table.stored if c.name not in self.rewritten))
+        if h is None:
+            return False
+        missing = self.dst.query(
+            f"SELECT count() FROM {self._q(staging)} WHERE _partition_id = {{p:String}} "
+            f"AND {h} NOT IN (SELECT {h} FROM {self._q(self.table.name)} "
+            "WHERE org IN {orgs:Array(String)} AND _partition_id = {p:String})",
+            parameters={"p": part, "orgs": list(self.a.orgs)},
+            settings=dict(move_ch.READ_SETTINGS),
+        ).result_rows[0][0]
+        return not int(missing)
+
+    def _stage(self, pid: str | None, staging: str) -> int:
+        """The orgs' rows of one source unit, written to staging, and how many: sealed
+        values sealed again under this deployment's root, cleared ones emptied, reset ones
+        set (`RESET`), and each original the source keeps as an object copied into this
+        deployment's bucket first, its row naming the copy."""
         cols = [c.name for c in self.table.stored]
         where, params = _where(self.a.orgs, pid, self.extra)
         source = f"{move_ch.quoted(self.a.source.database)}.{move_ch.quoted(self.table.name)}"
+        reset = self.reset
         exprs = [
             f"{absorb_objects.CH_TARGET} AS {move_ch.quoted(c)}"
             if c in self.relocated
+            else f"{reset[c]} AS {move_ch.quoted(c)}"
+            if c in reset
             else move_ch.quoted(c)
             for c in cols
         ]
@@ -487,29 +586,20 @@ class _Unit:
                 fmt="Native",
                 settings=dict(move_ch.INSERT_SETTINGS),
             )
-            written = int(getattr(summary, "written_rows", 0) or 0)
-        else:
-            rows = [list(r) for r in self.src.query(select, parameters=params).result_rows]
-            for i, col in enumerate(cols):
-                if col in self.resealed:
-                    for r in rows:
-                        r[i] = self._rewrite(col, r[i])
-            if rows:
-                self.dst.insert(
-                    f"{self.a.target.database}.{staging}",
-                    rows,
-                    column_names=cols,
-                    settings=dict(move_ch.INSERT_SETTINGS),
-                )
-            written = len(rows)
-        expected = org_tally(
-            self.src, self.a.source.database, self.table, self.a.orgs, pid, extra=self.extra
-        )[0]
-        if written != expected:
-            raise RuntimeError(
-                f"{self.table.name} partition {pid or move_ch.WHOLE}: wrote {written} rows, "
-                f"the source reads {expected}: stop every process of the source and run it again"
+            return int(getattr(summary, "written_rows", 0) or 0)
+        rows = [list(r) for r in self.src.query(select, parameters=params).result_rows]
+        for i, col in enumerate(cols):
+            if col in self.resealed:
+                for r in rows:
+                    r[i] = self._rewrite(col, r[i])
+        if rows:
+            self.dst.insert(
+                f"{self.a.target.database}.{staging}",
+                rows,
+                column_names=cols,
+                settings=dict(move_ch.INSERT_SETTINGS),
             )
+        return len(rows)
 
     def _rewrite(self, column: str, value: Any) -> str:
         if not value or (self.table.name, column) in CLEARED:
@@ -525,23 +615,22 @@ class _Unit:
             )
         return got
 
-    def _verify(self, pid: str | None) -> tuple[int, int]:
-        a, skip = self.a, self.rewritten
-        ours = org_tally(
-            self.src, a.source.database, self.table, a.orgs, pid, skip=skip, extra=self.extra
-        )
-        theirs = org_tally(self.dst, a.target.database, self.table, a.orgs, pid, skip=skip)
-        if theirs == ours:
-            return ours
-        if self.table.collapsing and _final_rows(
-            self.src, a.source.database, self.table, a.orgs, pid, self.extra
-        ) == _final_rows(self.dst, a.target.database, self.table, a.orgs, pid):
-            return ours  # the staging copy merged on arrival: the rows a read sees agree
-        raise RuntimeError(
-            f"{self.table.name} partition {pid or move_ch.WHOLE}: this deployment holds "
-            f"{theirs[0]} of the orgs' rows (hash {theirs[1]}), the source {ours[0]} "
-            f"(hash {ours[1]})"
-        )
+
+def unit_parts(org_set: str, parts: Mapping[str, move_ch.Partition]) -> str:
+    """What a unit's record keeps of its source parts: the orgs it was copied for, the
+    hash of the part sets, and each partition's write mark (`Partition.mark`)."""
+    marks = ",".join(f"{pid}:{p.mark}" for pid, p in sorted(parts.items()))
+    return f"{org_set}/{move_ch.part_sets(parts).parts}/{marks}"
+
+
+def wrote_since(recorded_parts: str, parts: Mapping[str, move_ch.Partition], pid: str) -> bool:
+    """Whether the source wrote to a unit since its record (`unit_parts`): a partition of
+    it now holds a part numbered above the record's mark, or one the record lacks (a
+    partition of every partition the source holds, for a unit copied whole)."""
+    marks = recorded_parts.split("/")[2] if recorded_parts.count("/") == 2 else ""
+    was = {k: int(v) for k, v in (m.rsplit(":", 1) for m in marks.split(",") if m)}
+    now = parts if pid == move_ch.WHOLE else {k: v for k, v in parts.items() if k == pid}
+    return any(p.mark > was.get(k, -1) for k, p in now.items())
 
 
 def _delete_orgs(dst: Any, database: str, table: str, orgs: Sequence[str], pid: str | None) -> None:

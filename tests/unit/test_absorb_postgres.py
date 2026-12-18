@@ -309,7 +309,7 @@ def test_the_postgres_copy_runs_once_before_the_first_identity_table(
     def run(final: bool, after_copy: frozenset[str] = frozenset()) -> list[str]:
         seen.clear()
         a = cc.Absorb(endpoint, endpoint, ["globex"], "r", "absorb:d:globex", None, final=final)
-        a.before_identity = lambda: seen.append("postgres")
+        a.commit = lambda: seen.append("postgres")
         a.after_copy = after_copy
         a.progress = lambda line: None
         cc.absorb_all(a)
@@ -321,9 +321,10 @@ def test_the_postgres_copy_runs_once_before_the_first_identity_table(
     # A pass while the source serves copies neither the identity tables nor Postgres.
     assert run(False) == content
     # The originals' rows land after the Postgres copy, whose catalog names them, and in
-    # the last pass alone: this deployment's blob GC deletes a bytes row no catalog row names.
+    # the last pass alone: this deployment's blob GC deletes a bytes row no catalog row
+    # names. The identity tables land first, right after the copy that admits the orgs.
     late = frozenset(absorb_objects.CH_TABLES)
-    assert run(True, late) == ["memory", "tasks", "postgres", *sorted(late), *identity]
+    assert run(True, late) == ["memory", "tasks", "postgres", *identity, *sorted(late)]
     assert run(False, late) == ["memory", "tasks"]
 
 
@@ -353,7 +354,7 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
     landing.run(request, {}, {}, lines.append, lambda: False)
     (a,) = seen
     assert a.after_copy == (frozenset(absorb_objects.CH_TABLES) if postgres else frozenset())
-    assert (a.before_identity is not None) == postgres
+    assert (a.commit is not None) == postgres
     waits = "Postgres, the originals' rows, accounts" if postgres else "accounts"
     assert (
         lines[-1]
@@ -376,6 +377,9 @@ def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_las
     source = move_ch.Endpoint("team", "loom", lambda: None, "server")
     ia._plan(None, source, ["globex"], request, False, lines.append, postgres=postgres)
     last = " (with the last run)"
-    blobs = f"  document_blobs: 2 rows{last if postgres else ''}"
-    content = ["  memory: 2 rows", blobs] if postgres else [blobs, "  memory: 2 rows"]
-    assert lines[1:4] == [*content, f"  namespaces: 2 rows{last}"]
+    accounts = f"  namespaces: 2 rows{last}"
+    if postgres:  # the originals land after the accounts, the Postgres copy before both
+        expected = ["  memory: 2 rows", accounts, f"  document_blobs: 2 rows{last}"]
+    else:
+        expected = ["  document_blobs: 2 rows", "  memory: 2 rows", accounts]
+    assert lines[1:4] == expected

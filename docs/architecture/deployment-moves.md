@@ -115,13 +115,22 @@ decodes a row, so no datetime is read in the host's zone.
   so a row lands once, in its own table, and a partition copied twice is replaced, not
   doubled. The insert keeps materialized columns as stored and turns off deduplication and
   merging on insert; merges are stopped on the staging table.
-- **Verified.** The source partition's active part set is read before and after the read:
-  unchanged, the read saw exactly those parts (else it is read again, up to five times).
-  The rows written must equal the rows a read of the source partition returns: the parts'
-  stored count, or a `count()` where a lightweight delete masked rows the parts still
-  store until a merge (`has_lightweight_delete`). The target partition must match the
-  source by its row count and a sum of `cityHash64` over every stored column. A collapsing
-  engine whose staging copy merged on arrival is checked by its `FINAL` count instead.
+- **Verified.** The source partition's active part set is read before the read and again
+  after the check: unchanged, the stream and the check saw exactly those parts (else it is
+  read again, up to five times). The rows written must equal the rows a read of the source
+  partition returns: the parts' stored count, or a `count()` where a lightweight delete
+  masked rows the parts still store until a merge (`has_lightweight_delete`). The staging
+  copy must match the source partition by its row count and a sum of `cityHash64` over
+  every stored column before it replaces the target's partition, which is not read back:
+  the target's own refreshable views append to their tables on their schedule. A
+  collapsing engine whose staging copy merged on arrival is checked by its `FINAL` count
+  instead.
+- **Refreshable views.** A server's views keep running through a move. One that folds
+  what the source took last appends to the source's table, so the next pass copies that
+  partition again, and the target's own views fold, from the target's copy of the base
+  tables, whatever the copied roll-ups had not. A Lite store's views start as the move
+  opens it: each running refresh is let finish, then the views are stopped for as long as
+  the move's process runs (`hold_views`), so the store holds still while it is read.
 - **Recorded.** Each verified partition is recorded on the target in
   `loom.move_partitions` with the hash of the source part set it was read from. A later run
   of the same move copies only partitions whose part set changed, and drops target
@@ -204,10 +213,20 @@ instead of replacing:
 - **Appending.** The orgs are new here (`held_orgs` refuses one this deployment holds),
   so their rows collide with none: ids are random, every content key starts with `org`,
   and accounts are rows of their org. Each source partition's rows of the orgs are read
-  into a staging copy of this deployment's table and attached with `ATTACH PARTITION …
-FROM`, which appends parts beside the other orgs' and fires no materialized view; the
-  views' own tables are copied as tables. A table the two sides partition differently is
-  copied whole.
+  into a staging copy of this deployment's table, checked there against the source's by
+  count and row-hash sum (the source's part set unchanged across the read and the check),
+  and attached with `ATTACH PARTITION … FROM`, which appends parts beside the other orgs'
+  and fires no materialized view; the views' own tables are copied as tables. A table the
+  two sides partition differently is copied whole.
+- **Roll-ups.** A refreshable view folds its source tables into its own table past a
+  watermark. Most keep the watermark in a sentinel row of org `''`, which no absorb
+  copies; one that reads it as the largest value across every org's rows has that column
+  set to the epoch on each row copied (`RESET`), so a source's newer mark cannot move
+  this deployment's past rows it has not folded. This deployment's views fold none of the
+  copied base rows older than its watermark, so the copied roll-ups must hold the source's
+  last rows: the last pass first waits, up to three minutes, until each of the source's
+  appending views refreshed at least `FOLD_LAG_S` after its last process stopped
+  (`move_ch.settle_roll_ups`), and names any still behind.
 - **Values tied to a deployment.** A credential sealed under the source's root secret is
   opened with it and sealed again under this one's (`secrets_at_rest.sealed_from`); the
   crawl approval names the source's scope and signing authority and is cleared. A bot is
@@ -254,10 +273,13 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   left as it stands, so a released source stays released.
 - **Under the Postgres authority** (`server/cli/consolidate_pg.py`), both sides run it,
   the source's orgs are read from its Postgres `loom.namespaces` (its ClickHouse holds a
-  mirror a delivery behind), and the last pass also copies the orgs' Postgres rows, before
-  the identity tables land (`Absorb.before_identity`). The originals' tables
-  (`absorb_objects.CH_TABLES`) land after that copy, in the last pass alone
-  (`Absorb.after_copy`): this deployment's blob GC deletes a ClickHouse bytes row no
+  mirror a delivery behind), and the last pass also copies the orgs' Postgres rows, after
+  the content tables and before the identity tables (`Absorb.commit`). What grants a way
+  into an org there (its namespaces, grants, admins, accounts, bots and sign-in
+  connections) is Postgres's, so nobody reaches the orgs here before that copy commits.
+  The identity tables land right after it, then the originals' tables
+  (`absorb_objects.CH_TABLES`), in the last pass alone (`Absorb.after_copy`): this
+  deployment's blob GC deletes a ClickHouse bytes row no
   Postgres catalog row names once it is `document_blob_min_age_seconds` old, the copied
   rows keep the source's write times, and the catalog comes with the Postgres copy. So the
   last pass copies every original, and takes as long as their bytes. The copy is one
@@ -265,7 +287,7 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   foreign-key order with the triggers on (the task counts are derived from the copied
   tasks), compare each table's count and row-hash sum with the source's, write the
   absorb's row in `loom.absorb_copies` (the orgs, and the source's rows of them in each
-  carried table by count and hash sum, every column and bot counted), copy again the
+  carried table that the copy brings by count and hash sum over every column), copy again the
   originals the blob GC may have taken, raise the sequences, commit.
 - **After the Postgres copy commits**, the orgs' bots and accounts act here, so nothing of
   the orgs is deleted here (`Absorb.committed`, from the absorb's `absorb_copies` row or
@@ -274,11 +296,16 @@ FROM`, which appends parts beside the other orgs' and fires no materialized view
   takes the copy while they match, and refuses, naming the tables, once the source wrote
   or holds other orgs (`consolidate_ch.Diverged`). Rows of the orgs here with no such row
   refuse the copy: no absorb copy wrote them. A ClickHouse unit recorded before the commit
-  whose source rows changed refuses alike. One no run recorded (an originals or identity
-  table the run stopped before) is copied without the delete when this deployment holds
-  none of the orgs' rows there, recorded when it holds the source's alone (a run that
-  stopped between its attach and its record), and refuses when it holds others. The row
-  also refuses a pass while the source serves. This deployment's own workers write the
+  whose source parts changed stands while the source took no write there: a merge or a
+  TTL deletion changes a part set and a tally but raises no part's block number or
+  mutation version (`Partition.mark`, kept in the unit's record), so the unit is recorded
+  again as it reads; one the source wrote to refuses alike. A unit of an identity or
+  originals table no run recorded (the run stopped before it) lands beside what this
+  deployment wrote of the orgs since the commit, such as the link a sign-in here writes:
+  nothing here is deleted, and a staged partition is attached unless every row of it is
+  here already (a run that stopped between its attach and its record). A content unit no
+  run recorded refuses: the run that committed copied every content unit before it. The
+  row also refuses a pass while the source serves. This deployment's own workers write the
   orgs' vector index and postings state (`chunk_vector_state`) from the chunks the
   ClickHouse passes landed, before the copy and after it (`WORKER_STATE`): the copy writes
   the source's row over theirs where both hold its key, as it matches the ClickHouse rows

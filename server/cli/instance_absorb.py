@@ -221,7 +221,8 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     landed = _move_row(dst, target.database, absorb_id, "target")
     if landed and landed["state"] == "moved":
         # The cutover ran: copying again would bring the source's fence along with it.
-        _refuse_taken_on(cc.recorded_orgs(cc.recorded(dst, target.database, absorb_id)), orgs)
+        brought = cc.recorded_orgs(cc.recorded(dst, target.database, absorb_id))
+        _refuse_taken_on(brought, orgs, postgres=pg_side is not None)
         say(f"✓ {', '.join(orgs)} were absorbed here already")
         if request.dry_run:
             return Outcome(orgs)
@@ -233,13 +234,19 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     copied = pg_side is not None and pg_side.copied(absorb_id)
     _check_pass(request, copied)
     owed = _preflight(request, (src, source), (dst, target), orgs, pg_side, done, copied, say)
+    copy = _Landing((src, source), (dst, target), orgs, absorb_id, landed, pg_side, fence)
+    left = copy.orgs_left(done, copied)
     if request.dry_run:
+        if left:
+            say(
+                f"  {', '.join(left)} left the source since an earlier pass: the run deletes "
+                "what was copied of them here"
+            )
         return Outcome(orgs, owed=owed)
     if owed and not request.live:
         from server.cli.consolidate_pg import owed_text
 
         raise AbsorbRefused(owed_text(owed))
-    copy = _Landing((src, source), (dst, target), orgs, absorb_id, landed, pg_side, fence)
     return copy.run(request, done, owed, say, stop, committed=copied)
 
 
@@ -252,17 +259,21 @@ def record_key(deployment_id: str, orgs: list[str], held_there: list[str]) -> st
     return f"absorb:{deployment_id}:{'*' if whole else ','.join(orgs)}"
 
 
-def _refuse_taken_on(brought: list[str], orgs: list[str]) -> None:
+def _refuse_taken_on(brought: list[str], orgs: list[str], *, postgres: bool) -> None:
     """Refuse orgs a landed absorb of every org the source held did not bring: the source
-    took them on since (a released source serves again), and each comes by its own
-    absorb."""
+    took them on since (a released source serves again). Each comes by its own absorb, or
+    under the Postgres authority, where an absorb brings every org the source holds and
+    those it brought are held here, by a merge."""
     if taken := sorted(set(orgs) - set(brought)):
+        them = "it" if len(taken) == 1 else "them"
+        how = (
+            f"merge {them} with `loom instance merge`"
+            if postgres
+            else f"bring {them} with " + " ".join(f"--org {o}" for o in taken)
+        )
         raise AbsorbRefused(
             f"the absorb of every org the source held landed {', '.join(brought)} here; it "
-            f"holds {', '.join(taken)} since: bring "
-            + ("it" if len(taken) == 1 else "them")
-            + " with "
-            + " ".join(f"--org {o}" for o in taken)
+            f"holds {', '.join(taken)} since: {how}"
         )
 
 
@@ -394,7 +405,7 @@ class _Landing:
         from server.cli import move_ch
         from server.core import object_store as objects
 
-        (_src, source), (dst, target), orgs = self.there, self.here, self.orgs
+        (src, source), (dst, target), orgs = self.there, self.here, self.orgs
         reseal = _resealer(request.source_root)
         a = cc.Absorb(
             source=source,
@@ -411,11 +422,16 @@ class _Landing:
         )
         if (side := self.side) is not None:
             # Every last pass: a copy recorded already is checked against the source again.
-            a.before_identity = lambda: side.copy(a, reseal)
+            a.commit = lambda: side.copy(a, reseal)
             a.after_copy = frozenset(absorb_objects.CH_TABLES)
         row = self._row(request, source, target)
         _record_move(dst, target.database, row, say)
         self._track_orgs(done, committed, say)
+        if not request.live and (behind := move_ch.settle_roll_ups(src, source.database, say)):
+            say(
+                f"  the source's roll-ups {', '.join(behind)} have not refreshed since its "
+                "processes stopped: their roll-ups of what it took last stay behind"
+            )
         try:
             report = cc.absorb_all(a)
         except cc.Diverged as e:
@@ -449,14 +465,7 @@ class _Landing:
 
         (dst, target), orgs = self.here, self.orgs
         before = cc.recorded_orgs(done)
-        left = sorted(set(before) - set(orgs))
-        if committed and set(orgs) != set(before):
-            raise AbsorbRefused(
-                f"this absorb's Postgres copy brought {', '.join(before)}, and the source "
-                f"holds {', '.join(orgs)} now. The orgs have been served here since that "
-                "copy, so neither side is overwritten: keep the source stopped from the last "
-                "pass on"
-            )
+        left = self.orgs_left(done, committed)
         if set(orgs) - set(before):
             cc.record_orgs(dst, target.database, self.absorb_id, [*before, *orgs])
         if not left:
@@ -473,6 +482,21 @@ class _Landing:
             f"copied of them here: {sum(dropped.values()):,} rows, {len(copies):,} objects in "
             f"this deployment's bucket, {state:,} vector state rows"
         )
+
+    def orgs_left(self, done: Mapping[Any, Any], committed: bool) -> list[str]:
+        """The orgs earlier passes copied rows of that the source no longer holds; refused
+        once the Postgres copy committed, when any change of the orgs refuses."""
+        from server.cli import consolidate_ch as cc
+
+        before = cc.recorded_orgs(done)
+        if committed and set(self.orgs) != set(before):
+            raise AbsorbRefused(
+                f"this absorb's Postgres copy brought {', '.join(before)}, and the source "
+                f"holds {', '.join(self.orgs)} now. The orgs have been served here since that "
+                "copy, so neither side is overwritten: keep the source stopped from the last "
+                "pass on"
+            )
+        return sorted(set(before) - set(self.orgs))
 
     def _row(self, request: Request, source: Any, target: Any) -> dict[str, Any]:
         """The pass's record here, in state `copying`."""

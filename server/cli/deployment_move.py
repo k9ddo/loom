@@ -535,6 +535,14 @@ def _prepare_targets(source: Side, target: Side, steps: Steps, resuming: bool) -
 
 def _copy_clickhouse(source: Side, target: Side, move_id: str, args: argparse.Namespace) -> None:
     print(f"→ copy every ClickHouse table (move {move_id})", flush=True)
+    if source.clickhouse.kind == "server" and not args.allow_live:
+        # A Lite store's views are held still as the move opens it (`move_ch.hold_views`).
+        src = move_ch.connect(source.clickhouse)
+        if behind := move_ch.settle_roll_ups(src, source.clickhouse.database, print):
+            print(
+                f"  the source's roll-ups {', '.join(behind)} have not refreshed since its "
+                "processes stopped: the target's own views fold what they lack"
+            )
     report = move_ch.copy_all(
         source.clickhouse,
         target.clickhouse,

@@ -367,8 +367,9 @@ async def copied(conn: Any, absorb_id: str) -> Copied | None:
 async def source_tallies(
     conn: Any, tables: Mapping[str, PgTable], names: Sequence[str], orgs: list[str]
 ) -> dict[str, tuple[int, int]]:
-    """Each carried table's rows of the orgs on the source, every column and every bot of
-    theirs counted: what `loom.absorb_copies` keeps, and a later run reads again."""
+    """Each carried table's rows of the orgs on the source that the copy brings (of the
+    bots, those `where` names), every column counted: what `loom.absorb_copies` keeps, and a
+    later run reads again."""
     return {name: await _tally(conn, tables[name], orgs, set()) for name in names}
 
 
