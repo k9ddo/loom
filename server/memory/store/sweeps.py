@@ -195,23 +195,24 @@ async def find_embedding_stubs(
     #            from a stub: one write queues thousands (an import, a restore), and
     #            the versions the worker has filled are newer than those it has not.
     #            The newest `batch_size` x 4 by version. Past _INDEX_SET_MAX_KEYS
-    #            holders this read is not pruned: it takes the narrow columns of the
-    #            table.
+    #            holders the keys no longer prune this read; the holders'
+    #            (org, namespace) pairs, far fewer, still do: it takes the narrow
+    #            columns of the namespaces that hold a stub, not of the table.
     # The second is the FINAL read of those keys, pruned by the primary index to their
     # granules: the oldest `batch_size` by `created_at`.
-    stub_keys = await ch.query_all(
-        f"""
-        SELECT {_STUB_KEY}
-        FROM loom.memory_embeddings
-        WHERE ({_STUB_KEY}) IN (
-            SELECT {_STUB_KEY}
+    holding = f"""
             FROM loom.memory_embeddings
             PREWHERE embedding_dim = 0
             WHERE tombstoned_at IS NULL
               AND embed_failed_at IS NULL
               AND embed_attempts < {{ma:UInt16}}
-              {extra_where}
-        )
+              {extra_where}"""
+    stub_keys = await ch.query_all(
+        f"""
+        SELECT {_STUB_KEY}
+        FROM loom.memory_embeddings
+        WHERE (org, namespace) IN (SELECT DISTINCT org, namespace {holding})
+          AND ({_STUB_KEY}) IN (SELECT {_STUB_KEY} {holding})
           {extra_where}
         GROUP BY {_STUB_KEY}
         HAVING argMax(embedding_dim, version) = 0
