@@ -475,25 +475,7 @@ async def absorb_postgres(
     try:
         source, target = await move_pg.inventory(src), await move_pg.inventory(dst)
         names = sorted(n for n in CARRIED if n in source)
-        problems = move_pg.check_columns({n: source[n] for n in names}, target)
-        if problems:
-            raise MoveRefused(
-                "the Postgres schemas differ (" + "; ".join(problems[:5]) + "): run the same "
-                "release on both, upgrading the older first"
-            )
-        if left := await owed(src, orgs):
-            raise MoveRefused(_owed_text(left))
-        located = await _located(src, orgs)
-        if refused := absorb_objects.refusal(
-            len(located), map(absorb_objects.root_of, located), relocation
-        ):
-            raise MoveRefused(refused)
-        # The objects before the rows that name them: no reader here finds a row whose
-        # object is not in this deployment's bucket yet.
-        for uri in located:
-            assert relocation is not None
-            await asyncio.to_thread(relocation.copy, uri)
-        report.objects = len(located)
+        report.objects = await _preflight(src, source, target, names, orgs, relocation)
         await _check_triggers(dst, names)
         rounds = move_pg.levels(names, await move_pg.references(src))
         same_major = src.get_server_version().major == dst.get_server_version().major
@@ -521,15 +503,13 @@ async def absorb_postgres(
                         if n:
                             progress(f"  ✓ postgres {name}: {n:,} rows")
                 await _rebuild(dst, orgs)
-                mismatched = []
-                for name in names:
-                    skip = set(_UNSEALED_ALSO.get(name, {})) | set(sealed.get(name, {}))
-                    if relocation is not None and name in absorb_objects.PG_TABLES:
-                        skip.add("location")
-                    want = await _tally(src, source[name], orgs, skip, bots)
-                    got = await _tally(dst, target[name], orgs, skip, bots)
-                    if want != got:
-                        mismatched.append(f"{name} (source {want[0]} rows, here {got[0]})")
+                rewritten = {
+                    name: set(_UNSEALED_ALSO.get(name, {}))
+                    | set(sealed.get(name, {}))
+                    | ({"location"} if relocation and name in absorb_objects.PG_TABLES else set())
+                    for name in names
+                }
+                mismatched = await _mismatched((src, source), (dst, target), orgs, rewritten, bots)
                 if mismatched:
                     raise MoveRefused(
                         "the Postgres copy does not match its source: " + ", ".join(mismatched)
@@ -543,6 +523,55 @@ async def absorb_postgres(
         await src.close()
         await dst.close()
     return report
+
+
+async def _preflight(
+    src: Any,
+    source: dict[str, PgTable],
+    target: dict[str, PgTable],
+    names: list[str],
+    orgs: list[str],
+    relocation: absorb_objects.Relocation | None,
+) -> int:
+    """Refuse schemas that differ, work the source owes and originals this deployment cannot
+    hold; then copy those originals' objects here, before the rows that name them, so no
+    reader finds a row whose object is not in this deployment's bucket. How many."""
+    problems = move_pg.check_columns({n: source[n] for n in names}, target)
+    if problems:
+        raise MoveRefused(
+            "the Postgres schemas differ (" + "; ".join(problems[:5]) + "): run the same "
+            "release on both, upgrading the older first"
+        )
+    if left := await owed(src, orgs):
+        raise MoveRefused(_owed_text(left))
+    located = await _located(src, orgs)
+    if refused := absorb_objects.refusal(
+        len(located), map(absorb_objects.root_of, located), relocation
+    ):
+        raise MoveRefused(refused)
+    for uri in located:
+        assert relocation is not None
+        await asyncio.to_thread(relocation.copy, uri)
+    return len(located)
+
+
+async def _mismatched(
+    there: tuple[Any, dict[str, PgTable]],
+    here: tuple[Any, dict[str, PgTable]],
+    orgs: list[str],
+    rewritten: Mapping[str, set[str]],
+    bots: Sequence[str],
+) -> list[str]:
+    """Each carried table whose rows of the orgs differ between the sides, by count and
+    row-hash sum over the columns the copy keeps (`rewritten`: table -> those it does not)."""
+    (src, source), (dst, target) = there, here
+    out = []
+    for name, skip in rewritten.items():
+        want = await _tally(src, source[name], orgs, skip, bots)
+        got = await _tally(dst, target[name], orgs, skip, bots)
+        if want != got:
+            out.append(f"{name} (source {want[0]} rows, here {got[0]})")
+    return out
 
 
 def _owed_text(left: Mapping[str, int]) -> str:
