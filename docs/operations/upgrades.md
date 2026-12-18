@@ -23,13 +23,13 @@ Postgres migration 014. `loom migrate` and the boot refuse stores whose migratio
 stops short of those, with `this deployment is older than Loom 1.4, the release this
 version upgrades from`: upgrade to the newest 1.4 release first and let it migrate, then
 to this one. A new deployment, with no ledger yet, is not an upgrade. From 1.4, a
-deployment that holds a code index runs the table rebuild of `loom.code_chunks` (migration
-165) in step 2 of the [upgrade procedure](#upgrade-procedure) before the new build boots:
-the boot refuses the file while the old table holds rows. The deployment-moves gate
-(`scripts/gates/deployment_moves.py`) upgrades a ClickHouse deployment and a ClickHouse and
-Postgres deployment from the last release, with every kind of state, a volume of users,
-memories and documents with their original files, and an indexed repository, runs that
-rebuild, and reads them all back.
+deployment that holds a code index runs the table rebuild of migration 165,
+`loom.code_chunks`, in step 2 of the [upgrade procedure](#upgrade-procedure) before the new
+build boots: the boot refuses the file while the old table holds rows. The deployment-moves
+gate (`scripts/gates/deployment_moves.py`) upgrades a ClickHouse deployment and a
+ClickHouse and Postgres deployment from the last release, with every kind of state, a
+volume of users, memories and documents with their original files, and an indexed
+repository, runs that rebuild, and reads them all back.
 
 [Consolidating installations](./consolidation.md) joins deployments of one type and one
 version: upgrade each team's deployment in place first.

@@ -114,6 +114,7 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
     "code.examples": ("sdk_method",),
     "code.files": (
         "sdk_method",
+        "sdk_example",
         "dashboard",
     ),
     "code.first_build": ("sdk_method",),
@@ -597,6 +598,7 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
     ),
     "instance.absorb": (
         "sdk_method",
+        "sdk_example",
         "dashboard",
     ),
     "instance.bundle.get_part": (
@@ -621,6 +623,7 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
     ),
     "instance.transfer.get": (
         "sdk_method",
+        "sdk_example",
         "dashboard",
     ),
     "instance.transfer.list": (
