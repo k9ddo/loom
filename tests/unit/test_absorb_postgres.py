@@ -359,3 +359,23 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
         lines[-1]
         == f"  {waits}, grants and sign-in links wait for the last run, with the source stopped"
     )
+
+
+@pytest.mark.parametrize("postgres", [False, True])
+def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_last_run(
+    monkeypatch: pytest.MonkeyPatch, postgres: bool
+) -> None:
+    from server.cli import instance_absorb as ia
+
+    names = ("memory", "document_blobs", "namespaces")
+    monkeypatch.setattr(cc, "org_tables", lambda client, db: dict.fromkeys(names))
+    monkeypatch.setattr(cc, "org_tally", lambda client, db, table, orgs, part: (2, 0))
+    monkeypatch.setattr(cc, "sealed_columns", dict)
+    lines: list[str] = []
+    request = ia.Request(clickhouse="http://source:8123", live=True, source_root="root")
+    source = move_ch.Endpoint("team", "loom", lambda: None, "server")
+    ia._plan(None, source, ["globex"], request, False, lines.append, postgres=postgres)
+    last = " (with the last run)"
+    blobs = f"  document_blobs: 2 rows{last if postgres else ''}"
+    content = ["  memory: 2 rows", blobs] if postgres else [blobs, "  memory: 2 rows"]
+    assert lines[1:4] == [*content, f"  namespaces: 2 rows{last}"]

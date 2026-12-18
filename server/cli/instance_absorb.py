@@ -362,7 +362,7 @@ def _preflight(
             "the source still serves (" + ", ".join(live) + "): stop every process of it, or "
             "pass --live for a pass that holds back its accounts"
         )
-    _plan(src, source, orgs, request, resuming, say)
+    _plan(src, source, orgs, request, resuming, say, postgres=side is not None)
     return side.plan(orgs, request.live, copied) if side is not None else {}
 
 
@@ -836,19 +836,30 @@ def _serving(src: Any, database: str) -> list[str]:
 
 
 def _plan(
-    src: Any, source: Any, orgs: list[str], request: Request, resuming: bool, say: Say
+    src: Any,
+    source: Any,
+    orgs: list[str],
+    request: Request,
+    resuming: bool,
+    say: Say,
+    *,
+    postgres: bool = False,
 ) -> None:
+    """Print the rows each table brings, those a pass while the source serves leaves to
+    the last run marked: the identity tables, and under the Postgres authority
+    (`postgres`) the originals' tables too (`Absorb.after_copy`)."""
     from server.cli import consolidate_ch as cc
 
     tables = cc.org_tables(src, source.database)
+    late = set(absorb_objects.CH_TABLES) if postgres else set()
     say(f"absorb {', '.join(orgs)} from {source.describe}{' (resuming)' if resuming else ''}")
     total = 0
-    for name in cc.ordered(tables):
+    for name in cc.ordered(tables, late):
         n, _ = cc.org_tally(src, source.database, tables[name], orgs, None)
         if n:
             total += n
-            held = " (with the last run)" if request.live and name in cc.IDENTITY_LAST else ""
-            say(f"  {name}: {n:,} rows{held}")
+            last = request.live and (name in cc.IDENTITY_LAST or name in late)
+            say(f"  {name}: {n:,} rows{' (with the last run)' if last else ''}")
     say(f"  {total:,} rows in all")
     sealed = sorted(cc.sealed_columns())
     if request.source_root is None:
