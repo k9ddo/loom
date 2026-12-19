@@ -4,6 +4,7 @@ with rows, and the operator tool reads the same target statement."""
 
 from __future__ import annotations
 
+import datetime
 import uuid
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from server.core.schema import migrate as _migrate
 from server.core.schema import table_rebuild as tr
 from server.core.schema import vector_codec_ddl
 from server.core.schema.journal import split_statements
+from tests.unit.clickhouse_local import CLICKHOUSE, run
 
 TARGET = """CREATE TABLE loom.t
 (
@@ -420,17 +422,59 @@ def test_the_swap_flushes_the_async_queue_only_where_one_runs(
     assert "EXCHANGE TABLES loom.t AND loom.t_rebuild" in ch.commands
 
 
-def test_a_key_list_is_split_by_count_and_by_bytes() -> None:
-    """At most `REPAIR_BATCH` keys and `REPAIR_BYTES` of literals to a condition, so each
-    statement stays inside ClickHouse's `max_query_size`; a key longer than that alone."""
+@pytest.mark.parametrize("char", ["x", "語"])
+def test_a_key_list_is_split_by_count_and_by_bytes(char: str) -> None:
+    """At most `REPAIR_BATCH` keys and `REPAIR_BYTES` bytes of UTF-8 literals to a condition,
+    so each statement stays inside ClickHouse's `max_query_size`, which counts bytes (a CJK
+    character takes three); a key longer than that alone."""
     many = tr.keys_in(["k"], [(i,) for i in range(tr.REPAIR_BATCH + 1)])
     assert len(many) == 2 and many[1] == f"(k) IN (({tr.REPAIR_BATCH}))"
-    long = "x" * (tr.REPAIR_BYTES // 2 - 10)
+    width = len(char.encode())
+    long = char * (tr.REPAIR_BYTES // 2 // width - 10)
     split = tr.keys_in(["k"], [(long,)] * 3)
     assert [c.count(long) for c in split] == [2, 1]
-    assert all(len(c) <= tr.REPAIR_BYTES + len("(k) IN ()") for c in split)
-    huge = "x" * (tr.REPAIR_BYTES + 1)
+    assert all(len(c.encode()) <= tr.REPAIR_BYTES + len("(k) IN ()") for c in split)
+    huge = char * (tr.REPAIR_BYTES // width + 1)
     assert len(tr.keys_in(["k"], [(huge,), ("a",)])) == 2
     assert tr.keys_in(["o", "id"], [("o", uuid.UUID(int=1))]) == [
         "(o, id) IN (('o', toUUID('00000000-0000-0000-0000-000000000001')))"
     ]
+
+
+def test_a_literal_names_each_type_a_sort_key_holds_and_refuses_others() -> None:
+    """A date, a datetime to the microsecond and a bool each read back as their value; a
+    value with no literal, None among them, refuses instead of naming something else."""
+    when = datetime.datetime(2026, 1, 2, 3, 4, 5)
+    assert tr.sql_literal(when) == "toDateTime('2026-01-02 03:04:05')"
+    assert tr.sql_literal(when.replace(microsecond=123000)) == (
+        "toDateTime64('2026-01-02 03:04:05.123000', 6)"
+    )
+    assert tr.sql_literal(datetime.date(2026, 1, 2)) == "toDate('2026-01-02')"
+    assert tr.sql_literal(True) == "true" and tr.sql_literal(7) == "7"
+    for value in (None, b"x", [1]):
+        with pytest.raises(TypeError, match="no ClickHouse literal"):
+            tr.sql_literal(value)
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_the_literals_of_a_key_match_its_rows() -> None:
+    """Each literal `keys_in` writes matches the row it names in ClickHouse: a Date, a
+    DateTime64(3) with its milliseconds, a Bool, a UUID and a string with a quote."""
+    key = ["d", "ts", "b", "id", "s"]
+    row = (
+        datetime.date(2026, 1, 2),
+        datetime.datetime(2026, 1, 2, 3, 4, 5, 123000),
+        True,
+        uuid.UUID(int=1),
+        "it's",
+    )
+    setup = [
+        "CREATE TABLE loom.t (d Date, ts DateTime64(3), b Bool, id UUID, s String) "
+        "ENGINE = MergeTree ORDER BY tuple()",
+        "INSERT INTO loom.t VALUES ('2026-01-02', '2026-01-02 03:04:05.123', true, "
+        "'00000000-0000-0000-0000-000000000001', 'it\\'s'), "
+        "('2026-01-02', '2026-01-02 03:04:05.124', true, "
+        "'00000000-0000-0000-0000-000000000001', 'it\\'s')",
+    ]
+    (where,) = tr.keys_in(key, [row])
+    assert run(setup, f"SELECT count() AS n FROM loom.t WHERE {where}") == [{"n": 1}]

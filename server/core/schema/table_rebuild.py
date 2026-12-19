@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as _dt
+import decimal
 import json
 import re
 import signal
@@ -222,12 +223,21 @@ def live_layout(ch: Any, table: str) -> Layout | None:
 
 
 def sql_literal(v: Any) -> str:
-    """A value as a ClickHouse literal for a WHERE. Pure."""
+    """A string, number, bool, date or datetime (to the microsecond) as a ClickHouse
+    literal for a WHERE; TypeError for any other value, None included. Pure."""
     if isinstance(v, _dt.datetime):
+        if v.microsecond:
+            return f"toDateTime64('{v:%Y-%m-%d %H:%M:%S.%f}', 6)"
         return f"toDateTime('{v:%Y-%m-%d %H:%M:%S}')"
+    if isinstance(v, _dt.date):
+        return f"toDate('{v:%Y-%m-%d}')"
     if isinstance(v, str):  # repr() may pick double quotes, which ClickHouse reads as an identifier
         return "'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'"
-    return str(v)
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int | float | decimal.Decimal):
+        return str(v)
+    raise TypeError(f"no ClickHouse literal for a {type(v).__name__}")
 
 
 def key_literal(v: Any) -> str:
@@ -248,18 +258,20 @@ REPAIR_BYTES = 128 * 1024
 
 def keys_in(key: list[str], keys: Iterable[Iterable[Any]]) -> list[str]:
     """`(<key>) IN (...)` conditions naming `keys` as literals (`key_literal`), at most
-    `REPAIR_BATCH` keys and `REPAIR_BYTES` of literals to each. Pure."""
+    `REPAIR_BATCH` keys and `REPAIR_BYTES` bytes of UTF-8 literals to each, or one key
+    longer than that alone. Pure."""
     head = f"({', '.join(key)}) IN ("
     out: list[str] = []
     batch: list[str] = []
     size = 0
     for k in keys:
         lit = "(" + ", ".join(key_literal(v) for v in k) + ")"
-        if batch and (len(batch) == REPAIR_BATCH or size + len(lit) > REPAIR_BYTES):
+        n = len(lit.encode())  # `max_query_size` counts bytes
+        if batch and (len(batch) == REPAIR_BATCH or size + n > REPAIR_BYTES):
             out.append(head + ", ".join(batch) + ")")
             batch, size = [], 0
         batch.append(lit)
-        size += len(lit) + 2
+        size += n + 2
     if batch:
         out.append(head + ", ".join(batch) + ")")
     return out

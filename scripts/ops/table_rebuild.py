@@ -235,7 +235,7 @@ def copy_back(
     rollback copies back reach every partition written since the swap, all the namespaces
     written to for an old layout partitioned by namespace, as `code_chunks` was."""
     cols = tr.insertable_columns(ch, dst)
-    batches = [(where, params)]
+    statements = [(where, params)]
     if partition_key.strip() not in ("", "tuple()"):
         part = f"toString({partition_key})"
         found = ch.query(
@@ -243,12 +243,16 @@ def copy_back(
             parameters=params,
             settings=tr.CONSISTENT,
         ).result_rows
-        parts, cap = [str(r[0]) for r in found], MAX_PARTITIONS_PER_INSERT
-        batches = [
-            (f"({where}) AND has({{parts:Array(String)}}, {part})", {**(params or {}), "parts": p})
-            for p in (parts[i : i + cap] for i in range(0, len(parts), cap))
+        parts = [str(r[0]) for r in found]
+        cap = MAX_PARTITIONS_PER_INSERT
+        statements = [
+            (
+                f"({where}) AND has({{parts:Array(String)}}, {part})",
+                {**(params or {}), "parts": parts[i : i + cap]},
+            )
+            for i in range(0, len(parts), cap)
         ]
-    for w, p in batches:
+    for w, p in statements:
         ch.command(tr.copy_sql(src, dst, cols, w), parameters=p, settings=tr.CONSISTENT)
 
 
@@ -741,8 +745,8 @@ class Rebuild:
         """Copy into the live table, the old layout again, the rows of each old key the
         new-layout copy holds at a newer version, or the live table lacks: a row written
         after the swap below the floor, as an edge that `memory.move` carries to a new key
-        keeps its `created_at`. The keys come back first and each INSERT names them
-        (`tr.REPAIR_BATCH`). How many keys."""
+        keeps its `created_at`. The keys come back first and each INSERT names a batch of
+        them (`tr.keys_in`). How many keys."""
         keys = self.q(newer_sql(self.t, self.pre, key, self.version_int))
         for where in tr.keys_in(key, keys):
             copy_back(self.ch, self.pre, self.t, partition_key, where)

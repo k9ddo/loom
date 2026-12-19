@@ -853,9 +853,10 @@ Upgrading to the first release after 1.4 does not roll: it is
    ([provisioning](../architecture/assistant.md#provisioning)).
 
    If step 2 rebuilt a table, drop its rollback copy, `loom.<t>_pre_rebuild`, once the
-   result is checked. It is a second full copy whose merges are stopped, and for a `code_*`
-   table a namespace's erasure and a repository retirement wait on it: their purge reaches
-   every `code_*` table keyed by org and namespace. The tool's `--rollback` holds only until
+   result is checked. It is a second full copy whose merges are stopped. An org deletion
+   waits on it, as its delete reaches every table with an `org` column, and for a `code_*`
+   table so do a namespace's erasure and a repository retirement: their purge reaches every
+   `code_*` table keyed by org and namespace. The tool's `--rollback` holds only until
    a later file of the release alters the table, as migration 234 does `code_chunks` from
    1.4; after that, do not run `--rollback`: restore a backup taken before the upgrade.
    Drop it from a serving container:
