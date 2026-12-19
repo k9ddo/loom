@@ -336,18 +336,28 @@ async def test_whether_the_environments_models_serve_is_read_once_for_the_boot_a
 
 
 def _postgres_holding(
-    monkeypatch: pytest.MonkeyPatch, *, copied: bool, postgres: list[dict[str, Any]]
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    copied: bool,
+    postgres: list[dict[str, Any]],
+    deployment_checked: bool = True,
 ) -> list[str]:
     """The Postgres authority, with `postgres` in its table and ClickHouse's frozen copy
     holding a committed saved configuration; the upgrade's copy has passed when `copied`.
-    The list names each store read, and whether it was read in order."""
-    from server.core import mode_steps, pg
+    The deployment check passes unless `deployment_checked` is False, which leaves the real
+    one. The list names each step in order: the deployment check, the step-record read and
+    each store read, with whether it was read in order."""
+    from server.core import mode_steps, pg, pg_profile
     from server.core.ch import sequential_reads_active
     from server.insights.store import provider_configuration
 
     reads: list[str] = []
 
+    async def check_recorded_deployment(_ch: Any) -> None:
+        reads.append("deployment")
+
     async def open_steps(steps: list[str]) -> list[str]:
+        reads.append("steps")
         return [] if copied else list(steps)
 
     async def clickhouse_configurations(_ch: Any) -> list[dict[str, Any]]:
@@ -359,6 +369,8 @@ def _postgres_holding(
         return postgres
 
     monkeypatch.setattr(pg, "enabled", lambda: True)
+    if deployment_checked:
+        monkeypatch.setattr(pg_profile, "check_recorded_deployment", check_recorded_deployment)
     monkeypatch.setattr(mode_steps, "open_steps", open_steps)
     monkeypatch.setattr(
         provider_configuration, "clickhouse_configurations", clickhouse_configurations
@@ -376,7 +388,7 @@ async def test_under_postgres_before_the_copy_the_clickhouse_rows_decide(
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
     reads = _postgres_holding(monkeypatch, copied=False, postgres=[])
     await boot.require_environment_embedder(object())
-    assert reads == ["clickhouse:True"]
+    assert reads == ["deployment", "steps", "clickhouse:True"]
 
 
 @pytest.mark.asyncio
@@ -388,7 +400,42 @@ async def test_under_postgres_once_copied_the_postgres_rows_decide(
     reads = _postgres_holding(monkeypatch, copied=True, postgres=[_RESET, _ACTIVE])
     with pytest.raises(embedder.EmbedderKeyMissing):
         await boot.require_environment_embedder(object())
-    assert reads == ["postgres"]
+    assert reads == ["deployment", "steps", "postgres"]
+
+
+@pytest.mark.asyncio
+async def test_under_postgres_another_deployments_postgres_refuses_before_its_rows_are_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails when the early check reads Postgres before the deployment check: with
+    LOOM_PG_DSN naming another deployment's Postgres, copied and holding nothing saved,
+    the boot would refuse for the key, which this deployment's saved configuration may
+    carry, instead of for the DSN."""
+    from server.core import pg
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    reads = _postgres_holding(monkeypatch, copied=True, postgres=[], deployment_checked=False)
+
+    class _Recorded:
+        """ClickHouse, recording this deployment."""
+
+        async def query_one(self, sql: str, params: Any = None) -> dict[str, Any]:
+            assert "loom.storage_authority" in sql
+            return {"authority": "postgres", "epoch": 1, "deployment_id": "this-deployment"}
+
+    class _OtherPostgres:
+        async def fetchrow(self, sql: str) -> dict[str, Any]:
+            reads.append("authority")
+            return {"epoch": 1, "deployment_id": "another-deployment"}
+
+    async def verify_deployment() -> None:  # the check a pool runs on its first connection
+        await pg._check_deployment(_OtherPostgres())
+
+    monkeypatch.setattr(pg, "_expected", None)
+    monkeypatch.setattr(pg, "verify_deployment", verify_deployment)
+    with pytest.raises(pg.AuthorityMismatch, match="name different deployments"):
+        await boot.require_environment_embedder(_Recorded())
+    assert reads == ["authority"]
 
 
 @pytest.mark.asyncio
@@ -397,7 +444,8 @@ async def test_under_postgres_an_unreachable_postgres_leaves_the_check_to_its_lo
 ) -> None:
     """Without the step record, which store holds the rows is unknown: as for ClickHouse
     rows that cannot be read, `require_embedder` decides once the configuration loads, and
-    `start_postgres` refuses a Postgres that does not answer."""
+    `start_postgres` refuses a Postgres that does not answer. Here the deployment check
+    passes, as where ClickHouse records none."""
     from server.core import mode_steps, pg
 
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
@@ -408,7 +456,7 @@ async def test_under_postgres_an_unreachable_postgres_leaves_the_check_to_its_lo
 
     monkeypatch.setattr(mode_steps, "open_steps", open_steps)
     await boot.require_environment_embedder(object())
-    assert reads == []
+    assert reads == ["deployment"]
 
 
 @pytest.fixture

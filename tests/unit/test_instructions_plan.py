@@ -856,8 +856,9 @@ async def test_fake_embedder_skips_close_tier(world: World) -> None:
     out = await plan({"AGENTS.md": f"- {RULE}\n"})
     assert added_ids(out) == [mid(1)]
     assert out.unavailable == [
-        "unavailable: close-match check — the server has no embedder; the Loom operator fixes "
-        "the embedder problem `loom doctor` names, to catch reworded rules"
+        "unavailable: close-match check — the server has no embedder that embeds by meaning; "
+        "the Loom operator fixes the embedder problem `loom doctor` names, to catch reworded "
+        "rules"
     ]
     assert world.embedded == []
 

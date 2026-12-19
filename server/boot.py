@@ -2018,10 +2018,15 @@ async def require_environment_embedder(ch: Any) -> None:
     the environment's embedder cannot embed and `environment_models_served` is True. Return
     otherwise: a committed saved configuration, or rows that cannot be read (None), leave
     the refusal to `require_embedder`. Under the Postgres authority it reads Postgres
-    before `require_storage_authority`; the read writes nothing. Why it runs before
-    enrolling: docs/architecture/llm-architecture.md#selection."""
+    before `require_storage_authority`, so it first refuses a Postgres that is not the
+    deployment ClickHouse records, as `start_postgres` does: another deployment's
+    configurations would decide the refusal. Neither writes. Why it runs before enrolling:
+    docs/architecture/llm-architecture.md#selection."""
+    from server.core import pg_profile
+
     if (refused := embedder_refusal()) is None:
         return
+    await pg_profile.check_recorded_deployment(ch)
     if await environment_models_served(ch):
         _refuse_embedder(refused)
 

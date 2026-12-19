@@ -194,6 +194,34 @@ def test_the_environments_local_embedder_without_fastembed_fails_the_doctor_wher
     assert "problem:local_embedder_extra_missing" not in names
 
 
+@pytest.mark.parametrize(
+    ("served", "grade"),
+    [(True, "FAIL"), (False, "WARN"), (None, "WARN")],
+    ids=["no-saved-configuration", "a-saved-configuration-serves", "not-read"],
+)
+def test_the_environments_fake_embedder_fails_the_doctor_only_where_it_is_served(
+    monkeypatch: pytest.MonkeyPatch, served: bool | None, grade: str
+) -> None:
+    """Fails when the doctor fails a deployment that serves a real embedder saved in
+    Settings → Models & keys because its environment names the fake: no saved
+    configuration names the fake, so the fake serves only without one, as for a missing
+    key. With LOOM_REQUIRE_REAL_PROVIDERS=true the served fake fails the exit code."""
+    from server.cli import doctor
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_model", "fake-ngram-384")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "require_real_providers", True)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+    monkeypatch.setattr(doctor, "_doctor_models_served", lambda: served)
+
+    lines = {name: (g, d) for name, g, d in doctor._problem_checks(doctor._doctor_problems())}
+
+    found, detail = lines["problem:fake_embedder"]
+    assert found == getattr(doctor, grade)
+    assert ("serves instead" in detail or "could not be read" in detail) == (served is not True)
+
+
 class _ConfigurationCH:
     """The doctor's ClickHouse client: `loom.provider_configuration` holds `rows`, newest
     first, or the connection or the read fails with `connect_error` or `read_error`.
@@ -313,19 +341,25 @@ def test_before_the_migrations_nothing_is_saved_so_the_missing_key_fails_the_doc
 
 
 @pytest.mark.parametrize(
-    ("model", "served"),
-    [("fake-ngram-384", True), ("text-embedding-3-large", None), ("local", None)],
-    ids=["fake", "no-key", "no-fastembed"],
+    ("model", "key", "served"),
+    [
+        ("fake-ngram-384", "", None),
+        ("text-embedding-3-large", "", None),
+        ("local", "", None),
+        ("text-embedding-3-large", "sk-test-not-real", True),
+    ],
+    ids=["fake", "no-key", "no-fastembed", "embeds"],
 )
 def test_unmarked_tests_stub_only_the_saved_configuration_read(
     monkeypatch: pytest.MonkeyPatch,
     fastembed_installed: Callable[[bool], None],
     model: str,
+    key: str,
     served: bool | None,
 ) -> None:
     """Without `doctor_models_read`, `_doctor_models_served` runs as in production and only
-    the read it asks for answers "not read": an embedder that can embed, the fake included,
-    answers True without it. Fails when production's guard changes, as this test reads it
+    the read it asks for answers "not read": an embedder that embeds by meaning answers
+    True without it. Fails when production's guard changes, as this test reads it
     through the real function, or when the stub is gone: the real read would take a
     client."""
     from server.cli import doctor
@@ -336,7 +370,7 @@ def test_unmarked_tests_stub_only_the_saved_configuration_read(
     monkeypatch.setattr("server.core.ch.get_client", lambda: taken.append(True))
     monkeypatch.setattr(settings, "embedding_model", model)
     monkeypatch.setattr(settings, "embedding_provider", "")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", key)
     monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
     fastembed_installed(False)
 
@@ -407,6 +441,24 @@ def test_the_doctor_reads_the_saved_configuration_for_a_local_embedder_without_f
 
     assert doctor._doctor_models_served() is served
     assert len(client.sql) == reads
+    assert not client.connected
+
+
+@pytest.mark.doctor_models_read
+def test_the_doctor_reads_the_saved_configuration_for_the_fake_embedder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A committed saved configuration replaces an environment fake as it replaces an
+    embedder without its key: the doctor reads which serves, once."""
+    from server.cli import doctor
+    from server.settings import settings
+
+    client = _ConfigurationCH([{"state": "active"}])
+    _keyless_environment(monkeypatch, client)
+    monkeypatch.setattr(settings, "embedding_model", "fake-ngram-384")
+
+    assert [doctor._doctor_models_served() for _ in range(2)] == [False, False]
+    assert len(client.sql) == 1
     assert not client.connected
 
 
@@ -729,13 +781,23 @@ _BY_MEANING = "session search reads recorded and kept turns by words and by mean
 @pytest.mark.parametrize(
     ("model", "served", "problem", "grade", "session"),
     [
-        ("fake-ngram-384", None, "fake_embedder", "WARN", "fake"),
+        ("fake-ngram-384", True, "fake_embedder", "WARN", "gap"),
+        ("fake-ngram-384", False, "fake_embedder", "WARN", "by-meaning"),
+        ("fake-ngram-384", None, "fake_embedder", "WARN", "not-checked"),
         ("text-embedding-3-large", True, "embedder_key_missing", "FAIL", "gap"),
         ("local", True, "local_embedder_extra_missing", "FAIL", "gap"),
         ("text-embedding-3-large", False, "embedder_key_missing", "WARN", "by-meaning"),
         ("text-embedding-3-large", None, "embedder_key_missing", "WARN", "not-checked"),
     ],
-    ids=["fake", "no-key-served", "no-fastembed-served", "no-key-saved", "no-key-unread"],
+    ids=[
+        "fake-served",
+        "fake-saved",
+        "fake-unread",
+        "no-key-served",
+        "no-fastembed-served",
+        "no-key-saved",
+        "no-key-unread",
+    ],
 )
 def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_serves(
     monkeypatch: pytest.MonkeyPatch,
@@ -748,11 +810,10 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
 ) -> None:
     """Fails when the doctor's session line says "by meaning" beside an embedder problem
     for the same cause, when a gap gives a fix other than its problem line's, or when the
-    fake's line waits on the saved-configuration read. `served` is what that read answers;
-    the fake never asks for it."""
+    fake's line is a gap where a saved configuration serves instead. `served` is what the
+    saved-configuration read answers."""
     from server.cli import doctor
     from server.embedding import embedder
-    from server.knowledge.domain.session_refs import GAP_NO_EMBEDDER
     from server.settings import settings
 
     is_fake = embedder.embedder_is_fake  # the real one, which the reads replace
@@ -761,6 +822,7 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
     monkeypatch.setattr(settings, "embedding_model", model)
     monkeypatch.setattr(settings, "embedding_provider", "")
     monkeypatch.setattr(settings, "ch_reader_user", "")
+    monkeypatch.setattr(settings, "require_real_providers", False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
     fastembed_installed(False)
@@ -776,12 +838,11 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
     lines = doctor._doctor_session_search_checks()
     problems = {n: (g, d) for n, g, d in doctor._problem_checks(doctor._doctor_problems())}
 
-    assert len(asked) == (0 if session == "fake" else 1)  # once: the answer is cached
+    assert len(asked) == 1  # once: the answer is cached
     found, detail = problems[f"problem:{problem}"]
     assert found == getattr(doctor, grade)
     fix = detail.split(" Fix: ", 1)[1]
     expected = {
-        "fake": (doctor.WARN, f"{GAP_NO_EMBEDDER} Fix: {embedder.FAKE_EMBEDDER_FIX}"),
         "by-meaning": (doctor.PASS, _BY_MEANING),
         "not-checked": (
             doctor.WARN,
@@ -797,7 +858,7 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
         assert "sets LOOM_EMBEDDING_MODEL" not in line
     else:
         assert lines == [("session_search", *expected[session])]
-    if session == "fake":
+    if problem == "fake_embedder" and served is True:
         assert fix == embedder.FAKE_EMBEDDER_FIX
 
 

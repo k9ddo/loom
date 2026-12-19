@@ -78,7 +78,10 @@ check on the environment's embedder before it enrolls as a provider participant
 retirement, and its participant row would block every later reconfiguration's drain. It
 reads the configurations where the migration fence does, and `loom doctor` does the same
 (`boot.held_configurations`): under the Postgres authority, ClickHouse's rows until the
-upgrade's one-time copy into Postgres has passed. `boot.require_embedder` is skipped
+upgrade's one-time copy into Postgres has passed. Before that read the boot checks that
+`LOOM_PG_DSN` names the deployment ClickHouse records
+(`pg_profile.check_recorded_deployment`), so another deployment's configurations never
+decide the refusal. `boot.require_embedder` is skipped
 while the gateway check refuses the saved configuration (`model_configuration_refused`):
 its keys are not installed and model work is held, so nothing embeds, and the process
 starts for the dashboard that saves a replacement. A reset of a saved configuration to the
@@ -809,7 +812,9 @@ keyless install boot. Do not serve from them. Every fake is visible:
   serves, and a server warns while the gateway check refuses its saved configuration), or `provider_failing:<name>` when a real provider's last call failed
   (`server/observability/problems.py`).
 - With `LOOM_REQUIRE_REAL_PROVIDERS=true` the fake entries are errors and health reads
-  `degraded`. The HTTP status stays 200; only a ClickHouse outage is 503.
+  `degraded`. The HTTP status stays 200; only a ClickHouse outage is 503. `loom doctor`
+  grades the environment's `fake_embedder` a warn while a saved configuration serves
+  instead, or when it cannot read which.
 
 LLM features on the fake answer from a deterministic echo; some skip themselves (the
 conversation titler).

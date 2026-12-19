@@ -99,10 +99,10 @@ class EmbedderKeyMissing(ProviderRefusedError):
 
     def __init__(self, model: str, provider: str) -> None:
         super().__init__(
-            f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(KEY_ENVS[provider])}, which is "
-            "not set. Set it in the server's environment or in Settings → Models & keys, or "
-            "choose an embedder that needs no key: LOOM_EMBEDDING_MODEL=local (bge-small on "
-            "CPU, 384 dimensions, the local-embedder extra), or fake-ngram-<dim> for tests.",
+            f"{missing_key_reason(model, KEY_ENVS[provider])}, which is not set. Set it in "
+            "the server's environment or in Settings → Models & keys, or choose an embedder "
+            "that needs no key: LOOM_EMBEDDING_MODEL=local (bge-small on CPU, 384 "
+            "dimensions, the local-embedder extra), or fake-ngram-<dim> for tests.",
             provider=provider,
             model=model,
         )
@@ -206,11 +206,20 @@ LOCAL_EXTRA_FIX = (
 )
 
 
+# Both reasons open with the setting, so a caller starts a sentence with one, or puts it
+# after a dash, as it is.
+def missing_key_reason(model: str, keys: tuple[str, ...]) -> str:
+    """The `KeysMissing` reason for `model`, without what sets the key or not: the
+    refusal (`EmbedderKeyMissing`), the problem, the session-search gap and the reset
+    refusal each say that in their own words."""
+    return f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}"
+
+
 def local_extra_missing_reason(model: str) -> str:
     """The `LocalExtraMissing` reason for `model`, in the words the boot refusal, the
-    problem and the reset refusal share."""
+    problem, the session-search gap and the reset refusal share."""
     return (
-        f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed package, "
+        f"LOOM_EMBEDDING_MODEL={model} runs on the local embedder's fastembed package, "
         "which this environment lacks"
     )
 

@@ -544,7 +544,8 @@ test("with the memory plane, status warns of every session-search gap the server
       name: "session search",
       grade: "WARN",
       detail:
-        "unavailable: session search by meaning — the server has no embedder; the Loom operator sets LOOM_EMBEDDING_MODEL",
+        "unavailable: session search by meaning — the server has no embedder that embeds by meaning; " +
+        "the Loom operator fixes the embedder problem `loom doctor` names",
     },
     { name: "token", grade: "PASS", detail: "tester @ test-org" },
   ]);

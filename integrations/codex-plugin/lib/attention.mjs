@@ -265,7 +265,10 @@ export function endedScopeAttention({ scopedEnded, since }) {
 /** Every session-search gap the `/v1/health` body reports, as `{ key, line }`,
  *  the extraction worker's first; each fix is the operator's. An older server
  *  that reports neither field has none; a fake LLM is no gap (the extraction
- *  worker still writes the turns it keeps). */
+ *  worker still writes the turns it keeps). `fake_embedding` is true for the
+ *  fake embedder and for one without its key or the fastembed package, each
+ *  with its own fix, so its line sends the operator to `loom doctor`, which
+ *  names it. */
 export function sessionSearchGaps(health) {
   const gaps = [];
   if (health?.extraction_queue_enabled === false) {
@@ -283,8 +286,8 @@ export function sessionSearchGaps(health) {
       key: "gap-embedder",
       line: gapLine(
         "session search by meaning",
-        "the server has no embedder",
-        "the Loom operator sets LOOM_EMBEDDING_MODEL",
+        "the server has no embedder that embeds by meaning",
+        "the Loom operator fixes the embedder problem `loom doctor` names",
       ),
     });
   }

@@ -242,16 +242,23 @@ def _why_boot_may_start(state: HealthState) -> str:
     """'' where a process on the graded embedder refuses to start, so its problem is an
     error, whatever LOOM_REQUIRE_REAL_PROVIDERS says: the graded settings are the ones the
     deployment serves, and no embedder stands in. Otherwise why the problem is a warn: a
-    configuration saved in Settings → Models & keys serves instead (`models_served`
-    False), or may (None), as the doctor grades the environment's settings and the server
-    boots on the saved ones; or the gateway check refuses the saved configuration, so
-    model work is held (`model_configuration_refused`, an error), the process starts
-    without the check, and the replacement saved may serve another embedder."""
+    saved configuration serves instead, or may (`_saved_serves`); or the gateway check
+    refuses the saved configuration, so model work is held (`model_configuration_refused`,
+    an error), the process starts without the check, and the replacement saved may serve
+    another embedder."""
     if state.refused_configuration:
         return (
             "the configuration saved in Settings → Models & keys is not applied "
             "(model_configuration_refused)"
         )
+    return _saved_serves(state)
+
+
+def _saved_serves(state: HealthState) -> str:
+    """'' where the graded settings are the ones served (`models_served` True). Otherwise
+    why a configuration saved in Settings → Models & keys replaces them: it serves
+    (False), or may (None), as the doctor grades the environment's settings and the
+    server boots on the saved ones."""
     if state.models_served is False:
         return "the configuration saved in Settings → Models & keys serves instead"
     if state.models_served is None:
@@ -264,9 +271,9 @@ def _why_boot_may_start(state: HealthState) -> str:
 
 def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState) -> Problem:
     """Graded by `_why_boot_may_start`."""
-    from server.embedding.embedder import missing_key_fix
+    from server.embedding.embedder import missing_key_fix, missing_key_reason
 
-    needs = f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}"
+    needs = missing_key_reason(model, keys)
     saved = _why_boot_may_start(state)
     if not saved:
         return Problem(
@@ -312,22 +319,42 @@ def _local_embedder_extra_missing(model: str, state: HealthState) -> Problem:
     )
 
 
+def _fake_embedder(model: str, settings: Any, state: HealthState) -> Problem:
+    """Graded by `_saved_serves`, as a missing key is: where a saved configuration serves
+    instead, or may, the fake serves only without it or after a reset to the environment's
+    settings, so the problem is a warn that says so, whatever LOOM_REQUIRE_REAL_PROVIDERS
+    says. A refused saved configuration does not change it, as no boot refuses the fake."""
+    from server.embedding.embedder import FAKE_EMBEDDER_FIX
+
+    stub = f"The embedder is the fake n-gram stub (LOOM_EMBEDDING_MODEL={model})"
+    overlap = "search ranks by character overlap, not meaning"
+    if not (saved := _saved_serves(state)):
+        return Problem(
+            "fake_embedder", _fake_severity(settings), f"{stub}: {overlap}.", FAKE_EMBEDDER_FIX
+        )
+    keep = (
+        "Set the embedding settings in the environment of every server and workers "
+        "process (LOOM_EMBEDDING_MODEL, LOOM_EMBEDDING_DIM and the model's key) to those "
+        "the saved configuration serves, so a reset to the environment's settings keeps "
+        "its vectors."
+    )
+    # Unread, the fake may be what serves: the fix covers both.
+    fix = keep if state.models_served is False else f"{keep} If none is saved: {FAKE_EMBEDDER_FIX}"
+    return Problem(
+        "fake_embedder",
+        "warn",
+        f"{stub}, and {saved}. Without a saved configuration, or after a reset to the "
+        f"environment's settings, {overlap}.",
+        fix,
+    )
+
+
 def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
     out: list[Problem] = []
     model = str(settings.embedding_model)
     provider = _embedder_provider(settings)
     if provider == "fake":
-        from server.embedding.embedder import FAKE_EMBEDDER_FIX
-
-        out.append(
-            Problem(
-                "fake_embedder",
-                _fake_severity(settings),
-                f"The embedder is the fake n-gram stub (LOOM_EMBEDDING_MODEL={model}): "
-                "search ranks by character overlap, not meaning.",
-                FAKE_EMBEDDER_FIX,
-            )
-        )
+        out.append(_fake_embedder(model, settings, state))
     else:
         from server.embedding.embedder import KeysMissing, LocalExtraMissing, cannot_embed
 

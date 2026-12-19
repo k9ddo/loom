@@ -3201,7 +3201,9 @@ lock, each in one transaction with its row in `loom.pg_migrations` (the file's S
 Before them, a deployment's ClickHouse record is checked against the database `LOOM_PG_DSN`
 names (`pg_profile.check_recorded_deployment`): the provider configuration lock that fences
 ClickHouse's files is a `loom.leases` row, so a wrong DSN would take it beside a rebuild
-running on the deployment's own. A fresh install records none and is not checked. An applied
+running on the deployment's own. The boot's early embedder check, which reads the provider
+configurations before the migrations when the environment's embedder cannot embed, runs the
+same check before that read. A fresh install records none and is not checked. An applied
 file that changed, or a ledger row for a file this build lacks below its last number,
 refuses the boot; a newer build's files are served with a warning, so builds N-1 and N run
 on N's schema.

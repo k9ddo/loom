@@ -150,7 +150,7 @@ async def test_reset_refuses_an_environment_embedder_without_its_key(
     with pytest.raises(HTTPException) as error:
         await reset.reset_configuration(ProviderResetInput(expected_version="123"))
     assert error.value.status_code == 409
-    assert f"{embedding[1]}, needs {named}" in error.value.detail
+    assert f"LOOM_EMBEDDING_MODEL={embedding[1]} needs {named}" in error.value.detail
     reset.write_configuration.assert_not_awaited()
     reset.apply_environment_configuration.assert_not_called()
 
@@ -188,7 +188,9 @@ async def test_reset_refuses_an_environment_local_embedder_without_fastembed(
     with pytest.raises(HTTPException) as error:
         await reset.reset_configuration(ProviderResetInput(expected_version="123"))
     assert error.value.status_code == 409
-    assert f"(LOOM_EMBEDDING_MODEL={embedding[1]}) runs on the fastembed" in error.value.detail
+    assert f"LOOM_EMBEDDING_MODEL={embedding[1]} runs on the local embedder's fastembed" in (
+        error.value.detail
+    )
     assert LOCAL_EXTRA_FIX in error.value.detail
     reset.write_configuration.assert_not_awaited()
     reset.apply_environment_configuration.assert_not_called()

@@ -15,6 +15,7 @@ from server.embedding.embedder import (
     LocalExtraMissing,
     cannot_embed,
     local_extra_missing_reason,
+    missing_key_reason,
 )
 from server.insights.api.models_provider_setup import ProviderResetInput, ProviderSaveResult
 from server.insights.app.provider_activation import _open_active, rebuild_required
@@ -108,10 +109,9 @@ def environment_embedder_refusal() -> str:
     reason = cannot_embed(provider, environment_provider_key)
     if isinstance(reason, KeysMissing):
         return (
-            f"The environment's embedder, {model}, needs {' or '.join(reason.keys)}, which "
-            f"this server's environment does not set: {consequence}. Set it in the "
-            "environment of every server and workers process first, or keep the saved "
-            "configuration."
+            f"{missing_key_reason(model, reason.keys)}, which this server's environment does "
+            f"not set: {consequence}. Set it in the environment of every server and workers "
+            "process first, or keep the saved configuration."
         )
     if isinstance(reason, LocalExtraMissing):
         return (

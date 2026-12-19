@@ -60,9 +60,12 @@ GAP_EXTRACTION_OFF = (
     "unavailable: session search over extracted turns — the server's extraction worker is "
     "off; the Loom operator sets LOOM_EXTRACTION_QUEUE_ENABLED=true"
 )
+# A client sees only `/v1/health`'s `fake_embedding`, true for the fake embedder and for
+# one without its key or the fastembed package, each with its own fix: the line names
+# none and sends the operator to the doctor, which does. `ops.health` names the cause.
 GAP_NO_EMBEDDER = (
-    "unavailable: session search by meaning — the server has no embedder; the Loom "
-    "operator sets LOOM_EMBEDDING_MODEL"
+    "unavailable: session search by meaning — the server has no embedder that embeds by "
+    "meaning; the Loom operator fixes the embedder problem `loom doctor` names"
 )
 # The words of a history cue (HISTORY_CUE_RE in the plugin's lib/prompt-pack.mjs, which a
 # unit test reads) of 3 or more bytes: under a cue they say the prompt asks about the past,

@@ -230,8 +230,8 @@ def server_check(base_url: str, source: str, get_json: GetJson) -> tuple[Check, 
 def session_gap_checks(health: dict[str, Any]) -> list[Check]:
     """The gaps in past-session search the server's `/v1/health` body shows, one WARN line
     each, the fix the operator's: the extraction worker off (`extraction_queue_enabled`
-    false; a server that does not answer the field shows none) and no embedder
-    (`fake_embedding`)."""
+    false; a server that does not answer the field shows none) and no search by meaning
+    (`fake_embedding`), whose cause and fix the server's own `loom doctor` names."""
     # Read when the doctor runs: the module is heavier than the rest of this one needs.
     from server.knowledge.domain.session_refs import GAP_EXTRACTION_OFF, GAP_NO_EMBEDDER
 

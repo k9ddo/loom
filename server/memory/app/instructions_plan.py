@@ -946,7 +946,7 @@ class _Planner:
             self.out.unavailable.append(
                 _gap(
                     "close-match check",
-                    "the server has no embedder",
+                    "the server has no embedder that embeds by meaning",
                     "the Loom operator fixes the embedder problem `loom doctor` names, to "
                     "catch reworded rules",
                 )

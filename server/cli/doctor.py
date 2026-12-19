@@ -685,11 +685,11 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
     """The `session_search` lines `ops.health` reports, each with its fix: one WARN per
     gap in past-session search (the extraction worker off, no search by meaning, old parts
     without the text indexes, which `scripts/ops/materialize_partitions.py` builds), or
-    one PASS line when there is none. The environment's embedder that cannot embed is a
-    gap only where those settings serve (`_doctor_models_served` True). Where a saved
-    configuration serves instead a missing key is none and a missing fastembed package is
-    a WARN marked not checked, as is either where the doctor cannot read which serves,
-    beside the embedder's `problem:` line."""
+    one PASS line when there is none. The environment's fake embedder, or one that cannot
+    embed, is a gap only where those settings serve (`_doctor_models_served` True). Where
+    a saved configuration serves instead the fake and a missing key are none and a
+    missing fastembed package is a WARN marked not checked, as is each where the doctor
+    cannot read which serves, beside the embedder's `problem:` line."""
     import asyncio
 
     from server.core.ch import get_client
@@ -977,11 +977,14 @@ def _doctor_egress() -> tuple[tuple[Any, ...], bool]:
 def _doctor_models_served() -> bool | None:
     """Whether the environment's model settings, which the doctor grades, are the ones the
     deployment serves (`boot.environment_models_served`). True without a read when the
-    environment's embedder can embed (`boot.embedder_refusal`), as nothing then depends on
-    it; otherwise what `_doctor_saved_configuration_served` reads."""
+    environment's embedder embeds by meaning: neither the fake nor one the boot refuses
+    (`boot.embedder_refusal`), as nothing then depends on it. Otherwise what
+    `_doctor_saved_configuration_served` reads: a saved configuration replaces the fake
+    as it replaces an embedder without its key."""
     from server.boot import embedder_refusal
+    from server.embedding.embedder import embedder_is_fake
 
-    if embedder_refusal() is None:
+    if embedder_refusal() is None and not embedder_is_fake():
         return True
     return _doctor_saved_configuration_served()
 

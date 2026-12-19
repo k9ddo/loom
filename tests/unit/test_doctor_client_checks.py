@@ -538,6 +538,13 @@ def test_session_search_gaps_are_warn_lines_naming_the_operator() -> None:
         ("client:session_search", "WARN", GAP_EXTRACTION_OFF),
         ("client:session_search", "WARN", GAP_NO_EMBEDDER),
     ]
+    # `fake_embedding` is true for the fake and for an embedder without its key or the
+    # fastembed package, each with its own fix: the line points at the doctor, which names it.
+    assert "LOOM_EMBEDDING_MODEL" not in GAP_NO_EMBEDDER
+    assert GAP_NO_EMBEDDER.startswith("unavailable: session search by meaning — ")
+    assert GAP_NO_EMBEDDER.endswith(
+        "the Loom operator fixes the embedder problem `loom doctor` names"
+    )
 
 
 _AUDIT_WARN = {

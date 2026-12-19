@@ -120,6 +120,45 @@ def test_require_real_providers_escalates_fakes_to_error(monkeypatch: pytest.Mon
     assert derive_status(True, problems) == "degraded"
 
 
+@pytest.mark.parametrize(
+    ("served", "saved"),
+    [
+        (False, "the configuration saved in Settings → Models & keys serves instead"),
+        (None, "whether a configuration saved in Settings → Models & keys serves instead"),
+    ],
+    ids=["saved-configuration-serves", "not-read"],
+)
+def test_the_fake_embedder_is_a_warn_where_a_saved_configuration_serves_or_may(
+    monkeypatch: pytest.MonkeyPatch, served: bool | None, saved: str
+) -> None:
+    """The doctor grades the environment's settings, and no saved configuration names the
+    fake: with one active (or unread) the server embeds with the saved model, so the
+    environment's fake is a warn whatever LOOM_REQUIRE_REAL_PROVIDERS says, and its fix
+    keeps a reset to the environment's settings on the saved model."""
+    s = _settings(
+        monkeypatch,
+        LOOM_EMBEDDING_MODEL="fake-ngram-1024",
+        LOOM_EMBEDDING_DIM="1024",
+        LOOM_LLM_PROVIDER="openai",
+        LOOM_REQUIRE_REAL_PROVIDERS="true",
+    )
+    problems = collect_problems(s, HealthState(env={"OPENAI_API_KEY": "sk"}, models_served=served))
+    p = _by_code(problems, "fake_embedder")
+    assert p.severity == "warn"
+    assert saved in p.message
+    assert "after a reset to the environment's settings" in p.message
+    assert "LOOM_EMBEDDING_MODEL" in p.fix and "the saved configuration serves" in p.fix
+    if served is False:
+        assert "Models & keys" not in p.fix  # the saved configuration already serves
+    else:  # unread: the fake may serve, so the fix also says how to replace it
+        from server.embedding.embedder import FAKE_EMBEDDER_FIX
+
+        assert p.fix.endswith(f" If none is saved: {FAKE_EMBEDDER_FIX}")
+    assert derive_status(True, problems) == "ok"
+    served_fake = collect_problems(s, HealthState(env={"OPENAI_API_KEY": "sk"}))
+    assert _by_code(served_fake, "fake_embedder").severity == "error"
+
+
 def test_keyed_llm_without_key_is_reported_with_the_key_as_the_fix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -234,7 +273,7 @@ def test_the_local_embedder_without_fastembed_is_an_error_with_the_boot_refusals
     problems = collect_problems(s, HealthState(env={}))
     p = _by_code(problems, "local_embedder_extra_missing")
     assert p.severity == "error"
-    assert f"(LOOM_EMBEDDING_MODEL={model}) runs on the fastembed package" in p.message
+    assert f"LOOM_EMBEDDING_MODEL={model} runs on the local embedder's fastembed" in p.message
     assert "refuses to start" in p.message and "embeds nothing" in p.message
     assert "local-embedder extra" in p.fix and "LOOM_EMBEDDING_MODEL=" in p.fix
     assert derive_status(True, problems) == "degraded"

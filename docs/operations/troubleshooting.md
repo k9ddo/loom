@@ -242,8 +242,8 @@ lists the checks that prove a call reached the intended provider.
 
 ### The server refuses to start: the local embedder lacks fastembed
 
-- **Symptom:** boot stops with `Embedder: The local embedder (LOOM_EMBEDDING_MODEL=local)
-runs on the fastembed package, which this environment lacks`.
+- **Symptom:** boot stops with `Embedder: LOOM_EMBEDDING_MODEL=local runs on the local
+embedder's fastembed package, which this environment lacks`.
 - **Cause:** a server run from source without the `local-embedder` extra. The image
   carries it.
 - **Check:** `loom doctor` with the same settings shows

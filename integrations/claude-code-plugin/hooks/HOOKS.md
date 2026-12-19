@@ -964,9 +964,10 @@ in.
   stay in the primer with their label. Its other items, in this order: the
   conflicted memory rows of the namespace (one `conflicts.list` with
   `count_only`), with the review queue's link; and an operator gap the
-  `GET /v1/health` answer reports, an `unavailable:` line naming the server
-  setting: `extraction_queue_enabled: false` (session search over extracted
-  turns), else `fake_embedding: true` (session search by meaning), each also
+  `GET /v1/health` answer reports, an `unavailable:` line with the operator's
+  fix: `extraction_queue_enabled: false` (session search over extracted
+  turns), else `fake_embedding: true` (session search by meaning, whose cause
+  and fix `loom doctor` names), each also
   a `session search` line of the client check; and, with
   capture review, the memories waiting for review (one `memory.proposals`
   with `count_only`), or, once per token, why capture review is unavailable

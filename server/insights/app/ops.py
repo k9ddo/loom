@@ -30,7 +30,7 @@ from server.insights.api.models_ops import (
 )
 from server.insights.app.incidents import org_whole_read
 from server.insights.store import ops as ops_store
-from server.knowledge.domain.session_refs import GAP_EXTRACTION_OFF, GAP_NO_EMBEDDER
+from server.knowledge.domain.session_refs import GAP_EXTRACTION_OFF
 from server.memory.app.projection_failures import ABANDONED_SEP, TEXT_REASON
 
 log = logging.getLogger(__name__)
@@ -472,49 +472,68 @@ SESSION_BUILD_COMMANDS = (
 )
 
 
-def _cannot_embed_gap(models_served: bool | None) -> tuple[str, str] | None:
-    """The detail and repair of the `session_search` line for an embedder that cannot
-    embed (`cannot_embed`), whose repair is the fix of the problem that names the cause;
-    None when it embeds. Where a committed saved configuration serves instead
-    (`models_served` False), a missing key is no gap, as the configuration carries its own
-    keys, checked when saved; a missing fastembed package is not checked, as that
-    configuration may serve a local model too. Where which configuration serves could not
-    be read (None), search by meaning is not checked."""
+def _meaning_gap(models_served: bool | None) -> tuple[str, str] | None:
+    """The detail and repair of the `session_search` line for no search by meaning
+    (`_no_meaning`), whose repair is the fix of the problem that names the cause; None
+    when the embedder embeds by meaning. Where a committed saved configuration serves
+    instead (`models_served` False), the fake and a missing key are no gap, as that
+    configuration names a real embedder and carries its own keys, checked when saved; a
+    missing fastembed package is not checked, as it may serve a local model too. Where
+    which configuration serves could not be read (None), search by meaning is not
+    checked."""
+    found = _no_meaning()
+    if found is None:
+        return None
+    code, cause, fix = found
+    if models_served is True:
+        return f"unavailable: session search by meaning — {cause}", fix
+    if models_served is None:
+        why_unchecked = "which model configuration serves could not be read"
+    elif code == "local_embedder_extra_missing":
+        why_unchecked = (
+            "the saved model configuration serves, and whether it runs a local model is not read"
+        )
+    else:
+        return None
+    return (
+        f"not checked: session search by meaning — {why_unchecked}",
+        f"see the problem:{code} line",
+    )
+
+
+def _no_meaning() -> tuple[str, str, str] | None:
+    """Why the configured embedder does not embed by meaning, as the code of the problem
+    that names it, the cause and that problem's fix: the fake serves (`embedder_is_fake`),
+    or it cannot embed (`cannot_embed`). None when it does, and for a model name no
+    provider serves, whose build fails with its own error."""
     from server.embedding.embedder import (
+        FAKE_EMBEDDER_FIX,
         LOCAL_EXTRA_FIX,
         KeysMissing,
+        LocalExtraMissing,
         cannot_embed,
+        embedder_is_fake,
         local_extra_missing_reason,
         missing_key_fix,
+        missing_key_reason,
         provider_for,
     )
     from server.settings import settings
 
     model = settings.embedding_model
+    if embedder_is_fake():
+        stub = "the fake n-gram stub, which ranks by character overlap"
+        return "fake_embedder", f"LOOM_EMBEDDING_MODEL={model} is {stub}", FAKE_EMBEDDER_FIX
     try:
         reason = cannot_embed(provider_for(model))
-    except ValueError:  # no provider serves the name: building it fails with its own error
-        return None
-    if reason is None:
+    except ValueError:
         return None
     if isinstance(reason, KeysMissing):
-        if models_served is False:
-            return None
-        code, fix = "embedder_key_missing", missing_key_fix(reason.keys)
-        cause = f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(reason.keys)}, which is not set"
-    else:
-        code, fix = "local_embedder_extra_missing", LOCAL_EXTRA_FIX
-        lacks = local_extra_missing_reason(model)
-        cause = lacks[0].lower() + lacks[1:]  # it opens a sentence where the boot prints it
-    if models_served is None:
-        unread = "which model configuration serves could not be read"
-    elif models_served is False:
-        unread = (
-            "the saved model configuration serves, and whether it runs a local model is not read"
-        )
-    else:
-        return f"unavailable: session search by meaning — {cause}", fix
-    return f"not checked: session search by meaning — {unread}", f"see the problem:{code} line"
+        cause = f"{missing_key_reason(model, reason.keys)}, which is not set"
+        return "embedder_key_missing", cause, missing_key_fix(reason.keys)
+    if isinstance(reason, LocalExtraMissing):
+        return "local_embedder_extra_missing", local_extra_missing_reason(model), LOCAL_EXTRA_FIX
+    return None
 
 
 async def session_search_checks(
@@ -529,15 +548,15 @@ async def session_search_checks(
     No search by meaning: the fake embedder serves, with the `fake_embedder` problem's fix,
     or the embedder cannot embed, as its key or the fastembed package is missing, with the
     fix of `embedder_key_missing` or `local_embedder_extra_missing`. A running server can
-    serve one, as only the boot refuses it: a replica applies a refreshed saved
-    configuration, or a reset another replica accepted, with no such check, and every
-    embed then answers PROVIDER_REFUSED.
+    serve one that cannot embed, as only the boot refuses it: a replica applies a
+    refreshed saved configuration, or a reset another replica accepted, with no such
+    check, and every embed then answers PROVIDER_REFUSED. Each line names the cause, as
+    the settings read here are known; a client that sees only `/v1/health`'s
+    `fake_embedding` prints `GAP_NO_EMBEDDER` instead.
 
     `models_served` says whether the settings read here are the ones the deployment
     serves, as a server's are. `loom doctor` grades the environment's and passes
-    `_doctor_models_served()` (`_cannot_embed_gap` reads it); the fake's gap needs no
-    read."""
-    from server.embedding.embedder import FAKE_EMBEDDER_FIX, embedder_is_fake
+    `_doctor_models_served()`, which `_meaning_gap` reads."""
     from server.settings import settings
 
     def gap(detail: str, repair: str, **data: Any) -> OpsHealthCheck:
@@ -548,9 +567,7 @@ async def session_search_checks(
     checks = []
     if not settings.extraction_queue_enabled:
         checks.append(gap(GAP_EXTRACTION_OFF, "set LOOM_EXTRACTION_QUEUE_ENABLED=true"))
-    if embedder_is_fake():
-        checks.append(gap(GAP_NO_EMBEDDER, FAKE_EMBEDDER_FIX))
-    elif meaning := _cannot_embed_gap(models_served):
+    if meaning := _meaning_gap(models_served):
         checks.append(gap(*meaning))
     try:
         lacking = {

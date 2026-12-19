@@ -1615,7 +1615,8 @@ def _no_doctor_models_read(request: pytest.FixtureRequest) -> Iterator[None]:
     (`_doctor_saved_configuration_served`) from the deployment's stores: in unit tests that
     read answers "not read" (None), so a ClickHouse or Postgres listening on this host
     decides nothing, unless a test is marked `doctor_models_read`. `_doctor_models_served`,
-    which asks for the read only where the embedder cannot embed, runs as in production.
+    which asks for the read only where the embedder is the fake or cannot embed, runs as
+    in production.
     Its answer is cached per process, so each test starts and leaves it unread. Set by
     hand: a `monkeypatch` taken here would be undone after `_settings_left_as_found`
     looks."""

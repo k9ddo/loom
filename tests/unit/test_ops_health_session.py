@@ -14,7 +14,7 @@ import pytest
 from server.embedding import embedder
 from server.insights.api.models_ops import OpsHealthInput
 from server.insights.app import ops as ops_mod
-from server.knowledge.domain.session_refs import GAP_EXTRACTION_OFF, GAP_NO_EMBEDDER
+from server.knowledge.domain.session_refs import GAP_EXTRACTION_OFF
 from server.observability.problems import HealthState, collect_problems
 from server.settings import settings
 
@@ -32,6 +32,15 @@ class _CH:
         skip = {"Type": "Skip", "Name": index, "Selected Parts": self.lacking.get(index, 0)}
         plan = [{"Plan": {"Node Type": "ReadFromMergeTree", "Indexes": [skip]}}]
         return [{"explain": json.dumps(plan)}]
+
+
+def _fake_gap(model: str) -> str:
+    """The fake's line: `ops.health` reads the settings, so it names the cause, where a
+    client that sees only `fake_embedding` cannot (`GAP_NO_EMBEDDER`)."""
+    return (
+        f"unavailable: session search by meaning — LOOM_EMBEDDING_MODEL={model} is the fake "
+        "n-gram stub, which ranks by character overlap"
+    )
 
 
 @pytest.fixture
@@ -55,7 +64,7 @@ async def test_each_gap_is_a_warn_naming_who_acts(
         _CH({"content_text": 2, "content_lc_text": 1})
     )
     assert (worker.status, worker.detail) == ("warn", GAP_EXTRACTION_OFF)
-    assert (meaning.status, meaning.detail) == ("warn", GAP_NO_EMBEDDER)
+    assert (meaning.status, meaning.detail) == ("warn", _fake_gap(settings.embedding_model))
     assert meaning.repair == embedder.FAKE_EMBEDDER_FIX
     assert parts.detail.startswith("partial: session word search — 3 old parts")
     assert parts.data["parts_lacking"] == {
@@ -107,7 +116,7 @@ _CANNOT_EMBED = pytest.mark.parametrize(
         ),
         (
             "local",
-            "the local embedder (LOOM_EMBEDDING_MODEL=local) runs on the fastembed package, "
+            "LOOM_EMBEDDING_MODEL=local runs on the local embedder's fastembed package, "
             "which this environment lacks",
         ),
     ],
@@ -174,17 +183,31 @@ async def test_where_another_configuration_serves_an_embedder_that_cannot_embed_
     assert unread.repair == f"see the problem:{code} line"
 
 
-@pytest.mark.parametrize("models_served", [True, False, None], ids=["served", "saved", "unread"])
-async def test_the_fake_embedders_gap_needs_no_read(
-    monkeypatch: pytest.MonkeyPatch, models_served: bool | None
+async def test_the_fake_embedders_gap_follows_which_configuration_serves(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The fake serves whichever configuration does: its gap and fix stand alone."""
+    """Fails when an environment fake is a gap where a committed saved configuration
+    serves instead: no saved configuration names the fake, so search reads by meaning
+    there. Where the environment's settings serve (True) it is the gap with the fake's
+    fix; where which serves could not be read (None), search by meaning is not checked."""
     monkeypatch.setattr(settings, "extraction_queue_enabled", True)
     monkeypatch.setattr(settings, "embedding_model", "fake-ngram-384")
     monkeypatch.setattr(settings, "embedding_provider", "")
-    [check] = await ops_mod.session_search_checks(_CH(), models_served=models_served)
-    assert (check.status, check.detail) == ("warn", GAP_NO_EMBEDDER)
-    assert check.repair == embedder.FAKE_EMBEDDER_FIX
+    [served] = await ops_mod.session_search_checks(_CH(), models_served=True)
+    assert (served.status, served.detail) == ("warn", _fake_gap("fake-ngram-384"))
+    assert served.repair == embedder.FAKE_EMBEDDER_FIX
+    [saved] = await ops_mod.session_search_checks(_CH(), models_served=False)
+    assert (saved.status, saved.detail) == (
+        "ok",
+        "session search reads recorded and kept turns by words and by meaning",
+    )
+    [unread] = await ops_mod.session_search_checks(_CH(), models_served=None)
+    assert (unread.status, unread.detail) == (
+        "warn",
+        "not checked: session search by meaning — which model configuration serves could "
+        "not be read",
+    )
+    assert unread.repair == "see the problem:fake_embedder line"
 
 
 async def test_a_probe_that_fails_is_a_fail_check(
