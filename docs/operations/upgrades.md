@@ -403,11 +403,10 @@ way, whether the environment or the saved configuration names it, and the doctor
 its `problem:local_embedder_extra_missing` line as it grades the key, except that the
 line fails in each of those cases where a search rerank default names `builtin:local`:
 the server refuses that default before it reads any saved configuration. The running
-deployment
-does not show this case: an older build boots
-without the package, fails each call that embeds, and its `/v1/health` shows
-`fake_embedding: false`. Check the environment the processes run in instead:
-`python -c "import fastembed"` in the new image, or the new build's `loom doctor` there.
+deployment does not show this case: an older build boots without the package, fails each
+call that embeds, and its `/v1/health` shows `fake_embedding: false`. Check the
+environment the processes run in instead: `python -c "import fastembed"` in the new
+image, or the new build's `loom doctor` there.
 
 Without the key, the new pods stop at boot, with the key named in their log:
 

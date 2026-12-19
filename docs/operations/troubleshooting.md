@@ -230,16 +230,16 @@ lists the checks that prove a call reached the intended provider.
   neither. No other embedder stands in for it.
 - **Check:** `loom doctor` with the deployment's settings, `LOOM_JWT_SECRET` included,
   shows `problem:embedder_key_missing`. It is a FAIL for the environment's embedder when
-  no configuration saved in Settings → Models & keys is active (none saved, or a
-  deployment no server has booted yet), and a FAIL naming the saved configuration when
-  one is active and neither it nor the environment holds the key its embedder needs, or
-  it saves that key empty. It is a WARN when the saved embedder has its key and only the
-  environment's lacks one, when that secret does not open the saved configuration, when
-  the doctor cannot read the saved configurations, naming what stopped the read, or
-  while the gateway check refuses the saved configuration, which
-  `problem:model_configuration_refused` then names; the `session_search` line names that
-  hold too, with its fix.
-  With a saved configuration, the server's own log line says which embedder it loaded.
+  no configuration saved in Settings → Models & keys is active (none saved, a reset to
+  the environment's settings, or a deployment no server has booted yet), and a FAIL
+  naming the saved configuration when one is active and neither it nor the environment
+  holds the key its embedder needs, or it saves that key empty. It is a WARN when the
+  saved embedder has its key and only the environment's lacks one, when that secret does
+  not open the saved configuration, when the doctor cannot read the saved
+  configurations, naming what stopped the read, or while the gateway check refuses the
+  saved configuration, which `problem:model_configuration_refused` then names; the
+  `session_search` line names that hold too, with its fix. With a saved configuration,
+  the server's own log line says which embedder it loaded.
 - **Fix:** set the key in the environment of every server and workers process, or save
   it in Settings → Models & keys on a server that still runs, then restart. The
   environment's key does not replace a key the saved configuration saves empty, which a
@@ -259,9 +259,10 @@ lists the checks that prove a call reached the intended provider.
 
 ### The server refuses to start: the local embedder lacks fastembed
 
-- **Symptom:** boot stops with `Embedder: LOOM_EMBEDDING_MODEL=local runs on the local
-embedder's fastembed package, which this environment lacks`, or, where the configuration
-  saved in Settings → Models & keys serves a `local` model, with
+- **Symptom:** boot stops with
+  `Embedder: LOOM_EMBEDDING_MODEL=local runs on the local embedder's fastembed package, which this environment lacks`,
+  or, where the configuration saved in Settings → Models & keys serves a `local` model,
+  with
   `Embedder: The configuration saved in Settings → Models & keys serves local, which runs on the local embedder's fastembed package`.
   A server whose `LOOM_CODE_SEARCH_RERANK_DEFAULT` or
   `LOOM_KNOWLEDGE_SEARCH_RERANK_DEFAULT` names `builtin:local` stops earlier, whatever
