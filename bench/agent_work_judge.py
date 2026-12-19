@@ -108,7 +108,7 @@ async def judge_rows(
             ref = q["reference"]
             answer = str(row.get("answer_text") or "")
             async with gate:
-                text, _ = await achat(
+                text = await achat(
                     client,
                     model,
                     judge_prompt(q["query"], ref, answer),

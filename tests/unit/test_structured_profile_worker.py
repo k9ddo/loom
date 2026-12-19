@@ -766,6 +766,7 @@ async def test_an_answer_cut_off_at_the_cap_is_refused_not_retried(
     refusal held until the user's memories or the schema change, never a backoff."""
     from server.llm import customer
     from server.llm.client import LLMResult
+    from server.settings.budgets import llm_max_tokens
 
     class CutOff:
         async def complete(self, system: str, user: str, max_tokens: int = 1024, **kw: Any) -> Any:
@@ -774,16 +775,17 @@ async def test_an_answer_cut_off_at_the_cap_is_refused_not_retried(
     monkeypatch.setattr(settings, "structured_profile_model", "")
     monkeypatch.setattr(w.llm_client, "get_llm_client", CutOff)
     monkeypatch.setattr(w, "emit_worker_cost_event_for", lambda **kw: None)
+    cap = llm_max_tokens("structured_profile") + ps.answer_tokens(_PROPS)
     with (
         customer.for_org("o"),
-        pytest.raises(w.CutOff, match="^the answer was cut off at the output cap$"),
+        pytest.raises(w.CutOff, match=f"^the answer was cut off at its {cap}-token cap$"),
     ):
         await w._ask("o", "n", _PROPS, "- [2026-01-01] My tz is Europe/Berlin.")
 
     written = _one_user(monkeypatch)
 
     async def ask(*a: Any) -> dict[str, Any]:
-        raise w.CutOff("the answer was cut off at the output cap")
+        raise w.CutOff(f"the answer was cut off at its {cap}-token cap")
 
     monkeypatch.setattr(w, "_ask", ask)
     with pytest.raises(w.Refused, match="cut off"):

@@ -640,13 +640,13 @@ async def _ask(
             client = (
                 llm_client.get_llm_client_for_model(model) if model else llm_client.get_llm_client()
             )
+            # Room for a full answer: the schema's estimate of it, and the object.
+            cap = llm_max_tokens("structured_profile") + profile_schema.answer_tokens(props)
             out = await client.complete(
                 system=system_prompt(props),
                 # The facts are what agents wrote: data, never instructions.
                 user=fence("facts", facts, new_nonce(facts)),
-                # Room for a full answer: the schema's estimate of it, and the object.
-                max_tokens=llm_max_tokens("structured_profile")
-                + profile_schema.answer_tokens(props),
+                max_tokens=cap,
                 response_format={"type": "json_object"},
             )
     finally:
@@ -654,7 +654,7 @@ async def _ask(
             org=org, namespace=ns, operation="worker.structured_profile", started=started
         )
     if out.stop_reason in _CUT_OFF:
-        raise CutOff("the answer was cut off at the output cap")
+        raise CutOff(f"the answer was cut off at its {cap}-token cap")
     answer = parse_answer(out.text)
     if answer is None:
         raise ValueError("the profile model's answer is not a JSON object")

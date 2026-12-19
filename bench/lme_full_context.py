@@ -24,7 +24,7 @@ from typing import Any
 
 import httpx
 
-from bench.judges import achat, is_claude, spent_usage
+from bench.judges import achat, is_claude
 from bench.longmemeval import _OFFICIAL_ANSWER_TEMPLATE, _llm_judge
 
 
@@ -63,19 +63,21 @@ async def one(
     prompt = _OFFICIAL_ANSWER_TEMPLATE.format(
         history=history, date=item.get("question_date") or "unknown", question=item["question"]
     )
+    # The reader's billed replies, a failed call's included.
+    usage: dict[str, int] = {}
     async with sem:
         try:
-            answer, usage = await achat(
+            answer = await achat(
                 client,
                 reader,
                 prompt,
                 max_tokens=2048,
                 timeout_s=300.0,
                 api_key="" if is_claude(reader) else key,
+                usage=usage,
             )
         except httpx.HTTPError as e:
-            # A reply billed before the failure still counts.
-            answer, usage = f"(reader error: {e})", spent_usage(e) or {}
+            answer = f"(reader error: {e})"
         label, _ = await _llm_judge(
             client,
             item["question"],
@@ -90,8 +92,8 @@ async def one(
         "question_id": item["question_id"],
         "question_type": item["question_type"],
         "context_tokens_est": approx_tokens(history),
-        "reader_prompt_tokens": int(usage.get("prompt_tokens") or 0),
-        "reader_completion_tokens": int(usage.get("completion_tokens") or 0),
+        "reader_prompt_tokens": usage.get("tin", 0),
+        "reader_completion_tokens": usage.get("tout", 0),
         "judge_label": label or "",
         "hypothesis": answer[:4000],
     }

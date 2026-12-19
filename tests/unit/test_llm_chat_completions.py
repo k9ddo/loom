@@ -489,11 +489,14 @@ def test_a_re_sent_reply_sets_the_reserve_by_its_own_reasoning(monkeypatch) -> N
     assert traits.traits("a-thinking-model").reserve == 2 * 3000
 
 
-def _achat(model: str, replies: list[httpx.Response]) -> tuple[str, dict[str, int], list[dict]]:
-    """A bench judge's `achat` against `replies`, one per request: its text, its usage
-    and the requests it sent."""
+def _achat(
+    model: str, replies: list[httpx.Response], usage: dict[str, int] | None = None
+) -> tuple[str, dict[str, int], list[dict]]:
+    """A bench judge's `achat` against `replies`, one per request: its text, the usage it
+    counted into `usage` and the requests it sent."""
     from bench.judges import achat
 
+    usage = {} if usage is None else usage
     sent: list[dict] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -501,12 +504,11 @@ def _achat(model: str, replies: list[httpx.Response]) -> tuple[str, dict[str, in
         sent.append(json.loads(request.content))
         return replies.pop(0)
 
-    async def run() -> tuple[str, dict[str, int]]:
+    async def run() -> str:
         async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            return await achat(client, model, "q", max_tokens=8, api_key="k")
+            return await achat(client, model, "q", max_tokens=8, api_key="k", usage=usage)
 
-    text, usage = asyncio.run(run())
-    return text, usage, sent
+    return asyncio.run(run()), usage, sent
 
 
 def test_a_capped_judge_verdict_that_quotes_the_tag_is_not_starved() -> None:
@@ -570,7 +572,7 @@ def test_a_re_sent_judge_verdict_counts_both_requests(
 
     replies = [httpx.Response(200, json=starved), httpx.Response(200, json=answer)]
     text, usage, sent = _achat(model, replies)
-    assert (text, usage) == ("yes", {"prompt_tokens": 80, "completion_tokens": 11})
+    assert (text, usage) == ("yes", {"tin": 80, "tout": 11, "calls": 1})
     assert [s[cap_field] for s in sent] == [8, 8 + settings.llm_hidden_reasoning_reserve_max]
 
 
@@ -612,27 +614,27 @@ def test_a_re_sent_judge_verdict_sets_the_reserve_by_its_own_reasoning(
     ],
     ids=["chat-completions", "messages"],
 )
-def test_a_judge_error_carries_the_usage_billed_before_it(model: str, starved: dict) -> None:
-    from bench.judges import spent_usage
-
+def test_a_judge_error_after_a_billed_reply_has_counted_it(model: str, starved: dict) -> None:
     limited = httpx.Response(429, json={"error": {"message": "slow down"}})
-    with pytest.raises(httpx.HTTPStatusError) as after_starved:
-        _achat(model, [httpx.Response(200, json=starved), limited])
-    assert spent_usage(after_starved.value) == {"prompt_tokens": 40, "completion_tokens": 8}
-    with pytest.raises(httpx.HTTPStatusError) as first:
-        _achat(model, [limited])
-    assert spent_usage(first.value) is None
+    after_starved: dict[str, int] = {}
+    with pytest.raises(httpx.HTTPStatusError):
+        _achat(model, [httpx.Response(200, json=starved), limited], after_starved)
+    assert after_starved == {"tin": 40, "tout": 8, "calls": 1}
+    first: dict[str, int] = {}
+    with pytest.raises(httpx.HTTPStatusError):
+        _achat(model, [limited], first)
+    assert first == {}
 
 
 def test_a_judge_verdict_after_a_reasoning_block_is_read_without_it() -> None:
     block = httpx.Response(200, json=_content("<think>weigh the answer</think>\n\nyes"))
     text, usage, _sent = _achat("gpt-judge", [block])
-    assert (text, usage) == ("yes", {"prompt_tokens": 1, "completion_tokens": 1})
+    assert (text, usage) == ("yes", {"tin": 1, "tout": 1, "calls": 1})
 
 
 def test_the_bench_judge_shapes_its_chat_request_with_this_wire() -> None:
     refused = httpx.Response(400, json=_unsupported("temperature"))
     text, usage, sent = _achat("gpt-judge", [refused, httpx.Response(200, json=_OK)])
-    assert (text, usage) == ("ok", {"prompt_tokens": 1, "completion_tokens": 1})
+    assert (text, usage) == ("ok", {"tin": 1, "tout": 1, "calls": 1})
     assert sent[0]["max_completion_tokens"] == 8 and sent[0]["temperature"] == 0.0
     assert "temperature" not in sent[1]

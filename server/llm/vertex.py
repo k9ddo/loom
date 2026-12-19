@@ -19,9 +19,10 @@ from server.core.errors import GatewayRequiredError
 from server.core.llm_provider import vertex_route
 from server.llm import customer, traits, vertex_auth
 from server.llm._retry import retrying
+from server.llm.billing import Billed
 from server.llm.client import LLMResult
 from server.llm.json_text import strip_code_fence
-from server.llm.openai import Call, Reply, _report
+from server.llm.openai import Call, Reply
 from server.observability import cost_accumulator
 from server.observability.genai import generation_span
 from server.observability.provider_health import recording
@@ -174,6 +175,15 @@ def _reply(data: dict[str, Any], *, json_mode: bool) -> tuple[Reply, bool]:
         return Reply(text, 0, 0, 0, 0, stop), False
     prompt, output, cached, hidden = usage
     return Reply(text, prompt, output + hidden, cached, hidden, stop), True
+
+
+def _report(gen: Any, model: str, call: Call, reply: Reply) -> None:
+    """A request's reply, booked as it is read, and its usage and content to the request's
+    own span."""
+    billed = Billed(model)
+    billed.add(reply.usage)
+    billed.record(gen)
+    gen.record_content(system=call.system, user=call.user, output=reply.text)
 
 
 def _report_unreported(

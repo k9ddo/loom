@@ -66,7 +66,7 @@ from typing import Any
 
 import httpx
 
-from bench.judges import achat, count_usage, is_claude, spent_usage
+from bench.judges import achat, is_claude
 
 try:
     from bench._gate import (
@@ -1101,21 +1101,15 @@ async def _chat(
 ) -> str:
     # bench/judges.py shapes the request for the provider and model family
     # (reasoning models get output headroom and no temperature).
-    try:
-        reply, u = await achat(
-            client,
-            model,
-            prompt,
-            max_tokens=max_tokens,
-            system=system,
-            api_key="" if is_claude(model) else api_key,
-        )
-    except Exception as e:
-        # Re-raised: a reply billed before the failure counts before the caller gives up.
-        count_usage(usage, spent_usage(e))
-        raise
-    count_usage(usage, u)
-    return reply
+    return await achat(
+        client,
+        model,
+        prompt,
+        max_tokens=max_tokens,
+        system=system,
+        api_key="" if is_claude(model) else api_key,
+        usage=usage,
+    )
 
 
 async def judge_label(

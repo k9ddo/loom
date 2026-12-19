@@ -278,23 +278,15 @@ class AnthropicLLMClient:
         # Before the gateway token and outside `recording`: a call naming no
         # customer is the caller's to fix, not a provider failure.
         who = await customer.require()
-        client = _http_client()
         from server.observability.cost_accumulator import named_price
         from server.observability.genai import generation_span
         from server.observability.provider_health import recording
-        from server.settings import settings
 
-        # Each reply's usage, and the last reply read. Outside the retries: a reply read
-        # before a retried failure was billed too, and is booked once.
         billed = Billed(named_price(self.provider, self.model))
-        data: dict[str, Any] = {}
         system, schema, json_mode = _json_request(system, response_format)
-        payload = _payload(self.model, system, user, max_tokens, temperature, schema)
-
         # Span covers the WHOLE retry loop, so its duration is the latency the
         # caller paid; timing a single attempt would under-report it.
-
-        with generation_span(provider=self.provider, model=self.model) as _gen:
+        with generation_span(provider=self.provider, model=self.model) as gen:
             try:
                 # Retries exhausted or non-retryable: health reports a
                 # configured-but-failing provider. Cancellation is not recorded.
@@ -302,42 +294,13 @@ class AnthropicLLMClient:
                     unavailable_after_retries(self.provider, self.model),
                     recording("anthropic:messages"),
                 ):
-                    root = settings.anthropic_base_url.rstrip("/")
-                    key = await gateway.bearer(self._api_key, root)  # an outage is the provider's
-                    async for attempt in retrying(self.provider):
-                        with attempt:
-                            _gen.note_attempt()
-                            r = await _post(client, self.model, key, payload, who)
-                            for _ in range(traits.MAX_NEGOTIATION):
-                                # A refused field: re-send without it.
-                                refused = _refusal(self.model, r, payload)
-                                if refused is None:
-                                    break
-                                if refused == _SCHEMA_REJECTED:
-                                    schema = None  # the directive still names it
-                                payload = _payload(
-                                    self.model, system, user, max_tokens, temperature, schema
-                                )
-                                r = await _post(client, self.model, key, payload, who)
-                            _raise_for_status(r, "anthropic:messages")
-                            data = r.json()
-                            billed.add(_usage(data, _asked_one_hour(payload)))
-                            hidden = _thinking_tokens(data)
-                            traits.note_hidden(self.model, hidden)
-                            if _thinking_starved(data):
-                                # Thinking used the whole cap: once more with room.
-                                payload["max_tokens"] = traits.starved_cap(
-                                    self.model, int(payload["max_tokens"]), hidden
-                                )
-                                r = await _post(client, self.model, key, payload, who)
-                                _raise_for_status(r, "anthropic:messages")
-                                data = r.json()
-                                billed.add(_usage(data, _asked_one_hour(payload)))
-                                traits.note_hidden(self.model, _thinking_tokens(data))
+                    data = await self._send(
+                        system, user, max_tokens, temperature, schema, who, gen, billed
+                    )
             finally:
                 # Also when the call fails after a billed reply (a starved reply whose
                 # re-send was refused or ran out of retries): its span carries that spend.
-                billed.record(_gen)
+                billed.record(gen)
             text = "".join(
                 str(block.get("text", ""))
                 for block in (data.get("content") or [])
@@ -351,7 +314,7 @@ class AnthropicLLMClient:
                 # rather than at the call sites because this is the only place
                 # that holds the system prompt, the user prompt AND the model's
                 # reply together — and it covers every caller by construction.
-                _gen.record_content(system=system, user=user, output=text or "")
+                gen.record_content(system=system, user=user, output=text or "")
             except Exception:  # noqa: BLE001 — content capture must not fail the call
                 pass
         return LLMResult(
@@ -366,3 +329,57 @@ class AnthropicLLMClient:
             ),
             stop_reason=str(data.get("stop_reason") or ""),
         )
+
+    async def _send(
+        self,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float | None,
+        schema: dict[str, Any] | None,
+        who: customer.Customer,
+        gen: Any,
+        billed: Billed,
+    ) -> dict[str, Any]:
+        """The body of the call's last reply. Every reply the call reads, across its retries,
+        is added to `billed` as it is read. Within an attempt, a 400 that names what the
+        model refused re-sends the call without it, and a reply that thinking starved is
+        re-sent once with room."""
+        from server.settings import settings
+
+        client = _http_client()
+        payload = _payload(self.model, system, user, max_tokens, temperature, schema)
+        root = settings.anthropic_base_url.rstrip("/")
+        key = await gateway.bearer(self._api_key, root)  # an outage is the provider's
+        # `billed` lives outside the retries: a reply read before a retried failure was
+        # billed too, and is booked once.
+        async for attempt in retrying(self.provider):
+            with attempt:
+                gen.note_attempt()
+                r = await _post(client, self.model, key, payload, who)
+                for _ in range(traits.MAX_NEGOTIATION):
+                    # A refused field: re-send without it.
+                    refused = _refusal(self.model, r, payload)
+                    if refused is None:
+                        break
+                    if refused == _SCHEMA_REJECTED:
+                        schema = None  # the directive still names it
+                    payload = _payload(self.model, system, user, max_tokens, temperature, schema)
+                    r = await _post(client, self.model, key, payload, who)
+                _raise_for_status(r, "anthropic:messages")
+                data: dict[str, Any] = r.json()
+                billed.add(_usage(data, _asked_one_hour(payload)))
+                hidden = _thinking_tokens(data)
+                traits.note_hidden(self.model, hidden)
+                if _thinking_starved(data):
+                    # Thinking used the whole cap: once more with room.
+                    payload["max_tokens"] = traits.starved_cap(
+                        self.model, int(payload["max_tokens"]), hidden
+                    )
+                    r = await _post(client, self.model, key, payload, who)
+                    _raise_for_status(r, "anthropic:messages")
+                    data = r.json()
+                    billed.add(_usage(data, _asked_one_hour(payload)))
+                    traits.note_hidden(self.model, _thinking_tokens(data))
+                return data
+        raise RuntimeError("LLM retry loop exited without result")

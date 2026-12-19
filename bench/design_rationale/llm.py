@@ -222,7 +222,9 @@ class ProviderComplete:
     def __call__(self, system: str, user: str, max_tokens: int) -> Reply:
         from bench.judges import achat
 
-        async def call() -> tuple[str, dict[str, int]]:
+        usage: dict[str, int] = {}
+
+        async def call() -> str:
             hooks: dict[str, list[Callable[..., Any]]] = {
                 "request": [self._before],
                 "response": [self._after],
@@ -235,10 +237,11 @@ class ProviderComplete:
                     max_tokens=max_tokens,
                     system=system,
                     timeout_s=PROVIDER_TIMEOUT_S,
+                    usage=usage,
                 )
 
-        text, usage = asyncio.run(call())
-        return Reply(text, usage["prompt_tokens"], usage["completion_tokens"])
+        text = asyncio.run(call())
+        return Reply(text, usage["tin"], usage["tout"])
 
 
 class Model:

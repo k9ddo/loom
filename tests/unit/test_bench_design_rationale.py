@@ -479,6 +479,37 @@ async def test_every_provider_request_is_checked_and_recorded(tmp_path):
         await client._before(raised)
 
 
+def test_a_provider_call_returns_the_tokens_of_every_billed_reply(tmp_path, monkeypatch):
+    """A reply cut inside its reasoning and its re-send are two billed requests: the call
+    returns both requests' tokens, and the ledger holds a row for each."""
+    replies = [
+        {
+            "choices": [{"message": {"content": "<think>weigh the"}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 8},
+        },
+        {
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 41, "completion_tokens": 5},
+        },
+    ]
+    real = httpx.AsyncClient
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=replies.pop(0))
+
+    monkeypatch.setattr(
+        llm.httpx,
+        "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(answer), **kw),
+    )
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    ledger = Ledger(tmp_path / "ledger.jsonl", max_usd=0.01)
+    client = ProviderComplete("gpt-4o-mini", ledger)
+    client.stage = "judge"
+    assert client("s", "u", 8) == Reply("ok", 81, 13)
+    assert [(r["in"], r["out"]) for r in ledger.rows()] == [(40, 8), (41, 5)]
+
+
 def test_a_task_filter_naming_no_task_is_refused(tmp_path, capsys):
     argv = ["run", str(EXAMPLE), "--out", str(tmp_path / "out"), "--dry-run", "--tasks", "a1"]
     assert main(argv) == 2

@@ -286,23 +286,11 @@ async def _post(
 
 
 def _record_content(gen: Any, call: Call, output: str) -> None:
-    """The bounded prompt and answer, and the prompt-version link, to the call's span.
-    Here rather than at the call sites because this is the only place that holds the
-    system prompt, the user prompt AND the model's reply together, and it covers every
-    caller by construction."""
+    """The call's prompt and answer to its span; content capture never fails the call."""
     try:
         gen.record_content(system=call.system, user=call.user, output=output)
     except Exception:  # noqa: BLE001 — content capture must not fail the call
         pass
-
-
-def _report(gen: Any, model: str, call: Call, reply: Reply) -> None:
-    """A one-request call's reply, booked as it is read, and its usage and content to its
-    span: for a client that opens a span per request (`server/llm/vertex.py`)."""
-    billed = Billed(model)
-    billed.add(reply.usage)
-    billed.record(gen)
-    _record_content(gen, call, reply.text)
 
 
 class OpenAILLMClient:

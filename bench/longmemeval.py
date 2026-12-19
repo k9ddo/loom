@@ -83,7 +83,7 @@ from bench._gate import (
     measurement_fields,
     printed_lines,
 )
-from bench.judges import achat, count_usage, is_claude, spent_usage
+from bench.judges import achat, count_usage, is_claude
 from bench.raw_sessions import (
     DEFAULT_MARGIN_PP,
     JUDGE_USD,
@@ -912,20 +912,19 @@ async def _llm_synthesize_answer(
     # bench/judges.py shapes the request for the reader's provider and model
     # family (reasoning models get room for their reasoning and no temperature).
     try:
-        text, usage = await achat(
+        text = await achat(
             client,
             model,
             _build_answer_user_prompt(question, hits, question_date, reader),
             max_tokens=2048,
             api_key="" if is_claude(model) else api_key,
+            usage=usage_sink,
         )
-        count_usage(usage_sink, usage)
         stripped = re.sub(
             r"<thinking>.*?</thinking>", "", text, flags=re.DOTALL | re.IGNORECASE
         ).strip()
         return stripped or text
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
-        count_usage(usage_sink, spent_usage(e))
         return f"(synthesis error: {e})"
 
 
@@ -968,7 +967,7 @@ async def _llm_relevance_gate(
         )
         r.raise_for_status()
         _payload = r.json()
-        count_usage(usage_sink, _payload.get("usage") or {})
+        count_usage(usage_sink, _payload.get("usage"))
         relevant = parse_relevant((_payload["choices"][0]["message"]["content"] or ""), n)
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
         relevant = None
@@ -1007,7 +1006,7 @@ async def _simplify_hypothesis(
         )
         r.raise_for_status()
         _payload = r.json()
-        count_usage(usage_sink, _payload.get("usage") or {})
+        count_usage(usage_sink, _payload.get("usage"))
         reply = (_payload["choices"][0]["message"]["content"] or "").strip()
         return parse_simplified(reply, fallback=hypothesis), f"model:{model}"
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
@@ -1077,7 +1076,7 @@ async def _stale_answer_check(
         )
         r.raise_for_status()
         data = r.json()
-        count_usage(usage_sink, data.get("usage") or {})
+        count_usage(usage_sink, data.get("usage"))
         reply = str(data["choices"][0]["message"]["content"] or "").strip().lower()
         return "1" if reply.startswith("yes") else "0"
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
@@ -1108,24 +1107,22 @@ async def _llm_judge(
     last = ""
     for attempt in range(_JUDGE_ATTEMPTS):
         try:
-            reply, usage = await achat(
+            reply = await achat(
                 client,
                 model,
                 prompt,
                 max_tokens=10,
                 timeout_s=120.0,
                 api_key="" if is_claude(model) else api_key,
+                usage=usage_sink,
             )
-            count_usage(usage_sink, usage)
             label = "CORRECT" if "yes" in reply.lower() else "WRONG"
             return label, reply
         except httpx.HTTPStatusError as e:
-            count_usage(usage_sink, spent_usage(e))
             last = f"{e.response.status_code} {e}"
             if e.response.status_code != 429 and e.response.status_code < 500:
                 break
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
-            count_usage(usage_sink, spent_usage(e))
             last = f"{type(e).__name__}: {e}"
         await asyncio.sleep(2**attempt)
     return None, f"judge error: {last}"

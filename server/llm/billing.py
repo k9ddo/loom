@@ -1,7 +1,8 @@
 """What a model call was billed for: each request's tokens, booked to the ledger as its
 reply is read, and their sum on the call's span. The OpenAI client (and so
 `LocalLLMClient`) and the Anthropic client may send a call more than once, a starved reply
-re-sent with room or a retried failure, and each maps its replies into a `Usage`."""
+re-sent with room or a retried failure. The Vertex client books each request through a
+`Billed` of its own, on that request's span. Each client maps its replies into a `Usage`."""
 
 from __future__ import annotations
 
@@ -22,11 +23,8 @@ class Usage(NamedTuple):
 
     @property
     def tokens_in(self) -> int:
-        """The whole prompt, its cache reads and writes included: the shape the OpenAI wire
-        reports, a total with its cached share inside. `LLMResult.tokens_in` and the span's
-        input tokens and prompt-cache hit ratio (`Billed.record`) read it, so they count what
-        the ledger's input_tokens counts, which `_Accumulator.add_llm` sums from the same
-        shares. The dollars come from the split, each share at its own rate."""
+        """The whole prompt with its cache reads and writes inside, as the OpenAI wire
+        reports it; the dollars are priced from the split."""
         return self.uncached_in + self.cache_read + self.cache_write_5m + self.cache_write_1h
 
 
