@@ -723,10 +723,9 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
         served = _doctor_models_served()  # outside the read: it runs its own event loop
         checks = asyncio.run(asyncio.wait_for(read(served), timeout=_SESSION_SEARCH_READ_S))
     except Exception as e:  # noqa: BLE001 — a doctor line must never crash the doctor
-        timed_out = isinstance(e, TimeoutError) and not str(e)
-        reason = f"no answer within {_SESSION_SEARCH_READ_S:g} s" if timed_out else str(e)
-        why = f"{type(e).__name__}: {reason}" if reason else type(e).__name__
-        return [("session_search", WARN, f"not checked: {why}")]
+        return [
+            ("session_search", WARN, f"not checked: {_read_failure(e, _SESSION_SEARCH_READ_S)}")
+        ]
     return [
         (
             check.name,
@@ -1016,14 +1015,15 @@ def _doctor_models_served() -> _Served:
     from server.embedding.embedder import KeysMissing, SavedEmbedder, cannot_embed
     from server.insights.app.provider_credentials import open_configuration
     from server.insights.app.provider_runtime import gateway_refusal
-    from server.insights.domain.provider_setup import committed_configuration
+    from server.insights.domain.provider_setup import committed_configuration, environment_serves
 
     rows = _doctor_saved_configurations()
     if isinstance(rows, str):
         return _Served(None, unread=rows)
-    active = committed_configuration(rows)
-    if active is None or active["state"] == "environment":
+    if environment_serves(rows):
         return _Served(True)
+    active = committed_configuration(rows)
+    assert active is not None  # a saved configuration is committed
     try:
         setup = open_configuration(str(active["envelope"]), warn=False)
     except ValueError:
@@ -1092,19 +1092,21 @@ def _doctor_saved_configurations() -> list[dict[str, Any]] | str:
 
 def _read_failure(e: Exception, bound_s: float) -> str:
     """Why a diagnostic read failed, on one line: `<ExceptionType>: <message>` for an error
-    whose text ClickHouse, the authority check or the operating system writes; the type
-    and its ClickHouse code or SQLSTATE alone for any other, whose text may quote a
-    setting's value (a malformed LOOM_PG_DSN quotes part of its password); the bound for a
-    read that did not answer."""
+    whose text ClickHouse, Loom's Postgres checks or the operating system writes; the type
+    and the code `error_summary` gives (a ClickHouse code, an HTTP status or a SQLSTATE)
+    alone for any other, whose text may quote a setting's value (a malformed LOOM_PG_DSN
+    quotes part of its password); the bound for a read that did not answer."""
     from clickhouse_connect.driver.exceptions import DatabaseError
 
     from server.core.error_summary import error_summary
-    from server.core.pg import AuthorityMismatch
+    from server.core.pg import AuthorityMismatch, PostgresUnavailableError
 
     if isinstance(e, TimeoutError) and not str(e):
         return f"TimeoutError: no answer within {bound_s:g} s"
     text = " ".join(str(e).split())
-    if text and isinstance(e, (DatabaseError, AuthorityMismatch, OSError)):
+    if text and isinstance(
+        e, (DatabaseError, AuthorityMismatch, PostgresUnavailableError, OSError)
+    ):
         return f"{type(e).__name__}: {text}"
     return error_summary(e)
 

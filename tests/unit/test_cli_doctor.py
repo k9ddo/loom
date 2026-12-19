@@ -787,6 +787,43 @@ def test_under_postgres_the_doctor_reads_where_the_boot_reads(
 
 @pytest.mark.doctor_models_read
 @pytest.mark.parametrize(
+    ("failure", "unread"),
+    [
+        ("unavailable", "PostgresUnavailableError: Postgres did not answer"),
+        ("malformed-dsn", "ValueError"),
+    ],
+    ids=["postgres-down", "malformed-dsn"],
+)
+def test_under_postgres_a_read_that_fails_there_says_why_without_the_dsn(
+    monkeypatch: pytest.MonkeyPatch, failure: str, unread: str
+) -> None:
+    """The operator sees why the Postgres read of the saved configurations failed: Loom's
+    own text for a Postgres that does not answer, and the type alone for the driver's
+    error on a malformed LOOM_PG_DSN, whose text quotes part of the password."""
+    from server.cli import doctor
+    from server.core import mode_steps, pg, pg_profile
+
+    client = _ConfigurationCH([_saved_row(monkeypatch)], authority=_POSTGRES_RECORD)
+    _keyless_environment(monkeypatch, client)
+
+    async def check_configured(ch: Any) -> None:
+        return None
+
+    async def open_steps(steps: list[str]) -> list[str]:
+        if failure == "unavailable":
+            raise pg.PostgresUnavailableError("Postgres did not answer")
+        raise ValueError("invalid literal for int() with base 10: 'se'")
+
+    monkeypatch.setattr(pg, "enabled", lambda: True)
+    monkeypatch.setattr(pg_profile, "check_configured", check_configured)
+    monkeypatch.setattr(mode_steps, "open_steps", open_steps)
+
+    assert doctor._doctor_models_served() == doctor._Served(None, unread=unread)
+    assert not client.connected
+
+
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize(
     "authority",
     [
         None,
@@ -1232,6 +1269,14 @@ def test_session_search_with_no_gap_is_one_pass_line_and_an_unread_one_a_warn(
     monkeypatch.setattr(doctor, "connect_declared", reset)  # no message: no bound either
     assert doctor._doctor_session_search_checks() == [
         ("session_search", doctor.WARN, "not checked: ConnectionResetError")
+    ]
+
+    async def driver(*_a: Any, **_k: Any) -> None:
+        raise ValueError("invalid literal for int() with base 10: 'se'")
+
+    monkeypatch.setattr(doctor, "connect_declared", driver)  # as the configuration read
+    assert doctor._doctor_session_search_checks() == [
+        ("session_search", doctor.WARN, "not checked: ValueError")
     ]
 
 

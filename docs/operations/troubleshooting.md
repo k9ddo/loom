@@ -230,8 +230,11 @@ lists the checks that prove a call reached the intended provider.
   deployment no server has booted yet), and a FAIL naming the saved configuration when
   one is active and neither it nor the environment holds the key its embedder needs, or
   it saves that key empty. It is a WARN when the saved embedder has its key and only the
-  environment's lacks one, when that secret does not open the saved configuration, or
-  when the doctor cannot read the saved configurations, naming what stopped the read.
+  environment's lacks one, when that secret does not open the saved configuration, when
+  the doctor cannot read the saved configurations, naming what stopped the read, or
+  while the gateway check refuses the saved configuration, which
+  `problem:model_configuration_refused` then names; the `session_search` line names that
+  hold too, with its fix.
   With a saved configuration, the server's own log line says which embedder it loaded.
 - **Fix:** set the key in the environment of every server and workers process, or save
   it in Settings → Models & keys on a server that still runs, then restart. The
