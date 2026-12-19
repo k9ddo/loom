@@ -1,9 +1,10 @@
 """ops.health's `session_search` checks: a warn for each gap in past-session search (the
-extraction worker off, the fake embedder, old parts without the text indexes), one ok
-when there is none, and a fail when the parts cannot be read."""
+extraction worker off, the fake embedder or one that cannot embed, old parts without the
+text indexes), one ok when there is none, and a fail when the parts cannot be read."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from typing import Any
@@ -11,8 +12,10 @@ from typing import Any
 import pytest
 
 from server.embedding import embedder
+from server.insights.api.models_ops import OpsHealthInput
 from server.insights.app import ops as ops_mod
 from server.knowledge.domain.session_refs import GAP_EXTRACTION_OFF, GAP_NO_EMBEDDER
+from server.observability.problems import HealthState, collect_problems
 from server.settings import settings
 
 
@@ -62,24 +65,116 @@ async def test_each_gap_is_a_warn_naming_who_acts(
     assert all(command in parts.repair for command in ops_mod.SESSION_BUILD_COMMANDS)
 
 
-@pytest.mark.parametrize(
-    "model", ["text-embedding-3-large", "local"], ids=["no-key", "no-fastembed"]
-)
-async def test_an_embedder_without_its_key_or_package_is_no_session_gap(
-    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None], model: str
-) -> None:
-    """Fails when the no-embedder gap, whose fix is to choose a real model, is claimed for
-    an embedder that cannot embed: no server answers on one, and its problem names the
-    cause and the fix."""
+class _OpsCH:
+    """`ops.health`'s ClickHouse client: the session-search probes find every part
+    indexed, and every other read is empty."""
+
+    async def query_all(self, sql: str, params: dict[str, Any] | None = None) -> list[Any]:
+        if "memory_evidence" in sql or "conversations" in sql:
+            return await _CH().query_all(sql, params)
+        return []
+
+    async def query_one(self, sql: str, params: dict[str, Any] | None = None) -> Any:
+        return None
+
+
+@pytest.fixture
+def cannot_embed(
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None]
+) -> Callable[[str], str]:
+    """Serve `model` in an environment without OPENAI_API_KEY or fastembed, the worker on;
+    returns the code of the problem that names why it cannot embed."""
     monkeypatch.setattr(settings, "extraction_queue_enabled", True)
-    monkeypatch.setattr(settings, "embedding_model", model)
     monkeypatch.setattr(settings, "embedding_provider", "")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
     fastembed_installed(False)
-    assert embedder.no_semantic_embedder() is True
-    [check] = await ops_mod.session_search_checks(_CH())
-    assert (check.name, check.status) == ("session_search", "ok")
+
+    def serve(model: str) -> str:
+        monkeypatch.setattr(settings, "embedding_model", model)
+        assert embedder.no_semantic_embedder() and not embedder.embedder_is_fake()
+        return "local_embedder_extra_missing" if model == "local" else "embedder_key_missing"
+
+    return serve
+
+
+_CANNOT_EMBED = pytest.mark.parametrize(
+    ("model", "cause"),
+    [
+        (
+            "text-embedding-3-large",
+            "LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set",
+        ),
+        (
+            "local",
+            "the local embedder (LOOM_EMBEDDING_MODEL=local) runs on the fastembed package, "
+            "which this environment lacks",
+        ),
+    ],
+    ids=["no-key", "no-fastembed"],
+)
+
+
+@_CANNOT_EMBED
+def test_ops_health_reports_an_embedder_that_cannot_embed_with_its_problems_fix(
+    monkeypatch: pytest.MonkeyPatch, cannot_embed: Callable[[str], str], model: str, cause: str
+) -> None:
+    """Fails when `ops.health` says session search reads by meaning on a server whose
+    embedder cannot embed, which a replica serves once it applies a refreshed saved
+    configuration or a reset without the key or the package, or when the line gives a
+    fix other than its problem's, such as setting LOOM_EMBEDDING_MODEL."""
+    import server.core.ch as ch_module
+
+    code = cannot_embed(model)
+    monkeypatch.setattr(ch_module, "get_client", lambda: _OpsCH())
+    out = asyncio.run(ops_mod.handle_ops_health(OpsHealthInput(org="o")))
+    [check] = [c for c in out.checks if c.name == "session_search"]
+    [problem] = [
+        p for p in collect_problems(settings, HealthState(env={}, saved_keys={})) if p.code == code
+    ]
+    assert problem.severity == "error"
+    assert (check.status, check.detail) == (
+        "warn",
+        f"unavailable: session search by meaning — {cause}",
+    )
+    assert check.repair == problem.fix
+    assert "sets LOOM_EMBEDDING_MODEL" not in check.detail + check.repair
+
+
+@_CANNOT_EMBED
+async def test_where_another_configuration_serves_an_embedder_that_cannot_embed_is_no_gap(
+    cannot_embed: Callable[[str], str], model: str, cause: str
+) -> None:
+    """`loom doctor` grades the environment's settings: where a committed saved
+    configuration serves instead (`models_served` False) the environment's embedder is no
+    gap, and where which serves could not be read (None) search by meaning is a warn that
+    says it is not checked and names the problem line, never an ok "by meaning"."""
+    code = cannot_embed(model)
+    [served] = await ops_mod.session_search_checks(_CH(), models_served=False)
+    assert (served.status, served.detail) == (
+        "ok",
+        "session search reads recorded and kept turns by words and by meaning",
+    )
+    [unread] = await ops_mod.session_search_checks(_CH(), models_served=None)
+    assert (unread.name, unread.status) == ("session_search", "warn")
+    assert unread.detail == (
+        "not checked: session search by meaning — which model configuration serves could "
+        "not be read"
+    )
+    assert unread.repair == f"see the problem:{code} line"
+
+
+@pytest.mark.parametrize("models_served", [True, False, None], ids=["served", "saved", "unread"])
+async def test_the_fake_embedders_gap_needs_no_read(
+    monkeypatch: pytest.MonkeyPatch, models_served: bool | None
+) -> None:
+    """The fake serves whichever configuration does: its gap and fix stand alone."""
+    monkeypatch.setattr(settings, "extraction_queue_enabled", True)
+    monkeypatch.setattr(settings, "embedding_model", "fake-ngram-384")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    [check] = await ops_mod.session_search_checks(_CH(), models_served=models_served)
+    assert (check.status, check.detail) == ("warn", GAP_NO_EMBEDDER)
+    assert check.repair == embedder.FAKE_EMBEDDER_FIX
 
 
 async def test_a_probe_that_fails_is_a_fail_check(

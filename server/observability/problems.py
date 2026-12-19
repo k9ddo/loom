@@ -264,6 +264,8 @@ def _why_boot_may_start(state: HealthState) -> str:
 
 def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState) -> Problem:
     """Graded by `_why_boot_may_start`."""
+    from server.embedding.embedder import missing_key_fix
+
     needs = f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}"
     saved = _why_boot_may_start(state)
     if not saved:
@@ -272,12 +274,7 @@ def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState)
             "error",
             f"{needs}, which is not set: a server or workers process refuses to start, and "
             "a running one embeds nothing.",
-            f"Set {keys[0]} in the environment of every server and workers process (or, "
-            "while a server runs, in Settings → Models & keys), or choose an embedder that "
-            "needs no key (LOOM_EMBEDDING_MODEL=local). Vectors stored under another model "
-            "stay out of search until rebuilt: `loom reembed` covers memories, entities "
-            "and conversations, and 'Embedding key at boot' in docs/operations/upgrades.md "
-            "names the rest.",
+            missing_key_fix(keys),
         )
     return Problem(
         "embedder_key_missing",

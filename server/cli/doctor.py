@@ -683,20 +683,22 @@ _SESSION_SEARCH_READ_S = 10.0  # not a setting: a bound on one diagnostic read, 
 
 def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
     """The `session_search` lines `ops.health` reports, each with its fix: one WARN per
-    gap in past-session search (the extraction worker off, the fake embedder, old parts
+    gap in past-session search (the extraction worker off, no search by meaning, old parts
     without the text indexes, which `scripts/ops/materialize_partitions.py` builds), or
-    one PASS line when there is none. An embedder without its key or package has no
-    line here: its `problem:` line names the cause and the fix."""
+    one PASS line when there is none. The environment's embedder that cannot embed is a
+    gap only where those settings serve (`_doctor_models_served` True). Where a saved
+    configuration serves instead it is none; where the doctor cannot read which serves,
+    search by meaning is a WARN marked not checked, beside the embedder's `problem:` line."""
     import asyncio
 
     from server.core.ch import get_client
     from server.insights.app.ops import session_search_checks
 
-    async def read() -> list[Any]:
+    async def read(served: bool | None) -> list[Any]:
         client = get_client()
         try:
             await connect_declared(client, org_free=reads("loom doctor reads session search"))
-            return await session_search_checks(client)
+            return await session_search_checks(client, models_served=served)
         finally:
             first = sys.exception()
             try:
@@ -706,7 +708,8 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
                     raise
 
     try:
-        checks = asyncio.run(asyncio.wait_for(read(), timeout=_SESSION_SEARCH_READ_S))
+        served = _doctor_models_served()  # outside the read: it runs its own event loop
+        checks = asyncio.run(asyncio.wait_for(read(served), timeout=_SESSION_SEARCH_READ_S))
     except Exception as e:  # noqa: BLE001 — a doctor line must never crash the doctor
         reason = str(e) or f"no answer within {_SESSION_SEARCH_READ_S:g} s"
         return [("session_search", WARN, f"not checked: {type(e).__name__}: {reason}")]
@@ -972,21 +975,29 @@ def _doctor_egress() -> tuple[tuple[Any, ...], bool]:
 @functools.cache  # `--json` builds the problem list twice; read once
 def _doctor_models_served() -> bool | None:
     """Whether the environment's model settings, which the doctor grades, are the ones the
-    deployment serves (`boot.environment_models_served`). True when no configuration saved
-    in Settings → Models & keys is committed, including before the migrations or the first
-    boot, and without a read when the environment's embedder can embed
-    (`boot.embedder_refusal`). False when one is committed. None when the rows cannot be
-    read within 5 s. Which store holds them: docs/architecture/llm-architecture.md#selection."""
+    deployment serves (`boot.environment_models_served`). True without a read when the
+    environment's embedder can embed (`boot.embedder_refusal`), as nothing then depends on
+    it; otherwise what `_doctor_saved_configuration_served` reads."""
+    from server.boot import embedder_refusal
+
+    if embedder_refusal() is None:
+        return True
+    return _doctor_saved_configuration_served()
+
+
+def _doctor_saved_configuration_served() -> bool | None:
+    """False when a configuration saved in Settings → Models & keys is committed, so it
+    serves instead of the environment's settings. True when none is, including before the
+    migrations or the first boot. None when the rows cannot be read within 5 s. Which
+    store holds them: docs/architecture/llm-architecture.md#selection."""
     import asyncio
 
-    from server.boot import embedder_refusal, environment_models_served
+    from server.boot import environment_models_served
     from server.core import pg, pg_profile
     from server.core.ch import BEFORE_MIGRATIONS_CODES, get_client
     from server.core.ch_errors import error_code
     from server.settings import settings
 
-    if embedder_refusal() is None:
-        return True
     if not settings.ch_host:
         return None
 

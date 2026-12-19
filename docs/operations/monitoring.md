@@ -145,10 +145,13 @@ each `problem:out_of_date_checks_<cause>` is a `PASS` line whose detail starts
 as `set <setting>`. With ClickHouse reachable it prints the `session_search` checks of
 [`ops.health`](#opshealth): a `WARN` line for each gap in past-session search, with its
 fix, or one `PASS` line. A probe that cannot read the parts is a `WARN` line too. The
-no-embedder line is printed for the fake embedder only, with the fix of its
-`problem:fake_embedder` line; an embedder without its key or package has its own
-`problem:` line instead. `sources_capped` counts the mirrored sources assigned to a worker
-whose stored `permission_lag_bound_s` is above the cap the deployment applies
+fake embedder's line gives the fix of `problem:fake_embedder`. An embedder without its key
+or the fastembed package has a line naming the cause, with the fix of
+`problem:embedder_key_missing` or `problem:local_embedder_extra_missing`, where no
+configuration saved in Settings → Models & keys serves instead. Where one serves, search
+by meaning passes; where the doctor cannot read which serves, that line is a `WARN` saying
+search by meaning is not checked. `sources_capped` counts the mirrored sources assigned to
+a worker whose stored `permission_lag_bound_s` is above the cap the deployment applies
 (`knowledge_source_permission_lag_max_seconds`, with its stored override), so every read
 trusts their access lists for the cap only: `WARN` while any is, naming how to raise the
 cap, and also while the cap is below twice the sync interval, the least bound an

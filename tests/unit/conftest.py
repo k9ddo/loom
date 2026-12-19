@@ -1612,28 +1612,23 @@ def _no_doctor_tier_read(request: pytest.FixtureRequest) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _no_doctor_models_read(request: pytest.FixtureRequest) -> Iterator[None]:
     """`loom doctor` reads whether a saved model configuration serves
-    (`_doctor_models_served`) from the deployment's stores: in unit tests that read
-    answers "not read", so a ClickHouse or Postgres listening on this host decides
-    nothing, unless a test is marked `doctor_models_read`. An embedder that can embed,
-    the fake included, needs no read and answers True, as in production. Its answer is
-    cached per process: a marked test starts and leaves it unread."""
+    (`_doctor_saved_configuration_served`) from the deployment's stores: in unit tests that
+    read answers "not read" (None), so a ClickHouse or Postgres listening on this host
+    decides nothing, unless a test is marked `doctor_models_read`. `_doctor_models_served`,
+    which asks for the read only where the embedder cannot embed, runs as in production.
+    Its answer is cached per process, so each test starts and leaves it unread. Set by
+    hand: a `monkeypatch` taken here would be undone after `_settings_left_as_found`
+    looks."""
     from server.cli import doctor
 
-    if request.node.get_closest_marker("doctor_models_read"):
-        doctor._doctor_models_served.cache_clear()
-        yield
-        doctor._doctor_models_served.cache_clear()
-        return
-
-    def unread() -> bool | None:
-        from server.boot import embedder_refusal
-
-        return True if embedder_refusal() is None else None
-
-    original = doctor._doctor_models_served
-    doctor._doctor_models_served = unread  # type: ignore[assignment]
+    served = doctor._doctor_models_served  # held: a test may monkeypatch the name
+    read = doctor._doctor_saved_configuration_served
+    served.cache_clear()
+    if not request.node.get_closest_marker("doctor_models_read"):
+        doctor._doctor_saved_configuration_served = lambda: None
     yield
-    doctor._doctor_models_served = original
+    doctor._doctor_saved_configuration_served = read
+    served.cache_clear()
 
 
 @pytest.fixture(autouse=True)

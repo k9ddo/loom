@@ -158,11 +158,14 @@ class LocalExtraMissing:
 def cannot_embed(
     provider: str, key: Callable[[str], object] | None = None
 ) -> KeysMissing | LocalExtraMissing | None:
-    """Why an embedder from `provider` cannot embed in this process, as building it
-    (`_served`) would raise (`EmbedderKeyMissing`, or ImportError for the local one); None
-    when it can. `key` as for `missing_keys`. The boot refusal, the health problems and
-    the reset refusal format their messages from it, and `no_semantic_embedder` reads it
-    as a predicate."""
+    """Why an embedder from `provider` cannot embed in this process: a key it needs is
+    missing, as building it (`_served`) would raise `EmbedderKeyMissing`, or the local
+    embedder's `fastembed` package is not installed. None otherwise. The package is found,
+    not imported: the import is heavy and `no_semantic_embedder` runs on every
+    `/v1/health`, so a package whose own dependencies are broken passes here and fails
+    when the local embedder is built. `key` as for `missing_keys`. The boot refusal, the
+    health problems, the session-search gap and the reset refusal format their messages
+    from it, and `no_semantic_embedder` reads it as a predicate."""
     if keys := missing_keys(provider, key):
         return KeysMissing(keys)
     if provider == "local" and importlib.util.find_spec("fastembed") is None:
@@ -179,8 +182,23 @@ FAKE_EMBEDDER_FIX = (
     "width."
 )
 
+
+def missing_key_fix(keys: tuple[str, ...]) -> str:
+    """How to give the embedder its key, or replace it, where a process refuses to start
+    without it: the `embedder_key_missing` problem and the session-search gap it leaves
+    (`ops.session_search_checks`) both print it."""
+    return (
+        f"Set {keys[0]} in the environment of every server and workers process (or, while a "
+        "server runs, in Settings → Models & keys), or choose an embedder that needs no key "
+        "(LOOM_EMBEDDING_MODEL=local). Vectors stored under another model stay out of "
+        "search until rebuilt: `loom reembed` covers memories, entities and conversations, "
+        "and 'Embedding key at boot' in docs/operations/upgrades.md names the rest."
+    )
+
+
 # How to give the local embedder its package, or replace it: the boot refusal, the
-# `local_embedder_extra_missing` problem and the reset refusal all print it.
+# `local_embedder_extra_missing` problem, the session-search gap it leaves and the reset
+# refusal all print it.
 LOCAL_EXTRA_FIX = (
     "Install the server with its local-embedder extra (in a checkout: make install), or "
     "choose another embedder: a hosted model with its key, or "
