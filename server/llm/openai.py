@@ -57,6 +57,10 @@ class Reply:
     hidden: int
     # In chat completions' words: "stop", "length", "content_filter", "refusal".
     stop_reason: str
+    # Whether the reply showed reasoning whatever its count: a block its text opened
+    # with `<think>`, a reasoning field or item. A starved reply that reports no count
+    # teaches a reserve only with it (traits.starved_cap).
+    reasoned: bool = False
 
     @property
     def starved(self) -> bool:
@@ -213,10 +217,11 @@ class Responses:
     def reply(self, data: Any) -> Reply:
         """The text of the `output_text` parts of the message items (reasoning
         items carry none), and the usage."""
+        items = [item for item in data.get("output") or [] if isinstance(item, dict)]
         parts = [
             part
-            for item in data.get("output") or []
-            if isinstance(item, dict) and item.get("type") == "message"
+            for item in items
+            if item.get("type") == "message"
             for part in item.get("content") or []
             if isinstance(part, dict)
         ]
@@ -228,6 +233,7 @@ class Responses:
             cached_in=min(count(data, "usage", "input_tokens_details", "cached_tokens"), tokens_in),
             hidden=count(data, "usage", "output_tokens_details", "reasoning_tokens"),
             stop_reason=_stop_reason(data, parts),
+            reasoned=any(item.get("type") == "reasoning" for item in items),
         )
 
 
@@ -379,7 +385,8 @@ class OpenAILLMClient:
         """The call's answer. Every reply the call reads, across its retries, is added to
         `billed` as it is read. Within an attempt, a 400 that teaches the model's traits
         re-sends the call without what it refused, and a reply that reasoning starved is
-        re-sent once with room."""
+        re-sent once with room, unless its request already had as much as a re-send gets
+        (traits.starved_cap)."""
         client = _http_client()
         wire, model = self._wire, self.model
         url = f"{self._root().rstrip('/')}{wire.path}"
@@ -406,14 +413,20 @@ class OpenAILLMClient:
                 traits.note_hidden(model, reply.hidden)
                 cap_field = wire.cap_field(payload)
                 if reply.starved and cap_field:
-                    # Reasoning spent the whole cap: once more with room.
-                    payload[cap_field] = traits.starved_cap(
-                        model, int(payload[cap_field]), reply.hidden
+                    room = traits.starved_cap(
+                        model,
+                        call.max_tokens,
+                        int(payload[cap_field]),
+                        reply.hidden,
+                        reasoned=reply.reasoned,
                     )
-                    r = await _post(client, url, headers, payload)
-                    reply = self._read(url, r)
-                    billed.add(reply.usage)
-                    traits.note_hidden(model, reply.hidden)
+                    if room is not None:
+                        # Reasoning spent the whole cap: once more with room.
+                        payload[cap_field] = room
+                        r = await _post(client, url, headers, payload)
+                        reply = self._read(url, r)
+                        billed.add(reply.usage)
+                        traits.note_hidden(model, reply.hidden)
                 return reply
         raise RuntimeError("LLM retry loop exited without result")
 

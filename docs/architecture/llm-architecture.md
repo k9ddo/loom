@@ -479,8 +479,10 @@ Any other reply is kept whole, since a `</think>` in it can be text that quotes 
 A thinking-only Qwen3 build's chat template opens the block in the prompt, so its reply
 holds no `<think>`, and its reasoning is read as the answer; the [local-model
 guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)
-names such builds as unsuitable. Reasoning a server returns in a field of its own
-(`reasoning`, `reasoning_content`) is never read.
+names such builds as unsuitable. The text of reasoning a server returns in a field of
+its own (`reasoning`, `reasoning_content`) is never read; the field, like a block the
+reply opened with `<think>`, marks reasoning the reply showed, which lets a cut reply
+with no reasoning count teach a reserve (below).
 
 **Structured output.** Callers pass `response_format={"type": "json_object"}` (or a
 `json_schema` format) in chat completions' shape. The local client passes it through; the
@@ -527,11 +529,15 @@ traits once per model per process:
 - reasoning and thinking tokens count against the output cap, so the tokens a reply
   reports become the model's reserve (twice the most seen, at most
   `LOOM_LLM_HIDDEN_REASONING_RESERVE_MAX`), added to every caller's cap. A reply that hit
-  the cap with no visible text is re-sent once with the ceiling as its reserve. When that
-  reply reports no reasoning tokens, it is taken to have spent the whole cap it was sent
-  with, as is a 400 that says the cap ran out before the reply finished: the reserve
-  becomes twice that cap (at least 2,048 tokens), so each starved call doubles the room
-  up to the ceiling.
+  the cap with no visible text is re-sent once at the caller's cap plus that ceiling,
+  whatever reserve the cut request carried, so no request asks for more; a cut request
+  that already carried the whole ceiling is not re-sent. When the cut reply reports no
+  reasoning tokens but showed reasoning (a block it opened with `<think>`, a `reasoning`
+  or `reasoning_content` field, a Responses reasoning item, thinking blocks), it is taken
+  to have spent the whole cap it was sent with, as is a 400 that says the cap ran out
+  before the reply finished: the reserve becomes twice that cap (at least 2,048 tokens),
+  so each such cut doubles the room up to the ceiling. A reply cut with nothing to show,
+  such as a run of whitespace, is re-sent but teaches nothing.
 
 On a local server the lowest effort, `none`, is the thinking switch, on the servers and
 versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)
@@ -583,7 +589,8 @@ them. `LOOM_LLM_ANTHROPIC_EFFORT` sends a thinking effort to Claude models.
   longer than the budget, so a provider that never answers spends the budget in one
   attempt, and the second model is still asked, with no time left for its retries. Each
   hand-over is logged and counted (`loom.llm.fallback`), and the result names the model
-  that answered. Fallbacks do not chain.
+  that answered and counts that model's tokens alone; replies the primary was billed for
+  before it failed are in the cost ledger. Fallbacks do not chain.
 - **Missing API key.** An OpenAI or Anthropic client without its key uses the fake
   (`_build_llm_client`), logged at WARNING, unless configured workload-token
   authentication supplies credentials. Native Bedrock credential failures propagate instead.
@@ -943,7 +950,8 @@ long-context threshold (`_LONG_CONTEXT`, cached input counted) bills every token
 tier's multiples of those rates. A reply that reasoning starved and its re-send are two
 requests: the `openai`, `local`, Anthropic and Vertex AI clients report each at its own
 prompt's rates, also when the re-send failed and a retry sent it again, and the call's
-`LLMResult` counts the tokens of both. Each reply is reported as it is read, before the
+`LLMResult` counts the tokens of both. A result a fallback model answered counts that
+model's tokens alone; the primary's billed replies are in the ledger. Each reply is reported as it is read, before the
 call sends again: an assistant answer's tool budget settles a charge on the latest send,
 so each reply settles the send that bought it. A call that fails after a billed reply,
 because its re-send was refused or ran out of retries, has already reported that reply.

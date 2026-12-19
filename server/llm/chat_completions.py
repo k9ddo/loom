@@ -6,7 +6,7 @@ judges (`bench/judges.py`) build their requests and read their replies with it. 
 either is shared there.
 
 A reply's text is the message content after a leading `<think>` block (`_answer`);
-reasoning a server returns in its own field is never read.
+the text of reasoning a server returns in its own field is never read.
 """
 
 from __future__ import annotations
@@ -32,6 +32,16 @@ def _answer(content: str) -> str:
         return content
     _reasoning, close, rest = text.partition("</think>")
     return rest.lstrip() if close else ""
+
+
+def _reasoned(message: Mapping[str, Any]) -> bool:
+    """Whether a reply showed reasoning: content that opens with `<think>`, or reasoning in
+    a field of its own (`reasoning`, `reasoning_content`), which a server with a reasoning
+    parser returns and which is never read as the answer."""
+    content = str(message.get("content") or "")
+    return content.lstrip().startswith("<think>") or any(
+        str(message.get(name) or "").strip() for name in ("reasoning", "reasoning_content")
+    )
 
 
 @dataclass(frozen=True)
@@ -79,13 +89,15 @@ class ChatCompletions:
 
     def reply(self, data: Any) -> Reply:
         choice = (data.get("choices") or [{}])[0] or {}
+        message = choice.get("message") or {}
         tokens_in = count(data, "usage", "prompt_tokens")
         cached_in = count(data, "usage", "prompt_tokens_details", "cached_tokens")
         return Reply(
-            text=_answer(str((choice.get("message") or {}).get("content") or "")),
+            text=_answer(str(message.get("content") or "")),
             tokens_in=tokens_in,
             tokens_out=count(data, "usage", "completion_tokens"),
             cached_in=min(cached_in, tokens_in),
             hidden=count(data, "usage", "completion_tokens_details", "reasoning_tokens"),
             stop_reason=str(choice.get("finish_reason") or ""),
+            reasoned=_reasoned(message),
         )

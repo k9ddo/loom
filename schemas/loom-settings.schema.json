@@ -4974,7 +4974,7 @@
           "default": 16384,
           "minimum": 0,
           "type": "integer",
-          "description": "Most output tokens a call adds over the caller's cap for a model's hidden reasoning. The reserve per model is learned from the reasoning tokens its replies report (twice the most it has spent) and capped here."
+          "description": "Most output tokens a call adds over the caller's cap for a model's hidden reasoning, a re-send of a reply cut before any text included. The reserve per model is twice the most reasoning a reply reported, or twice the cap a reply was cut at when it showed reasoning but reported no count (or a 400 said the cap ran out); capped here."
         },
         "llm_max_tokens_overrides": {
           "default": "",

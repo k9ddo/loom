@@ -927,9 +927,10 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
 ) -> None:
     # A tool's model call under the answer's tool budget, whose reply reasoning starved:
     # the re-send answers, is refused, or fails once and is retried, the retry's reply
-    # answering or starved again and re-sent. Each billed reply settles the send that
-    # bought it, so none is refused and a known charge leaves no reservation estimate
-    # behind.
+    # answering or starved again. A retry sends the re-send's request, which already
+    # carries the caller's cap plus the ceiling, so a reply starved again ends the call.
+    # Each billed reply settles the send that bought it, so none is refused and a known
+    # charge leaves no reservation estimate behind.
     from server.llm import anthropic, openai, traits
     from server.llm.local import LocalLLMClient
     from server.observability import genai, provider_budget
@@ -940,9 +941,10 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
     replies = [httpx.Response(200, json=starved)]
     if then == "refused":
         replies.append(httpx.Response(400, json={"error": {"message": "bad request"}}))
+    elif then == "starved_again":
+        replies += [httpx.Response(503), httpx.Response(200, json=starved)]
     else:
-        replies += [httpx.Response(503)] if then in ("retried", "starved_again") else []
-        replies += [httpx.Response(200, json=starved)] if then == "starved_again" else []
+        replies += [httpx.Response(503)] if then == "retried" else []
         replies.append(httpx.Response(200, json=answer))
     span = _Span()
 
@@ -978,7 +980,7 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
         "answer": [True, True],
         "refused": [True, False],
         "retried": [True, False, True],
-        "starved_again": [True, False, True, True],
+        "starved_again": [True, False, True],
     }[then]
     assert [sent.reported for sent in budget.sends] == reported
     assert not budget.refused and budget.unreserved == 0
@@ -988,7 +990,7 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
         "answer": [(40, 10), (40, 7)],
         "refused": [(40, 10)],
         "retried": [(40, 10), (40, 7)],
-        "starved_again": [(40, 10), (40, 10), (40, 7)],
+        "starved_again": [(40, 10), (40, 10)],
     }[then]
     each = [
         cost_accumulator.turn_cost_usd(price, input_tokens=i, output_tokens=o) for i, o in usage

@@ -362,34 +362,106 @@ def test_a_capped_reply_with_only_reasoning_is_sent_once_more_with_room(
     ]
 
 
-_CUT_IN_THE_BLOCK = _content(
-    "<think>The user wants the facts. First, the",
-    "length",
-    {"prompt_tokens": 1, "completion_tokens": 100},
+@pytest.mark.parametrize(
+    ("message", "reasoned"),
+    [
+        ({"content": "<think>The user wants the facts. First, the"}, True),
+        ({"content": "\n<think>the plan</think>\n\nTitle"}, True),
+        ({"content": "", "reasoning": "The user wants the facts."}, True),
+        ({"content": "", "reasoning_content": "The user wants the facts."}, True),
+        ({"content": "  \n\n  "}, False),
+        ({"content": "", "reasoning": "  "}, False),
+        ({"content": "We are given a query and three passages.\n</think>\n\n2,3,1"}, False),
+    ],
+    ids=[
+        "cut-inside-the-block",
+        "closed-block",
+        "reasoning-field",
+        "reasoning-content-field",
+        "whitespace",
+        "blank-reasoning-field",
+        "no-opening-tag",
+    ],
 )
+def test_the_reply_says_whether_it_showed_reasoning(message: dict, reasoned: bool) -> None:
+    data = {"choices": [{"message": message, "finish_reason": "length"}]}
+    assert ChatCompletions().reply(data).reasoned is reasoned
 
 
-@pytest.mark.parametrize("cut", [True, False], ids=["cut-inside-the-block", "never-cut"])
-def test_a_model_cut_in_its_inline_reasoning_carries_room_on_its_next_call(
-    monkeypatch, cut: bool
+_NO_COUNT = {"prompt_tokens": 1, "completion_tokens": 100}
+
+
+@pytest.mark.parametrize(
+    ("cut", "room"),
+    [
+        (_content("<think>The user wants the facts. First, the", "length", _NO_COUNT), True),
+        (
+            {
+                "choices": [
+                    {
+                        "message": {"content": "", "reasoning": "The user wants the facts."},
+                        "finish_reason": "length",
+                    }
+                ],
+                "usage": _NO_COUNT,
+            },
+            True,
+        ),
+        (_content("\n\n  \n", "length", _NO_COUNT), False),
+        (None, False),
+    ],
+    ids=["cut-inside-the-block", "cut-in-a-reasoning-field", "cut-in-whitespace", "never-cut"],
+)
+def test_a_model_cut_in_its_reasoning_with_no_count_carries_room_on_its_next_call(
+    monkeypatch, cut: dict | None, room: bool
 ) -> None:
-    """A server that leaves reasoning in the content reports no reasoning tokens. A reply
-    cut inside its block is taken to have spent the cap it was sent with, so the model's
-    next call goes out with twice that cap (at least twice the starved floor) over its
-    own; a model never cut keeps the bare cap."""
+    """A server that leaves reasoning in the content, or returns it in a field of its own,
+    may report no reasoning tokens. A reply cut in that reasoning is taken to have spent the
+    cap it was sent with, so the model's next call goes out with twice that cap (at least
+    twice the starved floor) over its own. A reply cut with no text and no reasoning to
+    show, such as a run of whitespace, is re-sent once but teaches nothing, and a model
+    never cut keeps the bare cap."""
     from server.settings import settings
 
-    first = [_Resp(200, _CUT_IN_THE_BLOCK), _Resp(200, _OK)] if cut else [_Resp(200, _OK)]
+    first = [_Resp(200, cut), _Resp(200, _OK)] if cut else [_Resp(200, _OK)]
     sent, results = _complete_results(
         "a-thinking-model", monkeypatch, [*first, _Resp(200, _OK)], calls=2
     )
     assert [r.text for r in results] == ["ok", "ok"]
-    if cut:
-        ceiling = settings.llm_hidden_reasoning_reserve_max
-        floor = traits.STARVED_FLOOR
-        assert [s["max_tokens"] for s in sent] == [100, 100 + ceiling, 100 + 2 * floor]
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    if cut and room:
+        assert [s["max_tokens"] for s in sent] == [
+            100,
+            100 + ceiling,
+            100 + 2 * traits.STARVED_FLOOR,
+        ]
+    elif cut:
+        assert [s["max_tokens"] for s in sent] == [100, 100 + ceiling, 100]
     else:
         assert [s["max_tokens"] for s in sent] == [100, 100]
+
+
+def test_repeated_cuts_with_no_count_re_send_at_the_callers_cap_plus_the_ceiling(
+    monkeypatch,
+) -> None:
+    """Each cut doubles the reserve the next first send carries, but every re-send asks
+    for the caller's cap plus the ceiling, whatever reserve the cut request carried. Once
+    the first send carries the whole ceiling, a cut is not re-sent: the re-send would
+    repeat it."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
+    cut = _content("<think>The user wants the facts. First, the", "length", _NO_COUNT)
+    replies = [_Resp(200, cut), _Resp(200, _OK)] * 4 + [_Resp(200, cut)]
+    sent, results = _complete_results("a-thinking-model", monkeypatch, replies, calls=5)
+    assert [s["max_tokens"] for s in sent] == [
+        100, 16484,
+        100 + 2 * 1024, 16484,
+        100 + 2 * 2148, 16484,
+        100 + 2 * 4396, 16484,
+        16484,
+    ]  # fmt: skip
+    assert [(r.text, r.stop_reason) for r in results] == [("ok", "")] * 4 + [("", "length")]
 
 
 class _Span:
@@ -637,28 +709,39 @@ def test_a_re_sent_judge_verdict_sets_the_reserve_by_its_own_reasoning(
 
 
 @pytest.mark.parametrize(
-    ("model", "starved", "answer", "cap_field"),
+    ("model", "starved", "answer", "cap_field", "room"),
     [
         (
             "a-thinking-judge",
             _content("<think>weigh the answer against the", "length", _usage(40, 8)),
             _content("yes"),
             "max_completion_tokens",
+            2 * traits.STARVED_FLOOR,
+        ),
+        (
+            "a-thinking-judge",
+            _content("\n\n", "length", _usage(40, 8)),
+            _content("yes"),
+            "max_completion_tokens",
+            0,
         ),
         (
             "claude-thinking-judge",
             {**_THINKING_STARVED, "usage": {"input_tokens": 40, "output_tokens": 8}},
             _THINKING_ANSWER,
             "max_tokens",
+            2 * traits.STARVED_FLOOR,
         ),
     ],
-    ids=["chat-completions", "messages"],
+    ids=["chat-completions", "chat-completions-whitespace", "messages"],
 )
 def test_a_judge_starved_with_no_reasoning_count_carries_room_on_its_next_call(
-    model: str, starved: dict, answer: dict, cap_field: str
+    model: str, starved: dict, answer: dict, cap_field: str, room: int
 ) -> None:
-    """A starved verdict whose reply reports no reasoning tokens is taken to have spent its
-    cap, so the judge's next call goes out with twice the starved floor over its cap."""
+    """A starved verdict whose reply reports no reasoning tokens but showed reasoning (a
+    `<think>` block, thinking blocks) is taken to have spent its cap, so the judge's next
+    call goes out with twice the starved floor over its cap; one cut in whitespace is
+    re-sent but teaches nothing."""
     from server.settings import settings
 
     replies = [httpx.Response(200, json=starved), httpx.Response(200, json=answer)]
@@ -667,7 +750,33 @@ def test_a_judge_starved_with_no_reasoning_count_carries_room_on_its_next_call(
     assert text == "yes"
     ceiling = settings.llm_hidden_reasoning_reserve_max
     assert [s[cap_field] for s in starved_sent] == [8, 8 + ceiling]
-    assert [s[cap_field] for s in next_sent] == [8 + 2 * traits.STARVED_FLOOR]
+    assert [s[cap_field] for s in next_sent] == [8 + room]
+
+
+@pytest.mark.parametrize(
+    ("model", "starved", "cap_field"),
+    [
+        (
+            "a-thinking-judge",
+            _content("<think>weigh the answer against the", "length", _usage(40, 8)),
+            "max_completion_tokens",
+        ),
+        ("claude-thinking-judge", _THINKING_STARVED, "max_tokens"),
+    ],
+    ids=["chat-completions", "messages"],
+)
+def test_a_judge_cut_with_the_whole_ceiling_is_not_sent_again(
+    model: str, starved: dict, cap_field: str
+) -> None:
+    """The cut request already carried the caller's cap plus the ceiling, all a re-send
+    would ask for, so the verdict is read from the one reply."""
+    from server.settings import settings
+
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    traits.note_hidden(model, ceiling)
+    text, usage, sent = _achat(model, [httpx.Response(200, json=starved)])
+    assert (text, usage) == ("", {"tin": 40, "tout": 8, "calls": 1})
+    assert [s[cap_field] for s in sent] == [8 + ceiling]
 
 
 @pytest.mark.parametrize(

@@ -88,7 +88,7 @@ async def achat(
         def learn(model_name: str, resp: httpx.Response, sent: dict[str, Any]) -> bool:
             return _anthropic._refusal(model_name, resp, sent) is not None
 
-        def read(data: dict[str, Any]) -> tuple[str, dict[str, int], int, bool]:
+        def read(data: dict[str, Any]) -> tuple[str, dict[str, int], int, bool, bool]:
             text = "".join(
                 b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text"
             )
@@ -97,8 +97,9 @@ async def achat(
                 "prompt_tokens": int(u.get("input_tokens") or 0),
                 "completion_tokens": int(u.get("output_tokens") or 0),
             }
+            # A thinking-starved reply carries thinking blocks: it showed reasoning.
             starved = _anthropic._thinking_starved(data)
-            return text, block, _anthropic._thinking_tokens(data), starved
+            return text, block, _anthropic._thinking_tokens(data), starved, starved
 
         def cap_field(sent: dict[str, Any]) -> str | None:
             return "max_tokens"
@@ -123,12 +124,12 @@ async def achat(
         def learn(model_name: str, resp: httpx.Response, sent: dict[str, Any]) -> bool:
             return _openai.learn_from_refusal(wire, model_name, resp, sent)
 
-        def read(data: dict[str, Any]) -> tuple[str, dict[str, int], int, bool]:
+        def read(data: dict[str, Any]) -> tuple[str, dict[str, int], int, bool, bool]:
             reply = wire.reply(data)
             block = {"prompt_tokens": reply.tokens_in, "completion_tokens": reply.tokens_out}
             # The pinned function, not Reply.starved: a property cannot be pinned.
             starved = _openai.is_starved(reply.stop_reason, reply.text)
-            return reply.text, block, reply.hidden, starved
+            return reply.text, block, reply.hidden, starved, reply.reasoned
 
         def cap_field(sent: dict[str, Any]) -> str | None:
             return wire.cap_field(sent)
@@ -141,15 +142,17 @@ async def achat(
         payload = build()
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     r.raise_for_status()
-    text, block, hidden, starved = read(r.json())
+    text, block, hidden, starved, reasoned = read(r.json())
     count_usage(usage, block)
     traits.note_hidden(model, hidden)
     field = cap_field(payload)
     if starved and field:
-        payload[field] = traits.starved_cap(model, int(payload[field]), hidden)
-        r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-        r.raise_for_status()
-        text, block, hidden, _starved = read(r.json())
-        count_usage(usage, block, calls=0)
-        traits.note_hidden(model, hidden)
+        room = traits.starved_cap(model, max_tokens, int(payload[field]), hidden, reasoned=reasoned)
+        if room is not None:
+            payload[field] = room
+            r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
+            r.raise_for_status()
+            text, block, hidden, _starved, _reasoned = read(r.json())
+            count_usage(usage, block, calls=0)
+            traits.note_hidden(model, hidden)
     return text.strip()

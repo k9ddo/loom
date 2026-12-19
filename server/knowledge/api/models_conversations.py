@@ -816,7 +816,9 @@ class ConversationCompactOutput(BaseModel):
     messages_summarized: int
     # Id of the synthetic `system` summary message; empty when not compacted.
     summary_msg_id: str = ""
-    # Prompt tokens the summarizer LLM call used; 0 when no call was made.
+    # Prompt tokens the model that answered the summarizer LLM call was billed, a re-sent
+    # request included (a fallback model's alone when one answered); 0 when no call was
+    # made.
     tokens_in: int = 0
     # Completion tokens the model that answered the summarizer LLM call was billed, hidden
     # reasoning and a re-sent request included (a fallback model's alone when one answered);

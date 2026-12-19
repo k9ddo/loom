@@ -8,6 +8,7 @@ import dataclasses
 import json
 import re
 import subprocess
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from bench.design_rationale.llm import (
 from bench.design_rationale.loom import EXTRACT_TIMEOUT_S, PRE_EDIT_BUDGET, Loom
 from bench.design_rationale.taskset import Document, TaskSetError, load, parse_key, parse_sample
 from server.knowledge.app.writes import chunk_text
+from server.llm import traits
 from server.memory.app.decision_extract import source_windows
 from server.memory.app.for_file import render_block
 from server.memory.domain import decision_extract as dx
@@ -37,6 +39,15 @@ from server.settings import settings
 from server.settings.budgets import llm_max_tokens
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "bench" / "design_rationale" / "example"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_traits() -> Iterator[None]:
+    """A model call here can teach its model a reserve, which lives in the process's
+    learned traits: each test starts and leaves them empty."""
+    traits.reset_for_tests()
+    yield
+    traits.reset_for_tests()
 
 
 # ---------------------------------------------------------------- task set

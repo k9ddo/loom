@@ -697,9 +697,11 @@ settings:
   # refuses it once and is not sent it again. [restart]
   # llm_anthropic_effort: ""
 
-  # Most output tokens a call adds over the caller's cap for a model's hidden reasoning.
-  # The reserve per model is learned from the reasoning tokens its replies report (twice
-  # the most it has spent) and capped here. [restart]
+  # Most output tokens a call adds over the caller's cap for a model's hidden reasoning,
+  # a re-send of a reply cut before any text included. The reserve per model is twice
+  # the most reasoning a reply reported, or twice the cap a reply was cut at when it
+  # showed reasoning but reported no count (or a 400 said the cap ran out); capped here.
+  # [restart]
   # llm_hidden_reasoning_reserve_max: 16384
 
   # Seconds an LLM call waits for its reply. Generous for hosted models, where only a

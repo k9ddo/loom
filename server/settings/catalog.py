@@ -6860,8 +6860,10 @@ class ProviderSettings(ModelSettings):
     # does not take it refuses it once and is not sent it again.
     llm_anthropic_effort: str = ""
     # Most output tokens a call adds over the caller's cap for a model's hidden
-    # reasoning. The reserve per model is learned from the reasoning tokens its
-    # replies report (twice the most it has spent) and capped here.
+    # reasoning, a re-send of a reply cut before any text included. The reserve per
+    # model is twice the most reasoning a reply reported, or twice the cap a reply was
+    # cut at when it showed reasoning but reported no count (or a 400 said the cap ran
+    # out); capped here.
     llm_hidden_reasoning_reserve_max: int = Field(16384, ge=0)
     # Seconds an LLM call waits for its reply. Generous for hosted models, where only a
     # hung connection reaches it; a model server on a CPU can need longer (the local

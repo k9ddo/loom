@@ -18,9 +18,12 @@ are learned from provider responses, once per model:
   word of it. Usage reports how many the model spent; the model's reserve is
   twice the most it has spent (at most `llm_hidden_reasoning_reserve_max`) and
   is added to every caller's cap. A reply that hit the cap with no visible text
-  is re-sent once with the ceiling as its reserve; its own count then sets the
-  model's reserve. A starved reply that reports no count is taken to have spent
-  its whole cap, as a starved 400 below is.
+  is re-sent once at the caller's cap plus the ceiling, whatever reserve the cut
+  request carried, unless that request already had as much; the re-sent reply's
+  count then sets the model's reserve. A starved reply that reports no count but
+  showed reasoning (a block it opened with `<think>`, a reasoning field or item,
+  thinking blocks) is taken to have spent its whole cap, as a starved 400 below
+  is; one that showed none teaches nothing.
 * **Starved by an error.** Some endpoints answer a cap spent on reasoning with a
   400 ("could not finish the message because max_tokens …") instead of a
   `length` stop; it is handled like a starved reply: re-sent with room.
@@ -157,18 +160,25 @@ def note_hidden(model: str, hidden: int) -> None:
         t.reserve = min(_reserve_max(), max(t.reserve, 2 * hidden))
 
 
-def starved_cap(model: str, cap: int, hidden: int) -> int:
-    """The cap to re-send a reply that spent the whole cap on reasoning: the
-    caller's cap plus the full reserve ceiling. A starved reply says only that
-    reasoning needs more than it got; the ceiling bounds the re-send (billing
-    is for tokens used), and the re-sent reply's own count sets the reserve.
-    A reply that reports no reasoning count (a server that leaves its reasoning
-    in the reply's text) is taken to have spent the cap it was sent with, as a
-    starved 400 is, so the model's next call carries room."""
-    note_hidden(model, hidden or max(cap, STARVED_FLOOR))
+def starved_cap(model: str, cap: int, sent: int, hidden: int, *, reasoned: bool) -> int | None:
+    """The cap to re-send a reply that hit `sent`, the cap its request carried, with
+    no visible text: `cap`, the caller's own, plus the full reserve ceiling, whatever
+    reserve `sent` carried. None when `sent` already had that much, since the
+    re-send would repeat the request. A starved reply says only that reasoning needs
+    more than it got; the ceiling bounds the re-send (billing is for tokens used),
+    and the re-sent reply's own count sets the reserve.
+    A reply that reports no reasoning count (a server that leaves its reasoning in
+    the reply's text) is taken to have spent `sent`, as a starved 400 is, so the
+    model's next call carries room, but only when it showed reasoning (`reasoned`);
+    one cut with nothing to show, such as a run of whitespace, teaches nothing."""
+    if hidden:
+        note_hidden(model, hidden)
+    elif reasoned:
+        note_hidden(model, max(sent, STARVED_FLOOR))
     t = traits(model)
     want = cap + max(_reserve_max(), t.reserve)
-    return min(want, t.max_output) if t.max_output else want
+    room = min(want, t.max_output) if t.max_output else want
+    return room if room > sent else None
 
 
 def _error_text(body: Any) -> tuple[str, str]:

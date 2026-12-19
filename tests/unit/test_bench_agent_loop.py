@@ -271,6 +271,20 @@ async def test_starved_reply_resent_and_charged() -> None:
     )
 
 
+async def test_a_turn_cut_with_the_whole_ceiling_is_not_sent_again() -> None:
+    # The cut request already carried the caller's cap plus the ceiling, all a re-send
+    # would ask for, so the same request is not sent twice.
+    from server.settings import settings
+
+    traits.note_hidden(MODEL, settings.llm_hidden_reasoning_reserve_max)
+    api = _Api(_starved())
+    result = await _run(api)
+    assert [b["max_tokens"] for b in api.bodies] == [
+        LoopLimits().max_tokens + settings.llm_hidden_reasoning_reserve_max
+    ]
+    assert [r.resent for r in result.requests] == [False]
+
+
 async def test_every_reply_sets_thinking_reserve() -> None:
     # A reply that thinks without starving raises the next request's cap, as in Loom's client.
     thought = _reply(_use("a"), stop="tool_use", output_tokens_details={"thinking_tokens": 3000})

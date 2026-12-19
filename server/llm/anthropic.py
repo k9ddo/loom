@@ -341,7 +341,8 @@ class AnthropicLLMClient:
         """The body of the call's last reply. Every reply the call reads, across its retries,
         is added to `billed` as it is read. Within an attempt, a 400 that names what the
         model refused re-sends the call without it, and a reply that thinking starved is
-        re-sent once with room."""
+        re-sent once with room, unless its request already had as much as a re-send gets
+        (traits.starved_cap)."""
         from server.settings import settings
 
         client = _http_client()
@@ -369,14 +370,17 @@ class AnthropicLLMClient:
                 hidden = _thinking_tokens(data)
                 traits.note_hidden(self.model, hidden)
                 if _thinking_starved(data):
-                    # Thinking used the whole cap: once more with room.
-                    payload["max_tokens"] = traits.starved_cap(
-                        self.model, int(payload["max_tokens"]), hidden
+                    # A thinking-starved reply carries thinking blocks: it showed reasoning.
+                    room = traits.starved_cap(
+                        self.model, max_tokens, int(payload["max_tokens"]), hidden, reasoned=True
                     )
-                    r = await _post(client, self.model, key, payload, who)
-                    _raise_for_status(r, "anthropic:messages")
-                    data = r.json()
-                    billed.add(_usage(data, _asked_one_hour(payload)))
-                    traits.note_hidden(self.model, _thinking_tokens(data))
+                    if room is not None:
+                        # Thinking used the whole cap: once more with room.
+                        payload["max_tokens"] = room
+                        r = await _post(client, self.model, key, payload, who)
+                        _raise_for_status(r, "anthropic:messages")
+                        data = r.json()
+                        billed.add(_usage(data, _asked_one_hour(payload)))
+                        traits.note_hidden(self.model, _thinking_tokens(data))
                 return data
         raise RuntimeError("LLM retry loop exited without result")

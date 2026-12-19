@@ -273,9 +273,13 @@ class VertexLLMClient:
                 cap = traits.output_cap(self.model, call.max_tokens)
                 reply = await self._send(call, cap, response_options, deadline)
                 if reply.starved and reply.hidden:
-                    # Each send books its own ledger entry; the result counts both.
-                    cap = traits.starved_cap(self.model, call.max_tokens, reply.hidden)
-                    reply = _summed(reply, await self._send(call, cap, response_options, deadline))
+                    room = traits.starved_cap(
+                        self.model, call.max_tokens, cap, reply.hidden, reasoned=reply.reasoned
+                    )
+                    if room is not None:
+                        # Each send books its own ledger entry; the result counts both.
+                        resent = await self._send(call, room, response_options, deadline)
+                        reply = _summed(reply, resent)
         return LLMResult(
             text=reply.text,
             tokens_in=reply.tokens_in,
