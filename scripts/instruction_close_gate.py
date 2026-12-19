@@ -11,7 +11,7 @@ Manual, not CI: it embeds 200 short texts with the configured embedder.
 `calibration.get` answers for the namespace, or its `conflict_threshold` when that is 0
 (no calibration, or one published before the cut existed).
 
-Exits 0 when at least 80% are close, 1 below it, 2 with no embedder configured.
+Exits 0 when at least 80% are close, 1 below it, 2 where no embedder embeds by meaning.
 """
 
 from __future__ import annotations

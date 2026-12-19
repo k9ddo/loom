@@ -112,7 +112,11 @@ def _health_provider_fields(
     from server.core import key_rewrite
     from server.core.ch import reader_user_error, reader_user_state
     from server.core.vectors import codes_state
-    from server.embedding.embedder import effective_embedding_dim, no_semantic_embedder
+    from server.embedding.embedder import (
+        applied_saved_embedder,
+        effective_embedding_dim,
+        no_semantic_embedder,
+    )
     from server.insights.app import provider_runtime, sql_surface_pg
     from server.insights.app.analysis import analysis_state
     from server.knowledge.app import anchor_lag, extractors
@@ -178,7 +182,7 @@ def _health_provider_fields(
             refused_configuration=provider_runtime.refused_configuration(),
             # A saved configuration's embedder that cannot embed is named as the doctor
             # names it: the environment's key does not replace one it saves empty.
-            saved_embedder=provider_runtime.applied_saved_embedder(),
+            saved_embedder=applied_saved_embedder(),
             code_tier_failures=tier_health.problem_rows(),
             code_tier_names="unrestricted" if platform_admin else "none",
             code_repos=known_repo_count(),

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import re
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -347,13 +348,11 @@ def test_an_embedding_command_without_the_embedders_key_prints_one_line_and_exit
     assert "LOOM_EMBEDDING_MODEL=local" in line
 
 
-def test_loom_reembed_without_the_embedders_key_prints_one_line_and_exits_2(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The real `loom reembed`, from the CLI's entry, builds its embedder once connected
-    and the saved model configuration loaded: without the key it exits 2 with the refusal,
-    before any row is read. ClickHouse, the configuration load and the admission check
-    are stubbed, so no store and no network are reached."""
+def _stub_loom_reembed(monkeypatch: pytest.MonkeyPatch, load: Callable[[], None]) -> None:
+    """Let the real `loom reembed`, from the CLI's entry, reach its embedder with
+    ClickHouse, the `.env` load and the admission check stubbed, so no store and no network
+    are reached. `load` stands for the saved model configuration's load; a row read fails
+    the test, as none is read without an embedder."""
     from collections.abc import AsyncIterator
     from contextlib import asynccontextmanager
 
@@ -365,6 +364,7 @@ def test_loom_reembed_without_the_embedders_key_prints_one_line_and_exits_2(
 
     @asynccontextmanager
     async def loaded() -> AsyncIterator[None]:
+        load()
         yield
 
     async def nothing(*_: object, **__: object) -> None:
@@ -382,9 +382,20 @@ def test_loom_reembed_without_the_embedders_key_prints_one_line_and_exits_2(
     monkeypatch.setattr(reembed, "reembed_all", read)
     monkeypatch.setattr(settings, "embedding_provider", "")
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
     embedder.reset()
+
+
+def test_loom_reembed_without_the_embedders_key_prints_one_line_and_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The real `loom reembed` builds its embedder once connected and the saved model
+    configuration loaded: without the key it exits 2 with the refusal, before any row is
+    read."""
+    from server.cli import app as cli_app
+
+    _stub_loom_reembed(monkeypatch, lambda: None)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     assert cli_app.main(["reembed", "--org", "acme"]) == 2
     captured = capsys.readouterr()
@@ -392,6 +403,38 @@ def test_loom_reembed_without_the_embedders_key_prints_one_line_and_exits_2(
     assert line.startswith(
         "✗ LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set."
     )
+    assert "target embedder" not in captured.out
+
+
+def test_loom_reembed_names_a_saved_configuration_that_saves_its_key_empty(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Where the loaded configuration saved in Settings → Models & keys saves the
+    embedder's key empty, the environment's key does not replace it: `loom reembed` exits
+    2 naming that configuration, with the fix `loom doctor` prints, never "set it in the
+    server's environment". Fails with the refusal worded as if the environment had set the
+    served embedder."""
+    from server.cli import app as cli_app
+    from server.core.provider_keys import install_provider_keys
+
+    def load() -> None:
+        # What `load_active_configuration` applies for such a configuration;
+        # setattr's undo would delete the private attribute.
+        monkeypatch.setitem(settings.__pydantic_private__, "_llm_provider_source", "dashboard")
+        install_provider_keys({"openai": ""})
+
+    _stub_loom_reembed(monkeypatch, load)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-not-real")
+
+    assert cli_app.main(["reembed", "--org", "acme"]) == 2
+    captured = capsys.readouterr()
+    (line,) = captured.err.strip().splitlines()
+    assert line.startswith(
+        "✗ The configuration saved in Settings → Models & keys serves text-embedding-3-large, "
+        "which needs OPENAI_API_KEY, and that configuration saves an empty OPENAI_API_KEY"
+    )
+    assert "keyless inference gateway" in line
+    assert "LOOM_EMBEDDING_MODEL=" not in line and "which is not set" not in line
     assert "target embedder" not in captured.out
 
 

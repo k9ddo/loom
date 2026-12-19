@@ -2045,8 +2045,8 @@ def require_embedder() -> None:
     Skipped while the gateway check refuses the committed configuration: its keys are
     not installed, model work is held until a replacement is saved, so nothing embeds,
     and the process has to start for the dashboard that saves the replacement."""
-    from server.embedding.embedder import saved_embedder_gap
-    from server.insights.app.provider_runtime import applied_saved_embedder, refused_configuration
+    from server.embedding.embedder import applied_saved_embedder, saved_embedder_refusal
+    from server.insights.app.provider_runtime import refused_configuration
 
     if refusal := refused_configuration():
         logging.getLogger(__name__).warning(
@@ -2055,9 +2055,8 @@ def require_embedder() -> None:
             refusal,
         )
         return
-    if (saved := applied_saved_embedder()) and (gap := saved_embedder_gap(saved)):
-        _, cause, fix = gap
-        _refuse_embedder(EmbedderRefused(f"{cause[:1].upper()}{cause[1:]}. {fix}"))
+    if (saved := applied_saved_embedder()) and (message := saved_embedder_refusal(saved)):
+        _refuse_embedder(EmbedderRefused(message))
     if (refused := embedder_refusal()) is not None:
         _refuse_embedder(refused)
 

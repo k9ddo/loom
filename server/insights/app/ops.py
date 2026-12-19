@@ -562,14 +562,6 @@ def _no_meaning() -> tuple[str, str, str] | None:
     return None
 
 
-def _applied_models() -> dict[str, Any]:
-    """The keywords of `session_search_checks` for the model configuration this server
-    applied: the saved one's embedder, and why the gateway check refuses it."""
-    from server.insights.app.provider_runtime import applied_saved_embedder, refused_configuration
-
-    return {"saved_embedder": applied_saved_embedder(), "refused": refused_configuration()}
-
-
 async def session_search_checks(
     ch: Any,
     *,
@@ -635,6 +627,17 @@ async def session_search_checks(
             detail="session search reads recorded and kept turns by words and by meaning",
         )
     ]
+
+
+async def _served_session_search_checks(ch: Any) -> list[OpsHealthCheck]:
+    """`session_search_checks` for the model configuration this server applied: the saved
+    one's embedder (`applied_saved_embedder`), and why the gateway check refuses it."""
+    from server.embedding.embedder import applied_saved_embedder
+    from server.insights.app.provider_runtime import refused_configuration
+
+    return await session_search_checks(
+        ch, saved_embedder=applied_saved_embedder(), refused=refused_configuration()
+    )
 
 
 def _probe_error(check: str, e: Exception) -> str:
@@ -753,7 +756,7 @@ async def handle_ops_health(input: OpsHealthInput) -> OpsHealthOutput:
 
     checks.append(await _clickhouse_parts_check(ch))
     checks.append(await _memory_text_index_check(ch))
-    checks.extend(await session_search_checks(ch, **_applied_models()))
+    checks.extend(await _served_session_search_checks(ch))
 
     if counted != "read":
         checks.append(_not_counted("op_mix", counted))

@@ -222,7 +222,7 @@ def test_ops_health_names_the_saved_configuration_its_server_applied(
     had set them."""
     import server.core.ch as ch_module
     from server.core.provider_keys import install_provider_keys
-    from server.insights.app.provider_runtime import applied_saved_embedder
+    from server.embedding.embedder import applied_saved_embedder
 
     monkeypatch.setattr(settings, "extraction_queue_enabled", True)
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")

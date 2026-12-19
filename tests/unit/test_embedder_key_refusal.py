@@ -219,7 +219,7 @@ def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
         monkeypatch.setenv("OPENAI_API_KEY", env_key)
     fastembed_installed(False)
     provider_runtime.apply_configuration(_saved_setup(embedding, keys))
-    saved = provider_runtime.applied_saved_embedder()
+    saved = embedder.applied_saved_embedder()
     assert saved is not None and (gap := embedder.saved_embedder_gap(saved)) is not None
     with caplog.at_level(logging.ERROR, logger="server.boot"):
         with pytest.raises(boot.EmbedderRefused) as refused:
@@ -236,12 +236,55 @@ def test_a_saved_configuration_that_holds_its_key_starts(served: Any) -> None:
     from server.insights.app import provider_runtime
 
     provider_runtime.apply_configuration(_saved_setup(_OPENAI, {"openai": "sk-saved-not-real"}))
-    assert provider_runtime.applied_saved_embedder() == embedder.SavedEmbedder(
+    assert embedder.applied_saved_embedder() == embedder.SavedEmbedder(
         "text-embedding-3-large", None
     )
     boot.require_embedder()
     provider_runtime.apply_environment_configuration()
-    assert provider_runtime.applied_saved_embedder() is None
+    assert embedder.applied_saved_embedder() is None
+
+
+@pytest.mark.parametrize(
+    ("keys", "env_key", "cause"),
+    [
+        (
+            {"openai": ""},
+            "sk-env-not-real",
+            "serves text-embedding-3-large, which needs OPENAI_API_KEY, and that configuration "
+            "saves an empty OPENAI_API_KEY, which the environment's does not replace",
+        ),
+        (
+            {},
+            "",
+            "serves text-embedding-3-large, which needs OPENAI_API_KEY, and neither that "
+            "configuration nor the environment holds one",
+        ),
+    ],
+    ids=["saved-empty", "held-by-neither"],
+)
+def test_an_embedding_call_names_the_saved_configuration_its_process_applied(
+    served: Any, monkeypatch: pytest.MonkeyPatch, keys: dict[str, str], env_key: str, cause: str
+) -> None:
+    """A running replica that applied a refreshed saved configuration without the key
+    answers each embedding call PROVIDER_REFUSED, and an embedding command (`loom reembed`)
+    stops, with the cause and fix the boot refusal and `loom doctor` print, naming that
+    configuration: where it saves the key empty, "set it in the server's environment"
+    changes nothing. Fails with the refusal worded as if the environment had set the
+    served embedder."""
+    from server.insights.app import provider_runtime
+
+    if env_key:
+        monkeypatch.setenv("OPENAI_API_KEY", env_key)
+    provider_runtime.apply_configuration(_saved_setup(_OPENAI, keys))
+    saved = embedder.applied_saved_embedder()
+    assert saved is not None and (gap := embedder.saved_embedder_gap(saved)) is not None
+    with pytest.raises(embedder.EmbedderKeyMissing) as refused:
+        embedder.get_embedder()
+    message = refused.value.message
+    assert message == f"The configuration saved in Settings → Models & keys {cause}. {gap[2]}"
+    assert "LOOM_EMBEDDING_MODEL=" not in message and "which is not set" not in message
+    assert refused.value.code == "PROVIDER_REFUSED" and refused.value.status_code == 503
+    assert refused.value.extra == {"provider": "openai", "model": "text-embedding-3-large"}
 
 
 def test_the_lifespan_checks_the_embedder_before_it_enrolls_and_once_the_saved_keys_load() -> None:

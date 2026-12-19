@@ -711,7 +711,7 @@
      "calibration_hash": null,
      "ready": true,
      "status": "calibration unavailable; using scalar settings",
-     "likely_cause": "fake embedder"
+     "likely_cause": "no embedder that embeds by meaning"
     },
     "ratelimit": {
      "backend": "per-process",

@@ -199,7 +199,7 @@ class HealthState:
     # serves (`doctor._read_failure`, or what is not set).
     models_unread: str = ""
     # The embedder of the configuration saved in Settings → Models & keys that serves: in
-    # a server, the one it applied (`provider_runtime.applied_saved_embedder`); in the
+    # a server, the one it applied (`embedder.applied_saved_embedder`); in the
     # doctor, where one serves (`models_served` False), as it read it from the envelope.
     # None where the environment's settings serve, and where the doctor's LOOM_JWT_SECRET
     # does not open the envelope.

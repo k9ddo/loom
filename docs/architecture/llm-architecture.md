@@ -72,28 +72,29 @@ else is built in its place. `boot.require_embedder` runs right after the saved
 configuration loads, in the server's lifespan and in the workers child, so such a process
 refuses to start and logs the key; it refuses a `local` model without `fastembed` the same
 way (`local_embedder_extra_missing` in `/v1/health` and `loom doctor`). Where it applied a
-saved configuration, the refusal, `/v1/health` and the `session_search` line of
-`ops.health` name that configuration with the cause and fix `loom doctor` prints
-(`provider_runtime.applied_saved_embedder`), as the environment's key does not replace a
-key it saves empty. Where no saved
-configuration is committed, or a reset to the environment's is, the server makes that
-check on the environment's embedder before it enrolls as a provider participant
-(`boot.require_environment_embedder`): a boot refused once enrolled cannot certify its
-retirement, and its participant row would block every later reconfiguration's drain. It
-reads the configurations where the migration fence does, and `loom doctor` does the same
-(`boot.held_configurations`): under the Postgres authority, ClickHouse's rows until the
-upgrade's one-time copy into Postgres has passed. Before that read the boot checks that
-`LOOM_PG_DSN` names the deployment ClickHouse records
+saved configuration, the refusal, an embedding call's `EmbedderKeyMissing` (in a server
+and in an embedding command such as `loom reembed`), `/v1/health` and the `session_search`
+line of `ops.health` name that configuration with the cause and fix `loom doctor` prints
+(`embedder.applied_saved_embedder`), as the environment's key does not replace a key it
+saves empty. Where no saved configuration is committed, or a reset to the environment's
+is, the server makes that check on the environment's embedder before it enrolls as a
+provider participant (`boot.require_environment_embedder`): a boot refused once enrolled
+cannot certify its retirement, and its participant row would block every later
+reconfiguration's drain. It reads the configurations where the migration fence does, and
+`loom doctor` does the same (`boot.held_configurations`): under the Postgres authority,
+ClickHouse's rows until the upgrade's one-time copy into Postgres has passed. Before that
+read the boot checks that `LOOM_PG_DSN` names the deployment ClickHouse records
 (`pg_profile.check_recorded_deployment`), so another deployment's configurations never
 decide the refusal. Where a saved configuration is committed, the doctor opens its
 envelope in memory with its own `LOOM_JWT_SECRET`, as `load_active_configuration` does,
 and grades that configuration's embedder with the keys it holds and then the
-environment's; the rows record no key outside the envelope. `boot.require_embedder` is skipped
-while the gateway check refuses the saved configuration (`model_configuration_refused`):
-its keys are not installed and model work is held, so nothing embeds, and the process
-starts for the dashboard that saves a replacement. A reset of a saved configuration to the
-environment's is refused with 409 while the environment's embedder lacks its key in that
-server's environment, or is a `local` model and that server lacks `fastembed`.
+environment's; the rows record no key outside the envelope. `boot.require_embedder` is
+skipped while the gateway check refuses the saved configuration
+(`model_configuration_refused`): its keys are not installed and model work is held, so
+nothing embeds, and the process starts for the dashboard that saves a replacement. A reset
+of a saved configuration to the environment's is refused with 409 while the environment's
+embedder lacks its key in that server's environment, or is a `local` model and that server
+lacks `fastembed`.
 
 | Provider     | Module                           | Model names                                                                | Needs                                                                                                                               | Notes                                                                                                                    |
 | ------------ | -------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
