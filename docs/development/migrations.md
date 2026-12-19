@@ -237,22 +237,22 @@ written around the exchange in the rollback copy alone: roll it back instead. A 
 steps that stopped after both lines is finished by the same command with `--yes`, which
 runs the steps reading the rollback copy; run it before `--drop-pre-rebuild`.
 `--rollback` copies back the rows of the new layout at or above the old table's newest
-version at its exchange, which its `rollback:` line names. A row written after the swap at
-an older version stays in the new-layout copy alone, as an edge that `memory.move` carries
-to a new key keeps its `created_at`
-([upgrades](../operations/upgrades.md#upgrade-procedure)). A rollback stopped after its
-exchange is finished by `--rollback --since <v> --yes` with that version; run it before an
-erasure, whose rows it would bring back from the new-layout copy. The version is the
-`ReplacingMergeTree` engine's column, a `version` number or a `created_at` time read in
-seconds. A target that appends columns to the old key keeps apart rows the old table
-merges, so there the check compares both tables by the old key: the keys each holds, and
-the newest version of each. It refuses to swap, keeping the twin, when an `ALTER` changed
-the live table during the copy: exit 6 for one ClickHouse runs as a mutation (dropping,
-renaming or retyping a column, dropping an index, a TTL), exit 3 for one that only moves
-its metadata time (an index, a setting, a column's default or codec). An added column
-fails the copy (exit 1, no swap), or the run exits 3 after the last verify pass. A rebuild
-does not carry an `ALTER` over: restate it in the target statement, then rerun with
-`--restart`. It also refuses a table no migration declares.
+version at its exchange, which its `rollback:` line names. It then copies back each old
+key the new-layout copy holds at a newer version, or the live table lacks: a row written
+after the swap at an older version, as an edge that `memory.move` carries to a new key
+keeps its `created_at` ([upgrades](../operations/upgrades.md#upgrade-procedure)). A
+rollback stopped after its exchange is finished by `--rollback --since <v> --yes` with
+that version; run it before an erasure, whose rows it would bring back from the new-layout
+copy. The version is the `ReplacingMergeTree` engine's column, a `version` number or a
+`created_at` time read in seconds. A target that appends columns to the old key keeps
+apart rows the old table merges, so there the check compares both tables by the old key:
+the keys each holds, and the newest version of each. It refuses to swap, keeping the twin,
+when an `ALTER` changed the live table during the copy: exit 6 for one ClickHouse runs as
+a mutation (dropping, renaming or retyping a column, dropping an index, a TTL), exit 3 for
+one that only moves its metadata time (an index, a setting, a column's default or codec).
+An added column fails the copy (exit 1, no swap), or the run exits 3 after the last verify
+pass. A rebuild does not carry an `ALTER` over: restate it in the target statement, then
+rerun with `--restart`. It also refuses a table no migration declares.
 `loom migrate --dry-run --strict` fails while a declared table still holds rows in the old
 layout, so the deploy preflight catches a skipped step.
 

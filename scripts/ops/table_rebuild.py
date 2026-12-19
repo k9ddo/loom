@@ -77,10 +77,11 @@ writing to it both act on whichever table holds the name after the exchange.
 
 `--rollback` exchanges `<t>_pre_rebuild` back in, starts its merges, and copies
 into it every row of the new layout at or above the version it held at the
-exchange, which its `rollback:` line names: the rows written since the swap. A
-row written since at an older version stays in the new-layout copy alone, as an
-edge that `memory.move` carries to a new key keeps its `created_at`
-(docs/operations/upgrades.md). A rollback stopped after its exchange is
+exchange, which its `rollback:` line names: the rows written since the swap. It
+then copies back each old key the new-layout copy holds at a newer version, or
+the live table lacks: a row written since at an older version, as an edge that
+`memory.move` carries to a new key keeps its `created_at`. It logs `ROLLED
+BACK:` once no such key is left. A rollback stopped after its exchange is
 finished by `--rollback --since <v> --yes`, which copies from that version
 again without exchanging. Run it before an erasure: an erasure of the live
 table does not reach the new-layout copy, and the copy brings its rows back.
@@ -204,6 +205,18 @@ def counts_agree(live: int, twin: int, written_since: int) -> bool:
     return 0 <= live - twin <= written_since
 
 
+def newer_sql(live: str, copy: str, key: list[str], version: str) -> str:
+    """The keys (`key`, the live table's sort key) whose rows `loom.<copy>` holds at a newer
+    `version` than `loom.<live>` holds for that key, or that `loom.<live>` lacks. Pure."""
+    ident = ", ".join(key)
+    return (
+        f"SELECT DISTINCT {ident} FROM (SELECT {ident}, {version} AS v FROM loom.{copy}) AS c "
+        f"LEFT JOIN (SELECT {ident}, max({version}) AS newest, 1 AS present "
+        f"FROM loom.{live} GROUP BY {ident}) AS l USING ({ident}) "
+        "WHERE l.present = 0 OR c.v > l.newest SETTINGS join_use_nulls = 0"
+    )
+
+
 def disk_refusal(table_bytes: int, free_bytes: float | None) -> str:
     """Why the disks cannot take a second copy of the table, or ''. Pure."""
     if free_bytes is None or free_bytes >= table_bytes * DISK_HEADROOM:
@@ -234,9 +247,9 @@ class Rebuild:
         # copies: which parts of the old table those copied is known to this run alone
         # (`copied`).
         self.settled: bool | None = None
-        # False once this run's rollback reaches its exchange or its resumed copy: one that
-        # returns has logged `ROLLED BACK:` and reports no next step.
-        self.rolled_back: bool | None = None
+        # Set once this run's rollback reaches its exchange or its resumed copy: one that
+        # returns OK has logged `ROLLED BACK:` and reports no next step.
+        self.rollback_started = False
         self.rollback_since: int | None = None  # the version its copies back start from
         self.twin_uuid = ""
         self.live_meta: Any = None
@@ -463,7 +476,7 @@ class Rebuild:
             None if pre is None else pre == self.target,
             steps=bool(self.steps),
             settled=self.settled,
-            rolled_back=self.rolled_back,
+            rolled_back=False if self.rollback_started else None,
             since=self.rollback_since,
         )
 
@@ -651,7 +664,7 @@ class Rebuild:
         if not self.a.yes:
             log("plan only: pass --yes to roll back")
             return UNCONFIRMED
-        self.rolled_back, self.rollback_since = False, since
+        self.rollback_started, self.rollback_since = True, since
         if not exchanged:
             tr.flush_before_exchange(self.ch, self.t)
             self.ch.command(f"EXCHANGE TABLES loom.{self.t} AND loom.{self.pre}")
@@ -672,6 +685,15 @@ class Rebuild:
             self.ch.command(sql, parameters={"v": since}, settings=tr.CONSISTENT)
             self.rows_copied += n
             log("rows copied back:", n)
+        # The live table's key: the old layout's, whichever name held it before.
+        key = tr.key_columns((live if exchanged else kept).sorting_key)
+        log("keys the copy held newer, copied back:", self.copy_newer(key))
+        if left := self.q(newer_sql(self.t, self.pre, key, self.version_int)):
+            log(
+                f"POSTCONDITION FAILED: loom.{self.pre} still holds {len(left)} key(s) at a newer "
+                f"version than loom.{self.t}; keep it"
+            )
+            return POSTCONDITION
         if tr.live_layout(self.ch, self.pre) != self.target:
             log(f"POSTCONDITION FAILED: loom.{self.pre} does not hold the target layout")
             return POSTCONDITION
@@ -680,6 +702,23 @@ class Rebuild:
             f"loom.{self.pre} holds the new one, drop it when done"
         )
         return OK
+
+    def copy_newer(self, key: list[str]) -> int:
+        """Copy into the live table, the old layout again, the rows of each old key the
+        new-layout copy holds at a newer version, or the live table lacks: a row written
+        after the swap below the floor, as an edge that `memory.move` carries to a new key
+        keeps its `created_at`. The keys come back first and each INSERT names them
+        (`tr.REPAIR_BATCH`). How many keys."""
+        keys = self.q(newer_sql(self.t, self.pre, key, self.version_int))
+        ident, cols = ", ".join(key), tr.insertable_columns(self.ch, self.t)
+        for i in range(0, len(keys), tr.REPAIR_BATCH):
+            batch = keys[i : i + tr.REPAIR_BATCH]
+            lits = ", ".join("(" + ", ".join(tr.key_literal(v) for v in k) + ")" for k in batch)
+            self.ch.command(
+                tr.copy_sql(self.pre, self.t, cols, f"({ident}) IN ({lits})"),
+                settings=tr.CONSISTENT,
+            )
+        return len(keys)
 
     def drop_pre(self) -> int:
         if self.target not in (tr.live_layout(self.ch, self.t), tr.live_layout(self.ch, self.pre)):

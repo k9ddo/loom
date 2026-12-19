@@ -92,7 +92,6 @@ recall, patch parts, the pre-swap checks), 7 postcondition failed, 130 interrupt
 from __future__ import annotations
 
 import argparse
-import datetime as _dt
 import math
 import os
 import re
@@ -101,7 +100,6 @@ import statistics
 import sys
 import threading
 import time
-import uuid
 from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
@@ -120,9 +118,12 @@ from server.core.schema.table_rebuild import (
     OK,
     POSTCONDITION,
     REFUSED,
+    REPAIR_BATCH,
     UNCONFIRMED,
     Aborted,
+    key_literal,
     log,
+    sql_literal,
 )
 from server.core.schema.vector_codec_ddl import (
     CHAIN_SETTING,
@@ -180,25 +181,6 @@ def pad(dim: int) -> str:
 def rows_settled(twin_rows: int, source_rows: int, tolerance: float = 0.005) -> bool:
     """The twin holds the source's rows (both counted under FINAL for a Replacing engine)."""
     return twin_rows >= source_rows * (1 - tolerance)
-
-
-def sql_literal(v: Any) -> str:
-    """A version-column value as a ClickHouse literal for the delta WHERE."""
-    if isinstance(v, _dt.datetime):
-        return f"toDateTime('{v:%Y-%m-%d %H:%M:%S}')"
-    if isinstance(v, str):  # repr() may pick double quotes, which ClickHouse reads as an identifier
-        return "'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'"
-    return str(v)
-
-
-def key_literal(v: Any) -> str:
-    """A sorting-key value as a ClickHouse literal for a repair's key list. Pure."""
-    if isinstance(v, uuid.UUID):
-        return f"toUUID('{v}')"
-    return sql_literal(v)
-
-
-REPAIR_BATCH = 500  # keys per repair INSERT: a literal list the statement carries
 
 
 def patch_parts_sql(name: str) -> str:

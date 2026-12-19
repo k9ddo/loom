@@ -727,26 +727,13 @@ Upgrading to the first release after 1.4 does not roll: it is
    ([rolling upgrades](../architecture/rolling-upgrades.md#the-rules), rule 481).
 
    A `--rollback` copies back the rows of the new layout at or above the old table's
-   newest version at its exchange, which its `rollback:` line prints. A row written after
-   the swap at an older version stays in the new-layout copy alone: an edge that
-   `memory.move` carries to a new key keeps its `created_at`. After a rollback of
-   `operator_edges`, this query counts the edges the live table lacks or holds only at an
-   older version, and returns the oldest version among them:
-
-   ```sql
-   SELECT count(), toUInt64(min(p.created_at))
-   FROM loom.operator_edges_pre_rebuild AS p
-   LEFT JOIN (
-     SELECT org, namespace, from_key, to_key, relation, max(created_at) AS newest
-     FROM loom.operator_edges
-     GROUP BY org, namespace, from_key, to_key, relation
-   ) AS l USING (org, namespace, from_key, to_key, relation)
-   WHERE p.created_at > l.newest
-   SETTINGS join_use_nulls = 0
-   ```
-
-   When the count is not 0, `--rollback --since <that version> --yes` copies back again
-   from it. Run it before an erasure and before `--drop-pre-rebuild`.
+   newest version at its exchange, which its `rollback:` line prints. It then copies back
+   each old key the new-layout copy holds at a newer version than the live table, or that
+   the live table lacks: a row written after the swap at an older version, as an edge that
+   `memory.move` carries to a new key keeps its `created_at`. It reads both tables for
+   that, and logs `ROLLED BACK:` only when no such key is left. A row written after the
+   swap below that version and at exactly the version the live table holds for its old key
+   stays in the copy.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

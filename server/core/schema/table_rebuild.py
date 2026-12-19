@@ -41,10 +41,12 @@ install decided.
 from __future__ import annotations
 
 import contextlib
+import datetime as _dt
 import json
 import re
 import signal
 import time
+import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -217,6 +219,28 @@ def live_layout(ch: Any, table: str) -> Layout | None:
         parameters={"t": table},
     ).result_rows
     return Layout(str(rows[0][0]), str(rows[0][1])) if rows else None
+
+
+def sql_literal(v: Any) -> str:
+    """A version-column value as a ClickHouse literal for a WHERE. Pure."""
+    if isinstance(v, _dt.datetime):
+        return f"toDateTime('{v:%Y-%m-%d %H:%M:%S}')"
+    if isinstance(v, str):  # repr() may pick double quotes, which ClickHouse reads as an identifier
+        return "'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    return str(v)
+
+
+def key_literal(v: Any) -> str:
+    """A sorting-key value as a ClickHouse literal for an INSERT's key list. Pure."""
+    if isinstance(v, uuid.UUID):
+        return f"toUUID('{v}')"
+    return sql_literal(v)
+
+
+# Keys per INSERT that names them as literals: on a shared cluster an `IN (subquery)`
+# INSERT runs the subquery on other replicas, which a user without cluster-wide grants is
+# refused, so the keys come back to the client first.
+REPAIR_BATCH = 500
 
 
 def copy_sql(src: str, dst: str, cols: Iterable[str], where: str = "") -> str:

@@ -33,6 +33,29 @@ def test_the_delta_is_every_part_not_copied_yet() -> None:
 
 
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_the_rollback_reads_the_keys_its_copy_holds_newer() -> None:
+    """After the floor copy, a row written after the swap below the floor is in the copy
+    alone, as an edge that `memory.move` carries keeps its `created_at`: the read names its
+    old key, and no key the live table holds at that version or newer."""
+    cols = "(k String, author String, created_at DateTime)"
+    setup = [
+        f"CREATE TABLE loom.e {cols} ENGINE = ReplacingMergeTree(created_at) ORDER BY k",
+        f"CREATE TABLE loom.e_pre_rebuild {cols} "
+        "ENGINE = ReplacingMergeTree(created_at) ORDER BY (k, author)",
+        "INSERT INTO loom.e VALUES ('a', 'x', '2026-03-01 00:00:00'), "
+        "('b', 'x', '2026-02-01 00:00:00')",
+        # What the old table held, a second author's older row, a newer one under a key the
+        # live table holds, an edge carried to a new key at an old time, and one at version 0.
+        "INSERT INTO loom.e_pre_rebuild VALUES ('a', 'x', '2026-03-01 00:00:00'), "
+        "('a', 'y', '2026-01-01 00:00:00'), ('b', 'x', '2026-02-01 00:00:00'), "
+        "('b', 'y', '2026-02-05 00:00:00'), ('m', 'x', '2026-01-01 00:00:00'), "
+        "('z', 'x', '1970-01-01 00:00:00')",
+    ]
+    sql = tool.newer_sql("e", "e_pre_rebuild", ["k"], "toUInt64(`created_at`)")
+    assert sorted(r["k"] for r in run(setup, sql)) == ["b", "m", "z"]
+
+
 def test_the_parts_come_in_insert_order() -> None:
     # As text a part of block 10 sorts before one of block 2; the copy reads by block number.
     setup = [
@@ -103,6 +126,10 @@ class _CH:
         self.queries: list[str] = []
         self.commands: list[str] = []
         self.parameters: list[Any] = []  # each command's
+        # The old keys the rollback's read finds newer in the copy; an INSERT naming keys
+        # copies them unless `newer_stays`.
+        self.newer: list[tuple[Any, ...]] = []
+        self.newer_stays = False
         self.fail_create = False
         self.mutation_count = 0
         self.uuids = iter(f"u{i}" for i in range(100))
@@ -111,6 +138,8 @@ class _CH:
         self.queries.append(sql)
         p = parameters or {}
         name = str(p.get("t", ""))
+        if "AS newest" in sql:
+            return _Result(list(self.newer))
         if "name = '_migrations'" in sql:
             ledger = self.t.get("_migrations")
             return _Result([(ledger["engine"],)] if ledger else [])
@@ -172,6 +201,8 @@ class _CH:
         elif s.startswith("RENAME TABLE"):
             self.t[words[4]] = self.t.pop(words[2])
         elif s.startswith("INSERT INTO"):
+            if ") IN ((" in s and not self.newer_stays:
+                self.newer = []
             dst, src = words[2], s.split("FROM loom.", 1)[1].split()[0]
             self.t[dst]["rows"] = max(self.t[dst]["rows"], self.t[src]["rows"])
             if dst == src:
@@ -626,6 +657,32 @@ def test_the_copy_back_takes_the_rows_from_the_old_tables_version_at_the_exchang
     for c in copies:
         assert "FROM loom.code_test_facets_pre_rebuild WHERE toUInt64(`version`) >= {v:UInt64}" in c
         assert ch.parameters[ch.commands.index(c)] == {"v": 3}
+
+
+def test_a_rollback_copies_back_the_keys_its_copy_holds_newer(capsys: Any) -> None:
+    """A key the copy holds newer than the live table comes back after the floor copies,
+    named as a literal in batches; the rollback reads again and logs `ROLLED BACK:` once
+    none is left."""
+    ch = _CH(**_rolled_back_tables())
+    ch.newer = [("o", "n", "it's"), *(("o", "n", f"k{i}") for i in range(tr.REPAIR_BATCH))]
+    assert _run(ch, "--rollback", "--yes") == tool.OK
+    out = capsys.readouterr().out
+    assert f"keys the copy held newer, copied back: {tr.REPAIR_BATCH + 1}" in out
+    assert "ROLLED BACK:" in out
+    floor, *by_key = _copies_back(ch)[1:]
+    assert ">= {v:UInt64}" in floor and len(by_key) == 2
+    named = "FROM loom.code_test_facets_pre_rebuild WHERE (org, namespace, name) IN "
+    assert named + "(('o', 'n', 'it\\'s'), ('o', 'n', 'k0'), " in by_key[0]
+    assert by_key[1].endswith(named + f"(('o', 'n', 'k{tr.REPAIR_BATCH - 1}'))")
+
+
+def test_a_rollback_whose_copy_still_holds_a_newer_key_keeps_it(capsys: Any) -> None:
+    ch = _CH(**_rolled_back_tables())
+    ch.newer, ch.newer_stays = [("o", "n", "x")], True
+    assert _run(ch, "--rollback", "--yes") == tool.POSTCONDITION
+    out = capsys.readouterr().out
+    assert "still holds 1 key(s) at a newer version" in out and "ROLLED BACK: loom" not in out
+    assert "stopped before `ROLLED BACK:`" in _next(out)
 
 
 @pytest.mark.parametrize("flags", [[], ["--since", "3"]])

@@ -10091,14 +10091,14 @@ in ClickHouse as before.
      reads, so nothing is left to do once every replica runs N.
      **Rollback**: N-1 runs on the rebuilt table as above, or the tool's `--rollback` puts
      the old key back while `loom.operator_edges_pre_rebuild` exists, with the rows
-     written since at or above the old table's newest `created_at`; that key merges an
-     edge's rows into its newest, as N-1 reads it. An edge that `memory.move` carried to a
-     new key in between keeps its `created_at`, so it stays in the copy alone until
-     `--rollback --since` copies back from its version
-     ([upgrades](../operations/upgrades.md#upgrade-procedure)). The erasure step
-     `curation.tombstone` deletes by org and namespace and does not reach the rollback
-     copy, which holds link explanations and evidence: drop it with `--drop-pre-rebuild`
-     once the result is checked, before an erasure runs.
+     written since: those at or above the old table's newest `created_at`, then each edge
+     the copy holds newer than the old table, as one that `memory.move` carried to a new
+     key in between keeps its `created_at`
+     ([upgrades](../operations/upgrades.md#upgrade-procedure)); that key merges an edge's
+     rows into its newest, as N-1 reads it. The erasure step `curation.tombstone` deletes
+     by org and namespace and does not reach the rollback copy, which holds link
+     explanations and evidence: drop it with `--drop-pre-rebuild` once the result is
+     checked, before an erasure runs.
      `tests/unit/test_migrations_additive.py` checks the target,
      `tests/unit/test_operator_edges_authors_sql.py` the step, a link and a removal in one
      second and a removal written before the exchange included, and the reads,
