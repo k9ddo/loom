@@ -12988,7 +12988,8 @@ in ClickHouse as before.
      configuration loads, when the served embedder's provider needs a key the process
      lacks (`openai` without `OPENAI_API_KEY` and no keyless inference gateway, `gemini`
      without `GEMINI_API_KEY` or `GOOGLE_API_KEY`), and when a `local` model has no
-     `fastembed`; a call that reaches such an embedder at runtime answers 503
+     `fastembed`, unless the gateway check refuses the saved configuration, whose hold
+     stops model work on N as on N-1; a call that reaches such an embedder at runtime answers 503
      `PROVIDER_REFUSED` (`EmbedderKeyMissing`). N-1 serves the fake n-gram embedder for
      the missing key and writes its rows under `fake-ngram-<LOOM_EMBEDDING_DIM>`, while
      its code-index reads ask for the configured model's label (`served_model_label`)

@@ -236,14 +236,17 @@ def _fake_severity(settings: Any) -> Severity:
     return "error" if bool(settings.require_real_providers) else "warn"
 
 
-def _embedder_key_missing(model: str, keys: tuple[str, ...], served: bool | None) -> Problem:
+def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState) -> Problem:
     """An error, whatever LOOM_REQUIRE_REAL_PROVIDERS says, where the graded settings are
     the ones the deployment serves: no embedder stands in for the key. A warn where a
-    configuration saved in Settings → Models & keys serves instead (`served` False), or
-    may (None): the doctor grades the environment's settings, and the server boots on
-    the saved embedder and key."""
+    configuration saved in Settings → Models & keys serves instead (`models_served`
+    False), or may (None): the doctor grades the environment's settings, and the server
+    boots on the saved embedder and key. A warn too while the gateway check refuses the
+    saved configuration: model work is held (`model_configuration_refused`, an error),
+    the process starts without the check, and the replacement saved may carry the key."""
     needs = f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}"
-    if served:
+    served = state.models_served
+    if served and not state.refused_configuration:
         return Problem(
             "embedder_key_missing",
             "error",
@@ -254,12 +257,18 @@ def _embedder_key_missing(model: str, keys: tuple[str, ...], served: bool | None
             "needs no key (LOOM_EMBEDDING_MODEL=local); vectors stored under another model "
             "need `loom reembed`.",
         )
-    saved = (
-        "the configuration saved in Settings → Models & keys serves instead"
-        if served is False
-        else "whether a configuration saved in Settings → Models & keys serves instead "
-        "could not be read"
-    )
+    if state.refused_configuration:
+        saved = (
+            "the configuration saved in Settings → Models & keys is not applied "
+            "(model_configuration_refused)"
+        )
+    elif served is False:
+        saved = "the configuration saved in Settings → Models & keys serves instead"
+    else:
+        saved = (
+            "whether a configuration saved in Settings → Models & keys serves instead "
+            "could not be read"
+        )
     return Problem(
         "embedder_key_missing",
         "warn",
@@ -292,11 +301,15 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
             )
         )
     else:
-        keys = _embedder_key_envs(provider)
-        missing = keys and not state.saved_keys.get(provider, any(state.env.get(k) for k in keys))
-        missing = missing and not (provider == "openai" and _keyless())
-        if missing:
-            out.append(_embedder_key_missing(model, keys, state.models_served))
+        from server.embedding.embedder import missing_keys
+
+        # The embedder's own rule, over this state's saved keys and environment.
+        def key(name: str) -> bool:
+            env = any(state.env.get(k) for k in _embedder_key_envs(name))
+            return state.saved_keys.get(name, env)
+
+        if keys := missing_keys(provider, key):
+            out.append(_embedder_key_missing(model, keys, state))
     if state.probed_dim is not None and state.probed_dim != int(settings.embedding_dim):
         out.append(
             Problem(

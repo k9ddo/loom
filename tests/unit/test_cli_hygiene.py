@@ -321,6 +321,32 @@ def test_a_command_refused_for_another_deployment_prints_one_line_and_exits_2(
     ]
 
 
+def test_an_embedding_command_without_the_embedders_key_prints_one_line_and_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`loom reembed`, `loom code backfill --embed` and the rest refuse as the server does:
+    the key and the keyless choices, not a traceback."""
+    from server.cli.dispatch import _dispatch
+    from server.embedding import embedder
+
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    embedder.reset()
+
+    def _func(_: argparse.Namespace) -> int:
+        embedder.get_embedder()
+        return 0
+
+    assert _dispatch(argparse.Namespace(cmd="reembed", func=_func)) == 2
+    (line,) = capsys.readouterr().err.strip().splitlines()
+    assert line.startswith(
+        "✗ LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set."
+    )
+    assert "LOOM_EMBEDDING_MODEL=local" in line
+
+
 def _unfinished(*_: object, **_declared: object) -> int:
     from server.core.retirement import UNFINISHED
 

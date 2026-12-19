@@ -39,6 +39,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     from server.core.ch import query_tag_var
     from server.core.mode_steps import StepOpen
     from server.core.pg import AuthorityMismatch
+    from server.embedding.embedder import EmbedderKeyMissing
     from server.llm import customer
     from server.memory.domain.provenance import cli_actor, pipeline_actor
     from server.observability.traffic_class import (
@@ -73,6 +74,11 @@ def _dispatch(args: argparse.Namespace) -> int:
                 # A store this command cannot use yet: a shell configured for another
                 # deployment, or a table the upgrade's one-time step has not yet copied.
                 print(f"  ✗ {e}", file=sys.stderr)
+                return 2
+            except EmbedderKeyMissing as e:
+                # An embedding command whose embedder lacks its key, as the server refuses
+                # to start: the message names the key and the keyless choices.
+                print(f"  ✗ {e.message}", file=sys.stderr)
                 return 2
             except Exception as e:
                 # Only a returned command's failed shutdown is one line; the rest re-raises.

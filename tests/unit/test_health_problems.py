@@ -175,6 +175,24 @@ def test_a_missing_environment_key_is_a_warn_where_a_saved_configuration_serves_
     assert derive_status(True, problems) == "ok"
 
 
+def test_a_missing_key_while_the_saved_configuration_is_refused_is_a_warn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gateway check refuses the saved configuration, so its keys are not installed
+    and model work is held: `model_configuration_refused` is the error, and the process
+    starts without the key check, so the line does not say it refuses to start."""
+    s = _settings(
+        monkeypatch, LOOM_EMBEDDING_MODEL="text-embedding-3-large", LOOM_LLM_PROVIDER="fake"
+    )
+    state = HealthState(env={}, refused_configuration="the saved embedding base URL is off")
+    problems = collect_problems(s, state)
+    p = _by_code(problems, "embedder_key_missing")
+    assert p.severity == "warn"
+    assert "is not applied (model_configuration_refused)" in p.message
+    assert _by_code(problems, "model_configuration_refused").severity == "error"
+    assert derive_status(True, problems) == "degraded"
+
+
 @pytest.mark.parametrize("require_real", ["false", "true"])
 def test_a_missing_embedder_key_is_an_error_whatever_require_real_says(
     monkeypatch: pytest.MonkeyPatch, require_real: str

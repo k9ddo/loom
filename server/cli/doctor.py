@@ -968,19 +968,29 @@ def _doctor_egress() -> tuple[tuple[Any, ...], bool]:
         return (), False
 
 
+@functools.cache  # `--json` builds the problem list twice; read once
 def _doctor_models_served() -> bool | None:
     """Whether the environment's model settings, which the doctor grades, are the ones the
     deployment serves: True when no configuration saved in Settings → Models & keys is
-    committed (none saved, or a reset to the environment's), False when one is, None when
-    ClickHouse cannot be read within 5 s. The envelope is not opened: whether a saved
-    configuration serves is enough to grade a key the environment lacks."""
+    committed (none saved, a reset to the environment's, or no table yet before the
+    migrations), False when one is, None when ClickHouse cannot be read within 5 s. The
+    envelope is not opened: whether a saved configuration serves is enough to grade a key
+    the environment lacks. Read only when the environment's embedder lacks its key, the
+    one line the answer grades; True without a read otherwise."""
     import asyncio
 
-    from server.core.ch import get_client
+    from server.core.ch import BEFORE_MIGRATIONS_CODES, get_client
+    from server.core.ch_errors import error_code
+    from server.embedding.embedder import key_refusal
     from server.insights.domain.provider_setup import committed_configuration
     from server.insights.store.provider_configuration import configurations
     from server.settings import settings
 
+    try:
+        if key_refusal(settings.embedding_model) is None:
+            return True
+    except ValueError:
+        return True  # no provider serves the name, so no key is graded
     if not settings.ch_host:
         return None
 
@@ -1002,8 +1012,9 @@ def _doctor_models_served() -> bool | None:
 
     try:
         return asyncio.run(asyncio.wait_for(read(), timeout=5))
-    except Exception:  # noqa: BLE001 — a doctor line must never crash the doctor
-        return None
+    except Exception as e:  # noqa: BLE001 — a doctor line must never crash the doctor
+        # No database or table yet: the first boot migrates and finds nothing saved.
+        return True if error_code(e) in BEFORE_MIGRATIONS_CODES else None
 
 
 def _doctor_problems() -> list[Any]:

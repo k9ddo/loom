@@ -227,8 +227,13 @@ sent whole.
 
 The base URL is the API root; Loom appends `/embeddings`. Use HTTPS for remote services.
 HTTP is supported for private self-hosted endpoints, but transmits the key and content
-unencrypted. Compatibility requires indexed float-array responses with the configured
-width; a provider using a different API needs its own adapter. [Rebuild existing
+unencrypted. An endpoint without a key, or over HTTP, at a host that is not loopback gets
+no call for a restricted namespace until `LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` lists the
+host with a reason: until then such a call answers 503 `MODEL_ENDPOINT_INSECURE`, which
+the Models & keys validation does not show, since it runs as the deployment ([model
+endpoint posture](../architecture/security.md#model-endpoint-posture)). Compatibility
+requires indexed float-array responses with the configured width; a provider using a
+different API needs its own adapter. [Rebuild existing
 embeddings](../architecture/llm-architecture.md#changing-the-embedder) when changing the
 embedding space. If a replacement endpoint serves different weights under the same model
 ID, configure it to expose a distinct model ID and use that ID for the rebuild. The

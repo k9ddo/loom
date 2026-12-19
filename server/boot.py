@@ -1953,11 +1953,23 @@ def require_embedder() -> None:
     or the local embedder without the `fastembed` package of the local-embedder extra.
     Runs once the saved model configuration is loaded, the first point its keys are
     known. Logged first, so the reason heads the startup failure's traceback. A model name
-    no provider serves is left to its build, which raises on each use."""
+    no provider serves is left to its build, which raises on each use.
+
+    Skipped while the gateway check refuses the committed configuration: its keys are
+    not installed, model work is held until a replacement is saved, so nothing embeds,
+    and the process has to start for the dashboard that saves the replacement."""
     import importlib.util
 
     from server.embedding.embedder import key_refusal, provider_for
+    from server.insights.app.provider_runtime import refused_configuration
 
+    if refusal := refused_configuration():
+        logging.getLogger(__name__).warning(
+            "Embedder not checked: model work is held, as the saved model configuration "
+            "is not applied: %s",
+            refusal,
+        )
+        return
     model = settings.embedding_model
     try:
         refused = key_refusal(model)

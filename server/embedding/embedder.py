@@ -118,11 +118,11 @@ def embedder_is_fake() -> bool:
     return provider == "fake" or bool(missing_keys(provider))
 
 
-def missing_keys(provider: str, key: Callable[[str], str] | None = None) -> tuple[str, ...]:
+def missing_keys(provider: str, key: Callable[[str], object] | None = None) -> tuple[str, ...]:
     """The key variables `provider` reads when it needs a key and `key` finds none,
     with no keyless gateway in front of an OpenAI call; () when nothing is missing.
     `key` is the saved-then-environment lookup (`provider_key`) unless a caller names
-    another."""
+    another: `/v1/health` passes its state's key presence, so the rule lives here once."""
     keys = KEY_ENVS.get(provider, ())
     if not keys or (key or provider_key)(provider):
         return ()

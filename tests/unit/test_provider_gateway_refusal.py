@@ -148,6 +148,34 @@ async def test_a_configuration_off_the_gateway_applies_nothing_and_holds_model_w
     assert "model_configuration_refused" in {p.code for p in collect_problems(s, state)}
 
 
+@pytest.mark.parametrize("refused", [True, False], ids=["refused-saved-key", "nothing-saved"])
+@pytest.mark.asyncio
+async def test_a_refused_configuration_lets_a_process_without_the_key_start(
+    store: dict[str, Any], monkeypatch: pytest.MonkeyPatch, refused: bool
+) -> None:
+    """The environment's OpenAI embedder has its key only in the refused configuration,
+    whose keys are not installed. Model work is held, so nothing embeds, and the process
+    starts for the dashboard that saves a replacement; with nothing saved it refuses."""
+    from server import boot
+    from server.core.provider_keys import provider_key
+    from server.embedding import embedder
+
+    monkeypatch.delenv("OPENAI_API_KEY")
+    monkeypatch.setattr(boot.settings, "embedding_provider", "")
+    monkeypatch.setattr(boot.settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    if refused:
+        _commit(store, _setup("compatible", "https://10.0.0.5/v1"))
+    await runtime.load_active_configuration()
+    assert provider_key("openai") == ""
+    if refused:
+        assert runtime.refused_configuration() and store["gate"].closed
+        boot.require_embedder()
+    else:
+        with pytest.raises(embedder.EmbedderKeyMissing):
+            boot.require_embedder()
+
+
 @pytest.mark.asyncio
 async def test_a_configuration_at_the_gateway_applies(store: dict[str, Any]) -> None:
     s = store["settings"]

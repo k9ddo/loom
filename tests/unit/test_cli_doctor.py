@@ -157,15 +157,22 @@ def test_the_environments_missing_embedder_key_fails_the_doctor_only_where_it_is
 
 class _ConfigurationCH:
     """The doctor's ClickHouse client: `loom.provider_configuration` holds `rows`, newest
-    first, or the connection fails."""
+    first, or the connection or the read fails with `connect_error` or `read_error`."""
 
-    def __init__(self, rows: list[dict[str, Any]], *, fails: bool = False) -> None:
-        self.rows, self.fails, self.connected = rows, fails, False
+    def __init__(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        connect_error: Exception | None = None,
+        read_error: Exception | None = None,
+    ) -> None:
+        self.rows, self.connected = rows, False
+        self.connect_error, self.read_error = connect_error, read_error
         self.sql: list[str] = []
 
     async def connect(self) -> None:
-        if self.fails:
-            raise OSError("clickhouse down")
+        if self.connect_error is not None:
+            raise self.connect_error
         self.connected = True
 
     async def disconnect(self) -> None:
@@ -173,7 +180,21 @@ class _ConfigurationCH:
 
     async def query_all(self, sql: str, params: Any = None) -> list[dict[str, Any]]:
         self.sql.append(sql)
+        if self.read_error is not None:
+            raise self.read_error
         return self.rows
+
+
+def _keyless_environment(monkeypatch: pytest.MonkeyPatch, client: _ConfigurationCH) -> None:
+    """The environment's embedder lacks its key, so the doctor reads `client`."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
+    monkeypatch.setattr(settings, "ch_host", "localhost")
+    monkeypatch.setattr("server.core.ch.get_client", lambda: client)
 
 
 @pytest.mark.doctor_models_read
@@ -193,14 +214,49 @@ def test_the_doctor_reads_whether_a_saved_model_configuration_serves(
     """The committed row decides, as at boot: a pending change serves nothing yet, and a
     reset is committed as the environment's."""
     from server.cli import doctor
-    from server.settings import settings
 
     client = _ConfigurationCH([{"state": state} for state in states])
-    monkeypatch.setattr(settings, "ch_host", "localhost")
-    monkeypatch.setattr("server.core.ch.get_client", lambda: client)
+    _keyless_environment(monkeypatch, client)
 
     assert doctor._doctor_models_served() is served
     assert any("loom.provider_configuration" in sql for sql in client.sql)
+    assert not client.connected
+
+
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize(
+    ("connect_error", "read_error"),
+    [
+        (
+            Exception("Code: 81. DB::Exception: Database loom does not exist. (UNKNOWN_DATABASE)"),
+            None,
+        ),
+        (
+            None,
+            Exception(
+                "Code: 60. DB::Exception: Unknown table expression identifier "
+                "'loom.provider_configuration'. (UNKNOWN_TABLE)"
+            ),
+        ),
+    ],
+    ids=["no-database", "no-table"],
+)
+def test_before_the_migrations_nothing_is_saved_so_the_missing_key_fails_the_doctor(
+    monkeypatch: pytest.MonkeyPatch,
+    connect_error: Exception | None,
+    read_error: Exception | None,
+) -> None:
+    """A ClickHouse no server has migrated holds no saved configuration: the first boot
+    migrates, finds none and refuses to start without the key, so the line fails."""
+    from server.cli import doctor
+
+    client = _ConfigurationCH([], connect_error=connect_error, read_error=read_error)
+    _keyless_environment(monkeypatch, client)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+
+    assert doctor._doctor_models_served() is True
+    lines = {name: g for name, g, _ in doctor._problem_checks(doctor._doctor_problems())}
+    assert lines["problem:embedder_key_missing"] == doctor.FAIL
     assert not client.connected
 
 
@@ -212,12 +268,32 @@ def test_the_doctor_cannot_tell_whether_a_saved_configuration_serves_without_cli
     from server.cli import doctor
     from server.settings import settings
 
-    client = _ConfigurationCH([], fails=True)
+    client = _ConfigurationCH([], connect_error=OSError("clickhouse down"))
+    _keyless_environment(monkeypatch, client)
     monkeypatch.setattr(settings, "ch_host", ch_host)
-    monkeypatch.setattr("server.core.ch.get_client", lambda: client)
 
     assert doctor._doctor_models_served() is None
     assert client.sql == []
+
+
+@pytest.mark.doctor_models_read
+def test_the_doctor_reads_the_saved_configuration_once_and_only_for_a_missing_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--json` builds the problem list twice, and only the missing-key line reads the
+    answer: an embedder with its key costs no read."""
+    from server.cli import doctor
+
+    client = _ConfigurationCH([{"state": "active"}])
+    _keyless_environment(monkeypatch, client)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    assert doctor._doctor_models_served() is True
+    assert client.sql == []
+
+    monkeypatch.delenv("OPENAI_API_KEY")
+    doctor._doctor_models_served.cache_clear()
+    assert [doctor._doctor_models_served() for _ in range(2)] == [False, False]
+    assert len(client.sql) == 1
 
 
 def test_doctor_reports_jwt_secret_status(

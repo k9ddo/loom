@@ -71,7 +71,10 @@ Settings → Models & keys or in the environment, raises `EmbedderKeyMissing`, a
 else is built in its place. `boot.require_embedder` runs right after the saved
 configuration loads, in the server's lifespan and in the workers child, so such a process
 refuses to start and logs the key; it refuses a `local` model without `fastembed` the same
-way. A reset of a saved configuration to the environment's is refused with 409 while the
+way. The check is skipped while the gateway check refuses the saved configuration
+(`model_configuration_refused`): its keys are not installed and model work is held, so
+nothing embeds, and the process starts for the dashboard that saves a replacement. A
+reset of a saved configuration to the environment's is refused with 409 while the
 environment's embedder lacks its key in that server's environment.
 
 | Provider     | Module                           | Model names                                                                | Needs                                                                                                                               | Notes                                                                                                                    |
@@ -795,7 +798,7 @@ keyless install boot. Do not serve from them. Every fake is visible:
 - `/v1/health` and the dashboard show a `problems` entry: `fake_embedder`, `fake_llm`,
   `llm_key_missing`, `embedder_key_missing` (an error: nothing embeds; `loom doctor`,
   which grades the environment's settings, warns instead while a saved configuration
-  serves), or `provider_failing:<name>` when a real provider's last call failed
+  serves, and a server warns while the gateway check refuses its saved configuration), or `provider_failing:<name>` when a real provider's last call failed
   (`server/observability/problems.py`).
 - With `LOOM_REQUIRE_REAL_PROVIDERS=true` the fake entries are errors and health reads
   `degraded`. The HTTP status stays 200; only a ClickHouse outage is 503.
