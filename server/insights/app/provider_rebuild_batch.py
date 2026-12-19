@@ -55,7 +55,7 @@ QUERY_VECTOR_TABLES = frozenset({"code_answers", "query_nodes"})
 # The query table a search writes, rebuilt as searches (`RebuildTarget.embed_searches`):
 # its stored query text is cut as a search cuts its query (`bounded_embed`). The row keeps
 # only the query as typed, not the dates, HyDE passage or respelling a search may have
-# embedded with it, so such a node's vector changes.
+# embedded with it, so the rebuild gives such a node the bare query's vector.
 SEARCH_QUERY_TABLES = frozenset({"query_nodes"})
 # Who a document table's text is cut for, as its write path cuts it; the code tables are
 # cut as code ingest cuts them (`clip_for_embedding`). A knowledge chunk is never cut where

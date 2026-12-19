@@ -13073,27 +13073,27 @@ in ClickHouse as before.
      `loom code describe`, category registration), before the upgrade or while both serve,
      are also Cohere's `search_query` vectors where N asks for `search_document`: beside
      the text above, the request differs only in that input type, to the same model at the
-     same width, so both kinds stay in the model's one space. Such a row keeps N-1's vector
-     until it is written again (a rebuild to another embedder, its summary regenerated, its
-     category registered again), and search still compares it, at a similarity that
-     differs as its vector does. A rebuild re-embeds such a row as a
+     same width, so both kinds stay in the model's one space. Such a row keeps N-1's
+     vector until it is written again (a rebuild to another embedder, its summary
+     regenerated, its category registered again), and search still compares it, at a
+     similarity that differs as its vector does. A rebuild re-embeds such a row as a
      document: a save of the same model under another ID that names it at the same width
      (with or without the `bedrock:` routing prefix, or its inference profile) queues one,
      as the saved model is the embedding's identity. A save of the same settings queues
-     none, and `loom reembed` rewrites only rows of another model. While both builds take turns on
-     the steps of one rebuild to a hosted model, each page is embedded as the build that
-     takes it embeds: N stages `code_answers` and `query_nodes` as query vectors and
-     cuts a stored text past the target's limit, and N-1 stages them as documents and
-     fails the job with `rebuild_rebuild_failed` on such a text. A job that fails so
-     needs the administrator's retry once every replica runs N, and the pages N-1 staged
-     keep document vectors in those two tables until a later rebuild. A rebuild to
-     `local`, `local:bge-small`, `local:bge-base` or `local:minilm` that both builds
-     take steps of differs the other way: N-1 embeds every page through the query path
-     (`embed`: cut as a query and whitespace-normalised), and N embeds a page of any
-     table but `code_answers` and `query_nodes` as raw document text (`embed_many`, cut
-     as its write path cuts it), so the target table holds slightly different vectors in
-     the same space until a row is embedded again, as a card does above. No code gate
-     holds the new aliases: step 8 of the
+     none, and `loom reembed` rewrites only rows of another model. While both builds take
+     turns on the steps of one rebuild to a hosted model, each page is embedded as the
+     build that takes it embeds: N stages `code_answers` and `query_nodes` as query
+     vectors and cuts a stored text past the target's limit, and N-1 stages them as
+     documents and fails the job with `rebuild_rebuild_failed` on such a text. A job that
+     fails so needs the administrator's retry once every replica runs N, and the pages N-1
+     staged keep document vectors in those two tables until a later rebuild. A rebuild to
+     `local`, `local:bge-small`, `local:bge-base` or `local:minilm` that both builds take
+     steps of differs the other way: N-1 embeds every page through the query path
+     (`embed`: cut as a query and whitespace-normalised), and N embeds a page of any table
+     but `code_answers` and `query_nodes` as raw document text (`embed_many`, cut as its
+     write path cuts it), so the target table holds slightly different vectors in the same
+     space until a row is embedded again, as a card does above. No code gate holds the new
+     aliases: step 8 of the
      [upgrade procedure](../operations/upgrades.md#upgrade-procedure) chooses one only
      once every replica runs N, and the [rollback](../operations/upgrades.md#rollback)
      returns to an alias N-1 lists first. `tests/unit/test_local_models.py`,
