@@ -75,18 +75,21 @@ repeat writes rows the engine collapses.
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
 
-`--rollback` exchanges `<t>_pre_rebuild` back in and copies into it every row
-of the new layout whose old key and version it lacks, the rows written since
-the swap at any version. A rollback stopped after its exchange is finished by
-`--rollback --resume --yes`, which copies what the live table still lacks and
-starts its merges, without exchanging. Run it before an erasure: an erasure
-of the live table in between does not reach the new-layout copy, and the copy
-brings its rows back. `--drop-pre-rebuild` drops the rollback copy once the
-new layout has served long enough. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or
-`--abort-file`) stops the run between batches before the swap; the twin is
-left for inspection and `--restart` drops it. Once a run reaches its exchange
-it ignores the file and finishes its post-swap delta copies. An interrupted or failed run
-prints what each of the three names holds and the next step.
+`--rollback` exchanges `<t>_pre_rebuild` back in, starts its merges, and copies
+into it every row of the new layout at or above the version it held at the
+exchange, which its `rollback:` line names: the rows written since the swap. A
+row written since at an older version stays in the new-layout copy alone, as an
+edge that `memory.move` carries to a new key keeps its `created_at`
+(docs/operations/upgrades.md). A rollback stopped after its exchange is
+finished by `--rollback --since <v> --yes`, which copies from that version
+again without exchanging. Run it before an erasure: an erasure of the live
+table does not reach the new-layout copy, and the copy brings its rows back.
+`--drop-pre-rebuild` drops the rollback copy once the new layout has served
+long enough. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or `--abort-file`) stops
+the run between batches before the swap; the twin is left for inspection and
+`--restart` drops it. Once a run reaches its exchange it ignores the file and
+finishes its post-swap delta copies. An interrupted or failed run prints what
+each of the three names holds and the next step.
 
 Exit codes: 0 done or nothing to do, 2 aborted, 3 refused, 4 needs `--yes`,
 5 verification failed, 6 touched by a mutation, 7 postcondition failed,
@@ -125,8 +128,6 @@ from server.core.schema.table_rebuild import (
 )
 
 DELTA_SMALL_ROWS = 10_000
-# Most live rows one pass of the rollback's copy back reads as a set of keys and versions.
-COPY_BACK_SET_ROWS = 5_000_000
 DELTA_MAX_PASSES = 8
 VERIFY_ATTEMPTS = 5
 DISK_HEADROOM = 1.1  # a second copy plus the parts merges write meanwhile
@@ -236,6 +237,7 @@ class Rebuild:
         # False once this run's rollback reaches its exchange or its resumed copy: one that
         # returns has logged `ROLLED BACK:` and reports no next step.
         self.rolled_back: bool | None = None
+        self.rollback_since: int | None = None  # the version its copies back start from
         self.twin_uuid = ""
         self.live_meta: Any = None
         self.mod = 1
@@ -462,6 +464,7 @@ class Rebuild:
             steps=bool(self.steps),
             settled=self.settled,
             rolled_back=self.rolled_back,
+            since=self.rollback_since,
         )
 
     # -- the run ------------------------------------------------------------
@@ -603,53 +606,72 @@ class Rebuild:
         return OK
 
     def rollback(self) -> int:
-        if not self.exists(self.pre):
+        live, kept = tr.live_layout(self.ch, self.t), tr.live_layout(self.ch, self.pre)
+        if live is None:
+            log(f"REFUSED: no loom.{self.t}; inspect loom.{self.pre} and loom.{self.twin} by hand")
+            return REFUSED
+        if kept is None:
             log(f"REFUSED: no loom.{self.pre} to roll back to")
             return REFUSED
-        live, kept = tr.live_layout(self.ch, self.t), tr.live_layout(self.ch, self.pre)
-        if self.target not in (live, kept) or live is None or kept is None:
+        if self.target not in (live, kept):
             log(f"REFUSED: neither loom.{self.t} nor loom.{self.pre} has the target layout")
             return REFUSED
         # The old layout live and the new one in the rollback copy: a rollback's exchange
         # ran, and only its log shows whether it finished.
         exchanged = live != self.target
-        if exchanged and not self.a.resume:
+        if exchanged and self.a.since is None:
             log(
                 f"REFUSED: loom.{self.t} is the old layout and loom.{self.pre} the new one, so a "
                 "rollback ran its exchange. It finished if it logged `ROLLED BACK:`; if not, "
-                "--resume copies back what the live table still lacks"
+                "--since with the version its `rollback:` line names copies the rows back again"
             )
             return REFUSED
-        if not exchanged and self.a.resume:
+        if not exchanged and self.a.since is not None:
             log(
-                f"REFUSED: --resume finishes a rollback that ran its exchange; loom.{self.t} is "
+                f"REFUSED: --since finishes a rollback that ran its exchange; loom.{self.t} is "
                 "still the new layout"
             )
             return REFUSED
-        old = live if exchanged else kept
+        # The copy back names the live table's columns, and the application writes them.
+        if diff := tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre)):
+            log(
+                f"REFUSED: loom.{self.t} and loom.{self.pre} differ on columns {diff}: an ALTER "
+                "since the swap reached one of them alone; run it on the other first"
+            )
+            return REFUSED
+        # Read before the exchange: the version a rollback stopped after it resumes from.
+        since = self.a.since if exchanged else self.max_version(self.pre)
         if exchanged:
-            log(f"rollback: exchanged already; the rows loom.{self.t} lacks copied back again")
+            log(f"rollback: exchanged already; the rows at version {since} or later copied again")
         else:
             log(
-                f"rollback: loom.{self.pre} back in as loom.{self.t}, the rows it lacks copied back"
+                f"rollback: loom.{self.pre} back in as loom.{self.t}, the rows at version "
+                f"{since} or later copied"
             )
         if not self.a.yes:
             log("plan only: pass --yes to roll back")
             return UNCONFIRMED
-        self.rolled_back = False
+        self.rolled_back, self.rollback_since = False, since
         if not exchanged:
+            tr.flush_before_exchange(self.ch, self.t)
             self.ch.command(f"EXCHANGE TABLES loom.{self.t} AND loom.{self.pre}")
-        key = tr.key_columns(old.sorting_key)
-        for i in range(2):  # the second pass: writes in flight at the exchange
-            if i:
-                time.sleep(self.a.settle_s)
-            log("rows copied back:", self.copy_back(key))
+        # Stopped since the swap; the live table takes every write from here on.
         try:
             self.ch.command(f"SYSTEM START MERGES loom.{self.t}")
-        except tr.Interrupted:
-            raise
         except Exception as e:  # noqa: BLE001 - merges resume on the next restart anyway
             log("could not start merges:", str(e)[:120])
+        # The rows at the last version too, which a version in seconds may still have been
+        # taking at the exchange; a row copied twice is one the engine collapses.
+        at = f"{self.version_int} >= {{v:UInt64}}"
+        sql = tr.copy_sql(self.pre, self.t, tr.insertable_columns(self.ch, self.t), at)
+        # The second pass: writes in flight at the exchange, landed long since on a resume.
+        for i in range(1 if exchanged else 2):
+            if i:
+                time.sleep(self.a.settle_s)
+            n = int(self.q(f"SELECT count() FROM loom.{self.pre} WHERE {at}", v=since)[0][0])
+            self.ch.command(sql, parameters={"v": since}, settings=tr.CONSISTENT)
+            self.rows_copied += n
+            log("rows copied back:", n)
         if tr.live_layout(self.ch, self.pre) != self.target:
             log(f"POSTCONDITION FAILED: loom.{self.pre} does not hold the target layout")
             return POSTCONDITION
@@ -658,29 +680,6 @@ class Rebuild:
             f"loom.{self.pre} holds the new one, drop it when done"
         )
         return OK
-
-    def copy_back(self, key: list[str]) -> int:
-        """Copy into the live table, the old layout again, the rows of the new layout whose
-        old key and version it lacks: the rows written since the swap at any version, as a
-        `memory.move` keeps its edge's `created_at`. A row the old table merged away comes
-        back beside the newer one that replaced it, which the engine collapses. Split by a
-        hash of the key, so a pass reads at most `COPY_BACK_SET_ROWS` live rows as a set."""
-        ident = ", ".join([*key, self.version_int])
-        hashed = f"cityHash64({', '.join(key)})"
-        n = max(1, -(-tr.row_count(self.ch, self.t) // COPY_BACK_SET_ROWS))
-        cols = tr.insertable_columns(self.ch, self.t)
-        copied = 0
-        for i in range(n):
-            share = f"{hashed} % {n} = {i}"
-            lacks = (
-                f"{share} AND ({ident}) NOT IN (SELECT {ident} FROM loom.{self.t} WHERE {share})"
-            )
-            found = int(self.q(f"SELECT count() FROM loom.{self.pre} WHERE {lacks}")[0][0])
-            if found:
-                self.ch.command(tr.copy_sql(self.pre, self.t, cols, lacks), settings=tr.CONSISTENT)
-            copied += found
-        self.rows_copied += copied
-        return copied
 
     def drop_pre(self) -> int:
         if self.target not in (tr.live_layout(self.ch, self.t), tr.live_layout(self.ch, self.pre)):
@@ -716,9 +715,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     mode.add_argument("--drop-pre-rebuild", action="store_true", help="drop the rollback copy")
     ap.add_argument("--yes", action="store_true", help="carry out the change the plan prints")
     ap.add_argument(
-        "--resume",
-        action="store_true",
-        help="with --rollback: finish a rollback stopped after its exchange",
+        "--since",
+        type=int,
+        help="with --rollback: finish a rollback stopped after its exchange, from the "
+        "version its `rollback:` line names",
     )
     ap.add_argument("--restart", action="store_true", help="drop a twin left by an earlier run")
     ap.add_argument("--batch-rows", type=int, default=500_000)
@@ -733,8 +733,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     )
     ap.add_argument("--migrations-dir", default=str(MIGRATIONS_DIR))
     args = ap.parse_args(argv)
-    if args.resume and not args.rollback:
-        ap.error("--resume goes with --rollback")
+    if args.since is not None and not args.rollback:
+        ap.error("--since goes with --rollback")
     return args
 
 

@@ -10078,24 +10078,27 @@ in ClickHouse as before.
      swap, where N-1 writes on the new key. Its tombstone is never an edge's newest row
      under the old key, so it changes no read there; a rerun on the old key writes
      nothing, and a repeat after the swap writes rows the new key collapses. From the
-     post-swap step on, every build reads
-     an edge removed under the old key as removed. N reads an edge's rows as one edge
-     (`operator_edges.collapse`): live while any author's row is live. N's `memory.link`
-     refuses a self link with `SELF_LINK`, and its tombstone rescinds the caller's row
-     alone and answers `other_authors`; its re-point and an experiment outcome it replaces
-     tombstone every author's row. N-1 on the rebuilt table keeps its rows per author too,
-     so a tombstone it writes rescinds its caller's row only. Its reads of the edges out
-     of a key take each edge's newest row, so they read as removed an edge whose newest
-     row is a tombstone while another author's row is live, and its
-     `memory.export_evidence` may list an edge once per author holding it. N-1 still
-     accepts a self link. Every write is a row each build reads, so nothing is left to do
-     once every replica runs N.
+     post-swap step on, every build reads an edge removed under the old key as removed. N
+     reads an edge's rows as one edge (`operator_edges.collapse`): live while any author's
+     row is live. N's `memory.link` refuses a self link with `SELF_LINK`, and its
+     tombstone rescinds the caller's row alone and answers `other_authors`; its re-point
+     and an experiment outcome it replaces tombstone every author's row. N-1 on the
+     rebuilt table keeps its rows per author too, so a tombstone it writes rescinds its
+     caller's row only. Its reads of the edges out of a key take each edge's newest row,
+     so they read as removed an edge whose newest row is a tombstone while another
+     author's row is live, and its `memory.export_evidence` may list an edge once per
+     author holding it. N-1 still accepts a self link. Every write is a row each build
+     reads, so nothing is left to do once every replica runs N.
      **Rollback**: N-1 runs on the rebuilt table as above, or the tool's `--rollback` puts
      the old key back while `loom.operator_edges_pre_rebuild` exists, with the rows
-     written since; that key merges an edge's rows into its newest, as N-1 reads it. The
-     erasure step `curation.tombstone` deletes by org and namespace and does not reach the
-     rollback copy, which holds link explanations and evidence: drop it with
-     `--drop-pre-rebuild` once the result is checked, before an erasure runs.
+     written since at or above the old table's newest `created_at`; that key merges an
+     edge's rows into its newest, as N-1 reads it. An edge that `memory.move` carried to a
+     new key in between keeps its `created_at`, so it stays in the copy alone until
+     `--rollback --since` copies back from its version
+     ([upgrades](../operations/upgrades.md#upgrade-procedure)). The erasure step
+     `curation.tombstone` deletes by org and namespace and does not reach the rollback
+     copy, which holds link explanations and evidence: drop it with `--drop-pre-rebuild`
+     once the result is checked, before an erasure runs.
      `tests/unit/test_migrations_additive.py` checks the target,
      `tests/unit/test_operator_edges_authors_sql.py` the step, a link and a removal in one
      second and a removal written before the exchange included, and the reads,

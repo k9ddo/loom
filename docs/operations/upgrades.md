@@ -640,8 +640,8 @@ Upgrading to the first release after 1.4 does not roll: it is
      `post-swap delta rows:` lines, rows written during the exchange may be only in the old
      table. Run that rename first, then `--rollback --yes`, which copies the rows written
      since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again. A rollback
-     stopped part way names `--rollback --resume --yes` in its `next:` line: run it
-     before the drop and before an erasure.
+     stopped part way names `--rollback --since <v> --yes` in its `next:` line, with the
+     version its `rollback:` line printed: run it before the drop and before an erasure.
    - Some refusals wait for an earlier pending file. A `--yes` that stops on
      `does not restate its columns (differs on [...])` can need a column that file adds,
      as migration 272's rebuild of `operator_edges` needs migration 257's. A precheck can
@@ -725,6 +725,28 @@ Upgrading to the first release after 1.4 does not roll: it is
    evidence: drop that one with `--drop-pre-rebuild --yes` once the result is checked,
    before an erasure runs
    ([rolling upgrades](../architecture/rolling-upgrades.md#the-rules), rule 481).
+
+   A `--rollback` copies back the rows of the new layout at or above the old table's
+   newest version at its exchange, which its `rollback:` line prints. A row written after
+   the swap at an older version stays in the new-layout copy alone: an edge that
+   `memory.move` carries to a new key keeps its `created_at`. After a rollback of
+   `operator_edges`, this query counts the edges the live table lacks or holds only at an
+   older version, and returns the oldest version among them:
+
+   ```sql
+   SELECT count(), toUInt64(min(p.created_at))
+   FROM loom.operator_edges_pre_rebuild AS p
+   LEFT JOIN (
+     SELECT org, namespace, from_key, to_key, relation, max(created_at) AS newest
+     FROM loom.operator_edges
+     GROUP BY org, namespace, from_key, to_key, relation
+   ) AS l USING (org, namespace, from_key, to_key, relation)
+   WHERE p.created_at > l.newest
+   SETTINGS join_use_nulls = 0
+   ```
+
+   When the count is not 0, `--rollback --since <that version> --yes` copies back again
+   from it. Run it before an erasure and before `--drop-pre-rebuild`.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

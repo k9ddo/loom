@@ -582,8 +582,6 @@ class VectorRebuild:
         )
         try:
             self.q("SELECT count() FROM system.replication_queue WHERE 0")
-        except tr.Interrupted:
-            raise
         except Exception as e:  # an unreadable queue refuses, never passes
             raise ReplicaBehind(
                 f"could not read system.replication_queue ({str(e)[:160]}); the run needs "
@@ -596,8 +594,6 @@ class VectorRebuild:
                     "SELECT count() FROM system.zookeeper WHERE path = {p:String}",
                     parameters={"p": path.rstrip("/") + "/log"},
                 )[0][0]
-            except tr.Interrupted:
-                raise
             except Exception as e:  # an unreadable log refuses, never passes
                 raise ReplicaBehind(
                     f"could not read the replication log of loom.{table} in system.zookeeper "
@@ -881,8 +877,6 @@ class VectorRebuild:
         missing grant refuses before the copy rather than failing after the gates."""
         try:
             self.drain(engine)
-        except tr.Interrupted:
-            raise
         except Exception as e:  # noqa: BLE001 - any refusal of the drain refuses the run
             return (
                 f"the pre-swap drain failed ({str(e)[:160]}); one cause is a missing grant: "
@@ -1151,8 +1145,6 @@ class VectorRebuild:
         if self.replicated:
             try:
                 self.cmd(f"SYSTEM SYNC REPLICA loom.{self.twin} LIGHTWEIGHT")
-            except tr.Interrupted:
-                raise
             except Exception as e:  # a failed twin sync fails the gate, not the run
                 raise ReplicaBehind(
                     f"SYSTEM SYNC REPLICA loom.{self.twin} LIGHTWEIGHT failed "
@@ -1387,8 +1379,6 @@ class VectorRebuild:
             log("live patch parts after:", self.q(patch_parts_sql(self.t))[0][0])
         try:
             why, rollback = self.rollback_copy_change(engine, version, key, since)
-        except tr.Interrupted:
-            raise
         except Exception as e:  # noqa: BLE001 - checks that cannot run keep the copy
             self.next_step = self.recheck_step()
             log(
@@ -1530,8 +1520,6 @@ class VectorRebuild:
         # new table holds, or a mutation on it, would be lost
         try:
             why, restores = self.swapped_change()
-        except tr.Interrupted:
-            raise
         except Exception as e:  # noqa: BLE001 - checks that cannot run refuse the rollback
             self.next_step = self.recheck_step("--rollback")
             log(f"REFUSED: the checks could not run ({str(e)[:160]}); {self.next_step}")
@@ -1659,8 +1647,6 @@ class VectorRebuild:
                 log(f"REFUSED: {self.next_step}")
                 return REFUSED
             why, rollback = self.swapped_change() if swapped else (self.rolled_back_change(), False)
-        except tr.Interrupted:
-            raise
         except Exception as e:  # noqa: BLE001 - checks that cannot run keep the copy
             self.next_step = self.recheck_step()
             log(f"REFUSED: the checks could not run ({str(e)[:160]}); {self.next_step}")
