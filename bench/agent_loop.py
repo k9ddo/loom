@@ -449,19 +449,21 @@ async def _send(
     payload, data = await _post_negotiated(client, model, build, model_sem)
     requests.append(_usage(data, request.forced))
     heads.append(_head(payload, request))
+    # Every reply sets the reserve, as Loom's client does.
     spent = _anthropic._thinking_tokens(data)
-    traits.note_hidden(model, spent)  # every reply sets the reserve, as Loom's client does
     if not _anthropic._thinking_starved(data):
+        traits.note_hidden(model, spent)
         return data
     # The reply spent its whole cap on thinking: send the same turn again with room,
     # unless its cap already had all the room a re-send adds. Its thinking blocks are
     # the reasoning it showed.
     sent_cap = int(payload["max_tokens"])
+    traits.note_starved(model, sent_cap, spent, reasoned=True)
 
     def build_with_room() -> dict[str, Any]:
         # Sized on each build: a refusal that names the output limit lowers the room, and
         # once it is no more than the cut request had, the turn keeps the cut reply.
-        room = traits.starved_cap(model, limits.max_tokens, sent_cap, spent, reasoned=True)
+        room = traits.starved_cap(model, limits.max_tokens, sent_cap)
         if room is None:
             raise _NoRoom
         return {**build(), "max_tokens": room}

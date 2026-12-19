@@ -144,15 +144,18 @@ async def achat(
     r.raise_for_status()
     text, block, hidden, starved, reasoned = read(r.json())
     count_usage(usage, block)
-    traits.note_hidden(model, hidden)
     field = cap_field(payload)
-    if starved and field:
-        room = traits.starved_cap(model, max_tokens, int(payload[field]), hidden, reasoned=reasoned)
-        if room is not None:
-            payload[field] = room
-            r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-            r.raise_for_status()
-            text, block, hidden, _starved, _reasoned = read(r.json())
-            count_usage(usage, block, calls=0)
-            traits.note_hidden(model, hidden)
+    if not (starved and field):
+        traits.note_hidden(model, hidden)
+        return text.strip()
+    sent = int(payload[field])
+    traits.note_starved(model, sent, hidden, reasoned=reasoned)
+    room = traits.starved_cap(model, max_tokens, sent)
+    if room is not None:
+        payload[field] = room
+        r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
+        r.raise_for_status()
+        text, block, hidden, _starved, _reasoned = read(r.json())
+        count_usage(usage, block, calls=0)
+        traits.note_hidden(model, hidden)
     return text.strip()

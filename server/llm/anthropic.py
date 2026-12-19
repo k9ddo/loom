@@ -367,20 +367,20 @@ class AnthropicLLMClient:
                 _raise_for_status(r, "anthropic:messages")
                 data: dict[str, Any] = r.json()
                 billed.add(_usage(data, _asked_one_hour(payload)))
-                hidden = _thinking_tokens(data)
-                traits.note_hidden(self.model, hidden)
-                if _thinking_starved(data):
-                    # A thinking-starved reply carries thinking blocks: it showed reasoning.
-                    room = traits.starved_cap(
-                        self.model, max_tokens, int(payload["max_tokens"]), hidden, reasoned=True
-                    )
-                    if room is not None:
-                        # Thinking used the whole cap: once more with room.
-                        payload["max_tokens"] = room
-                        r = await _post(client, self.model, key, payload, who)
-                        _raise_for_status(r, "anthropic:messages")
-                        data = r.json()
-                        billed.add(_usage(data, _asked_one_hour(payload)))
-                        traits.note_hidden(self.model, _thinking_tokens(data))
+                if not _thinking_starved(data):
+                    traits.note_hidden(self.model, _thinking_tokens(data))
+                    return data
+                # A thinking-starved reply carries thinking blocks: it showed reasoning.
+                sent = int(payload["max_tokens"])
+                traits.note_starved(self.model, sent, _thinking_tokens(data), reasoned=True)
+                room = traits.starved_cap(self.model, max_tokens, sent)
+                if room is not None:
+                    # Thinking used the whole cap: once more with room.
+                    payload["max_tokens"] = room
+                    r = await _post(client, self.model, key, payload, who)
+                    _raise_for_status(r, "anthropic:messages")
+                    data = r.json()
+                    billed.add(_usage(data, _asked_one_hour(payload)))
+                    traits.note_hidden(self.model, _thinking_tokens(data))
                 return data
         raise RuntimeError("LLM retry loop exited without result")

@@ -59,7 +59,7 @@ class Reply:
     stop_reason: str
     # Whether the reply showed reasoning whatever its count: a block its text opened
     # with `<think>`, a reasoning field or item. A starved reply that reports no count
-    # teaches a reserve only with it (traits.starved_cap).
+    # teaches a reserve only with it (traits.note_starved).
     reasoned: bool = False
 
     @property
@@ -410,23 +410,20 @@ class OpenAILLMClient:
                     r = await _post(client, url, headers, payload)
                 reply = self._read(url, r)
                 billed.add(reply.usage)
-                traits.note_hidden(model, reply.hidden)
                 cap_field = wire.cap_field(payload)
-                if reply.starved and cap_field:
-                    room = traits.starved_cap(
-                        model,
-                        call.max_tokens,
-                        int(payload[cap_field]),
-                        reply.hidden,
-                        reasoned=reply.reasoned,
-                    )
-                    if room is not None:
-                        # Reasoning spent the whole cap: once more with room.
-                        payload[cap_field] = room
-                        r = await _post(client, url, headers, payload)
-                        reply = self._read(url, r)
-                        billed.add(reply.usage)
-                        traits.note_hidden(model, reply.hidden)
+                if not (reply.starved and cap_field):
+                    traits.note_hidden(model, reply.hidden)
+                    return reply
+                sent = int(payload[cap_field])
+                traits.note_starved(model, sent, reply.hidden, reasoned=reply.reasoned)
+                room = traits.starved_cap(model, call.max_tokens, sent)
+                if room is not None:
+                    # Reasoning spent the whole cap: once more with room.
+                    payload[cap_field] = room
+                    r = await _post(client, url, headers, payload)
+                    reply = self._read(url, r)
+                    billed.add(reply.usage)
+                    traits.note_hidden(model, reply.hidden)
                 return reply
         raise RuntimeError("LLM retry loop exited without result")
 

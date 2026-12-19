@@ -160,20 +160,27 @@ def note_hidden(model: str, hidden: int) -> None:
         t.reserve = min(_reserve_max(), max(t.reserve, 2 * hidden))
 
 
-def starved_cap(model: str, cap: int, sent: int, hidden: int, *, reasoned: bool) -> int | None:
+def note_starved(model: str, sent: int, hidden: int, *, reasoned: bool) -> None:
+    """Record a reply that hit `sent`, the cap its request carried, with no visible
+    text, in place of `note_hidden` for that reply. The reasoning count it reports
+    sets the reserve as any reply's does. A reply that reports none (a server that
+    leaves its reasoning in the reply's text) is taken to have spent `sent`, as a
+    starved 400 is, so the model's next call carries room, but only when it showed
+    reasoning (`reasoned`); one cut with nothing to show, such as a run of
+    whitespace, teaches nothing."""
+    if hidden:
+        note_hidden(model, hidden)
+    elif reasoned:
+        note_hidden(model, max(sent, STARVED_FLOOR))
+
+
+def starved_cap(model: str, cap: int, sent: int) -> int | None:
     """The cap to re-send a reply that hit `sent`, the cap its request carried, with
     no visible text: `cap`, the caller's own, plus the full reserve ceiling, whatever
     reserve `sent` carried. None when `sent` already had that much, since the
     re-send would repeat the request. A starved reply says only that reasoning needs
     more than it got; the ceiling bounds the re-send (billing is for tokens used),
-    and the re-sent reply's own count sets the reserve.
-    The caller has noted the cut reply's count (`note_hidden`). A reply that reports
-    no reasoning count (a server that leaves its reasoning in the reply's text) is
-    taken to have spent `sent`, as a starved 400 is, so the model's next call carries
-    room, but only when it showed reasoning (`reasoned`); one cut with nothing to
-    show, such as a run of whitespace, teaches nothing."""
-    if not hidden and reasoned:
-        note_hidden(model, max(sent, STARVED_FLOOR))
+    and the re-sent reply's own count sets the reserve (`note_hidden`)."""
     t = traits(model)
     want = cap + max(_reserve_max(), t.reserve)
     room = min(want, t.max_output) if t.max_output else want

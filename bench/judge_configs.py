@@ -71,6 +71,7 @@ _CHAT_WIRE: Final = (
     "server.llm.chat_completions:_answer",
     "server.llm.chat_completions:_reasoned",
     "server.llm.openai:is_starved",
+    "server.llm.traits:note_starved",
     "server.llm.traits:starved_cap",
     "server.llm.traits:_reserve_max",
     "server.llm.traits:note_hidden",
