@@ -9,6 +9,7 @@ report. Exit code 0 iff every check passed.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import re
 from collections.abc import Callable
@@ -149,8 +150,12 @@ def _served_as(kind: str, model: str, reason: Any) -> Any:
         "saved-embeds": _Served(False, SavedEmbedder(model, None)),
         "saved-cannot-embed": _Served(False, SavedEmbedder(model, reason)),
         "saved-unopened": _Served(False),
-        "unread": _Served(None),
+        "unread": _Served(None, unread=_UNREAD),
     }[kind]
+
+
+# Why a test's read of the saved configurations failed, as the doctor prints it.
+_UNREAD = "OSError: clickhouse down"
 
 
 # Where a process refuses to start, so the doctor's exit code fails.
@@ -189,6 +194,7 @@ def test_the_doctor_fails_a_missing_embedder_key_where_the_embedder_that_serves_
     assert detail.startswith(named) == (kind == "saved-cannot-embed")
     if kind == "saved-unopened":
         assert "LOOM_JWT_SECRET does not open" in detail and "not checked" in detail
+    assert (f"could not be read ({_UNREAD})" in detail) == (kind == "unread")
 
 
 @_SERVED_KINDS
@@ -420,6 +426,15 @@ def test_the_doctor_opens_the_saved_configuration_for_the_key_its_embedder_needs
                 "does not replace" in detail
             )
             assert "environment of every server" not in detail
+            # A process that loads it refuses to start: with none running, a server with
+            # the keyless gateway the empty key was saved under starts and saves it.
+            assert detail.split(" Fix: ", 1)[1] == (
+                "Save OPENAI_API_KEY in Settings → Models & keys on a server that still "
+                "runs. Where none runs, start one with the keyless inference gateway that "
+                "configuration was saved under (LOOM_INFERENCE_TOKEN_URL, or "
+                "LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer), which needs no key, and save it "
+                "there."
+            )
         else:
             assert "neither that configuration nor the environment holds one" in detail
         assert "sk-" not in detail
@@ -517,6 +532,55 @@ def test_a_saved_configuration_the_gateway_refuses_is_graded_as_the_server_holds
 
 @pytest.mark.doctor_models_read
 @pytest.mark.parametrize(
+    ("model", "key"),
+    [
+        ("text-embedding-3-large", ""),
+        ("fake-ngram-384", ""),
+        ("text-embedding-3-large", "sk-env-not-real"),
+    ],
+    ids=["no-key", "fake", "embeds"],
+)
+def test_the_session_line_names_the_hold_of_a_configuration_the_gateway_refuses(
+    monkeypatch: pytest.MonkeyPatch, model: str, key: str
+) -> None:
+    """Fails when the doctor's session line names the environment's embedder, or passes
+    search by meaning, while the gateway check refuses the saved configuration: a server
+    then holds model work whatever that embedder is, so the line names
+    `model_configuration_refused` and gives that problem's fix."""
+    from server.cli import doctor
+    from server.embedding import embedder
+    from server.settings import settings
+
+    client = _ConfigurationCH([_saved_row(monkeypatch, keys={})])
+    _keyless_environment(monkeypatch, client)
+    monkeypatch.setattr(settings, "embedding_model", model)
+    if key:
+        monkeypatch.setenv("OPENAI_API_KEY", key)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+    monkeypatch.setattr(
+        type(settings), "gateway_refusal", lambda self, values: "the embedder is off the gateway"
+    )
+
+    assert doctor._doctor_models_served().refused == "the embedder is off the gateway"
+    problems = {n: (g, d) for n, g, d in doctor._problem_checks(doctor._doctor_problems())}
+    is_fake = embedder.embedder_is_fake  # the real one, which the reads replace
+    _session_search_reads(monkeypatch, _SessionPartsCH())
+    monkeypatch.setattr(embedder, "embedder_is_fake", is_fake)
+
+    [(name, grade, line)] = doctor._doctor_session_search_checks()
+    assert (name, grade) == ("session_search", doctor.WARN)
+    detail, fix = line.split(" Fix: ", 1)
+    assert detail == (
+        "unavailable: session search by meaning — the configuration saved in Settings → "
+        "Models & keys is not applied, and model work is held (model_configuration_refused)"
+    )
+    refused_grade, refused = problems["problem:model_configuration_refused"]
+    assert refused_grade == doctor.FAIL
+    assert fix == refused.split(" Fix: ", 1)[1]
+
+
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize(
     ("connect_error", "read_error"),
     [
         (
@@ -573,6 +637,7 @@ def test_unmarked_tests_stub_only_the_saved_configuration_read(
     Fails when the stub is gone: the real read would take a client."""
     from server.cli import doctor
     from server.settings import settings
+    from tests.unit.conftest import DOCTOR_MODELS_UNREAD
 
     taken: list[bool] = []
     monkeypatch.setattr(settings, "ch_host", "clickhouse.invalid")
@@ -584,25 +649,72 @@ def test_unmarked_tests_stub_only_the_saved_configuration_read(
     fastembed_installed(False)
 
     assert hasattr(doctor._doctor_models_served, "cache_clear")  # the real, cached function
-    assert doctor._doctor_saved_configurations() is None
-    assert doctor._doctor_models_served() == doctor._Served(None)
+    assert doctor._doctor_saved_configurations() == DOCTOR_MODELS_UNREAD
+    assert doctor._doctor_models_served() == doctor._Served(None, unread=DOCTOR_MODELS_UNREAD)
     assert taken == []
 
 
+_READ_REFUSED = DatabaseError(
+    "HTTPDriver received ClickHouse error code 497\n"
+    "Code: 497. DB::Exception: default: Not enough privileges. (ACCESS_DENIED)"
+)
+
+
 @pytest.mark.doctor_models_read
-@pytest.mark.parametrize("ch_host", ["", "localhost"], ids=["no-clickhouse", "clickhouse-down"])
-def test_the_doctor_cannot_tell_whether_a_saved_configuration_serves_without_clickhouse(
-    monkeypatch: pytest.MonkeyPatch, ch_host: str
+@pytest.mark.parametrize(
+    ("ch_host", "read_error", "unread"),
+    [
+        ("", None, "LOOM_CH_HOST is not set"),
+        ("localhost", None, _UNREAD),
+        (
+            "localhost",
+            _READ_REFUSED,
+            "DatabaseError: HTTPDriver received ClickHouse error code 497 Code: 497. "
+            "DB::Exception: default: Not enough privileges. (ACCESS_DENIED)",
+        ),
+    ],
+    ids=["no-clickhouse", "clickhouse-down", "read-refused"],
+)
+def test_the_doctor_says_why_it_cannot_tell_whether_a_saved_configuration_serves(
+    monkeypatch: pytest.MonkeyPatch, ch_host: str, read_error: Exception | None, unread: str
 ) -> None:
+    """Fails when the doctor drops why it could not read the saved configurations, which
+    the problem line and the session line print: no ClickHouse host, a connection that
+    fails, or a configuration read the store refuses, on one line."""
     from server.cli import doctor
     from server.settings import settings
 
-    client = _ConfigurationCH([], connect_error=OSError("clickhouse down"))
+    connect_error = None if read_error else OSError("clickhouse down")
+    client = _ConfigurationCH([], connect_error=connect_error, read_error=read_error)
     _keyless_environment(monkeypatch, client)
     monkeypatch.setattr(settings, "ch_host", ch_host)
 
-    assert doctor._doctor_models_served() == doctor._Served(None)
-    assert client.sql == []
+    assert doctor._doctor_models_served() == doctor._Served(None, unread=unread)
+    assert len(client.sql) == (1 if read_error else 0)
+    assert not client.connected
+
+
+@pytest.mark.doctor_models_read
+def test_a_read_of_the_saved_configurations_that_does_not_answer_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read past the bound prints the bound, the only place the doctor states it."""
+    from server.cli import doctor
+
+    client = _ConfigurationCH([])
+    _keyless_environment(monkeypatch, client)
+
+    async def query_all(sql: str, params: Any = None) -> list[dict[str, Any]]:
+        await asyncio.sleep(1)
+        return []
+
+    monkeypatch.setattr(client, "query_all", query_all)
+    monkeypatch.setattr(doctor, "_SAVED_CONFIGURATIONS_READ_S", 0.01)
+
+    assert doctor._doctor_models_served() == doctor._Served(
+        None, unread="TimeoutError: no answer within 0.01 s"
+    )
+    assert not client.connected
 
 
 @pytest.mark.doctor_models_read
@@ -713,20 +825,29 @@ def test_under_postgres_a_clickhouse_no_server_booted_fails_the_missing_key(
 
 @pytest.mark.doctor_models_read
 @pytest.mark.parametrize(
-    "authority",
+    ("authority", "unread"),
     [
-        DatabaseError("Code: 210. DB::NetException: Connection reset by peer. (NETWORK_ERROR)"),
-        {"authority": "clickhouse", "epoch": 1, "deployment_id": "d1"},
-        {"authority": "migrating", "epoch": 2, "deployment_id": "d1"},
+        (
+            DatabaseError("Code: 210. DB::NetException: Connection reset by peer. (NETWORK_ERROR)"),
+            "DatabaseError: Code: 210. DB::NetException: Connection reset by peer. (NETWORK_ERROR)",
+        ),
+        (
+            {"authority": "clickhouse", "epoch": 1, "deployment_id": "d1"},
+            "AuthorityMismatch: this deployment's memory authority is clickhouse (epoch 1)",
+        ),
+        (
+            {"authority": "migrating", "epoch": 2, "deployment_id": "d1"},
+            "AuthorityMismatch: ",
+        ),
     ],
     ids=["record-unread", "clickhouse-record", "migrating-record"],
 )
 def test_under_postgres_an_authority_record_the_doctor_cannot_use_is_not_read_as_none(
-    monkeypatch: pytest.MonkeyPatch, authority: Exception | dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch, authority: Exception | dict[str, Any], unread: str
 ) -> None:
     """Only a missing record or table means no boot saved anything. A record read that
     fails, or one naming another authority, cannot say whether a configuration serves:
-    the line warns, and no configuration is read."""
+    the line warns, naming why, and no configuration is read."""
     from server.cli import doctor
     from server.core import pg
 
@@ -734,7 +855,8 @@ def test_under_postgres_an_authority_record_the_doctor_cannot_use_is_not_read_as
     _keyless_environment(monkeypatch, client)
     monkeypatch.setattr(pg, "enabled", lambda: True)
 
-    assert doctor._doctor_models_served() == doctor._Served(None)
+    served = doctor._doctor_models_served()
+    assert served.models_served is None and served.unread.startswith(unread)
     assert client.sql == []
     assert not client.connected
 
@@ -946,14 +1068,14 @@ def test_the_doctor_prints_each_session_search_gap_with_its_fix(
 _BY_MEANING = "session search reads recorded and kept turns by words and by meaning"
 
 
-def _configurations(monkeypatch: pytest.MonkeyPatch, kind: str) -> list[dict[str, Any]] | None:
+def _configurations(monkeypatch: pytest.MonkeyPatch, kind: str) -> list[dict[str, Any]] | str:
     """What the doctor's read of the saved configurations answers for `kind`: none saved;
     a saved OpenAI embedder with its key, or without it; one sealed under another
     LOOM_JWT_SECRET than this environment's; or not read."""
     from server.settings import settings
 
     if kind == "unread":
-        return None
+        return _UNREAD
     if kind == "none":
         return []
     rows = [_saved_row(monkeypatch, keys={} if kind == "lacks-the-key" else None)]
@@ -1022,7 +1144,7 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
     rows = _configurations(monkeypatch, configuration)
     asked: list[bool] = []
 
-    def read() -> list[dict[str, Any]] | None:
+    def read() -> list[dict[str, Any]] | str:
         asked.append(True)
         return rows
 
@@ -1040,7 +1162,7 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
         "not-checked": (
             doctor.WARN,
             "not checked: session search by meaning — which model configuration serves "
-            f"could not be read Fix: see the problem:{problem} line",
+            f"could not be read: {_UNREAD} Fix: see the problem:{problem} line",
         ),
         "unopened": (doctor.WARN, f"{UNOPENED_GAP[0]} Fix: {UNOPENED_GAP[1]}"),
     }
@@ -1079,13 +1201,13 @@ def test_session_search_with_no_gap_is_one_pass_line_and_an_unread_one_a_warn(
         )
     ]
     doctor._doctor_models_served.cache_clear()
-    monkeypatch.setattr(doctor, "_doctor_saved_configurations", lambda: None)
+    monkeypatch.setattr(doctor, "_doctor_saved_configurations", lambda: _UNREAD)
     assert doctor._doctor_session_search_checks() == [
         (
             "session_search",
             doctor.WARN,
             "not checked: session search by meaning — which model configuration serves "
-            f"could not be read Fix: {UNREAD_REPAIR}",
+            f"could not be read: {_UNREAD} Fix: {UNREAD_REPAIR}",
         )
     ]
     doctor._doctor_models_served.cache_clear()

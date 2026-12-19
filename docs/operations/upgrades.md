@@ -391,14 +391,16 @@ for the environment's embedder, with the key to set. Where one serves, the docto
 it with that secret, as a server does, and reads its embedder and which keys it holds. A
 dashboard save keeps only the keys typed in the form or saved before, never the
 environment's, so the line fails, naming the saved configuration, when neither it nor
-the environment holds the key its embedder needs. The line warns when the saved
-embedder has its key but the environment's embedder lacks one, as a reset to the
-environment's settings would be refused, when that secret does not open the saved
-configuration, and when the doctor cannot read the saved configurations. A `local`
-model without the `fastembed` package (a server installed without its `local-embedder`
-extra) refuses to boot the same way, whether the environment or the saved configuration
-names it, and the doctor grades its `problem:local_embedder_extra_missing` line as it
-grades the key. The running deployment does not show this case: an older build boots
+the environment holds the key its embedder needs, and when it saves that key empty,
+which the environment's key does not replace. The line warns when the saved embedder has
+its key but the environment's embedder lacks one, as a reset to the environment's
+settings would be refused, when that secret does not open the saved configuration, and
+when the doctor cannot read the saved configurations, naming what stopped the read. A
+`local` model without the `fastembed` package (a server installed without its
+`local-embedder` extra) refuses to boot the same way, whether the environment or the
+saved configuration names it, and the doctor grades its
+`problem:local_embedder_extra_missing` line as it grades the key. The running deployment
+does not show this case: an older build boots
 without the package, fails each call that embeds, and its `/v1/health` shows
 `fake_embedding: false`. Check the environment the processes run in instead:
 `python -c "import fastembed"` in the new image, or the new build's `loom doctor` there.
@@ -424,9 +426,16 @@ participant row that the next model change waits on until it is retired
 Two ways through:
 
 - Set the key (`secrets.extra.OPENAI_API_KEY` in the chart, the `.env` under Compose), or
-  save it in Settings → Models & keys on a server that still runs. The embedding settings
-  do not change, so the release rolls with no publication. Then rebuild the vectors the
-  older build wrote under `fake-ngram-<dim>`, as below; some stores have no command.
+  save it in Settings → Models & keys on a server that still runs. The environment's key
+  does not replace a key the saved configuration saves empty, which a save accepts only
+  behind a keyless inference gateway: save that one in Settings → Models & keys on a
+  server that still runs, or, where none runs, start one with the gateway that
+  configuration was saved under (`LOOM_INFERENCE_TOKEN_URL`, or
+  `LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer`;
+  [through an inference gateway](../getting-started/models-and-keys.md#through-an-inference-gateway)),
+  which needs no key, and save it there. The embedding settings do not change, so the
+  release rolls with no publication. Then rebuild the vectors the older build wrote under
+  `fake-ngram-<dim>`, as below; some stores have no command.
 - Keep serving those vectors as they are: set `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` at
   the width the tables store. That is a change of embedding space, so a Compose deployment
   publishes it (`loom deployment publish --yes`) and a Helm upgrade carries a new

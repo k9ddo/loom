@@ -690,8 +690,11 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
     one PASS line when there is none. No search by meaning is graded on the embedder that
     serves (`_doctor_models_served`): the environment's, or the saved configuration's
     where that serves and opens. A WARN marked not checked where the saved configuration
-    does not open, or where the doctor cannot read which serves and the environment's
-    embedder does not embed by meaning, beside the embedder's `problem:` line."""
+    does not open, or where the doctor cannot read which serves, whatever the
+    environment's embedder, with what stopped the read: its fix names the embedder's
+    `problem:` line where there is one, and is `UNREAD_REPAIR` otherwise. While the
+    gateway check refuses the saved configuration, the gap names
+    `model_configuration_refused`, whose hold stops model work, with that problem's fix."""
     import asyncio
 
     from server.core.ch import get_client
@@ -702,7 +705,11 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
         try:
             await connect_declared(client, org_free=reads("loom doctor reads session search"))
             return await session_search_checks(
-                client, models_served=served.models_served, saved_embedder=served.saved_embedder
+                client,
+                models_served=served.models_served,
+                saved_embedder=served.saved_embedder,
+                models_unread=served.unread,
+                refused=served.refused,
             )
         finally:
             first = sys.exception()
@@ -982,11 +989,14 @@ class _Served:
     """Which model configuration serves, as the doctor grades it: whether the environment's
     settings do (`HealthState.models_served`); where a saved configuration serves instead
     (False), its embedder, None where this environment's LOOM_JWT_SECRET does not open it;
-    and why the gateway check refuses the saved configuration ('' when it does not)."""
+    why the gateway check refuses the saved configuration ('' when it does not); and,
+    where which serves is unknown (None), why the read failed
+    (`HealthState.models_unread`)."""
 
     models_served: bool | None
     saved_embedder: SavedEmbedder | None = None
     refused: str = ""
+    unread: str = ""
 
 
 @functools.cache  # `--json` builds the problem list twice; read once
@@ -1007,8 +1017,8 @@ def _doctor_models_served() -> _Served:
     from server.insights.domain.provider_setup import committed_configuration
 
     rows = _doctor_saved_configurations()
-    if rows is None:
-        return _Served(None)
+    if isinstance(rows, str):
+        return _Served(None, unread=rows)
     active = committed_configuration(rows)
     if active is None or active["state"] == "environment":
         return _Served(True)
@@ -1026,11 +1036,17 @@ def _doctor_models_served() -> _Served:
     return _Served(False, SavedEmbedder(setup.embedding.model, reason, saved_empty=empty))
 
 
-def _doctor_saved_configurations() -> list[dict[str, Any]] | None:
+_SAVED_CONFIGURATIONS_READ_S = 5.0  # not a setting: a bound on one diagnostic read
+
+
+def _doctor_saved_configurations() -> list[dict[str, Any]] | str:
     """The model provider configurations, newest first, as the boot reads them
     (`boot.held_configuration_rows`): an empty list before the migrations or the first
-    boot; None when they cannot be read within 5 s. Which store holds them:
-    docs/architecture/llm-architecture.md#selection."""
+    boot. Where they cannot be read, why: `<ExceptionType>: <message>` on one line, the
+    bound for a read that does not answer, or the setting that is not set. The read
+    returns the rows as stored, each envelope sealed, so its errors carry no key;
+    `_doctor_models_served` opens the envelope and prints nothing of it. Which store holds
+    them: docs/architecture/llm-architecture.md#selection."""
     import asyncio
 
     from server.boot import held_configuration_rows
@@ -1040,9 +1056,9 @@ def _doctor_saved_configurations() -> list[dict[str, Any]] | None:
     from server.settings import settings
 
     if not settings.ch_host:
-        return None
+        return "LOOM_CH_HOST is not set"
 
-    async def read() -> list[dict[str, Any]] | None:
+    async def read() -> list[dict[str, Any]]:
         client = get_client()
         try:
             await connect_declared(
@@ -1063,11 +1079,14 @@ def _doctor_saved_configurations() -> list[dict[str, Any]] | None:
                     raise
 
     try:
-        return asyncio.run(asyncio.wait_for(read(), timeout=5))
+        return asyncio.run(asyncio.wait_for(read(), timeout=_SAVED_CONFIGURATIONS_READ_S))
     except Exception as e:  # noqa: BLE001 — a doctor line must never crash the doctor
         # The connection or the authority record: no database or table yet, so the first
-        # boot migrates and finds nothing saved; anything else, or the 5 s bound, unknown.
-        return [] if error_code(e) in BEFORE_MIGRATIONS_CODES else None
+        # boot migrates and finds nothing saved; anything else, or the bound, unknown.
+        if error_code(e) in BEFORE_MIGRATIONS_CODES:
+            return []
+        why = " ".join(str(e).split()) or f"no answer within {_SAVED_CONFIGURATIONS_READ_S:g} s"
+        return f"{type(e).__name__}: {why}"
 
 
 def _doctor_problems() -> list[Any]:
@@ -1113,6 +1132,7 @@ def _doctor_problems() -> list[Any]:
                 # The settings and keys graded are the environment's; a saved
                 # configuration, when one serves, is graded by what it holds.
                 models_served=served.models_served,
+                models_unread=served.unread,
                 saved_embedder=served.saved_embedder,
                 refused_configuration=served.refused,
             ),

@@ -1609,13 +1609,17 @@ def _no_doctor_tier_read(request: pytest.FixtureRequest) -> Iterator[None]:
     doctor._doctor_tier_failures = original
 
 
+# Why `_no_doctor_models_read`'s stub says the saved model configurations are not read.
+DOCTOR_MODELS_UNREAD = "not read in unit tests"
+
+
 @pytest.fixture(autouse=True)
 def _no_doctor_models_read(request: pytest.FixtureRequest) -> Iterator[None]:
     """`loom doctor` reads the saved model configurations (`_doctor_saved_configurations`)
-    from the deployment's stores: in unit tests that read answers "not read" (None), so a
-    ClickHouse or Postgres listening on this host decides nothing, unless a test is marked
-    `doctor_models_read`. `_doctor_models_served`, which grades what the read answers,
-    runs as in production.
+    from the deployment's stores: in unit tests that read answers "not read", with the
+    reason `DOCTOR_MODELS_UNREAD`, so a ClickHouse or Postgres listening on this host
+    decides nothing, unless a test is marked `doctor_models_read`.
+    `_doctor_models_served`, which grades what the read answers, runs as in production.
     Its answer is cached per process, so each test starts and leaves it unread. Set by
     hand: a `monkeypatch` taken here would be undone after `_settings_left_as_found`
     looks."""
@@ -1625,7 +1629,7 @@ def _no_doctor_models_read(request: pytest.FixtureRequest) -> Iterator[None]:
     read = doctor._doctor_saved_configurations
     served.cache_clear()
     if not request.node.get_closest_marker("doctor_models_read"):
-        doctor._doctor_saved_configurations = lambda: None
+        doctor._doctor_saved_configurations = lambda: DOCTOR_MODELS_UNREAD
     yield
     doctor._doctor_saved_configurations = read
     served.cache_clear()

@@ -63,8 +63,11 @@ async def test_an_embedder_that_works_is_not_checked_where_which_configuration_s
 ) -> None:
     """Fails when the line passes search by meaning while `loom doctor` could not read
     which configuration serves: a saved configuration replaces an embedder that works
-    too, so it is not checked, with how to check it, as no problem line names a cause."""
-    [check] = await ops_mod.session_search_checks(_CH(), models_served=None)
+    too, so it is not checked, naming what stopped the read, as no problem line names a
+    cause."""
+    [check] = await ops_mod.session_search_checks(
+        _CH(), models_served=None, models_unread="OSError: clickhouse down"
+    )
     assert (check.name, check.status, check.repair) == (
         "session_search",
         "warn",
@@ -72,8 +75,46 @@ async def test_an_embedder_that_works_is_not_checked_where_which_configuration_s
     )
     assert check.detail == (
         "not checked: session search by meaning — which model configuration serves could "
-        "not be read"
+        "not be read: OSError: clickhouse down"
     )
+
+
+@pytest.mark.parametrize(
+    "model", ["text-embedding-3-large", "fake-ngram-384", "local"], ids=["no-key", "fake", "embeds"]
+)
+def test_ops_health_names_the_hold_of_a_refused_configuration_on_the_session_line(
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None], model: str
+) -> None:
+    """Fails when `ops.health` names the embedder, or passes search by meaning, while the
+    gateway check refuses the saved configuration (`provider_runtime.refused_configuration`):
+    the server holds model work then, whatever the embedder, so the line names
+    `model_configuration_refused` and gives that problem's fix."""
+    import server.core.ch as ch_module
+    from server.insights.app import provider_runtime
+
+    refusal = "the saved embedding base URL is off the gateway"
+    monkeypatch.setattr(settings, "extraction_queue_enabled", True)
+    monkeypatch.setattr(settings, "embedding_model", model)
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
+    fastembed_installed(True)
+    monkeypatch.setattr(provider_runtime, "_refused", refusal)
+    monkeypatch.setattr(ch_module, "get_client", lambda: _OpsCH())
+
+    out = asyncio.run(ops_mod.handle_ops_health(OpsHealthInput(org="o")))
+
+    [check] = [c for c in out.checks if c.name == "session_search"]
+    state = HealthState(env={}, saved_keys={}, refused_configuration=refusal)
+    [problem] = [
+        p for p in collect_problems(settings, state) if p.code == "model_configuration_refused"
+    ]
+    assert (check.status, check.detail) == (
+        "warn",
+        "unavailable: session search by meaning — the configuration saved in Settings → "
+        "Models & keys is not applied, and model work is held (model_configuration_refused)",
+    )
+    assert check.repair == problem.fix
 
 
 async def test_each_gap_is_a_warn_naming_who_acts(

@@ -212,7 +212,12 @@ def test_keyed_embedder_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
             "environment's LOOM_JWT_SECRET does not open, so whether its embedder embeds is "
             "not checked",
         ),
-        (None, False, "whether a configuration saved in Settings → Models & keys serves instead"),
+        (
+            None,
+            False,
+            "whether a configuration saved in Settings → Models & keys serves instead could "
+            "not be read (OSError: clickhouse down)",
+        ),
     ],
     ids=["saved-configuration-embeds", "saved-configuration-unopened", "not-read"],
 )
@@ -229,7 +234,13 @@ def test_a_missing_environment_key_is_a_warn_where_a_saved_configuration_serves_
         monkeypatch, LOOM_EMBEDDING_MODEL="text-embedding-3-large", LOOM_LLM_PROVIDER="fake"
     )
     embeds = SavedEmbedder("gemini-embedding-001", None) if opened else None
-    problems = collect_problems(s, HealthState(env={}, models_served=served, saved_embedder=embeds))
+    state = HealthState(
+        env={},
+        models_served=served,
+        saved_embedder=embeds,
+        models_unread="" if served is False else "OSError: clickhouse down",
+    )
+    problems = collect_problems(s, state)
     p = _by_code(problems, "embedder_key_missing")
     assert p.severity == "warn"
     assert "needs OPENAI_API_KEY, which the environment does not set" in p.message

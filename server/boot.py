@@ -1262,30 +1262,21 @@ async def held_configurations(ch: Any) -> tuple[list[dict[str, Any]], bool]:
         return await provider_configuration.configurations(ch=ch), False
 
 
-async def held_configuration_rows(ch: Any) -> list[dict[str, Any]] | None:
+async def held_configuration_rows(ch: Any) -> list[dict[str, Any]]:
     """The rows of `held_configurations`; an empty list when there is no table or database
-    yet, as before the first migrations nothing is saved; None when they cannot be read.
-    The boot's early embedder check (`environment_models_served`) and `loom doctor` both
-    read them."""
+    yet, as before the first migrations nothing is saved. Any other failure is raised, for
+    the caller to grade. The boot's early embedder check (`require_environment_embedder`)
+    and `loom doctor` both read them."""
     from server.core.ch import BEFORE_MIGRATIONS_CODES
     from server.core.ch_errors import error_code
 
     try:
         rows, _ = await held_configurations(ch)
-    except Exception as e:  # noqa: BLE001 — an unread store answers None, for the caller to grade
-        return [] if error_code(e) in BEFORE_MIGRATIONS_CODES else None
+    except Exception as e:
+        if error_code(e) in BEFORE_MIGRATIONS_CODES:
+            return []
+        raise
     return rows
-
-
-async def environment_models_served(ch: Any) -> bool | None:
-    """Whether the environment's model settings and keys are the ones served, read from
-    `held_configuration_rows`: True when no configuration saved in Settings → Models &
-    keys is committed, or a reset to the environment's is, and before the first
-    migrations; False when a saved one is committed; None when the rows cannot be read."""
-    from server.insights.domain.provider_setup import environment_serves
-
-    rows = await held_configuration_rows(ch)
-    return None if rows is None else environment_serves(rows)
 
 
 async def _admit(ch: Any, *, discard_failed: bool) -> dict[str, Any] | None:
@@ -2023,19 +2014,26 @@ def _refuse_embedder(refused: Exception) -> NoReturn:
 
 async def require_environment_embedder(ch: Any) -> None:
     """Raise `embedder_refusal` before this process enrolls as a provider participant, when
-    the environment's embedder cannot embed and `environment_models_served` is True. Return
-    otherwise: a committed saved configuration, or rows that cannot be read (None), leave
-    the refusal to `require_embedder`. Under the Postgres authority it reads Postgres
-    before `require_storage_authority`, so it first refuses a Postgres that is not the
-    deployment ClickHouse records, as `start_postgres` does: another deployment's
-    configurations would decide the refusal. Neither writes. Why it runs before enrolling:
-    docs/architecture/llm-architecture.md#selection."""
+    the environment's embedder cannot embed and the environment's model settings and keys
+    are the ones served (`held_configuration_rows`): no configuration saved in Settings →
+    Models & keys is committed, a reset to the environment's is, or there is no table or
+    database yet. Return otherwise: a committed saved configuration, or rows that cannot
+    be read, leave the refusal to `require_embedder`. Under the Postgres authority it
+    reads Postgres before `require_storage_authority`, so it first refuses a Postgres that
+    is not the deployment ClickHouse records, as `start_postgres` does: another
+    deployment's configurations would decide the refusal. Neither writes. Why it runs
+    before enrolling: docs/architecture/llm-architecture.md#selection."""
     from server.core import pg_profile
+    from server.insights.domain.provider_setup import environment_serves
 
     if (refused := embedder_refusal()) is None:
         return
     await pg_profile.check_recorded_deployment(ch)
-    if await environment_models_served(ch):
+    try:
+        rows = await held_configuration_rows(ch)
+    except Exception:  # noqa: BLE001 — rows that cannot be read leave the refusal to require_embedder
+        return
+    if environment_serves(rows):
         _refuse_embedder(refused)
 
 

@@ -297,41 +297,38 @@ async def test_an_environment_embedder_that_can_embed_reads_nothing(
     assert reads == []
 
 
+_UNREAD = Exception("Code: 210. DB::NetException: Connection refused. (NETWORK_ERROR)")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("answer", "served"),
+    ("answer", "rows"),
     [
-        ([], True),
-        ([_RESET, _ACTIVE], True),
-        ([_QUEUED], True),
-        ([_ACTIVE], False),
-        ([_QUEUED, _ACTIVE], False),
-        (_NOTHING_SAVED, True),
+        ([_QUEUED, _ACTIVE], [_QUEUED, _ACTIVE]),
+        (_NOTHING_SAVED, []),
         (
             Exception("Code: 81. DB::Exception: Database loom does not exist. (UNKNOWN_DATABASE)"),
-            True,
+            [],
         ),
-        (Exception("Code: 210. DB::NetException: Connection refused. (NETWORK_ERROR)"), None),
+        (_UNREAD, _UNREAD),
     ],
-    ids=[
-        "none-saved",
-        "reset-to-environment",
-        "pending-only",
-        "saved",
-        "pending-over-saved",
-        "no-table",
-        "no-database",
-        "unread",
-    ],
+    ids=["rows", "no-table", "no-database", "unread"],
 )
-async def test_whether_the_environments_models_serve_is_read_once_for_the_boot_and_the_doctor(
-    monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Exception, served: bool | None
+async def test_the_configuration_rows_the_boot_and_the_doctor_share(
+    monkeypatch: pytest.MonkeyPatch,
+    answer: list[dict[str, Any]] | Exception,
+    rows: list[dict[str, Any]] | Exception,
 ) -> None:
-    """The one reading the early embedder check and `loom doctor` share: the committed row
-    decides, no table or database counts as nothing saved, and any other failure is
-    unknown, which neither caller reads as nothing saved."""
+    """The read the early embedder check and `loom doctor` share: the rows as stored, read
+    in order; no table or database is nothing saved; any other failure is raised, so the
+    doctor can say why, and neither caller reads it as nothing saved."""
     reads = _saved(monkeypatch, answer)
-    assert await boot.environment_models_served(object()) is served
+    if isinstance(rows, Exception):
+        with pytest.raises(Exception) as raised:
+            await boot.held_configuration_rows(object())
+        assert raised.value is rows
+    else:
+        assert await boot.held_configuration_rows(object()) == rows
     assert reads == [True]
 
 

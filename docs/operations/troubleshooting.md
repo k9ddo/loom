@@ -228,15 +228,22 @@ lists the checks that prove a call reached the intended provider.
   shows `problem:embedder_key_missing`. It is a FAIL for the environment's embedder when
   no configuration saved in Settings → Models & keys is active (none saved, or a
   deployment no server has booted yet), and a FAIL naming the saved configuration when
-  one is active and neither it nor the environment holds the key its embedder needs. It
-  is a WARN when the saved embedder has its key and only the environment's lacks one, when
-  that secret does not open the saved configuration, or when the doctor cannot read the
-  saved configurations. With a saved configuration, the server's own log line says which
-  embedder it loaded.
+  one is active and neither it nor the environment holds the key its embedder needs, or
+  it saves that key empty. It is a WARN when the saved embedder has its key and only the
+  environment's lacks one, when that secret does not open the saved configuration, or
+  when the doctor cannot read the saved configurations, naming what stopped the read.
+  With a saved configuration, the server's own log line says which embedder it loaded.
 - **Fix:** set the key in the environment of every server and workers process, or save
-  it in Settings → Models & keys on a server that still runs, then restart. Or choose an
-  embedder that needs no key (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own
-  endpoint); that is a new vector space, so rebuild stored vectors
+  it in Settings → Models & keys on a server that still runs, then restart. The
+  environment's key does not replace a key the saved configuration saves empty, which a
+  save accepts only behind a keyless inference gateway: save the key in Settings →
+  Models & keys on a server that still runs, or, where none runs, start one with the
+  gateway that configuration was saved under (`LOOM_INFERENCE_TOKEN_URL`, or
+  `LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer`;
+  [through an inference gateway](../getting-started/models-and-keys.md#through-an-inference-gateway)),
+  which needs no key, and save it there. Or choose an embedder that needs no key
+  (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own endpoint); that is a new
+  vector space, so rebuild stored vectors
   ([models and keys](../getting-started/models-and-keys.md)). Vectors written under
   `fake-ngram-*` stay out of a search by meaning until they are rebuilt under the served
   model: [embedding key at boot](./upgrades.md#embedding-key-at-boot) names the step for

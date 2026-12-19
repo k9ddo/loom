@@ -190,8 +190,13 @@ class HealthState:
     # Whether the model settings and keys graded here are the ones the deployment serves:
     # True in a server process, which grades what it loaded. The doctor grades the
     # environment's: True when no configuration saved in Settings → Models & keys is
-    # active, False when one is, None when it could not read which.
+    # active, and when one is but the gateway check refuses it (`refused_configuration`),
+    # as a server then keeps the environment's; False when one is active and applied;
+    # None when it could not read which.
     models_served: bool | None = True
+    # Where `models_served` is None, why the doctor could not read which configuration
+    # serves ("<ExceptionType>: <message>", or what is not set).
+    models_unread: str = ""
     # Where a saved configuration serves (`models_served` False), its embedder as the
     # doctor read it from the envelope; None in a server, and where the doctor's
     # LOOM_JWT_SECRET does not open the envelope.
@@ -287,9 +292,10 @@ def _saved_serves(state: HealthState) -> str:
             f"{state.saved_embedder.model} instead"
         )
     if state.models_served is None:
+        why = f" ({state.models_unread})" if state.models_unread else ""
         return (
             "whether a configuration saved in Settings → Models & keys serves instead "
-            "could not be read"
+            f"could not be read{why}"
         )
     return ""
 
@@ -493,6 +499,15 @@ def _llm_problems(settings: Any, state: HealthState) -> list[Problem]:
     return []
 
 
+# How to end the hold of a saved configuration the gateway check refuses: the
+# `model_configuration_refused` problem and the session-search gap it leaves
+# (`ops.session_search_checks`) both print it.
+MODEL_CONFIGURATION_REFUSED_FIX = (
+    "Save one whose endpoints are in LOOM_INFERENCE_GATEWAY_HOSTS (Settings, "
+    "Models & keys), or reset it to the environment's."
+)
+
+
 def _runtime_problems(state: HealthState) -> list[Problem]:
     out: list[Problem] = []
     if state.refused_configuration:
@@ -506,8 +521,7 @@ def _runtime_problems(state: HealthState) -> list[Problem]:
                 "replacement is saved or the configuration is reset; one that needs a "
                 "rebuild is then held as a model change (503 MODEL_CHANGE_IN_PROGRESS) "
                 "until it is applied.",
-                "Save one whose endpoints are in LOOM_INFERENCE_GATEWAY_HOSTS (Settings, "
-                "Models & keys), or reset it to the environment's.",
+                MODEL_CONFIGURATION_REFUSED_FIX,
                 source="runtime",
             )
         )
