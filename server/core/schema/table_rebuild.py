@@ -500,6 +500,8 @@ def swap_in(ch: Any, table: str) -> None:
     twin, pre = table + TWIN_SUFFIX, table + PRE_SUFFIX
     try:  # an insert still in the async queue at the swap fails with code 741
         flush_async_queue(ch, table)
+    except Interrupted:
+        raise
     except Exception as e:  # noqa: BLE001 - a narrower window, not a precondition
         log("could not flush the async insert queue:", str(e)[:120])
     with signals_deferred():
@@ -508,6 +510,8 @@ def swap_in(ch: Any, table: str) -> None:
     log(f"EXCHANGED: loom.{table} has the target layout; the old table is loom.{pre}")
     try:
         ch.command(f"SYSTEM STOP MERGES loom.{pre}")
+    except Interrupted:
+        raise
     except Exception as e:  # noqa: BLE001 - merges on the rollback copy only cost a re-copy
         log("could not stop merges on the rollback copy:", str(e)[:120])
 
@@ -521,13 +525,17 @@ def guidance(
     *,
     steps: bool = False,
     settled: bool | None = True,
+    copied_back: bool | None = True,
+    since: int | None = None,
 ) -> str:
     """The next step from what the three names hold. `live` / `twin` / `pre`: None
     when the name is absent, else whether it holds the target layout; `run` is the
     tool's command line up to its flags; `steps`: the declaring file has steps on the
-    old layout, whose run after a swap reads the rollback copy; `settled`: after a swap,
-    False when this run stopped before its post-swap delta copies, None when it is not the
-    run that swapped, which alone knows. Pure."""
+    old layout, whose run after a swap reads the rollback copy. `settled`, after a swap:
+    True (the default) when the run that swapped ran its post-swap delta copies or the
+    tool has none, False when this run stopped before them, None when it is not the run
+    that swapped, which alone knows. `copied_back`, after a rollback's exchange, likewise
+    for its copies back, `since` the version they start from. Pure."""
     tw, pr = f"loom.{table}{TWIN_SUFFIX}", f"loom.{table}{PRE_SUFFIX}"
     if live is None:
         return f"loom.{table} is absent: inspect {tw} and {pr} by hand before anything else"
@@ -570,7 +578,22 @@ def guidance(
     if live:
         return "on the target layout; nothing to do"
     if pre:
-        return f"rolled back: `{run} --drop-pre-rebuild --yes` drops the new-layout copy {pr}"
+        # The copies back bring the rows written to the new layout since the swap: until
+        # they ran, dropping it would lose those.
+        alone = f"rows written to the new layout since the swap may be only in {pr}"
+        if copied_back is False:
+            return (
+                f"rolled back, then stopped before its copies back: {alone}. "
+                f"`{run} --rollback --since {since} --yes` copies them, then "
+                f"`{run} --drop-pre-rebuild --yes` drops the new-layout copy"
+            )
+        dropped = f"rolled back: `{run} --drop-pre-rebuild --yes` drops the new-layout copy {pr}"
+        if copied_back is None:
+            dropped += (
+                f" once the rollback logged `ROLLED BACK:`; before it {alone}, so run "
+                f"`{run} --rollback --since <v> --yes` first, <v> from its `rollback:` line"
+            )
+        return dropped
     if pre is not None:
         return (
             f"{pr} holds an earlier layout and blocks a new run: `{run} --drop-pre-rebuild --yes`"

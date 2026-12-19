@@ -473,6 +473,8 @@ def test_a_successful_rebuild_names_its_next_step_and_a_rollback_names_none(
     assert _run(ch, "--yes") == tool.OK
     step = _next(capsys.readouterr().out)
     assert "--rollback --yes" in step and "--drop-pre-rebuild --yes" in step
+    # The run that swapped ran both deltas: the drop is not held to a condition.
+    assert "before its post-swap delta copies" not in step and "once the run that" not in step
     assert _run(ch, "--rollback", "--yes") == tool.OK
     assert _next(capsys.readouterr().out) == ""
     assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.OK
@@ -482,12 +484,12 @@ def test_a_successful_rebuild_names_its_next_step_and_a_rollback_names_none(
     assert "nothing to do" in _next(capsys.readouterr().out)
 
 
-def test_a_run_stopped_before_its_post_swap_deltas_names_the_rollback_alone(
+def test_a_run_stopped_before_its_post_swap_deltas_names_the_rollback_first(
     capsys: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rows written in the seconds around the exchange may be in the old table alone until
     the post-swap delta copies ran, and which parts those copied is the swapping run's to
-    know: a run stopped between the exchange and them names the rollback, never the drop,
+    know: a run stopped between the exchange and them names the rollback before the drop,
     and a later run's report keeps the drop to a run that logged both deltas."""
     copies = tool.Rebuild.copy_new
 
@@ -529,6 +531,96 @@ def test_a_signal_held_over_the_exchange_names_the_rollback_first(capsys: Any) -
     _rollback_first(_next(capsys.readouterr().out))
 
 
+class _CopyBackStopped(_CH):
+    """A rollback's first copy back taken by a signal while `stop` holds; the copies'
+    parameters kept."""
+
+    stop = True
+
+    def __init__(self, **tables: dict[str, Any]) -> None:
+        super().__init__(**tables)
+        self.sent: list[Any] = []
+
+    def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
+        if stmt.startswith("INSERT INTO loom.code_test_facets "):
+            if self.stop:
+                raise tr.Interrupted("signal 15")
+            self.sent.append(parameters)
+        super().command(stmt, parameters, settings)
+
+
+def test_a_rollback_stopped_after_its_exchange_is_finished_from_its_version(
+    capsys: Any,
+) -> None:
+    """The copies back bring the rows written to the new layout since the swap, and only
+    the rollback's log shows whether they ran: one stopped between its exchange and them
+    names `--since` with its version before the drop; `--rollback` again refuses a second
+    exchange, and with `--since` copies from that version without one."""
+    ch = _CopyBackStopped(
+        code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(OLD, 3)
+    )
+    assert _run(ch, "--rollback", "--yes") == tr.INTERRUPTED
+    out = capsys.readouterr().out
+    assert "the rows at version 3 or later copied" in out
+    step = _next(out)
+    assert "stopped before its copies back" in step
+    order = [step.index(f) for f in ("--rollback --since 3 --yes`", "--drop-pre-rebuild --yes`")]
+    assert order == sorted(order)
+    assert ch.t["code_test_facets"]["layout"] == OLD
+    ch.stop, ch.commands = False, []
+    assert _run(ch, "--rollback", "--yes") == tool.REFUSED and ch.commands == []
+    later = _next(capsys.readouterr().out)
+    assert "once the rollback logged `ROLLED BACK:`" in later and "--since <v> --yes`" in later
+    assert _run(ch, "--rollback", "--since", "3") == tool.UNCONFIRMED and ch.commands == []
+    assert _run(ch, "--rollback", "--since", "3", "--yes") == tool.OK
+    assert not any(c.startswith("EXCHANGE") for c in ch.commands)
+    assert ch.sent == [{"v": 3}, {"v": 3}] and ch.t["code_test_facets"]["layout"] == OLD
+
+
+def test_a_rollback_stopped_after_its_copies_back_names_the_drop(capsys: Any) -> None:
+    class _Taken(_CH):
+        def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
+            if stmt.startswith("SYSTEM START MERGES"):
+                raise tr.Interrupted("signal 15")
+            super().command(stmt, parameters, settings)
+
+    ch = _Taken(code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(OLD, 3))
+    assert _run(ch, "--rollback", "--yes") == tr.INTERRUPTED
+    step = _next(capsys.readouterr().out)
+    assert step.startswith("rolled back: `") and "--since" not in step
+
+
+@pytest.mark.parametrize("stmt", ["SYSTEM FLUSH ASYNC INSERT QUEUE", "SYSTEM STOP MERGES"])
+def test_a_signal_beside_the_exchange_stops_the_run_there(stmt: str, capsys: Any) -> None:
+    """A failed flush before the exchange or merge stop after it is logged and the run goes
+    on; a signal there stops it, rather than leaving the next one to land in the post-swap
+    deltas with no next step."""
+
+    class _Taken(_CH):
+        def command(self, s: str, parameters: Any = None, settings: Any = None) -> None:
+            if s.startswith(stmt):
+                raise tr.Interrupted("signal 15")
+            super().command(s, parameters, settings)
+
+    ch = _Taken(code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == tr.INTERRUPTED
+    assert not any("FROM loom.code_test_facets_pre_rebuild" in c for c in ch.commands)
+    exchanged = any(c.startswith("EXCHANGE") for c in ch.commands)
+    assert exchanged == (stmt == "SYSTEM STOP MERGES")
+    if exchanged:
+        _rollback_first(_next(capsys.readouterr().out))
+
+
+def test_since_finishes_only_a_rollback_that_ran_its_exchange(capsys: Any) -> None:
+    ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(OLD, 3))
+    assert _run(ch, "--rollback", "--since", "3", "--yes") == tool.REFUSED
+    assert ch.commands == [] and "--since finishes a rollback" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        _run(ch, "--since", "3", "--yes")
+    with pytest.raises(SystemExit):
+        _run(ch, "--rollback", "--since", "-1", "--yes")
+
+
 def test_the_next_step_follows_what_the_three_names_hold() -> None:
     g = lambda live, twin, pre: tr.guidance("t", "run", live, twin, pre)  # noqa: E731
     assert "RENAME TABLE loom.t_rebuild TO loom.t_pre_rebuild" in g(True, False, None)
@@ -537,6 +629,7 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     assert "`run --rollback --yes`" in g(True, None, False)
     assert "nothing to do" in g(True, None, None)
     assert "`run --drop-pre-rebuild --yes`" in g(False, None, True)
+    assert "--since" not in g(False, None, True)
     assert "`run --restart --yes`" in g(False, True, None)
     assert "`run --restart --yes`" in g(False, False, None)
     assert "by hand" in g(None, True, False)
@@ -552,6 +645,12 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     later = tr.guidance("t", "run", True, None, False, steps=True, settled=None)
     assert "keeps it once the run that swapped logged both" in later
     assert "a run stopped after them is finished first by `run --yes`" in later
+    # Likewise the rollback that exchanged knows whether its copies back ran.
+    back = tr.guidance("t", "run", False, None, True, copied_back=False, since=7)
+    assert "`run --rollback --since 7 --yes` copies them, then `run --drop-pre-rebuild" in back
+    later = tr.guidance("t", "run", False, None, True, copied_back=None)
+    assert later.startswith("rolled back: `run --drop-pre-rebuild --yes`")
+    assert "once the rollback logged `ROLLED BACK:`" in later
 
 
 def test_the_tool_reports_the_layouts_as_on_or_off_target(capsys: Any) -> None:

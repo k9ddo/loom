@@ -10073,8 +10073,9 @@ in ClickHouse as before.
      is a step on the old key: the tool runs it on the live table before its copy and
      again before its swap, then reads the old table into the new one with it after the
      swap, for a removal written in the last seconds before the exchange; a run stopped
-     after its exchange finishes with `--yes`, which runs it that way again. Loom Lite
-     runs it before its copy; the runner skips it after the tool's swap, where N-1 writes
+     after both of its post-swap delta copies finishes with `--yes`, which runs it that
+     way again. Loom Lite runs it before its copy; the runner skips it after the tool's
+     swap, where N-1 writes
      on the new key. Its tombstone is never an edge's newest row under the old key, so it
      changes no read there; a rerun on the old key writes nothing, and a repeat after the
      swap writes rows the new key collapses. From the post-swap step on, every build reads

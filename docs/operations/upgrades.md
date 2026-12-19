@@ -639,7 +639,9 @@ Upgrading to the first release after 1.4 does not roll: it is
      the rename the exchange left undone, and the run's log does not show both of its
      `post-swap delta rows:` lines, rows written during the exchange may be only in the old
      table. Run that rename first, then `--rollback --yes`, which copies the rows written
-     since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again.
+     since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again. A rollback
+     stopped part way names `--rollback --since <v> --yes` in its `next:` line: run it
+     before the drop.
    - Some refusals wait for an earlier pending file. A `--yes` that stops on
      `does not restate its columns (differs on [...])` can need a column that file adds,
      as migration 272's rebuild of `operator_edges` needs migration 257's. A precheck can
@@ -1289,8 +1291,8 @@ upgrade to v1.4.2 first with the [upgrade procedure](#upgrade-procedure), which 
    migration 257 adds, and the command migration 200's check names past a million turns
    needs the table migration 199 creates. After step 5, clear each with step 2's
    `loom migrate --target` from the new build, then run the dry run again until it passes.
-   Size the stop first: past a million turns, which this counts as migration 200 does
-   (name the database `LOOM_CH_DATABASE` sets), the stop also lasts
+   Size the stop first: past a million turns, which this counts as migration 200's check
+   does (name the database `LOOM_CH_DATABASE` sets), the stop also lasts
    `loom lexical-stats-rebuild --backfill`, about 180 minutes per 100 million turns:
 
    ```sql
