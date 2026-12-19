@@ -13004,16 +13004,15 @@ in ClickHouse as before.
      a single Compose server or with one workers replica nothing serves until the key is
      set ([upgrades](../operations/upgrades.md#embedding-key-at-boot)). The key changes
      no embedding-space field, so N then rolls. `loom reembed`,
-     `loom code backfill --embed` and a rewrite of each document
-     (`loom rechunk --source-uri` for a text document, `knowledge.ingest` of its original
-     for an ingested file) rebuild N-1's `fake-ngram-<dim>` memory, entity, conversation,
-     code chunk and document vectors. No command rebuilds its memory chunks, session and
+     `loom code backfill --embed`, `loom rechunk --apply` per namespace and a new
+     `knowledge.ingest` of each file it names to ingest again rebuild N-1's
+     `fake-ngram-<dim>` memory, entity, conversation, code chunk and document vectors. No command rebuilds its memory chunks, session and
      entity summaries, categories, code summaries or cached code answers, which stay out
      of a search by meaning until a write replaces them under the served model.
      `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` instead keeps serving every fake row and is
      published as any other embedding-space change; a real embedder chosen after it in
-     Settings → Models & keys runs the provider rebuild, which embeds every row of every
-     vector table again, the `fake-ngram-<dim>` rows included
+     Settings → Models & keys runs the provider rebuild, which embeds every store searched
+     by meaning again, the `fake-ngram-<dim>` rows included
      ([rebuild staging](provider-reconfiguration.md#rebuild-staging)). N's `compatible`
      embedder needs no key, where N-1 serves a keyless one with the fake: while both
      serve, N-1 writes `fake-ngram-<dim>` rows and N writes under the endpoint's model

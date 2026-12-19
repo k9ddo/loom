@@ -418,10 +418,10 @@ Two ways through:
   publishes it (`loom deployment publish --yes`) and a Helm upgrade carries a new
   `mustMatchChange.publish` token ([kubernetes](./kubernetes.md)). Search ranks by
   character overlap until a real embedder replaces it. Choosing that embedder in
-  Settings → Models & keys runs the provider rebuild, which embeds every row of every
-  vector table again under it, the `fake-ngram-<dim>` rows included
+  Settings → Models & keys runs the provider rebuild, which embeds every store searched
+  by meaning again under it, the `fake-ngram-<dim>` rows included
   ([rebuild staging](../architecture/provider-reconfiguration.md#rebuild-staging)): this
-  is the way that rebuilds every store. The dashboard refuses an embedding change while a
+  is the way that rebuilds every such store. The dashboard refuses an embedding change while a
   vector table is not a local MergeTree table.
 
 A search by meaning reads only the vectors of the model it serves. After the first way,
@@ -432,13 +432,11 @@ these rebuild the stores they cover
 - `loom code backfill --org <org> --namespace <ns> --embed`: a code index, read again at
   its branch tip, each chunk without a vector of the served model embedded
   ([code index operations](./code-index-operations.md#first-index)).
-- Documents, one at a time: a text document with
-  `loom rechunk --org <org> --namespace <ns> --source-uri <uri> --apply`, an ingested
-  file with a new `knowledge.ingest` of its original (`GET /v1/knowledge.download`
-  serves it). `knowledge.inspect` counts each document's chunks under another model
-  ([inspecting a namespace's documents](../features/knowledge.md#inspecting-a-namespaces-documents)).
-  Without `--source-uri`, `loom rechunk` rewrites each ingested file as a text document,
-  which clears its format, parser, coverage and ingestion.
+- `loom rechunk --org <org> --namespace <ns> --apply`: the namespace's text documents.
+  It skips each file `knowledge.ingest` stored and names it under `to ingest again:`; a
+  new `knowledge.ingest` of its original (`GET /v1/knowledge.download` serves it)
+  embeds it again
+  ([re-chunking](../features/knowledge.md#re-chunking-stored-documents)).
 
 No command rebuilds the other stores the older build wrote under `fake-ngram-<dim>`. The
 verbatim conversation chunks (`loom.memory_chunks`), session and entity summaries,
