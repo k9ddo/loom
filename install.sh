@@ -484,7 +484,7 @@ main() {
     # A CPU can take many minutes to read Loom's extraction prompt; the hosted default
     # would cut it short. An attempt that long outlasts the retry budget, so a call that
     # timed out is not tried again, and the extraction queue's pass (its lease follows)
-    # fits about two calls.
+    # holds one call at the timeout and a shorter second one.
     set_env LOOM_LLM_REQUEST_TIMEOUT_S 1800
     set_env LOOM_EXTRACTION_QUEUE_MAX_BATCHES_PER_PASS 1
     set_env LOOM_EXTRACTION_QUEUE_MAX_PASS_SECONDS 3600

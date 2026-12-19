@@ -56,10 +56,14 @@ PLACEHOLDER_MODEL: Final = "-"
 # The request of every judge that goes through bench/judges.py: it fixes the
 # temperature and the JSON-object mode.
 _ACHAT: Final = "bench.judges:achat"
-# How `achat` reads a chat-completions reply: the text after a leading reasoning block.
+# How `achat` builds a chat-completions request and reads its reply: the text after a
+# leading reasoning block, and a reply that reasoning starved sent once more with room.
 _CHAT_REPLY: Final = (
+    "server.llm.chat_completions:ChatCompletions.payload",
     "server.llm.chat_completions:ChatCompletions.reply",
     "server.llm.chat_completions:_answer",
+    "server.llm.openai:starved",
+    "server.llm.traits:starved_cap",
 )
 _DESIGN_RATIONALE: Final = "bench.design_rationale"
 
