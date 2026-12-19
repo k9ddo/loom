@@ -56,14 +56,20 @@ PLACEHOLDER_MODEL: Final = "-"
 # The request of every judge that goes through bench/judges.py: it fixes the
 # temperature and the JSON-object mode.
 _ACHAT: Final = "bench.judges:achat"
-# How `achat` builds a chat-completions request and reads its reply: the text after a
-# leading reasoning block, and a reply that reasoning starved sent once more with room.
-_CHAT_REPLY: Final = (
+# The chat-completions wire `achat` sends through: the request's fields and the effort
+# and cap it reads, the reply's text after a leading reasoning block, and a reply that
+# reasoning starved sent once more with room. As for every name here, a function these
+# call (the learned traits) counts only when it is named.
+_CHAT_WIRE: Final = (
     "server.llm.chat_completions:ChatCompletions.payload",
+    "server.llm.openai:effort_for",
+    "server.llm.traits:output_cap",
     "server.llm.chat_completions:ChatCompletions.reply",
     "server.llm.chat_completions:_answer",
     "server.llm.openai:starved",
     "server.llm.traits:starved_cap",
+    "server.llm.traits:_reserve_max",
+    "server.llm.traits:note_hidden",
 )
 _DESIGN_RATIONALE: Final = "bench.design_rationale"
 
@@ -116,7 +122,7 @@ REGISTRY: Final[dict[str, JudgeSpec]] = {
         "bench.agent_work_judge",
         prompts=("JUDGE_SYSTEM",),
         prompt_functions=("judge_prompt",),
-        scoring=("judge_rows", _ACHAT, *_CHAT_REPLY, "parse_verdict", "answer_score"),
+        scoring=("judge_rows", _ACHAT, *_CHAT_WIRE, "parse_verdict", "answer_score"),
     ),
     "beam": JudgeSpec(
         "bench.beam",
@@ -128,7 +134,7 @@ REGISTRY: Final[dict[str, JudgeSpec]] = {
             "_judge_chat",
             "_chat",
             _ACHAT,
-            *_CHAT_REPLY,
+            *_CHAT_WIRE,
             "parse_json_object",
             "rubric_score",
             "event_ordering_score",
@@ -162,7 +168,7 @@ REGISTRY: Final[dict[str, JudgeSpec]] = {
             f"{_DESIGN_RATIONALE}.llm:Model.__call__",
             f"{_DESIGN_RATIONALE}.llm:ProviderComplete.__call__",
             _ACHAT,
-            *_CHAT_REPLY,
+            *_CHAT_WIRE,
             f"{_DESIGN_RATIONALE}.llm:parse_json",
             f"{_DESIGN_RATIONALE}.score:readable",
             f"{_DESIGN_RATIONALE}.score:pass_metrics",
@@ -188,14 +194,14 @@ REGISTRY: Final[dict[str, JudgeSpec]] = {
         "bench.locomo_qa",
         models=("_PINNED_JUDGE_MODEL",),
         prompts=("_JUDGE_TEMPLATE", "_JUDGE_ADVERSARIAL_TEMPLATE"),
-        scoring=("judge_label", "_chat", _ACHAT, *_CHAT_REPLY, "parse_judge_label"),
+        scoring=("judge_label", "_chat", _ACHAT, *_CHAT_WIRE, "parse_judge_label"),
     ),
     "longmemeval": JudgeSpec(
         "bench.longmemeval",
         models=("_OFFICIAL_JUDGE_MODEL",),
         prompt_functions=("_official_anscheck_prompt", "_stale_answer_prompt"),
         budgets=(("attempts", "_JUDGE_ATTEMPTS"),),
-        scoring=("_llm_judge", _ACHAT, *_CHAT_REPLY, "_stale_answer_check"),
+        scoring=("_llm_judge", _ACHAT, *_CHAT_WIRE, "_stale_answer_check"),
     ),
     "memory_integrity": JudgeSpec(
         "bench.memory_integrity",
