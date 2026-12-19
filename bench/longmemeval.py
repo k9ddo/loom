@@ -83,7 +83,7 @@ from bench._gate import (
     measurement_fields,
     printed_lines,
 )
-from bench.judges import achat, is_claude, spent_usage
+from bench.judges import achat, count_usage, is_claude, spent_usage
 from bench.raw_sessions import (
     DEFAULT_MARGIN_PP,
     JUDGE_USD,
@@ -435,24 +435,6 @@ class ItemResult:
     namespace: str = ""
     simplified_hypothesis: str = ""
     simplified_by: str = ""
-
-
-def _record_usage(sink: dict | None, payload: dict) -> None:
-    """Accumulate an OpenAI-style `usage` block into `sink` (tin/tout/calls)."""
-    if sink is None or not isinstance(payload, dict):
-        return
-    u = payload.get("usage") or {}
-    sink["tin"] = sink.get("tin", 0) + int(u.get("prompt_tokens") or 0)
-    sink["tout"] = sink.get("tout", 0) + int(u.get("completion_tokens") or 0)
-    sink["calls"] = sink.get("calls", 0) + 1
-
-
-def _record_spent(sink: dict[str, Any] | None, error: BaseException) -> None:
-    """The usage of the replies a failed `achat` was billed for (`spent_usage`) into
-    `sink`, so a retried or abandoned call still counts them."""
-    spent = spent_usage(error)
-    if spent is not None:
-        _record_usage(sink, {"usage": spent})
 
 
 # question_id -> namespace from --reuse-csv (an earlier run's CSV with --keep-namespaces).
@@ -937,13 +919,13 @@ async def _llm_synthesize_answer(
             max_tokens=2048,
             api_key="" if is_claude(model) else api_key,
         )
-        _record_usage(usage_sink, {"usage": usage})
+        count_usage(usage_sink, usage)
         stripped = re.sub(
             r"<thinking>.*?</thinking>", "", text, flags=re.DOTALL | re.IGNORECASE
         ).strip()
         return stripped or text
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
-        _record_spent(usage_sink, e)
+        count_usage(usage_sink, spent_usage(e))
         return f"(synthesis error: {e})"
 
 
@@ -986,7 +968,7 @@ async def _llm_relevance_gate(
         )
         r.raise_for_status()
         _payload = r.json()
-        _record_usage(usage_sink, _payload)
+        count_usage(usage_sink, _payload.get("usage") or {})
         relevant = parse_relevant((_payload["choices"][0]["message"]["content"] or ""), n)
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
         relevant = None
@@ -1025,7 +1007,7 @@ async def _simplify_hypothesis(
         )
         r.raise_for_status()
         _payload = r.json()
-        _record_usage(usage_sink, _payload)
+        count_usage(usage_sink, _payload.get("usage") or {})
         reply = (_payload["choices"][0]["message"]["content"] or "").strip()
         return parse_simplified(reply, fallback=hypothesis), f"model:{model}"
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
@@ -1095,11 +1077,7 @@ async def _stale_answer_check(
         )
         r.raise_for_status()
         data = r.json()
-        if usage_sink is not None:
-            u = data.get("usage") or {}
-            usage_sink["tin"] = usage_sink.get("tin", 0) + int(u.get("prompt_tokens", 0) or 0)
-            usage_sink["tout"] = usage_sink.get("tout", 0) + int(u.get("completion_tokens", 0) or 0)
-            usage_sink["calls"] = usage_sink.get("calls", 0) + 1
+        count_usage(usage_sink, data.get("usage") or {})
         reply = str(data["choices"][0]["message"]["content"] or "").strip().lower()
         return "1" if reply.startswith("yes") else "0"
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
@@ -1138,16 +1116,16 @@ async def _llm_judge(
                 timeout_s=120.0,
                 api_key="" if is_claude(model) else api_key,
             )
-            _record_usage(usage_sink, {"usage": usage})
+            count_usage(usage_sink, usage)
             label = "CORRECT" if "yes" in reply.lower() else "WRONG"
             return label, reply
         except httpx.HTTPStatusError as e:
-            _record_spent(usage_sink, e)
+            count_usage(usage_sink, spent_usage(e))
             last = f"{e.response.status_code} {e}"
             if e.response.status_code != 429 and e.response.status_code < 500:
                 break
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
-            _record_spent(usage_sink, e)
+            count_usage(usage_sink, spent_usage(e))
             last = f"{type(e).__name__}: {e}"
         await asyncio.sleep(2**attempt)
     return None, f"judge error: {last}"

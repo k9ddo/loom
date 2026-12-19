@@ -921,14 +921,15 @@ def _reasoning_bodies(client: str) -> tuple[dict, dict]:
         ("local", cost_accumulator.LOCAL_MODEL_PRICE),
     ],
 )
-@pytest.mark.parametrize("then", ["answer", "refused", "retried"])
+@pytest.mark.parametrize("then", ["answer", "refused", "retried", "starved_again"])
 def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
     monkeypatch: pytest.MonkeyPatch, client: str, price: str, then: str
 ) -> None:
     # A tool's model call under the answer's tool budget, whose reply reasoning starved:
-    # the re-send answers, is refused, or fails once and is retried. Each billed reply
-    # settles the send that bought it, so none is refused and a known charge leaves no
-    # reservation estimate behind.
+    # the re-send answers, is refused, or fails once and is retried, the retry's reply
+    # answering or starved again and re-sent. Each billed reply settles the send that
+    # bought it, so none is refused and a known charge leaves no reservation estimate
+    # behind.
     from server.llm import anthropic, openai, traits
     from server.llm.local import LocalLLMClient
     from server.observability import genai, provider_budget
@@ -940,7 +941,8 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
     if then == "refused":
         replies.append(httpx.Response(400, json={"error": {"message": "bad request"}}))
     else:
-        replies += [httpx.Response(503)] if then == "retried" else []
+        replies += [httpx.Response(503)] if then in ("retried", "starved_again") else []
+        replies += [httpx.Response(200, json=starved)] if then == "starved_again" else []
         replies.append(httpx.Response(200, json=answer))
     span = _Span()
 
@@ -955,7 +957,8 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
         "local": lambda: LocalLLMClient("qwen3:8b"),
     }[client]
 
-    async def check() -> tuple[provider_budget.Budget, Any, Any]:
+    async def check() -> tuple[provider_budget.Budget, Any, Any, Any]:
+        result = None
         async with _hooked(lambda _: replies.pop(0)) as hooked:
             monkeypatch.setattr(anthropic, "_http_client", lambda: hooked)
             monkeypatch.setattr(openai, "_http_client", lambda: hooked)
@@ -966,20 +969,27 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
                 with raised if then == "refused" else contextlib.nullcontext():
                     with provider_budget.limited(1) as budget:
                         with cost_accumulator.isolated_op() as tool_ledger:
-                            await make().complete("s", "u", max_tokens=10)
-        return budget, answer_ledger, tool_ledger
+                            result = await make().complete("s", "u", max_tokens=10)
+        return budget, answer_ledger, tool_ledger, result
 
-    budget, answer_ledger, tool_ledger = asyncio.run(check())
+    budget, answer_ledger, tool_ledger, result = asyncio.run(check())
     assert replies == []
     reported = {
         "answer": [True, True],
         "refused": [True, False],
         "retried": [True, False, True],
+        "starved_again": [True, False, True, True],
     }[then]
     assert [sent.reported for sent in budget.sends] == reported
     assert not budget.refused and budget.unreserved == 0
     billed = [sent for sent in budget.sends if sent.reported]
-    usage = [(40, 10), (40, 7)][: len(billed)]
+    # (prompt, output) of each billed reply, in the order the call read them.
+    usage = {
+        "answer": [(40, 10), (40, 7)],
+        "refused": [(40, 10)],
+        "retried": [(40, 10), (40, 7)],
+        "starved_again": [(40, 10), (40, 10), (40, 7)],
+    }[then]
     each = [
         cost_accumulator.turn_cost_usd(price, input_tokens=i, output_tokens=o) for i, o in usage
     ]
@@ -994,3 +1004,6 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
     # The span counts every billed reply, also when the call failed, and costs their rows.
     assert span.attrs["gen_ai.usage.input_tokens"] == 40 * len(billed)
     assert span.attrs["gen_ai.usage.cost"] == pytest.approx(sum(each))
+    # And the call's result counts the tokens of every billed reply.
+    if then != "refused":
+        assert (result.tokens_in, result.tokens_out) == tuple(map(sum, zip(*usage, strict=True)))

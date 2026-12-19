@@ -66,7 +66,7 @@ from typing import Any
 
 import httpx
 
-from bench.judges import achat, is_claude, spent_usage
+from bench.judges import achat, count_usage, is_claude, spent_usage
 
 try:
     from bench._gate import (
@@ -1112,18 +1112,10 @@ async def _chat(
         )
     except Exception as e:
         # Re-raised: a reply billed before the failure counts before the caller gives up.
-        _count(usage, spent_usage(e))
+        count_usage(usage, spent_usage(e))
         raise
-    _count(usage, u)
+    count_usage(usage, u)
     return reply
-
-
-def _count(usage: dict[str, int], used: dict[str, int] | None) -> None:
-    """One call's tokens into the caller's `usage`."""
-    if used is not None:
-        usage["tin"] += used["prompt_tokens"]
-        usage["tout"] += used["completion_tokens"]
-        usage["calls"] += 1
 
 
 async def judge_label(

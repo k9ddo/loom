@@ -488,14 +488,15 @@ def test_each_request_of_a_re_sent_call_is_priced_on_its_own_prompt() -> None:
     gpt-5.4's base rate, not the long-context rate their sum would cross, and the span
     counts both."""
     from server.llm import openai as openai_mod
+    from server.llm.billing import Billed
 
     starved = openai_mod.Reply("", 200_000, 1_000, 0, 1_000, "length")
     answer = openai_mod.Reply("hi", 200_000, 2_000, 0, 500, "stop")
     span: dict = {}
     acc = cost.begin_op()
-    billed = openai_mod.Billed("gpt-5.4")
-    billed.add(starved)
-    billed.add(answer)
+    billed = Billed("gpt-5.4")
+    billed.add(starved.usage)
+    billed.add(answer.usage)
     billed.record(_Gen(span))
     base_in, base_out = cost.price_per_1k_tokens("gpt-5.4")
     assert acc.llm_calls == 2

@@ -80,7 +80,7 @@ from bench.bench_namespaces import (
     register_bench_namespace,
     remember_bench_namespace,
 )
-from bench.judges import achat, is_claude, spent_usage
+from bench.judges import achat, count_usage, is_claude, spent_usage
 
 # The agent study's question type; BEAM's own `Question` below is the probing question.
 from bench.raw_sessions import (
@@ -541,18 +541,10 @@ async def _chat(
     except Exception as e:
         # Re-raised: a reply billed before the failure counts before the caller retries
         # the call or gives up on it.
-        _count(usage, spent_usage(e))
+        count_usage(usage, spent_usage(e))
         raise
-    _count(usage, used)
+    count_usage(usage, used)
     return text
-
-
-def _count(usage: dict[str, int] | None, used: dict[str, int] | None) -> None:
-    """One call's tokens into the caller's `usage`."""
-    if usage is not None and used is not None:
-        usage["tin"] += used["prompt_tokens"]
-        usage["tout"] += used["completion_tokens"]
-        usage["calls"] += 1
 
 
 async def _judge_chat(

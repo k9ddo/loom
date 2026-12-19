@@ -142,11 +142,14 @@ def test_bench_efficiency_summary_and_usage_sink() -> None:
         and b.efficiency_summary([])["tokens_per_memory"] == 0.0
     )
 
+    from bench.judges import count_usage
+
     sink: dict[str, int] = {}
-    b._record_usage(sink, {"usage": {"prompt_tokens": 10, "completion_tokens": 2}})
-    b._record_usage(sink, {"usage": {"prompt_tokens": 5}})
-    b._record_usage(sink, {"no": "usage"})
-    b._record_usage(None, {"usage": {"prompt_tokens": 99}})
+    count_usage(sink, {"prompt_tokens": 10, "completion_tokens": 2})
+    count_usage(sink, {"prompt_tokens": 5})
+    count_usage(sink, {})  # a reply without a usage block still counts its call
+    count_usage(sink, None)  # a failed call billed for no reply counts nothing
+    count_usage(None, {"prompt_tokens": 99})
     assert sink == {"tin": 15, "tout": 2, "calls": 3}
 
 

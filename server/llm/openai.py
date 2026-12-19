@@ -13,7 +13,7 @@ report and the content capture.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar, Protocol
 
 import httpx
@@ -24,6 +24,7 @@ from server.clients._retry import unavailable_after_retries
 from server.core.provider_keys import provider_key
 from server.llm import customer, gateway, traits
 from server.llm._retry import retrying
+from server.llm.billing import Billed, Usage
 from server.llm.client import LLMResult
 
 
@@ -60,6 +61,12 @@ class Reply:
     @property
     def starved(self) -> bool:
         return is_starved(self.stop_reason, self.text)
+
+    @property
+    def usage(self) -> Usage:
+        """Its tokens as the ledger prices them: the prompt count includes the cached
+        share, which bills at a discount."""
+        return Usage(self.tokens_in - self.cached_in, self.tokens_out, cache_read=self.cached_in)
 
 
 def is_starved(stop_reason: str, text: str) -> bool:
@@ -290,55 +297,6 @@ async def _post(
     return r
 
 
-@dataclass
-class Billed:
-    """The replies a call was billed for, the answer last, and what the ledger booked."""
-
-    # The price-table name the call reports under.
-    model: str
-    replies: list[Reply] = field(default_factory=list)
-    cost_usd: float = 0.0
-
-    def add(self, reply: Reply) -> None:
-        """Books `reply` as soon as it is read, before the call sends again: an answer's
-        tool budget settles a charge on the latest send (`provider_budget.observed`), so a
-        reply booked after its re-send would settle on the re-send. One ledger entry per
-        request, since a long-context rate applies to one request's prompt."""
-        self.replies.append(reply)
-        try:
-            from server.observability.cost_accumulator import report_llm
-
-            # The prompt count includes the cached share, which bills at a discount, so
-            # the ledger takes the split.
-            self.cost_usd += report_llm(
-                self.model,
-                reply.tokens_in - reply.cached_in,
-                reply.tokens_out,
-                cache_read=reply.cached_in,
-            )
-        except Exception:  # noqa: BLE001 — cost attribution must not fail the call
-            pass
-
-    def record(self, gen: Any) -> None:
-        """The replies' summed usage, and the cost of their ledger entries, to the call's
-        span. Fail-quiet, so it never replaces the call's error."""
-        if not self.replies:
-            return
-        try:
-            from server.observability.cost_accumulator import is_priced
-
-            reply = spent(self.replies)
-            gen.record_usage(
-                reply.tokens_in,
-                reply.tokens_out,
-                priced=is_priced(self.model),
-                cached_input_tokens=reply.cached_in,
-                cost_usd=self.cost_usd,
-            )
-        except Exception:  # noqa: BLE001 — span attribution must not fail the call
-            pass
-
-
 def _record_content(gen: Any, call: Call, output: str) -> None:
     """The bounded prompt and answer, and the prompt-version link, to the call's span.
     Here rather than at the call sites because this is the only place that holds the
@@ -354,14 +312,14 @@ def _report(gen: Any, model: str, call: Call, reply: Reply) -> None:
     """A one-request call's reply, booked as it is read, and its usage and content to its
     span: for a client that opens a span per request (`server/llm/vertex.py`)."""
     billed = Billed(model)
-    billed.add(reply)
+    billed.add(reply.usage)
     billed.record(gen)
     _record_content(gen, call, reply.text)
 
 
 class OpenAILLMClient:
     # The module that reports this client's usage (usage meter).
-    usage_reporter: ClassVar[str] = "server.llm.openai"
+    usage_reporter: ClassVar[str] = "server.llm.billing"
     provider = "openai"
     # What /v1/health and an error's detail call this client's calls.
     _source = "openai:responses"
@@ -432,28 +390,28 @@ class OpenAILLMClient:
                 # A failure after the retries (or a non-retryable one, or an
                 # unreadable answer) marks the provider failing for /v1/health.
                 with unavailable_after_retries(self.provider, self.model), recording(self._source):
-                    await self._send(call, who, gen, billed)
+                    reply = await self._send(call, who, gen, billed)
             finally:
                 # Also when the call fails after a billed reply (a starved reply whose
                 # re-send was refused or ran out of retries): its span carries that spend.
                 billed.record(gen)
-            _record_content(gen, call, billed.replies[-1].text)
-        reply = spent(billed.replies)
+            _record_content(gen, call, reply.text)
+        total = billed.total()
         return LLMResult(
             text=reply.text,
-            tokens_in=reply.tokens_in,
-            tokens_out=reply.tokens_out,
+            tokens_in=total.tokens_in,
+            tokens_out=total.tokens_out,
             provider=self.provider,
             model=self.model,
-            cached_input_tokens=reply.cached_in,
+            cached_input_tokens=total.cache_read,
             stop_reason=reply.stop_reason,
         )
 
-    async def _send(self, call: Call, who: customer.Customer, gen: Any, billed: Billed) -> None:
-        """Adds every reply the call reads to `billed`, across its retries, the answer
-        last. Within an attempt, a 400 that teaches the model's traits re-sends the call
-        without what it refused, and a reply that reasoning starved is re-sent once with
-        room."""
+    async def _send(self, call: Call, who: customer.Customer, gen: Any, billed: Billed) -> Reply:
+        """The call's answer. Every reply the call reads, across its retries, is added to
+        `billed` as it is read. Within an attempt, a 400 that teaches the model's traits
+        re-sends the call without what it refused, and a reply that reasoning starved is
+        re-sent once with room."""
         client = _http_client()
         wire, model = self._wire, self.model
         url = f"{self._root().rstrip('/')}{wire.path}"
@@ -476,7 +434,7 @@ class OpenAILLMClient:
                     payload = wire.payload(model, call)
                     r = await _post(client, url, headers, payload)
                 reply = self._read(url, r)
-                billed.add(reply)
+                billed.add(reply.usage)
                 traits.note_hidden(model, reply.hidden)
                 cap_field = wire.cap_field(payload)
                 if reply.starved and cap_field:
@@ -486,9 +444,9 @@ class OpenAILLMClient:
                     )
                     r = await _post(client, url, headers, payload)
                     reply = self._read(url, r)
-                    billed.add(reply)
+                    billed.add(reply.usage)
                     traits.note_hidden(model, reply.hidden)
-                return
+                return reply
         raise RuntimeError("LLM retry loop exited without result")
 
     def _read(self, url: str, r: httpx.Response) -> Reply:

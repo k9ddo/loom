@@ -155,7 +155,7 @@ def test_the_assistant_models_are_reported_by_the_answer_loop() -> None:
 
 
 def test_the_local_llm_client_inherits_the_openai_reporter() -> None:
-    assert declared_reporter("server.llm.local", "LocalLLMClient") == "server.llm.openai"
+    assert declared_reporter("server.llm.local", "LocalLLMClient") == "server.llm.billing"
 
 
 def test_a_missing_or_silent_reporter_fails() -> None:

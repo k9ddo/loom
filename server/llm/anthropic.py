@@ -13,11 +13,10 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
-from typing import Any, ClassVar, Final, Literal, NamedTuple
+from typing import Any, ClassVar, Final, Literal
 
 import httpx
 
@@ -27,6 +26,7 @@ from server.clients._retry import unavailable_after_retries
 from server.core.provider_keys import provider_key
 from server.llm import customer, gateway, traits
 from server.llm._retry import retrying
+from server.llm.billing import Billed, Usage
 from server.llm.client import LLMResult
 from server.llm.json_text import strip_code_fence
 
@@ -117,91 +117,20 @@ def _split_cache_writes(
     return one_hour, max(0, total_write - one_hour)
 
 
-class _Usage(NamedTuple):
-    """One request's billed tokens, split as the ledger prices them. Anthropic reports
-    cached prefix tokens outside `input_tokens`: `cache_read` was served from the cache
-    and the writes went to it on this request."""
-
-    uncached_in: int
-    tokens_out: int
-    cache_read: int
-    cache_write_5m: int
-    cache_write_1h: int
-
-    @property
-    def tokens_in(self) -> int:
-        """The whole prompt, the total the OpenAI client reports."""
-        return self.uncached_in + self.cache_read + self.cache_write_5m + self.cache_write_1h
-
-
-def _usage(data: dict[str, Any], asked_one_hour: bool) -> _Usage:
-    """A reply's usage; `asked_one_hour` is whether its request asked for 1-hour writes."""
+def _usage(data: dict[str, Any], asked_one_hour: bool) -> Usage:
+    """A reply's usage; `asked_one_hour` is whether its request asked for 1-hour writes.
+    Anthropic reports cached prefix tokens outside `input_tokens`: `cache_read` was served
+    from the cache and the writes went to it on this request."""
     usage = data.get("usage") or {}
     cache_write = max(0, int(usage.get("cache_creation_input_tokens", 0) or 0))
     cache_write_1h, cache_write_5m = _split_cache_writes(usage, cache_write, asked_one_hour)
-    return _Usage(
+    return Usage(
         uncached_in=int(usage.get("input_tokens", 0)),
         tokens_out=int(usage.get("output_tokens", 0)),
         cache_read=max(0, int(usage.get("cache_read_input_tokens", 0) or 0)),
         cache_write_5m=cache_write_5m,
         cache_write_1h=cache_write_1h,
     )
-
-
-def _summed(sent: Sequence[_Usage]) -> _Usage:
-    """The tokens of every request a call sent."""
-    return _Usage(*map(sum, zip(*sent, strict=True)))
-
-
-@dataclass
-class _Billed:
-    """The usage of each request a call was billed for, and what the ledger booked."""
-
-    # The price-table name the call reports under (`named_price`).
-    price: str
-    sent: list[_Usage] = field(default_factory=list)
-    cost_usd: float = 0.0
-
-    def add(self, u: _Usage) -> None:
-        """Books `u` as soon as its reply is read, before the call sends again: an answer's
-        tool budget settles a charge on the latest send (`provider_budget.observed`), so a
-        reply booked after its re-send would settle on the re-send. One ledger entry per
-        request, since a long-context rate applies to one request's prompt."""
-        self.sent.append(u)
-        try:
-            from server.observability.cost_accumulator import report_llm
-
-            self.cost_usd += report_llm(
-                self.price,
-                u.uncached_in,
-                u.tokens_out,
-                cache_read=u.cache_read,
-                cache_write_5m=u.cache_write_5m,
-                cache_write_1h=u.cache_write_1h,
-            )
-        except Exception:  # noqa: BLE001 — cost attribution must not fail the call
-            pass
-
-    def record(self, gen: Any) -> None:
-        """The requests' summed usage, and the cost of their ledger entries, to the call's
-        span. Fail-quiet, so it never replaces the call's error."""
-        if not self.sent:
-            return
-        try:
-            from server.observability.cost_accumulator import is_priced
-
-            total = _summed(self.sent)
-            gen.record_usage(
-                total.tokens_in,
-                total.tokens_out,
-                priced=is_priced(self.price),
-                cached_input_tokens=min(total.cache_read, total.tokens_in),
-                cache_write_5m_tokens=total.cache_write_5m,
-                cache_write_1h_tokens=total.cache_write_1h,
-                cost_usd=self.cost_usd,
-            )
-        except Exception:  # noqa: BLE001 — span attribution must not fail the call
-            pass
 
 
 def _thinking_starved(data: dict[str, Any]) -> bool:
@@ -326,7 +255,7 @@ async def _post(
 
 class AnthropicLLMClient:
     # The module that reports this client's usage (usage meter).
-    usage_reporter: ClassVar[str] = "server.llm.anthropic"
+    usage_reporter: ClassVar[str] = "server.llm.billing"
     provider = "anthropic"
 
     def __init__(self, model: str, *, api_key: str | None = None) -> None:
@@ -357,7 +286,7 @@ class AnthropicLLMClient:
 
         # Each reply's usage, and the last reply read. Outside the retries: a reply read
         # before a retried failure was billed too, and is booked once.
-        billed = _Billed(named_price(self.provider, self.model))
+        billed = Billed(named_price(self.provider, self.model))
         data: dict[str, Any] = {}
         system, schema, json_mode = _json_request(system, response_format)
         payload = _payload(self.model, system, user, max_tokens, temperature, schema)
@@ -421,7 +350,7 @@ class AnthropicLLMClient:
             # prompt_cache_hit_ratio gauge see the same shape the OpenAI client
             # reports (total prompt, cached subset); the DOLLARS are computed from
             # the split, at the cache rates of `cost_accumulator.turn_cost_usd`.
-            total = _summed(billed.sent)
+            total = billed.total()
             try:
                 # Bounded prompt + completion, and the prompt-version link. Here
                 # rather than at the call sites because this is the only place
