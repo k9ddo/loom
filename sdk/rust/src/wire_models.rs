@@ -3241,6 +3241,7 @@ pub(crate) const NO_REPLAY_OPS: &[&str] = &[
     "assistant.ask",
     "erasure.speaker_preview",
     "grants.invite",
+    "instance.absorb",
     "instance.bundle.get_part",
     "instance.bundle.put_part",
     "instance.export",
