@@ -110,6 +110,20 @@ def test_the_local_embedder_embeds_only_with_fastembed(
     assert embedder.embedder_is_fake() is False
 
 
+@pytest.mark.parametrize("installed", [True, False])
+def test_the_local_embedder_and_reranker_read_one_fastembed_check(
+    monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    """The local embedder's check is the one the `builtin:local` reranker's boot refusal
+    reads (`catalog.fastembed_installed`), so the two cannot disagree on one host. Fails
+    with the embedder finding the package on its own."""
+    from server.settings import catalog, local_rerank_refusal
+
+    monkeypatch.setattr(catalog, "fastembed_installed", lambda: installed)
+    assert (embedder.cannot_embed("local") is None) is installed
+    assert (local_rerank_refusal("builtin:local", ("minilm-l6",)) == "") is installed
+
+
 def test_openai_behind_a_keyless_gateway_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(embedder, "provider_key", lambda p: "")
     monkeypatch.setattr(embedder.gateway, "keyless", lambda: True)

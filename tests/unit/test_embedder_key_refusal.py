@@ -145,6 +145,105 @@ def test_the_local_embedder_without_fastembed_refuses_naming_the_extra(
     assert any("fastembed" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
 
 
+@pytest.fixture
+def served(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """One copy of the settings the boot, the provider runtime and the embedder read, so a
+    saved configuration applied to them changes nothing another test sees."""
+    from server.insights.app import provider_runtime
+
+    s = settings.model_copy(deep=True)
+    for module in (boot, embedder, provider_runtime):
+        monkeypatch.setattr(module, "settings", s)
+    monkeypatch.setattr(provider_runtime, "_environment_settings", None)
+    monkeypatch.setattr(provider_runtime, "_refused", "")
+    yield s
+    provider_runtime.llm_client.reset()
+
+
+def _saved_setup(embedding: dict[str, Any], keys: dict[str, str]) -> Any:
+    from server.insights.api.models_provider_setup import ProviderSetupInput
+
+    return ProviderSetupInput.model_validate(
+        {"llm": {"provider": "openai", "model": "gpt-6-luna"}, "embedding": embedding, "keys": keys}
+    )
+
+
+_OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions": 3072}
+
+
+@pytest.mark.parametrize(
+    ("embedding", "keys", "env_key", "cause"),
+    [
+        (
+            _OPENAI,
+            {"openai": ""},
+            "sk-env-not-real",
+            "serves text-embedding-3-large, which needs OPENAI_API_KEY, and that configuration "
+            "saves an empty OPENAI_API_KEY, which the environment's does not replace",
+        ),
+        (
+            _OPENAI,
+            {},
+            "",
+            "serves text-embedding-3-large, which needs OPENAI_API_KEY, and neither that "
+            "configuration nor the environment holds one",
+        ),
+        (
+            {"provider": "local", "model": "local"},
+            {},
+            "",
+            "serves local, which runs on the local embedder's fastembed package, which this "
+            "environment lacks",
+        ),
+    ],
+    ids=["saved-empty", "held-by-neither", "local-without-fastembed"],
+)
+def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
+    served: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fastembed_installed: Callable[[bool], None],
+    embedding: dict[str, Any],
+    keys: dict[str, str],
+    env_key: str,
+    cause: str,
+) -> None:
+    """Once a saved configuration is applied, the refusal and its log line name it, with the
+    cause and fix `loom doctor` prints (`saved_embedder_gap`). Where it saves the key empty,
+    the environment's key does not replace it, so "set it in the server's environment"
+    leaves the process refusing. Fails with the refusal built from the served settings as
+    if the environment had set them."""
+    from server.insights.app import provider_runtime
+
+    if env_key:
+        monkeypatch.setenv("OPENAI_API_KEY", env_key)
+    fastembed_installed(False)
+    provider_runtime.apply_configuration(_saved_setup(embedding, keys))
+    saved = provider_runtime.applied_saved_embedder()
+    assert saved is not None and (gap := embedder.saved_embedder_gap(saved)) is not None
+    with caplog.at_level(logging.ERROR, logger="server.boot"):
+        with pytest.raises(boot.EmbedderRefused) as refused:
+            boot.require_embedder()
+    message = str(refused.value)
+    assert message == f"The configuration saved in Settings → Models & keys {cause}. {gap[2]}"
+    assert "LOOM_EMBEDDING_MODEL=" not in message
+    (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert record.getMessage() == f"Embedder: {message}"
+
+
+def test_a_saved_configuration_that_holds_its_key_starts(served: Any) -> None:
+    """Its saved key serves, as the environment holds none."""
+    from server.insights.app import provider_runtime
+
+    provider_runtime.apply_configuration(_saved_setup(_OPENAI, {"openai": "sk-saved-not-real"}))
+    assert provider_runtime.applied_saved_embedder() == embedder.SavedEmbedder(
+        "text-embedding-3-large", None
+    )
+    boot.require_embedder()
+    provider_runtime.apply_environment_configuration()
+    assert provider_runtime.applied_saved_embedder() is None
+
+
 def test_the_lifespan_checks_the_embedder_before_it_enrolls_and_once_the_saved_keys_load() -> None:
     """The environment's embedder once ClickHouse is connected, before Postgres, the
     migrations and the participant enrollment; the served one after

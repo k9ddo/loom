@@ -5,19 +5,18 @@
 
 from __future__ import annotations
 
-import importlib.util
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
 from server.core.embedding_space import inferred_provider
 from server.core.errors import ProviderRefusedError
-from server.core.provider_keys import KEY_NAMES, provider_key
+from server.core.provider_keys import KEY_NAMES, environment_provider_key, provider_key
 from server.core.token_counter import TokenCounter
 from server.embedding.alias import PREFIX as ALIAS_PREFIX
 from server.llm import customer, gateway
-from server.settings import settings
+from server.settings import catalog, settings
 
 
 class Embedder(TokenCounter, Protocol):
@@ -86,13 +85,10 @@ def _inferred_provider(name: str) -> str:
 # which configures it. `compatible` is not listed: it sends LOOM_EMBEDDING_API_KEY when
 # that is set, and its endpoint, the operator's, decides whether it needs one.
 # `/v1/health` and `loom doctor` read this table too.
-KEY_ENVS: dict[str, tuple[str, ...]] = {
-    "openai": ("OPENAI_API_KEY",),
-    "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-}
+KEY_ENVS: dict[str, tuple[str, ...]] = {p: KEY_NAMES[p] for p in ("openai", "gemini")}
 # The key a provider sends when it is set, though it embeds without one: `/v1/health`
 # names it in the fix of a failing call to that provider.
-OPTIONAL_KEY_ENVS: dict[str, tuple[str, ...]] = {"compatible": KEY_NAMES["compatible"]}
+OPTIONAL_KEY_ENVS: dict[str, tuple[str, ...]] = {p: KEY_NAMES[p] for p in ("compatible",)}
 
 
 class EmbedderKeyMissing(ProviderRefusedError):
@@ -164,14 +160,15 @@ def cannot_embed(
     """Why an embedder from `provider` cannot embed in this process: a key it needs is
     missing, as building it (`_served`) would raise `EmbedderKeyMissing`, or the local
     embedder's `fastembed` package is not installed. None otherwise. The package is found,
-    not imported: the import is heavy and `no_semantic_embedder` runs on every
+    not imported (`catalog.fastembed_installed`, the check the `builtin:local` reranker's
+    boot refusal makes too): the import is heavy and `no_semantic_embedder` runs on every
     `/v1/health`, so a package whose own dependencies are broken passes here and fails
     when the local embedder is built. `key` as for `missing_keys`. The boot refusal, the
     health problems, the session-search gap and the reset refusal format their messages
     from it, and `no_semantic_embedder` reads it as a predicate."""
     if keys := missing_keys(provider, key):
         return KeysMissing(keys)
-    if provider == "local" and importlib.util.find_spec("fastembed") is None:
+    if provider == "local" and not catalog.fastembed_installed():
         return LocalExtraMissing()
     return None
 
@@ -179,15 +176,25 @@ def cannot_embed(
 @dataclass(frozen=True)
 class SavedEmbedder:
     """The embedder a committed configuration saved in Settings → Models & keys serves, as
-    `loom doctor` reads it from the configuration's envelope, and the `reason` it cannot
-    embed in the doctor's environment (`cannot_embed`, over the keys that configuration
-    holds and then the environment's, as a loaded configuration's keys are used); None
+    `loom doctor` reads it from the configuration's envelope or a server applied it, and
+    the `reason` it cannot embed in that process's environment (`saved_embedder`); None
     when it can. `saved_empty`: that configuration saves the key empty, which the
     environment's does not replace."""
 
     model: str
     reason: KeysMissing | LocalExtraMissing | None
     saved_empty: bool = False
+
+
+def saved_embedder(model: str, provider: str, held: Mapping[str, bool]) -> SavedEmbedder:
+    """The `SavedEmbedder` of a saved configuration that serves `model` from `provider` and
+    holds the keys `held` (whether each provider's key is set; one saved empty is False):
+    `cannot_embed` over those keys and then the environment's, as a loaded configuration's
+    keys are used. `loom doctor` passes the keys of the envelope it opened, and a server
+    the presence of the keys it installed (`provider_runtime.applied_saved_embedder`)."""
+    reason = cannot_embed(provider, lambda p: held.get(p, bool(environment_provider_key(p))))
+    empty = isinstance(reason, KeysMissing) and held.get(provider) is False
+    return SavedEmbedder(model, reason, saved_empty=empty)
 
 
 def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:

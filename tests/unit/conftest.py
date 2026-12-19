@@ -13,7 +13,6 @@ that leaves either behind, naming what drifted.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import ipaddress
 import logging
 import math
@@ -1139,22 +1138,18 @@ def settings_override() -> Iterator[Callable[..., None]]:
 
 @pytest.fixture
 def fastembed_installed(monkeypatch: pytest.MonkeyPatch) -> Callable[[bool], None]:
-    """Set whether the local embedder's `fastembed` package is importable, as
-    `importlib.util.find_spec` reports it, whatever this host has installed: CI's unit job
-    runs without the local-embedder extra.
+    """Set whether the local embedder's `fastembed` package is installed, as
+    `catalog.fastembed_installed` reports it to the local embedder and the `builtin:local`
+    reranker alike, whatever this host has installed: CI's unit job runs without the
+    local-embedder extra.
 
         def test_x(fastembed_installed):
             fastembed_installed(False)
     """
-    real = importlib.util.find_spec
+    from server.settings import catalog
 
     def _installed(installed: bool) -> None:
-        def find_spec(name: str, *args: Any) -> Any:
-            if name == "fastembed":
-                return types.SimpleNamespace(name=name) if installed else None
-            return real(name, *args)
-
-        monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+        monkeypatch.setattr(catalog, "fastembed_installed", lambda: installed)
 
     return _installed
 

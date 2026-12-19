@@ -492,17 +492,10 @@ UNREAD_REPAIR = "run loom doctor again once it can read the saved model configur
 def _meaning_gap(
     models_served: bool | None, saved: SavedEmbedder | None, *, unread: str, refused: str
 ) -> tuple[str, str] | None:
-    """The detail and repair of the `session_search` line for no search by meaning, whose
-    repair is the fix of the problem that names the cause, or how to check what is not
-    checked; None when the served embedder embeds by meaning. The gateway check refuses
-    the saved configuration (`refused`): model work is held, whatever the embedder, with
-    the fix of `model_configuration_refused`. The settings read here serve
-    (`models_served` True): their embedder (`_no_meaning`). A committed saved
-    configuration serves instead (False): its embedder as `loom doctor` read it
-    (`saved`), or, where its envelope does not open, search by meaning is not checked.
-    Which serves could not be read (None, for the reason `unread`): not checked whatever
-    the settings read here embed, as a saved configuration may replace them; the repair
-    names the problem line where they do not embed by meaning."""
+    """The `session_search` line's detail and repair for no search by meaning, graded on
+    the embedder that serves, with the fix of the problem that names the cause; None when
+    it embeds by meaning. Unread (`models_served` None), the line is not checked whatever
+    the settings read here embed, as a saved configuration may replace them."""
     from server.embedding.embedder import saved_embedder_gap
     from server.observability.problems import MODEL_CONFIGURATION_REFUSED_FIX
 
@@ -513,13 +506,13 @@ def _meaning_gap(
             "(model_configuration_refused)",
             MODEL_CONFIGURATION_REFUSED_FIX,
         )
-    if models_served is False:
-        if saved is None:
-            return UNOPENED_GAP
+    if saved is not None:
         if (gap := saved_embedder_gap(saved)) is None:
             return None
         _, cause, fix = gap
         return f"unavailable: session search by meaning — {cause}", fix
+    if models_served is False:
+        return UNOPENED_GAP
     found = _no_meaning()
     if models_served is None:
         why = f": {unread}" if unread else ""
@@ -569,6 +562,14 @@ def _no_meaning() -> tuple[str, str, str] | None:
     return None
 
 
+def _applied_models() -> dict[str, Any]:
+    """The keywords of `session_search_checks` for the model configuration this server
+    applied: the saved one's embedder, and why the gateway check refuses it."""
+    from server.insights.app.provider_runtime import applied_saved_embedder, refused_configuration
+
+    return {"saved_embedder": applied_saved_embedder(), "refused": refused_configuration()}
+
+
 async def session_search_checks(
     ch: Any,
     *,
@@ -581,27 +582,9 @@ async def session_search_checks(
     extraction worker is off (it writes the turns a client sends with `defer`, the only
     ones a namespace keeps with recording off; a fake LLM still writes them), no search by
     meaning, or old parts without the text indexes (word search reads them whole). One
-    `ok` check when there is none. `ops.health` and `loom doctor` print them.
-
-    No search by meaning: the fake embedder serves, with the `fake_embedder` problem's fix,
-    or the embedder cannot embed, as its key or the fastembed package is missing, with the
-    fix of `embedder_key_missing` or `local_embedder_extra_missing`. A running server can
-    serve one that cannot embed, as only the boot refuses it: a replica applies a
-    refreshed saved configuration, or a reset another replica accepted, with no such
-    check. Each call that builds the embedder then fails: without the key it raises
-    `EmbedderKeyMissing`, which a request answers as PROVIDER_REFUSED (503), and without
-    the package the local embedder's ImportError, which a request answers as
-    INTERNAL_ERROR (500). Each line names the cause, as the settings read here are known;
-    a client that sees only `/v1/health`'s `fake_embedding` prints `GAP_NO_EMBEDDER`
-    instead.
-
-    `models_served` says whether the settings read here are the ones the deployment
-    serves, as a server's are. `loom doctor` grades the environment's and passes what
-    `_doctor_models_served()` read, with the saved configuration's embedder
-    (`saved_embedder`) where that serves instead, or why it could not read which
-    (`models_unread`). `refused` is why the gateway check refuses the saved
-    configuration ('' when it does not): `provider_runtime.refused_configuration()` in a
-    server, the doctor's own check in `loom doctor`. `_meaning_gap` reads them."""
+    `ok` check when there is none. `ops.health` and `loom doctor` print them. The keywords
+    say which model configuration serves (`_meaning_gap`); a running server can serve an
+    embedder that cannot embed, as only the boot refuses one."""
     from server.settings import settings
 
     def gap(detail: str, repair: str, **data: Any) -> OpsHealthCheck:
@@ -690,7 +673,6 @@ async def handle_ops_health(input: OpsHealthInput) -> OpsHealthOutput:
     from server.auth.context import current_auth
     from server.core.ch import get_client
     from server.core.errors import AuthInsufficientError
-    from server.insights.app.provider_runtime import refused_configuration
     from server.memory.app.snapshot_rows import persisted_columns
     from server.operations.base import Role
     from server.workers.status import get_registry, shown_worker_row
@@ -771,7 +753,7 @@ async def handle_ops_health(input: OpsHealthInput) -> OpsHealthOutput:
 
     checks.append(await _clickhouse_parts_check(ch))
     checks.append(await _memory_text_index_check(ch))
-    checks.extend(await session_search_checks(ch, refused=refused_configuration()))
+    checks.extend(await session_search_checks(ch, **_applied_models()))
 
     if counted != "read":
         checks.append(_not_counted("op_mix", counted))

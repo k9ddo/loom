@@ -220,7 +220,11 @@ lists the checks that prove a call reached the intended provider.
 - **Symptom:** the server or workers stop at boot with
   `Embedder: LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set`
   (or `GEMINI_API_KEY or GOOGLE_API_KEY` for `gemini-embedding-001`); an embedding command
-  such as `loom reembed` stops with the same message.
+  such as `loom reembed` stops with the same message. Where the configuration saved in
+  Settings → Models & keys serves, the boot line names it instead:
+  `Embedder: The configuration saved in Settings → Models & keys serves text-embedding-3-large, which needs OPENAI_API_KEY`,
+  then either `and neither that configuration nor the environment holds one` or
+  `and that configuration saves an empty OPENAI_API_KEY`, with the fix below.
 - **Cause:** the embedder the process serves, from the environment or from the
   configuration saved in Settings → Models & keys, needs a key the process has in
   neither. No other embedder stands in for it.
@@ -256,17 +260,29 @@ lists the checks that prove a call reached the intended provider.
 ### The server refuses to start: the local embedder lacks fastembed
 
 - **Symptom:** boot stops with `Embedder: LOOM_EMBEDDING_MODEL=local runs on the local
-embedder's fastembed package, which this environment lacks`.
+embedder's fastembed package, which this environment lacks`, or, where the configuration
+  saved in Settings → Models & keys serves a `local` model, with
+  `Embedder: The configuration saved in Settings → Models & keys serves local, which runs on the local embedder's fastembed package`.
+  A server whose `LOOM_CODE_SEARCH_RERANK_DEFAULT` or
+  `LOOM_KNOWLEDGE_SEARCH_RERANK_DEFAULT` names `builtin:local` stops earlier, whatever
+  embedder serves, with
+  `refusing to start: LOOM_KNOWLEDGE_SEARCH_RERANK_DEFAULT=builtin:local: builtin:local needs the fastembed package, which this install lacks`.
 - **Cause:** a server run from source without the `local-embedder` extra. The image
   carries it.
 - **Check:** `loom doctor` with the same settings shows
   `problem:local_embedder_extra_missing`: FAIL when the embedder that serves is a `local`
   model, the environment's where no configuration saved in Settings → Models & keys is
-  active and the saved configuration's where one is. WARN when only the environment names
-  a `local` model while a saved configuration serves another embedder, when the doctor's
-  `LOOM_JWT_SECRET` does not open that configuration, or when it cannot read which serves.
+  active and the saved configuration's where one is. Where only the environment names a
+  `local` model, it is a WARN while a saved configuration serves, when the doctor's
+  `LOOM_JWT_SECRET` does not open that configuration, when it cannot read which
+  serves, naming what stopped the read, or while the gateway check refuses the saved
+  configuration (`problem:model_configuration_refused`). It stays a FAIL in each of these
+  cases when a search rerank default names `builtin:local`, as the server refuses that
+  default before it reads any saved configuration.
 - **Fix:** `make install` (or `pip install -e ".[dev,local-embedder]"`, or
   `uv sync --extra local-embedder` with your other extras), then start the server again.
+  Without the package, a search rerank default of `builtin:local` needs another reranker
+  as well.
 
 ### Search quality dropped after an embedder change
 

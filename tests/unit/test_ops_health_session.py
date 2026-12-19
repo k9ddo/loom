@@ -212,6 +212,42 @@ def test_ops_health_reports_an_embedder_that_cannot_embed_with_its_problems_fix(
     assert "sets LOOM_EMBEDDING_MODEL" not in check.detail + check.repair
 
 
+def test_ops_health_names_the_saved_configuration_its_server_applied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server that applied a saved configuration (its settings' source `dashboard`) whose
+    embedder cannot embed names that configuration on the line, with the fix of the problem
+    `/v1/health` gives it: where it saves the key empty, the environment's key does not
+    replace it. Fails when `ops.health` grades the served settings as if the environment
+    had set them."""
+    import server.core.ch as ch_module
+    from server.core.provider_keys import install_provider_keys
+    from server.insights.app.provider_runtime import applied_saved_embedder
+
+    monkeypatch.setattr(settings, "extraction_queue_enabled", True)
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    # What `apply_configuration` marks; setattr's undo would delete a private attribute.
+    monkeypatch.setitem(settings.__pydantic_private__, "_llm_provider_source", "dashboard")
+    monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-not-real")
+    install_provider_keys({"openai": ""})
+    monkeypatch.setattr(ch_module, "get_client", lambda: _OpsCH())
+
+    out = asyncio.run(ops_mod.handle_ops_health(OpsHealthInput(org="o")))
+
+    [check] = [c for c in out.checks if c.name == "session_search"]
+    state = HealthState(env={"OPENAI_API_KEY": "sk"}, saved_embedder=applied_saved_embedder())
+    [problem] = [p for p in collect_problems(settings, state) if p.code == "embedder_key_missing"]
+    assert (check.status, check.detail) == (
+        "warn",
+        "unavailable: session search by meaning — the configuration saved in Settings → "
+        "Models & keys serves text-embedding-3-large, which needs OPENAI_API_KEY, and that "
+        "configuration saves an empty OPENAI_API_KEY, which the environment's does not replace",
+    )
+    assert check.repair == problem.fix and "keyless inference gateway" in problem.fix
+
+
 @_CANNOT_EMBED
 async def test_where_a_saved_configuration_serves_its_embedder_decides_the_gap(
     cannot_embed: Callable[[str], str], model: str, cause: str

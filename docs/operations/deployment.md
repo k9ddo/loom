@@ -967,7 +967,8 @@ keep the fake LLM.
   Helm chart mounts its cache volume over. The stack's `env.example` embeds with it. A
   file that does not match its pin is refused, and a server with a `local` model and no
   `fastembed` installed refuses to start, which `loom doctor` reports as
-  `local_embedder_extra_missing`.
+  `local_embedder_extra_missing`, graded as a missing key is, except that it stays an
+  error where a search rerank default names `builtin:local`.
 - **Another local alias.** `local:bge-base` and `local:minilm` are fetched at their pinned
   revision into `LOOM_LOCAL_EMBEDDING_MODEL_DIR` on the first embed, which needs network.
   In the image that directory is in the container's own layer, so a recreated container
@@ -1049,8 +1050,9 @@ keep the fake LLM.
   reports `embedder_key_missing`: an error when the embedder that serves lacks its key,
   the environment's or the saved configuration's, which the doctor opens with its
   `LOOM_JWT_SECRET`; a warn when only the environment's embedder lacks one while a saved
-  configuration serves, or when the doctor cannot open that configuration or read which
-  serves. An LLM without its key falls
+  configuration serves, when the doctor cannot open that configuration or read which
+  serves, or while the gateway check refuses the saved configuration. An LLM without its
+  key falls
   back to the fake client and reports `llm_key_missing`, a warn that
   `LOOM_REQUIRE_REAL_PROVIDERS=true` makes an error (`/v1/health` then reads
   `status: degraded`). A `compatible` embedding endpoint takes `LOOM_EMBEDDING_API_KEY`

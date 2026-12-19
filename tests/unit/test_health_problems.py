@@ -411,6 +411,61 @@ def test_the_local_embedder_without_fastembed_is_a_warn_where_the_boot_may_start
     assert "a reset to the environment's settings is refused" in p.message
 
 
+@pytest.mark.parametrize(
+    "setting", ["LOOM_CODE_SEARCH_RERANK_DEFAULT", "LOOM_KNOWLEDGE_SEARCH_RERANK_DEFAULT"]
+)
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"models_served": False, "saved_embedder": "embeds"},
+        {"models_served": False},
+        {"models_served": None},
+        {"refused_configuration": "the saved base URL is off"},
+    ],
+    ids=["saved-configuration-serves", "not-opened", "not-read", "saved-configuration-refused"],
+)
+def test_the_local_embedder_without_fastembed_stays_an_error_beside_a_builtin_local_rerank_default(
+    monkeypatch: pytest.MonkeyPatch,
+    fastembed_installed: Callable[[bool], None],
+    setting: str,
+    state: dict[str, Any],
+) -> None:
+    """A search rerank default of `builtin:local` runs on the same package, and the server
+    refuses it before it reads any saved configuration (`boot.require_local_rerank_package`),
+    so where a saved configuration would let the embedder pass, the problem stays an error
+    that quotes that refusal. Fails with the warn given whatever the rerank defaults say."""
+    from server.embedding.embedder import SavedEmbedder
+    from server.settings import settings
+
+    s = _settings(
+        monkeypatch,
+        LOOM_EMBEDDING_MODEL="local",
+        LOOM_EMBEDDING_DIM="384",
+        LOOM_LLM_PROVIDER="fake",
+        LOOM_LOCAL_RERANKERS="minilm-l6",
+        **{setting: "builtin:local"},
+    )
+    fastembed_installed(False)
+    if state.get("saved_embedder"):
+        state = {**state, "saved_embedder": SavedEmbedder("text-embedding-3-large", None)}
+    p = _by_code(collect_problems(s, HealthState(env={}, **state)), "local_embedder_extra_missing")
+    refusal = s.rerank_default_refusal()
+    assert refusal.startswith(f"{setting}=builtin:local: ") and "fastembed" in refusal
+    assert p.severity == "error"
+    assert p.message.endswith(
+        f", but a server still refuses to start on its search rerank default ({refusal})."
+    )
+    assert "another reranker" in p.fix
+    # The boot step refuses on the same check.
+    monkeypatch.setattr(settings, setting.removeprefix("LOOM_").lower(), "builtin:local")
+    monkeypatch.setattr(settings, "local_rerankers", "minilm-l6")
+    with pytest.raises(RuntimeError) as refused:
+        boot.require_local_rerank_package()
+    assert str(refused.value) == f"refusing to start: {refusal}"
+    fastembed_installed(True)
+    assert "local_embedder_extra_missing" not in _codes(collect_problems(s, HealthState(env={})))
+
+
 def test_a_compatible_embedder_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its endpoint is the operator's: LOOM_EMBEDDING_API_KEY is sent when set, and an
     endpoint that needs one answers 401 for itself."""
@@ -1059,6 +1114,36 @@ def test_a_local_embedder_without_fastembed_is_degraded_with_no_semantic_embedde
     assert body["fake_embedding"] is True and body["providers_degraded"] is True
     lacking = next(p for p in body["problems"] if p["code"] == "local_embedder_extra_missing")
     assert lacking["severity"] == "error"
+
+
+def test_a_saved_configuration_that_saves_its_key_empty_is_named_on_health(
+    health_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server that applied a saved configuration (its settings' source `dashboard`)
+    names that configuration, with the fix `loom doctor` prints: the environment's key does
+    not replace one it saves empty, so setting it there would change nothing. Fails with
+    the problem graded as if the environment had set the served embedder."""
+    from server.core.provider_keys import install_provider_keys
+    from server.embedding.embedder import KeysMissing, SavedEmbedder, saved_embedder_gap
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    # What `apply_configuration` marks; setattr's undo would delete a private attribute.
+    monkeypatch.setitem(settings.__pydantic_private__, "_llm_provider_source", "dashboard")
+    monkeypatch.setattr("server.embedding.embedder.gateway.keyless", lambda: False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env-not-real")
+    install_provider_keys({"openai": ""})
+    body = health_client.get("/v1/health").json()
+    [missing] = [p for p in body["problems"] if p["code"] == "embedder_key_missing"]
+    gap = saved_embedder_gap(
+        SavedEmbedder("text-embedding-3-large", KeysMissing(("OPENAI_API_KEY",)), saved_empty=True)
+    )
+    assert gap is not None
+    assert missing["severity"] == "error" and missing["fix"] == gap[2]
+    assert missing["message"].startswith(
+        "The configuration saved in Settings → Models & keys serves text-embedding-3-large, "
+        "which needs OPENAI_API_KEY, and that configuration saves an empty OPENAI_API_KEY"
+    )
 
 
 def test_health_lists_out_of_date_gaps_as_counts_at_info(

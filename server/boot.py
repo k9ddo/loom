@@ -382,12 +382,8 @@ def require_local_rerank_package() -> None:
     such search would go without its rerank. The settings load leaves this to the server,
     so a script that only reads the settings runs without the package. Settings only: run
     before anything touches a store."""
-    from server.settings import local_rerank_refusal
-
-    served = settings.local_reranker_aliases()
-    for env, name in settings.rerank_defaults().items():
-        if refusal := local_rerank_refusal(name, served):
-            raise RuntimeError(f"refusing to start: {env}={name}: {refusal}")
+    if refusal := settings.rerank_default_refusal():
+        raise RuntimeError(f"refusing to start: {refusal}")
 
 
 def warn_body_pools(memory: float | None = None) -> bool:
@@ -2042,11 +2038,15 @@ def require_embedder() -> None:
     rather than serve with every embedding call failing. Runs once the saved model
     configuration is loaded, the first point its keys are known. In the server,
     `require_environment_embedder` has refused before enrolling where none is committed.
+    Where a saved configuration is applied, the refusal names it, with the cause and fix
+    `loom doctor` prints (`saved_embedder_gap`): the environment's key does not replace
+    one it saves empty.
 
     Skipped while the gateway check refuses the committed configuration: its keys are
     not installed, model work is held until a replacement is saved, so nothing embeds,
     and the process has to start for the dashboard that saves the replacement."""
-    from server.insights.app.provider_runtime import refused_configuration
+    from server.embedding.embedder import saved_embedder_gap
+    from server.insights.app.provider_runtime import applied_saved_embedder, refused_configuration
 
     if refusal := refused_configuration():
         logging.getLogger(__name__).warning(
@@ -2055,6 +2055,9 @@ def require_embedder() -> None:
             refusal,
         )
         return
+    if (saved := applied_saved_embedder()) and (gap := saved_embedder_gap(saved)):
+        _, cause, fix = gap
+        _refuse_embedder(EmbedderRefused(f"{cause[:1].upper()}{cause[1:]}. {fix}"))
     if (refused := embedder_refusal()) is not None:
         _refuse_embedder(refused)
 

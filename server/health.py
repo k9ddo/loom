@@ -176,6 +176,9 @@ def _health_provider_fields(
             stale_participants=provider_barrier.stale_participants(),
             carry_pinned=tuple(rmt_carry.pinned_overdue()),
             refused_configuration=provider_runtime.refused_configuration(),
+            # A saved configuration's embedder that cannot embed is named as the doctor
+            # names it: the environment's key does not replace one it saves empty.
+            saved_embedder=provider_runtime.applied_saved_embedder(),
             code_tier_failures=tier_health.problem_rows(),
             code_tier_names="unrestricted" if platform_admin else "none",
             code_repos=known_repo_count(),

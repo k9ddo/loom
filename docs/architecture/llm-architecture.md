@@ -71,7 +71,11 @@ Settings → Models & keys or in the environment, raises `EmbedderKeyMissing`, a
 else is built in its place. `boot.require_embedder` runs right after the saved
 configuration loads, in the server's lifespan and in the workers child, so such a process
 refuses to start and logs the key; it refuses a `local` model without `fastembed` the same
-way (`local_embedder_extra_missing` in `/v1/health` and `loom doctor`). Where no saved
+way (`local_embedder_extra_missing` in `/v1/health` and `loom doctor`). Where it applied a
+saved configuration, the refusal, `/v1/health` and the `session_search` line of
+`ops.health` name that configuration with the cause and fix `loom doctor` prints
+(`provider_runtime.applied_saved_embedder`), as the environment's key does not replace a
+key it saves empty. Where no saved
 configuration is committed, or a reset to the environment's is, the server makes that
 check on the environment's embedder before it enrolls as a provider participant
 (`boot.require_environment_embedder`): a boot refused once enrolled cannot certify its

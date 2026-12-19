@@ -394,12 +394,16 @@ environment's, so the line fails, naming the saved configuration, when neither i
 the environment holds the key its embedder needs, and when it saves that key empty,
 which the environment's key does not replace. The line warns when the saved embedder has
 its key but the environment's embedder lacks one, as a reset to the environment's
-settings would be refused, when that secret does not open the saved configuration, and
-when the doctor cannot read the saved configurations, naming what stopped the read. A
-`local` model without the `fastembed` package (a server installed without its
-`local-embedder` extra) refuses to boot the same way, whether the environment or the
-saved configuration names it, and the doctor grades its
-`problem:local_embedder_extra_missing` line as it grades the key. The running deployment
+settings would be refused, when that secret does not open the saved configuration, when
+the doctor cannot read the saved configurations, naming what stopped the read, and while
+the gateway check refuses the saved configuration, which
+`problem:model_configuration_refused` names. A `local` model without the `fastembed`
+package (a server installed without its `local-embedder` extra) refuses to boot the same
+way, whether the environment or the saved configuration names it, and the doctor grades
+its `problem:local_embedder_extra_missing` line as it grades the key, except that the
+line fails in each of those cases where a search rerank default names `builtin:local`:
+the server refuses that default before it reads any saved configuration. The running
+deployment
 does not show this case: an older build boots
 without the package, fails each call that embeds, and its `/v1/health` shows
 `fake_embedding: false`. Check the environment the processes run in instead:

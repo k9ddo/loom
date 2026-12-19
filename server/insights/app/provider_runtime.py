@@ -10,7 +10,7 @@ from server.core.background import drain_task_sets
 from server.core.ch import get_client, set_query_tag
 from server.core.llm_provider import provider_of
 from server.core.model_work_gate import get_model_work_gate
-from server.core.provider_keys import install_provider_keys
+from server.core.provider_keys import install_provider_keys, saved_key_presence
 from server.embedding import embedder
 from server.insights.api.models_provider_setup import ProviderSetupInput
 from server.insights.app.provider_credentials import open_configuration
@@ -133,6 +133,24 @@ def gateway_refusal(setup: ProviderSetupInput) -> str:
 def refused_configuration() -> str:
     """Why the stored configuration is not applied; "" when it is."""
     return _refused
+
+
+def applied_saved_embedder() -> embedder.SavedEmbedder | None:
+    """The embedder of the configuration saved in Settings → Models & keys that this
+    process applied (`apply_configuration`, which marks the settings' source
+    `dashboard`), graded over the keys it installed and then the environment's; None
+    where the environment's settings serve, and for a model name no provider serves. The
+    boot refusal, the health problem and the session line name that configuration from it
+    (`embedder.saved_embedder_gap`), as the environment's key does not replace one it
+    saves empty."""
+    if settings.llm_provider_source() != "dashboard":
+        return None
+    model = settings.embedding_model
+    try:
+        provider = embedder.provider_for(model)
+    except ValueError:
+        return None
+    return embedder.saved_embedder(model, provider, saved_key_presence())
 
 
 def apply_configuration(setup: ProviderSetupInput) -> None:

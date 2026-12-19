@@ -268,6 +268,18 @@ class Settings(
             "LOOM_KNOWLEDGE_SEARCH_RERANK_DEFAULT": self.knowledge_search_rerank_default.strip(),
         }
 
+    def rerank_default_refusal(self) -> str:
+        """Why the server refuses to start on a search default reranker
+        (`boot.require_local_rerank_package`), as `<variable>=<name>: <why>` for the first
+        that cannot rerank here (`local_rerank_refusal`); "" when none. The load refuses an
+        alias that is not pinned or not served, so what is left is a missing fastembed,
+        which `/v1/health` and `loom doctor` grade the local embedder's problem by."""
+        served = self.local_reranker_aliases()
+        for env, name in self.rerank_defaults().items():
+            if refusal := local_rerank_refusal(name, served):
+                return f"{env}={name}: {refusal}"
+        return ""
+
     def loaded_from(self, source: str) -> frozenset[str]:
         """The fields `source` (env, env_file, env_copied_from_env_file, settings_file,
         env_copied_from_settings_file) supplied when this object loaded."""

@@ -198,9 +198,11 @@ class HealthState:
     # Where `models_served` is None, why the doctor could not read which configuration
     # serves (`doctor._read_failure`, or what is not set).
     models_unread: str = ""
-    # Where a saved configuration serves (`models_served` False), its embedder as the
-    # doctor read it from the envelope; None in a server, and where the doctor's
-    # LOOM_JWT_SECRET does not open the envelope.
+    # The embedder of the configuration saved in Settings → Models & keys that serves: in
+    # a server, the one it applied (`provider_runtime.applied_saved_embedder`); in the
+    # doctor, where one serves (`models_served` False), as it read it from the envelope.
+    # None where the environment's settings serve, and where the doctor's LOOM_JWT_SECRET
+    # does not open the envelope.
     saved_embedder: SavedEmbedder | None = None
 
 
@@ -326,10 +328,12 @@ def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState)
     )
 
 
-def _local_embedder_extra_missing(model: str, state: HealthState) -> Problem:
+def _local_embedder_extra_missing(model: str, settings: Any, state: HealthState) -> Problem:
     """The boot refuses the local embedder without its package as it refuses a missing
     key (`boot.embedder_refusal`), so it is graded the same (`_why_boot_may_start`), with the
-    fix the refusal prints."""
+    fix the refusal prints. Except where a search rerank default runs on the same package:
+    the server refuses that before it reads any saved configuration
+    (`boot.require_local_rerank_package`), so it stays an error."""
     from server.embedding.embedder import LOCAL_EXTRA_FIX, local_extra_missing_reason
 
     lacks = local_extra_missing_reason(model)
@@ -340,6 +344,15 @@ def _local_embedder_extra_missing(model: str, state: HealthState) -> Problem:
             f"{lacks}: a server or workers process refuses to start, and a running one "
             "embeds nothing.",
             LOCAL_EXTRA_FIX,
+        )
+    if rerank := settings.rerank_default_refusal():
+        return Problem(
+            "local_embedder_extra_missing",
+            "error",
+            f"{lacks}, and {saved}, but a server still refuses to start on its search "
+            f"rerank default ({rerank}).",
+            f"{LOCAL_EXTRA_FIX} Without the package, the search rerank default must name "
+            "another reranker as well.",
         )
     return Problem(
         "local_embedder_extra_missing",
@@ -382,8 +395,8 @@ def _fake_embedder(model: str, settings: Any, state: HealthState) -> Problem:
 
 
 def _saved_embedder_problem(state: HealthState) -> Problem | None:
-    """The doctor's problem for the embedder of the saved configuration that serves, where
-    it opened that configuration and the embedder cannot embed: a process loads that
+    """The problem for the embedder of the saved configuration that serves
+    (`HealthState.saved_embedder`), where it cannot embed: a process loads that
     configuration and then refuses to start (`boot.require_embedder`), so it is an error
     whatever the environment's embedder is."""
     from server.embedding.embedder import saved_embedder_gap
@@ -422,9 +435,10 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
         if isinstance(reason, KeysMissing):
             own = _embedder_key_missing(model, reason.keys, state)
         if isinstance(reason, LocalExtraMissing):
-            own = _local_embedder_extra_missing(model, state)
+            own = _local_embedder_extra_missing(model, settings, state)
         # Beside the saved embedder's error of the same code, which decides the boot, the
-        # environment's warn would be a second line under that code.
+        # graded settings' own entry (the environment's warn in the doctor, the served
+        # settings' error in a server) would be a second line under that code.
         if own is not None and (saved is None or own.code != saved.code):
             out.append(own)
     if state.probed_dim is not None and state.probed_dim != int(settings.embedding_dim):
