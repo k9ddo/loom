@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "../../test/rtl";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "../../test/rtl";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Transfer } from "../../api/instance";
@@ -75,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Transfers", () => {
@@ -180,6 +181,29 @@ describe("Transfers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Plan" }));
     expect(await screen.findByText(/still owes 4 memory deliveries/, undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(api.getTransfer).toHaveBeenCalledWith("a2", expect.anything());
+  });
+
+  it("reads a queued absorb again after a failed read and clears the error when one answers", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.absorbDeployment.mockResolvedValue(transfer({ id: "a3", kind: "absorb", status: "running", result: {} }));
+    api.getTransfer
+      .mockRejectedValueOnce(new ApiError({ status: 503, code: "unavailable", message: "the server is restarting" }))
+      .mockResolvedValueOnce(transfer({ id: "a3", kind: "absorb", status: "done", result: { lines: ["✓ copied"] } }));
+    render(<Transfers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Absorb a deployment" }));
+    fireEvent.change(screen.getByLabelText("The source's ClickHouse"), { target: { value: "https://h" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    await waitFor(() => expect(api.absorbDeployment).toHaveBeenCalled());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(await screen.findByText(/the server is restarting/)).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(await screen.findByText(/✓ copied/)).toBeInTheDocument();
+    expect(api.getTransfer).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/the server is restarting/)).toBeNull();
   });
 
   it("names a refused absorb and keeps what was typed for the next try", async () => {

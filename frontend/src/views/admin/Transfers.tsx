@@ -458,6 +458,8 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
   const [current, setCurrent] = useState<Transfer | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A failed read leaves `current` as it was, so it counts here to schedule the next one.
+  const [failedReads, setFailedReads] = useState(0);
   const field = (name: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [name]: value }));
   const running = current !== null && OPEN_TRANSFER.has(current.status);
   useAbortableEffect(
@@ -465,12 +467,20 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
       if (!current || !OPEN_TRANSFER.has(current.status)) return;
       const timer = setTimeout(() => {
         getTransfer(current.id, signal)
-          .then((t) => live() && setCurrent(t))
-          .catch((e) => live() && setError(humanizeError(e)));
+          .then((t) => {
+            if (!live()) return;
+            setCurrent(t);
+            setError(null);
+          })
+          .catch((e) => {
+            if (!live()) return;
+            setError(humanizeError(e));
+            setFailedReads((n) => n + 1);
+          });
       }, POLL_MS);
       signal.addEventListener("abort", () => clearTimeout(timer));
     },
-    [current],
+    [current, failedReads],
   );
   const run = async (step: AbsorbStep) => {
     if (step === "final") {
