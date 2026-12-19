@@ -966,7 +966,8 @@ keep the fake LLM.
   network embeds. The image keeps them in `/app/models`, outside `/app/var`, which the
   Helm chart mounts its cache volume over. The stack's `env.example` embeds with it. A
   file that does not match its pin is refused, and a server with a `local` model and no
-  `fastembed` installed refuses to start.
+  `fastembed` installed refuses to start, which `loom doctor` reports as
+  `local_embedder_extra_missing`.
 - **Another local alias.** `local:bge-base` and `local:minilm` are fetched at their pinned
   revision into `LOOM_LOCAL_EMBEDDING_MODEL_DIR` on the first embed, which needs network.
   In the image that directory is in the container's own layer, so a recreated container

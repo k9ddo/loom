@@ -182,10 +182,15 @@ async def test_a_saved_key_does_not_let_a_reset_through(dependencies, monkeypatc
 async def test_reset_to_an_embedder_that_needs_no_key_here_goes_through(
     dependencies, monkeypatch, embedding
 ):
+    """No key in the environment: `local` needs none, `compatible` leaves it to its
+    endpoint with no gateway in front, and an OpenAI model needs none behind a keyless
+    gateway."""
     monkeypatch.setattr(reset, "environment_embedding", lambda: embedding)
     monkeypatch.setattr(reset, "current_embedding", lambda: embedding)
     monkeypatch.delenv("OPENAI_API_KEY")
-    monkeypatch.setattr("server.embedding.embedder.gateway.keyless", lambda: True)
+    monkeypatch.delenv("LOOM_EMBEDDING_API_KEY", raising=False)
+    if embedding[0] == "openai":
+        monkeypatch.setattr("server.embedding.embedder.gateway.keyless", lambda: True)
     result = await reset.reset_configuration(ProviderResetInput(expected_version="123"))
     assert result.state in ("active", "queued")
     reset.write_configuration.assert_awaited_once()

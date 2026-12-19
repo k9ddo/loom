@@ -1432,9 +1432,9 @@ async def provider_report() -> None:
     One INFO line naming the LLM provider/model an unset
     LOOM_LLM_PROVIDER was inferred to and from what (silent when explicit).
     Then the embedder dim probe, which catches a LOOM_EMBEDDING_MODEL vs
-    LOOM_EMBEDDING_DIM mismatch; it falls back gracefully for a fake/keyless
-    embedder. Last, a warning per knowledge window setting past the embedder's
-    limit, which its windows are cut at instead.
+    LOOM_EMBEDDING_DIM mismatch; when the probe fails, the width stays
+    LOOM_EMBEDDING_DIM. Last, a warning per knowledge window setting past the
+    embedder's limit, which its windows are cut at instead.
     """
     from server.embedding import embedder as _embedder_mod
     from server.llm.client import log_conflict_resolver_resolution, log_llm_provider_resolution
@@ -1975,15 +1975,18 @@ def install_drain_on_sigterm() -> bool:
     return True
 
 
-def _embedder_refusal() -> Exception | None:
+def embedder_refusal() -> Exception | None:
     """Why the configured embedder cannot embed in this process: a provider that needs a
     key this process lacks (`EmbedderKeyMissing`; an OpenAI model behind a keyless
     inference gateway needs none), or the local embedder without the `fastembed` package
     of the local-embedder extra. None when it can, and for a model name no provider
-    serves, which is left to its build, raising on each use."""
-    import importlib.util
-
-    from server.embedding.embedder import key_refusal, provider_for
+    serves, which is left to its build, raising on each use. `loom doctor` reads it too."""
+    from server.embedding.embedder import (
+        LOCAL_EXTRA_FIX,
+        key_refusal,
+        local_extra_missing,
+        provider_for,
+    )
 
     model = settings.embedding_model
     try:
@@ -1992,12 +1995,10 @@ def _embedder_refusal() -> Exception | None:
         return None
     if refused is not None:
         return refused
-    if provider_for(model) == "local" and importlib.util.find_spec("fastembed") is None:
+    if local_extra_missing(provider_for(model)):
         return EmbedderRefused(
             f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed "
-            "package, which this environment lacks. Install the server with its "
-            "local-embedder extra (in a checkout: make install), or choose another "
-            "embedder: a hosted model with its key, or fake-ngram-<dim> for tests."
+            f"package, which this environment lacks. {LOCAL_EXTRA_FIX}"
         )
     return None
 
@@ -2009,28 +2010,20 @@ def _refuse_embedder(refused: Exception) -> NoReturn:
 
 
 async def require_environment_embedder(ch: Any) -> None:
-    """`require_embedder` before this process enrolls as a provider participant, where no
-    saved model configuration can change its answer: the environment's embedder cannot
-    embed, and no configuration saved in Settings → Models & keys is committed, or a reset
-    to the environment's is (`environment_models_served`, which reads the store that holds
-    the rows now: under the Postgres authority, ClickHouse's until the upgrade's copy has
-    passed). A boot refused once enrolled leaves its participant row running, as a failed
-    boot cannot certify its retirement, and that row blocks every later reconfiguration's
-    drain. Where a saved configuration is committed, or the rows cannot be read here,
-    `require_embedder` decides once that configuration loads. Reads nothing when the
-    environment's embedder can embed. Under the Postgres authority it reads Postgres before
-    the boot checks that Postgres is the deployment's (`start_postgres`,
-    `require_storage_authority`): the read writes nothing, and only chooses between
-    refusing here and going on to those checks."""
-    if (refused := _embedder_refusal()) is None:
+    """Raise `embedder_refusal` before this process enrolls as a provider participant, when
+    the environment's embedder cannot embed and `environment_models_served` is True. Return
+    otherwise: a committed saved configuration, or rows that cannot be read (None), leave
+    the refusal to `require_embedder`. Under the Postgres authority it reads Postgres
+    before `require_storage_authority`; the read writes nothing. Why it runs before
+    enrolling: docs/architecture/llm-architecture.md#selection."""
+    if (refused := embedder_refusal()) is None:
         return
-    # None (rows that cannot be read) leaves the refusal to `require_embedder` too.
     if await environment_models_served(ch):
         _refuse_embedder(refused)
 
 
 def require_embedder() -> None:
-    """Refuse to start a process whose served embedder cannot embed (`_embedder_refusal`),
+    """Refuse to start a process whose served embedder cannot embed (`embedder_refusal`),
     rather than serve with every embedding call failing. Runs once the saved model
     configuration is loaded, the first point its keys are known. In the server,
     `require_environment_embedder` has refused before enrolling where none is committed.
@@ -2047,7 +2040,7 @@ def require_embedder() -> None:
             refusal,
         )
         return
-    if (refused := _embedder_refusal()) is not None:
+    if (refused := embedder_refusal()) is not None:
         _refuse_embedder(refused)
 
 

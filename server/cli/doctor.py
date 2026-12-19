@@ -971,30 +971,21 @@ def _doctor_egress() -> tuple[tuple[Any, ...], bool]:
 @functools.cache  # `--json` builds the problem list twice; read once
 def _doctor_models_served() -> bool | None:
     """Whether the environment's model settings, which the doctor grades, are the ones the
-    deployment serves: True when no configuration saved in Settings → Models & keys is
-    committed (none saved, a reset to the environment's, or no table yet before the
-    migrations), False when one is, None when the rows cannot be read within 5 s. The
-    boot's own reading answers (`boot.environment_models_served`): under the Postgres
-    authority, from Postgres once the upgrade's copy has passed, after the deployment
-    check, and a ClickHouse that records no authority yet answers True without that read:
-    only a booted server saves a configuration, and a boot records the authority before
-    it serves. The envelope is not opened: whether a saved configuration serves is enough
-    to grade a key the environment lacks. Read only when the environment's embedder lacks
-    its key, the one line the answer grades; True without a read otherwise."""
+    deployment serves (`boot.environment_models_served`). True when no configuration saved
+    in Settings → Models & keys is committed, including before the migrations or the first
+    boot, and without a read when the environment's embedder can embed
+    (`boot.embedder_refusal`). False when one is committed. None when the rows cannot be
+    read within 5 s. Which store holds them: docs/architecture/llm-architecture.md#selection."""
     import asyncio
 
-    from server.boot import environment_models_served
+    from server.boot import embedder_refusal, environment_models_served
     from server.core import pg, pg_profile
     from server.core.ch import BEFORE_MIGRATIONS_CODES, get_client
     from server.core.ch_errors import error_code
-    from server.embedding.embedder import key_refusal
     from server.settings import settings
 
-    try:
-        if key_refusal(settings.embedding_model) is None:
-            return True
-    except ValueError:
-        return True  # no provider serves the name, so no key is graded
+    if embedder_refusal() is None:
+        return True
     if not settings.ch_host:
         return None
 

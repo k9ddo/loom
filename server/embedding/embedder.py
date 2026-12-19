@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 from collections.abc import Callable
 from typing import Protocol
@@ -140,11 +141,26 @@ def missing_keys(provider: str, key: Callable[[str], object] | None = None) -> t
 
 def key_refusal(name: str) -> EmbedderKeyMissing | None:
     """What building the configured model `name` raises when the provider serving it needs
-    a key this process lacks; None when nothing is missing. The boot check and every build
-    read it. ValueError for a name no provider serves."""
+    a key this process lacks; None when nothing is missing. The boot check reads it, and
+    `loom doctor` through it. ValueError for a name no provider serves."""
     label = served_model_label(name)
     provider = provider_for(label)
     return EmbedderKeyMissing(label, provider) if missing_keys(provider) else None
+
+
+# How to give the local embedder its package, or replace it: the boot refusal and the
+# `local_embedder_extra_missing` problem both print it.
+LOCAL_EXTRA_FIX = (
+    "Install the server with its local-embedder extra (in a checkout: make install), or "
+    "choose another embedder: a hosted model with its key, or "
+    "LOOM_EMBEDDING_MODEL=fake-ngram-<dim> for tests."
+)
+
+
+def local_extra_missing(provider: str) -> bool:
+    """True when `provider` is the local embedder and this environment lacks the
+    `fastembed` package of the local-embedder extra, which it runs on."""
+    return provider == "local" and importlib.util.find_spec("fastembed") is None
 
 
 def get_embedder() -> Embedder:
@@ -176,10 +192,10 @@ def served_model_label(name: str) -> str:
 
 
 def _served(name: str) -> Embedder:
-    if refused := key_refusal(name):
-        raise refused
     name = served_model_label(name)
     provider = provider_for(name)
+    if missing_keys(provider):
+        raise EmbedderKeyMissing(name, provider)
     if provider == "fake":
         from server.embedding.fake import FakeNGramEmbedder
 

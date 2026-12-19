@@ -376,7 +376,8 @@ Every Loom server and workers process refuses to boot when the embedder it serve
 key it does not have: `text-embedding-3-*` without `OPENAI_API_KEY` (and no keyless
 inference gateway), or `gemini-embedding-001` without `GEMINI_API_KEY` or
 `GOOGLE_API_KEY`, neither in its environment nor in the configuration saved in Settings →
-Models & keys. The Helm chart's default embedder is `text-embedding-3-large`. An older
+Models & keys, except while the gateway check refuses the saved configuration, whose hold
+stops model work. The Helm chart's default embedder is `text-embedding-3-large`. An older
 build served such a process with the fake n-gram embedder and wrote its vectors under
 `fake-ngram-<LOOM_EMBEDDING_DIM>`, while its code-index reads asked for the configured
 model's label and found none of them
@@ -387,7 +388,12 @@ Before the upgrade, check the running deployment: `/v1/health` lists
 image with the deployment's settings: its `problem:embedder_key_missing` line, about the
 environment's embedder, fails with the key to set when no configuration saved in
 Settings → Models & keys serves. It warns when one serves, as the server then boots on
-the saved embedder and key, and when the doctor cannot read the saved configurations.
+the saved embedder and key, and when the doctor cannot read the saved configurations. A
+`local` model without the `fastembed` package (a server installed without its
+`local-embedder` extra) refuses to boot the same way, and the doctor grades its
+`problem:local_embedder_extra_missing` line as it grades the key. The package is the
+environment's, so a saved configuration that serves a `local` model refuses too, and the
+doctor cannot see which embedder a saved configuration names.
 
 Without the key, the new pods stop at boot, with the key named in their log:
 

@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import importlib.util
 import inspect
 import json
 import re
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -66,18 +68,35 @@ def _by_code(problems: list[Problem], code: str) -> Problem:
     return next(p for p in problems if p.code == code)
 
 
+_REAL_FIND_SPEC = importlib.util.find_spec
+
+
+def _fastembed(monkeypatch: pytest.MonkeyPatch, *, installed: bool) -> None:
+    """Whether the local embedder's `fastembed` package is importable, whatever this host
+    has installed."""
+
+    def find_spec(name: str, *args: Any) -> Any:
+        if name == "fastembed":
+            return SimpleNamespace(name=name) if installed else None
+        return _REAL_FIND_SPEC(name, *args)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+
+
 # --- collect_problems: each condition -> code / severity / fix -------------
 
 
 def test_stock_dev_stack_has_one_warn_and_no_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """The stock .env (local embedder + fake LLM) must stay `status: ok`: the fake LLM
-    is a warn whose fix names the env var, and the local embedder needs no key."""
+    is a warn whose fix names the env var, and the local embedder needs no key, only the
+    local-embedder extra `make install` installs."""
     s = _settings(
         monkeypatch,
         LOOM_EMBEDDING_MODEL="local",
         LOOM_EMBEDDING_DIM="384",
         LOOM_LLM_PROVIDER="fake",
     )
+    _fastembed(monkeypatch, installed=True)
     problems = collect_problems(s, HealthState(env={}))
     assert _codes(problems) == ["fake_llm"]
     assert _by_code(problems, "fake_llm").severity == "warn"
@@ -211,6 +230,61 @@ def test_a_missing_embedder_key_is_an_error_whatever_require_real_says(
     assert _by_code(problems, "embedder_key_missing").severity == "error"
     assert _by_code(problems, "fake_llm").severity == (
         "error" if require_real == "true" else "warn"
+    )
+
+
+@pytest.mark.parametrize("model", ["local", "local:bge-base"])
+def test_the_local_embedder_without_fastembed_is_an_error_with_the_boot_refusals_fix(
+    monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    """The boot refuses the local embedder without the fastembed package
+    (`boot.embedder_refusal`), so where the graded settings are the ones served the problem
+    is an error, and its fix is the install step the refusal prints."""
+    s = _settings(
+        monkeypatch, LOOM_EMBEDDING_MODEL=model, LOOM_EMBEDDING_DIM="384", LOOM_LLM_PROVIDER="fake"
+    )
+    _fastembed(monkeypatch, installed=False)
+    problems = collect_problems(s, HealthState(env={}))
+    p = _by_code(problems, "local_embedder_extra_missing")
+    assert p.severity == "error"
+    assert f"(LOOM_EMBEDDING_MODEL={model}) runs on the fastembed package" in p.message
+    assert "refuses to start" in p.message and "embeds nothing" in p.message
+    assert "local-embedder extra" in p.fix and "LOOM_EMBEDDING_MODEL=" in p.fix
+    assert derive_status(True, problems) == "degraded"
+    monkeypatch.setattr(boot.settings, "embedding_model", model)
+    monkeypatch.setattr(boot.settings, "embedding_provider", "")
+    refused = boot.embedder_refusal()
+    assert isinstance(refused, boot.EmbedderRefused) and str(refused).endswith(p.fix)
+    _fastembed(monkeypatch, installed=True)
+    assert "local_embedder_extra_missing" not in _codes(collect_problems(s, HealthState(env={})))
+
+
+@pytest.mark.parametrize(
+    ("state", "saved"),
+    [
+        ({"models_served": False}, "serves instead"),
+        ({"models_served": None}, "could not be read"),
+        ({"refused_configuration": "the saved base URL is off"}, "is not applied"),
+    ],
+    ids=["saved-configuration-serves", "not-read", "saved-configuration-refused"],
+)
+def test_the_local_embedder_without_fastembed_is_a_warn_where_the_boot_may_start(
+    monkeypatch: pytest.MonkeyPatch, state: dict[str, Any], saved: str
+) -> None:
+    """Graded as a missing key: a saved configuration that serves (or may) replaces the
+    environment's embedder, and a refused one holds model work without the check."""
+    s = _settings(
+        monkeypatch,
+        LOOM_EMBEDDING_MODEL="local",
+        LOOM_EMBEDDING_DIM="384",
+        LOOM_LLM_PROVIDER="fake",
+    )
+    _fastembed(monkeypatch, installed=False)
+    p = _by_code(collect_problems(s, HealthState(env={}, **state)), "local_embedder_extra_missing")
+    assert p.severity == "warn"
+    assert saved in p.message
+    assert "refuses to start without a saved configuration, or with one that serves a local" in (
+        p.message
     )
 
 

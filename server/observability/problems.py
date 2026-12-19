@@ -236,17 +236,35 @@ def _fake_severity(settings: Any) -> Severity:
     return "error" if bool(settings.require_real_providers) else "warn"
 
 
-def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState) -> Problem:
-    """An error, whatever LOOM_REQUIRE_REAL_PROVIDERS says, where the graded settings are
-    the ones the deployment serves: no embedder stands in for the key. A warn where a
+def _why_boot_may_start(state: HealthState) -> str:
+    """'' where a process on the graded embedder refuses to start, so its problem is an
+    error, whatever LOOM_REQUIRE_REAL_PROVIDERS says: the graded settings are the ones the
+    deployment serves, and no embedder stands in. Otherwise why the problem is a warn: a
     configuration saved in Settings → Models & keys serves instead (`models_served`
-    False), or may (None): the doctor grades the environment's settings, and the server
-    boots on the saved embedder and key. A warn too while the gateway check refuses the
-    saved configuration: model work is held (`model_configuration_refused`, an error),
-    the process starts without the check, and the replacement saved may carry the key."""
+    False), or may (None), as the doctor grades the environment's settings and the server
+    boots on the saved ones; or the gateway check refuses the saved configuration, so
+    model work is held (`model_configuration_refused`, an error), the process starts
+    without the check, and the replacement saved may serve another embedder."""
+    if state.refused_configuration:
+        return (
+            "the configuration saved in Settings → Models & keys is not applied "
+            "(model_configuration_refused)"
+        )
+    if state.models_served is False:
+        return "the configuration saved in Settings → Models & keys serves instead"
+    if state.models_served is None:
+        return (
+            "whether a configuration saved in Settings → Models & keys serves instead "
+            "could not be read"
+        )
+    return ""
+
+
+def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState) -> Problem:
+    """Graded by `_why_boot_may_start`."""
     needs = f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}"
-    served = state.models_served
-    if served and not state.refused_configuration:
+    saved = _why_boot_may_start(state)
+    if not saved:
         return Problem(
             "embedder_key_missing",
             "error",
@@ -259,18 +277,6 @@ def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState)
             "and conversations, and 'Embedding key at boot' in docs/operations/upgrades.md "
             "names the rest.",
         )
-    if state.refused_configuration:
-        saved = (
-            "the configuration saved in Settings → Models & keys is not applied "
-            "(model_configuration_refused)"
-        )
-    elif served is False:
-        saved = "the configuration saved in Settings → Models & keys serves instead"
-    else:
-        saved = (
-            "whether a configuration saved in Settings → Models & keys serves instead "
-            "could not be read"
-        )
     return Problem(
         "embedder_key_missing",
         "warn",
@@ -279,6 +285,33 @@ def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState)
         "environment's settings is refused.",
         f"Set {keys[0]} in the environment of every server and workers process, or choose "
         "an embedder that needs no key (LOOM_EMBEDDING_MODEL=local).",
+    )
+
+
+def _local_embedder_extra_missing(model: str, state: HealthState) -> Problem:
+    """The boot refuses the local embedder without its package as it refuses a missing
+    key (`boot.embedder_refusal`), so it is graded the same (`_why_boot_may_start`), with the
+    fix the refusal prints."""
+    from server.embedding.embedder import LOCAL_EXTRA_FIX
+
+    lacks = (
+        f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed package, "
+        "which this environment lacks"
+    )
+    if not (saved := _why_boot_may_start(state)):
+        return Problem(
+            "local_embedder_extra_missing",
+            "error",
+            f"{lacks}: a server or workers process refuses to start, and a running one "
+            "embeds nothing.",
+            LOCAL_EXTRA_FIX,
+        )
+    return Problem(
+        "local_embedder_extra_missing",
+        "warn",
+        f"{lacks}, and {saved}. A server or workers process still refuses to start without "
+        "a saved configuration, or with one that serves a local model too.",
+        LOCAL_EXTRA_FIX,
     )
 
 
@@ -303,7 +336,7 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
             )
         )
     else:
-        from server.embedding.embedder import missing_keys
+        from server.embedding.embedder import local_extra_missing, missing_keys
 
         # The embedder's own rule, over this state's saved keys and environment.
         def key(name: str) -> bool:
@@ -312,6 +345,8 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
 
         if keys := missing_keys(provider, key):
             out.append(_embedder_key_missing(model, keys, state))
+        if local_extra_missing(provider):
+            out.append(_local_embedder_extra_missing(model, state))
     if state.probed_dim is not None and state.probed_dim != int(settings.embedding_dim):
         out.append(
             Problem(

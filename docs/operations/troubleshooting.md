@@ -246,6 +246,9 @@ lists the checks that prove a call reached the intended provider.
 runs on the fastembed package, which this environment lacks`.
 - **Cause:** a server run from source without the `local-embedder` extra. The image
   carries it.
+- **Check:** `loom doctor` with the same settings shows
+  `problem:local_embedder_extra_missing`: FAIL when no configuration saved in Settings →
+  Models & keys is active, WARN when one is or when the doctor cannot read which.
 - **Fix:** `make install` (or `pip install -e ".[dev,local-embedder]"`, or
   `uv sync --extra local-embedder` with your other extras), then start the server again.
 
