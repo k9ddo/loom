@@ -221,7 +221,7 @@ lists the checks that prove a call reached the intended provider.
   `Embedder: LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set`
   (or `GEMINI_API_KEY or GOOGLE_API_KEY` for `gemini-embedding-001`); an embedding command
   such as `loom reembed` stops with the same message. Where the configuration saved in
-  Settings → Models & keys serves, the boot line names it instead:
+  Settings → Models & keys serves, the boot line and the command name it instead:
   `Embedder: The configuration saved in Settings → Models & keys serves text-embedding-3-large, which needs OPENAI_API_KEY`,
   then either `and neither that configuration nor the environment holds one` or
   `and that configuration saves an empty OPENAI_API_KEY`, with the fix below.

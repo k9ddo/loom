@@ -77,7 +77,8 @@ def _dispatch(args: argparse.Namespace) -> int:
                 return 2
             except EmbedderKeyMissing as e:
                 # An embedding command whose embedder lacks its key, as the server refuses
-                # to start: the message names the key and the keyless choices.
+                # to start: the message names the key, and the saved configuration that
+                # serves where the command loaded one.
                 print(f"  ✗ {e.message}", file=sys.stderr)
                 return 2
             except Exception as e:
