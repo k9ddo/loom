@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 
@@ -40,6 +40,16 @@ def is_claude(model: str) -> bool:
 def openai_chat_url() -> str:
     base = os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1"
     return base.rstrip("/") + "/chat/completions"
+
+
+class _Reply(NamedTuple):
+    """One reply as `achat` reads it, on either wire."""
+
+    text: str
+    usage: dict[str, int]  # OpenAI-shaped: prompt_tokens, completion_tokens
+    hidden: int  # the reasoning tokens it reports
+    starved: bool  # reasoning spent its whole cap before any text
+    reasoned: bool  # it showed reasoning, whatever its count
 
 
 def count_usage(
@@ -75,8 +85,7 @@ async def achat(
     `json_object` asks an OpenAI-compatible model for a JSON object; the Messages API
     has no such switch, so a Claude model is asked by the prompt alone.
     An HTTP error the model's traits do not explain raises `httpx.HTTPStatusError`."""
-    # Each branch reads a reply once: its text, usage, reasoning tokens and whether
-    # reasoning starved it.
+    # Each branch reads a reply once, into a `_Reply`.
     if is_claude(model):
         key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         url = ANTHROPIC_URL
@@ -88,18 +97,23 @@ async def achat(
         def learn(model_name: str, resp: httpx.Response, sent: dict[str, Any]) -> bool:
             return _anthropic._refusal(model_name, resp, sent) is not None
 
-        def read(data: dict[str, Any]) -> tuple[str, dict[str, int], int, bool, bool]:
+        def read(data: dict[str, Any]) -> _Reply:
             text = "".join(
                 b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text"
             )
             u = data.get("usage") or {}
-            block = {
-                "prompt_tokens": int(u.get("input_tokens") or 0),
-                "completion_tokens": int(u.get("output_tokens") or 0),
-            }
-            # A thinking-starved reply carries thinking blocks: it showed reasoning.
             starved = _anthropic._thinking_starved(data)
-            return text, block, _anthropic._thinking_tokens(data), starved, starved
+            return _Reply(
+                text=text,
+                usage={
+                    "prompt_tokens": int(u.get("input_tokens") or 0),
+                    "completion_tokens": int(u.get("output_tokens") or 0),
+                },
+                hidden=_anthropic._thinking_tokens(data),
+                starved=starved,
+                # A thinking-starved reply carries thinking blocks: it showed reasoning.
+                reasoned=starved,
+            )
 
         def cap_field(sent: dict[str, Any]) -> str | None:
             return "max_tokens"
@@ -124,12 +138,16 @@ async def achat(
         def learn(model_name: str, resp: httpx.Response, sent: dict[str, Any]) -> bool:
             return _openai.learn_from_refusal(wire, model_name, resp, sent)
 
-        def read(data: dict[str, Any]) -> tuple[str, dict[str, int], int, bool, bool]:
+        def read(data: dict[str, Any]) -> _Reply:
             reply = wire.reply(data)
-            block = {"prompt_tokens": reply.tokens_in, "completion_tokens": reply.tokens_out}
-            # The pinned function, not Reply.starved: a property cannot be pinned.
-            starved = _openai.is_starved(reply.stop_reason, reply.text)
-            return reply.text, block, reply.hidden, starved, reply.reasoned
+            return _Reply(
+                text=reply.text,
+                usage={"prompt_tokens": reply.tokens_in, "completion_tokens": reply.tokens_out},
+                hidden=reply.hidden,
+                # The pinned function, not Reply.starved: a property cannot be pinned.
+                starved=_openai.is_starved(reply.stop_reason, reply.text),
+                reasoned=reply.reasoned,
+            )
 
         def cap_field(sent: dict[str, Any]) -> str | None:
             return wire.cap_field(sent)
@@ -142,20 +160,20 @@ async def achat(
         payload = build()
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     r.raise_for_status()
-    text, block, hidden, starved, reasoned = read(r.json())
-    count_usage(usage, block)
+    reply = read(r.json())
+    count_usage(usage, reply.usage)
     field = cap_field(payload)
-    if not (starved and field):
-        traits.note_hidden(model, hidden)
-        return text.strip()
+    if not (reply.starved and field):
+        traits.note_hidden(model, reply.hidden)
+        return reply.text.strip()
     sent = int(payload[field])
-    traits.note_starved(model, sent, hidden, reasoned=reasoned)
+    traits.note_starved(model, sent, reply.hidden, reasoned=reply.reasoned)
     room = traits.starved_cap(model, max_tokens, sent)
     if room is not None:
         payload[field] = room
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
         r.raise_for_status()
-        text, block, hidden, _starved, _reasoned = read(r.json())
-        count_usage(usage, block, calls=0)
-        traits.note_hidden(model, hidden)
-    return text.strip()
+        reply = read(r.json())
+        count_usage(usage, reply.usage, calls=0)
+        traits.note_hidden(model, reply.hidden)
+    return reply.text.strip()
