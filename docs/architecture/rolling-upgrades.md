@@ -11665,7 +11665,7 @@ in ClickHouse as before.
 536. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `297_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `123_absorb_copies.sql`; the transfer kind `absorb`; the op
+     Postgres migration `124_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
