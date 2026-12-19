@@ -37,8 +37,9 @@ async def configurations(*, ch: _CHClient | None = None) -> list[dict[str, Any]]
 
 async def clickhouse_configurations(ch: _CHClient) -> list[dict[str, Any]]:
     """`configurations` from the ClickHouse table under Postgres too: while the upgrade's
-    copy has not passed, the migration fence admits the files on these rows and copies
-    them only once it does (`boot._admit`)."""
+    copy has not passed, these are the saved configurations (`boot.held_configurations`).
+    The migration fence admits the files on them and copies them only once it does
+    (`boot._admit`), and the early embedder check and `loom doctor` read them too."""
     return await ch.query_all(
         "SELECT config_id, parent_id, state, envelope, progress, error_code, created_at, version "
         f"FROM {TABLE} FINAL ORDER BY version DESC"

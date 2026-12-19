@@ -1589,10 +1589,10 @@ def _no_doctor_tier_read(request: pytest.FixtureRequest) -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _no_doctor_models_read(request: pytest.FixtureRequest) -> Iterator[None]:
     """`loom doctor` reads whether a saved model configuration serves
-    (`_doctor_models_served`) from ClickHouse: in unit tests it answers "not read", so a
-    ClickHouse listening on this host decides nothing, unless a test is marked
-    `doctor_models_read`. Its answer is cached per process: a marked test starts and
-    leaves it unread."""
+    (`_doctor_models_served`) from the deployment's stores: in unit tests it answers "not
+    read", so a ClickHouse or Postgres listening on this host decides nothing, unless a
+    test is marked `doctor_models_read`. Its answer is cached per process: a marked test
+    starts and leaves it unread."""
     from server.cli import doctor
 
     if request.node.get_closest_marker("doctor_models_read"):

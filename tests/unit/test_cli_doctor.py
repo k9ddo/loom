@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
 
 
 def test_a_failing_code_tier_is_a_doctor_problem(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -157,7 +158,9 @@ def test_the_environments_missing_embedder_key_fails_the_doctor_only_where_it_is
 
 class _ConfigurationCH:
     """The doctor's ClickHouse client: `loom.provider_configuration` holds `rows`, newest
-    first, or the connection or the read fails with `connect_error` or `read_error`."""
+    first, or the connection or the read fails with `connect_error` or `read_error`.
+    `loom.storage_authority` holds `authority`, or its read raises it. `sql` lists the
+    configuration reads."""
 
     def __init__(
         self,
@@ -165,9 +168,11 @@ class _ConfigurationCH:
         *,
         connect_error: Exception | None = None,
         read_error: Exception | None = None,
+        authority: dict[str, Any] | Exception | None = None,
     ) -> None:
         self.rows, self.connected = rows, False
         self.connect_error, self.read_error = connect_error, read_error
+        self.authority = authority
         self.sql: list[str] = []
 
     async def connect(self) -> None:
@@ -183,6 +188,15 @@ class _ConfigurationCH:
         if self.read_error is not None:
             raise self.read_error
         return self.rows
+
+    async def query_one(self, sql: str, params: Any = None) -> dict[str, Any] | None:
+        assert "loom.storage_authority" in sql
+        if isinstance(self.authority, Exception):
+            raise self.authority
+        return self.authority
+
+
+_POSTGRES_RECORD = {"authority": "postgres", "epoch": 1, "deployment_id": "d1"}
 
 
 def _keyless_environment(monkeypatch: pytest.MonkeyPatch, client: _ConfigurationCH) -> None:
@@ -312,7 +326,7 @@ def test_under_postgres_the_doctor_reads_where_the_boot_reads(
     from server.core import mode_steps, pg, pg_profile
     from server.insights.store import pg_provider_configuration
 
-    client = _ConfigurationCH([{"state": "active"}])
+    client = _ConfigurationCH([{"state": "active"}], authority=_POSTGRES_RECORD)
     _keyless_environment(monkeypatch, client)
     checked: list[Any] = []
 
@@ -334,6 +348,49 @@ def test_under_postgres_the_doctor_reads_where_the_boot_reads(
     assert doctor._doctor_models_served() is served
     assert checked == [client]
     assert [s if s == "postgres" else "clickhouse" for s in client.sql] == [read]
+    assert not client.connected
+
+
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize(
+    "authority",
+    [
+        None,
+        DatabaseError(
+            "Code: 60. DB::Exception: Unknown table expression identifier "
+            "'loom.storage_authority'. (UNKNOWN_TABLE)"
+        ),
+    ],
+    ids=["no-record", "no-authority-table"],
+)
+def test_under_postgres_a_clickhouse_no_server_booted_fails_the_missing_key(
+    monkeypatch: pytest.MonkeyPatch, authority: Exception | None
+) -> None:
+    """`loom migrate` ran and no boot recorded the Postgres authority, which a boot does
+    before it serves, so nothing saved a configuration: the first boot finds none and
+    refuses without the key. The deployment check, which refuses a ClickHouse that records
+    no authority, and the configuration read are skipped."""
+    from server.cli import doctor
+    from server.core import mode_steps, pg, pg_profile
+
+    client = _ConfigurationCH([{"state": "active"}], authority=authority)
+    _keyless_environment(monkeypatch, client)
+    checked: list[Any] = []
+
+    async def check_configured(ch: Any) -> None:
+        checked.append(ch)
+
+    async def open_steps(steps: list[str]) -> list[str]:
+        checked.append(steps)
+        return list(steps)
+
+    monkeypatch.setattr(pg, "enabled", lambda: True)
+    monkeypatch.setattr(pg_profile, "check_configured", check_configured)
+    monkeypatch.setattr(mode_steps, "open_steps", open_steps)
+
+    assert doctor._doctor_models_served() is True
+    assert checked == []
+    assert client.sql == []
     assert not client.connected
 
 

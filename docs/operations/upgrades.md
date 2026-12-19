@@ -387,7 +387,7 @@ Before the upgrade, check the running deployment: `/v1/health` lists
 image with the deployment's settings: its `problem:embedder_key_missing` line, about the
 environment's embedder, fails with the key to set when no configuration saved in
 Settings → Models & keys serves. It warns when one serves, as the server then boots on
-the saved embedder and key, and when the doctor cannot read ClickHouse to tell.
+the saved embedder and key, and when the doctor cannot read the saved configurations.
 
 Without the key, the new pods stop at boot, with the key named in their log:
 

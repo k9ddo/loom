@@ -976,13 +976,15 @@ def _doctor_models_served() -> bool | None:
     migrations), False when one is, None when the rows cannot be read within 5 s. They are
     read where the boot reads them (`boot.held_configurations`): under the Postgres
     authority, from Postgres once the upgrade's copy has passed, after the deployment
-    check. The envelope is not opened: whether a saved configuration serves is enough to
-    grade a key the environment lacks. Read only when the environment's embedder lacks its
-    key, the one line the answer grades; True without a read otherwise."""
+    check, and a ClickHouse that records no authority yet answers True without that read:
+    only a booted server saves a configuration, and a boot records the authority before
+    it serves. The envelope is not opened: whether a saved configuration serves is enough
+    to grade a key the environment lacks. Read only when the environment's embedder lacks
+    its key, the one line the answer grades; True without a read otherwise."""
     import asyncio
 
     from server.boot import held_configurations
-    from server.core import pg
+    from server.core import pg, pg_profile
     from server.core.ch import BEFORE_MIGRATIONS_CODES, get_client
     from server.core.ch_errors import error_code
     from server.embedding.embedder import key_refusal
@@ -1001,10 +1003,13 @@ def _doctor_models_served() -> bool | None:
         client = get_client()
         try:
             await connect_declared(
-                client,
-                org_free=reads("loom doctor reads the saved model configuration"),
-                check_authority=pg.enabled(),
+                client, org_free=reads("loom doctor reads the saved model configuration")
             )
+            if pg.enabled():
+                # No boot has recorded it (`loom migrate` ran, nothing booted): none saved.
+                if await pg_profile.recorded_authority(client) is None:
+                    return True
+                await pg_profile.check_configured(client)
             rows, _ = await held_configurations(client)
             return environment_serves(rows)
         finally:

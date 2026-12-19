@@ -361,6 +361,26 @@ async def test_under_postgres_once_copied_the_postgres_rows_decide(
     assert reads == ["postgres"]
 
 
+@pytest.mark.asyncio
+async def test_under_postgres_an_unreachable_postgres_leaves_the_check_to_its_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the step record, which store holds the rows is unknown: as for ClickHouse
+    rows that cannot be read, `require_embedder` decides once the configuration loads, and
+    `start_postgres` refuses a Postgres that does not answer."""
+    from server.core import mode_steps, pg
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    reads = _postgres_holding(monkeypatch, copied=False, postgres=[])
+
+    async def open_steps(steps: list[str]) -> list[str]:
+        raise pg.PostgresUnavailableError("Postgres did not answer")
+
+    monkeypatch.setattr(mode_steps, "open_steps", open_steps)
+    await boot.require_environment_embedder(object())
+    assert reads == []
+
+
 @pytest.fixture
 def boot_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The server's lifespan run to its ClickHouse connect, with the checks before it that

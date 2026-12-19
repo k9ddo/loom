@@ -318,7 +318,8 @@ MOVED: dict[str, dict[str, str]] = {
         "server/insights/store/provider_configuration.py:write_configuration": (
             "pg:server.insights.store.pg_provider_configuration.write"
         ),
-        # The copy's source, which the migration fence admits the files on before it copies.
+        # The copy's source, read until the copy has passed (`boot.held_configurations`):
+        # the migration fence, the early embedder check and `loom doctor` read it.
         "server/insights/store/provider_configuration.py:clickhouse_configurations": "copy",
         "server/insights/store/provider_configuration.py:copy_step": "copy",
         # SEALED's entries, which `reseal_all` skips under Postgres, where PG_SEALED's are

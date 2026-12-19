@@ -2001,7 +2001,9 @@ async def require_environment_embedder(ch: Any) -> None:
     retirement, and that row blocks every later reconfiguration's drain. Where a saved
     configuration is committed, or the rows cannot be read here, `require_embedder`
     decides once that configuration loads. Reads nothing when the environment's embedder
-    can embed."""
+    can embed. Under the Postgres authority it reads Postgres before the boot checks that
+    Postgres is the deployment's (`start_postgres`, `require_storage_authority`): the read
+    writes nothing, and only chooses between refusing here and going on to those checks."""
     if (refused := _embedder_refusal()) is None:
         return
     from server.core.ch import BEFORE_MIGRATIONS_CODES

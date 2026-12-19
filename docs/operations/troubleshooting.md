@@ -226,10 +226,10 @@ lists the checks that prove a call reached the intended provider.
   neither. No other embedder stands in for it.
 - **Check:** `loom doctor` with the deployment's settings shows
   `problem:embedder_key_missing` for the environment's embedder: FAIL when no
-  configuration saved in Settings → Models & keys is active (none saved, or a ClickHouse
-  no server has migrated yet), WARN when one is (the server
-  serves its embedder and key instead) or when the doctor cannot read ClickHouse. With a
-  saved configuration, the server's own log line says which embedder it loaded.
+  configuration saved in Settings → Models & keys is active (none saved, or a deployment
+  no server has booted yet), WARN when one is (the server serves its embedder and key
+  instead) or when the doctor cannot read the saved configurations. With a saved
+  configuration, the server's own log line says which embedder it loaded.
 - **Fix:** set the key in the environment of every server and workers process, or save
   it in Settings → Models & keys, then restart. Or choose an embedder that needs no key
   (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own endpoint); that is a new
