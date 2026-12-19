@@ -769,10 +769,8 @@ _STUB_KEY = {
     "embedding_model": MODEL,
     "memory_key": "k1",
 }
-# A candidate stub and its confirmation, so the selection reaches its FINAL read.
-_STUB_ROWS = rows_by_substring(
-    {"HAVING argMax(embedding_dim": [_STUB_KEY], "PREWHERE embedding_dim": [_STUB_KEY]}
-)
+# A stub key from the first statement, so the selection reaches its FINAL read.
+_STUB_ROWS = rows_by_substring({"HAVING argMax(embedding_dim": [_STUB_KEY]})
 
 
 async def _embedding_stubs(ch: RecordingCH, c: dict[str, Any]) -> None:

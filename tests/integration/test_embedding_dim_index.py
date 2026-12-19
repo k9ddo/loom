@@ -316,9 +316,10 @@ def test_past_the_key_cap_the_stub_read_skips_rows_older_than_every_stub(
 def test_held_stubs_take_no_part_in_the_stub_reads_key_cap_or_floor(
     ch_client: Any, copy: tuple[str, dict[str, str], Path]
 ) -> None:
-    """An org whose key is refused holds 12,000 stubs, older than a populated namespace's
-    rows, beside one fresh stub there. A held row is no holder, so the read stays keyed
-    to the one due stub instead of reading both namespaces from the oldest held version."""
+    """A writer whose calls are held holds 12,000 stubs in a namespace of its own, at
+    versions below the rows of a populated namespace that holds one fresh stub. A held
+    row is no holder, so the read stays keyed to the one due stub instead of reading both
+    namespaces from the oldest held version."""
     db, env, mig_dir = copy
     r = _migrate(env, mig_dir, wait_s=120)  # the embedding_dim index on every part below
     assert r.returncode == 0, r.stdout + r.stderr
