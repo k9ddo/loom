@@ -22,7 +22,11 @@ class Usage(NamedTuple):
 
     @property
     def tokens_in(self) -> int:
-        """The whole prompt."""
+        """The whole prompt, its cache reads and writes included: the shape the OpenAI wire
+        reports, a total with its cached share inside. `LLMResult.tokens_in` and the span's
+        input tokens and prompt-cache hit ratio (`Billed.record`) read it, so they count what
+        the ledger's input_tokens counts, which `_Accumulator.add_llm` sums from the same
+        shares. The dollars come from the split, each share at its own rate."""
         return self.uncached_in + self.cache_read + self.cache_write_5m + self.cache_write_1h
 
 

@@ -345,12 +345,7 @@ class AnthropicLLMClient:
             )
             if json_mode:
                 text = strip_code_fence(text)
-            # The token total folds the cache reads and writes in, so
-            # `LLMResult.tokens_in`, the ledger's input_tokens and the
-            # prompt_cache_hit_ratio gauge see the same shape the OpenAI client
-            # reports (total prompt, cached subset); the DOLLARS are computed from
-            # the split, at the cache rates of `cost_accumulator.turn_cost_usd`.
-            total = billed.total()
+            total = billed.total()  # tokens_in counts the cache shares in: Usage.tokens_in
             try:
                 # Bounded prompt + completion, and the prompt-version link. Here
                 # rather than at the call sites because this is the only place
