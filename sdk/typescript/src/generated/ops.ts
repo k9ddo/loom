@@ -4260,6 +4260,100 @@ export interface OutOfDateGap {
   once?: boolean;
 }
 
+export interface Coverage {
+  complete: boolean;
+  legs?: LegCoverage[];
+  sources?: SourceCoverage[];
+  sources_current?: number | null;
+  sources_more?: number | null;
+  withheld?: Record<string, number>;
+  trimmed?: Record<string, number>;
+  gaps?: Gap[];
+  facet_counts_scope?: string | null;
+  delegation?: string | null;
+  summary: string;
+  clock?: "record" | "world" | "both" | null;
+  known_as_of?: string | null;
+  record_defaulted?: boolean | null;
+  as_of?: string | null;
+  namespace?: string | null;
+  kinds?: KindCoverage[] | null;
+  todays?: string[] | null;
+  precision?: Precision | null;
+  retention_days?: number | null;
+  valid_basis?: ValidBasis | null;
+}
+
+export interface LegCoverage {
+  leg: string;
+  state: "searched" | "partial" | "cut_off" | "rate_limited" | "unavailable" | "skipped" | "refused" | "not_found";
+  reason?: string | null;
+  hits?: number | null;
+  ms?: number | null;
+  retry_after_s?: number | null;
+  namespaces?: string[] | null;
+  namespaces_more?: number | null;
+  held_back?: HeldBack | null;
+  vector?: VectorLeg[] | null;
+  rerank?: RerankLeg | null;
+  lexical?: string | null;
+  literal?: string | null;
+  tier?: string | null;
+}
+
+export interface HeldBack {
+  count: number;
+  reason: "home_fact_leads" | "tracker_verdict_leads" | "loom_output" | "below_precision_floor";
+}
+
+export interface VectorLeg {
+  namespace: string;
+  method: string;
+  skipped?: string | null;
+}
+
+export interface RerankLeg {
+  endpoint: string;
+  state: "applied" | "skipped";
+  reason?: string | null;
+}
+
+export interface SourceCoverage {
+  name: string;
+  kind: string;
+  mode?: string | null;
+  state: "current" | "behind" | "not_syncing" | "paused" | "unknown";
+  last_synced_at?: string | null;
+  lag_bound_s?: number | null;
+}
+
+export interface Gap {
+  kind: "memory" | "shared" | "documents" | "skills" | "guides" | "receipts" | "graph" | "conversations" | "code" | "tracker";
+  reason: "before_retained_history" | "retention_window" | "not_recorded" | "pending" | "cut" | "date_not_stated" | "below_precision" | "todays";
+  count?: number | null;
+}
+
+export interface KindCoverage {
+  kind: "memory" | "shared" | "documents" | "skills" | "guides" | "receipts" | "graph" | "conversations" | "code" | "tracker";
+  level: "exact" | "identified" | "today_only" | "none";
+  retained_from?: string | null;
+  reason?: string | null;
+}
+
+export interface Precision {
+  record_clock?: "server_stamp_ns";
+  tolerance_s?: number;
+  settle_s: number;
+  documents_s?: number;
+  settled: boolean;
+}
+
+export interface ValidBasis {
+  stated?: number;
+  anchor?: number;
+  first_write?: number;
+}
+
 export interface ContextPackOutput {
   rendered: string;
   sections: Record<string, string>;
@@ -4284,6 +4378,7 @@ export interface ContextPackOutput {
   partial_reason?: string;
   scoped_ended?: ScopedEnded | null;
   out_of_date?: OutOfDateSlot | null;
+  coverage?: Coverage | null;
 }
 
 export interface ConversationAppendInput {
@@ -4545,100 +4640,6 @@ export interface ConversationHit {
   source?: "conversation" | "evidence";
   match: "lexical" | "semantic" | "both";
   deletable?: boolean;
-}
-
-export interface Coverage {
-  complete: boolean;
-  legs?: LegCoverage[];
-  sources?: SourceCoverage[];
-  sources_current?: number | null;
-  sources_more?: number | null;
-  withheld?: Record<string, number>;
-  trimmed?: Record<string, number>;
-  gaps?: Gap[];
-  facet_counts_scope?: string | null;
-  delegation?: string | null;
-  summary: string;
-  clock?: "record" | "world" | "both" | null;
-  known_as_of?: string | null;
-  record_defaulted?: boolean | null;
-  as_of?: string | null;
-  namespace?: string | null;
-  kinds?: KindCoverage[] | null;
-  todays?: string[] | null;
-  precision?: Precision | null;
-  retention_days?: number | null;
-  valid_basis?: ValidBasis | null;
-}
-
-export interface LegCoverage {
-  leg: string;
-  state: "searched" | "partial" | "cut_off" | "rate_limited" | "unavailable" | "skipped" | "refused" | "not_found";
-  reason?: string | null;
-  hits?: number | null;
-  ms?: number | null;
-  retry_after_s?: number | null;
-  namespaces?: string[] | null;
-  namespaces_more?: number | null;
-  held_back?: HeldBack | null;
-  vector?: VectorLeg[] | null;
-  rerank?: RerankLeg | null;
-  lexical?: string | null;
-  literal?: string | null;
-  tier?: string | null;
-}
-
-export interface HeldBack {
-  count: number;
-  reason: "home_fact_leads" | "tracker_verdict_leads" | "loom_output" | "below_precision_floor";
-}
-
-export interface VectorLeg {
-  namespace: string;
-  method: string;
-  skipped?: string | null;
-}
-
-export interface RerankLeg {
-  endpoint: string;
-  state: "applied" | "skipped";
-  reason?: string | null;
-}
-
-export interface SourceCoverage {
-  name: string;
-  kind: string;
-  mode?: string | null;
-  state: "current" | "behind" | "not_syncing" | "paused" | "unknown";
-  last_synced_at?: string | null;
-  lag_bound_s?: number | null;
-}
-
-export interface Gap {
-  kind: "memory" | "shared" | "documents" | "skills" | "guides" | "receipts" | "graph" | "conversations" | "code" | "tracker";
-  reason: "before_retained_history" | "retention_window" | "not_recorded" | "pending" | "cut" | "date_not_stated" | "below_precision" | "todays";
-  count?: number | null;
-}
-
-export interface KindCoverage {
-  kind: "memory" | "shared" | "documents" | "skills" | "guides" | "receipts" | "graph" | "conversations" | "code" | "tracker";
-  level: "exact" | "identified" | "today_only" | "none";
-  retained_from?: string | null;
-  reason?: string | null;
-}
-
-export interface Precision {
-  record_clock?: "server_stamp_ns";
-  tolerance_s?: number;
-  settle_s: number;
-  documents_s?: number;
-  settled: boolean;
-}
-
-export interface ValidBasis {
-  stated?: number;
-  anchor?: number;
-  first_write?: number;
 }
 
 export interface ConversationSearchOutput {
@@ -10059,6 +10060,7 @@ export interface KnowledgeSearchInput {
   glossary_namespaces?: string[];
   /** Live connected sources to search now, in this order (at most 3, each `{namespace, name}`); the answer's `live` section reports one outcome for each. Empty runs  */
   live_sources?: LiveSourceRef[];
+  coverage?: "summary" | "full";
   include_hidden?: boolean;
 }
 
@@ -10305,7 +10307,7 @@ export interface KnowledgeSourceAddInput {
   kind_options?: KnowledgeSourceKindOptions | null;
   /** slack only: true says the person adding the source posted the notice (the dry run's `notice`) in each channel; required for a slack source unless dry_run, recor */
   members_notified?: boolean;
-  /** slack only: how many days before each channel is added its threads are also read, 0-365; default 30; fixed once the source is added, and used for channels added */
+  /** slack only: how many days before each channel is added its threads are also read, 0-3,650; default 30; used for channels added later, and changed with knowledge */
   backfill_days?: number | null;
   /** Shared credential only: retention in force before the source's first sync pass; default none. */
   retention?: SourceRetentionInput | null;
@@ -10358,6 +10360,9 @@ export interface KnowledgeSourceChannel {
   name?: string;
   status?: string;
   read_from?: string;
+  read_floor?: string;
+  oldest_seen?: string;
+  beyond_api_window?: number;
 }
 
 export interface KnowledgeSourceAccessRule {
@@ -10895,6 +10900,7 @@ export interface KnowledgeSourceInspectOutput {
   exclusions?: KnowledgeSourceExclusion[];
   channels?: KnowledgeSourceChannel[];
   backfill_days?: number | null;
+  read_floor_days?: number | null;
   notice?: string;
   on_hold?: boolean | null;
   hold_ids?: string[] | null;
@@ -10999,6 +11005,7 @@ export interface KnowledgeSourceEntry {
   excluded?: number;
   channels?: KnowledgeSourceChannel[];
   backfill_days?: number | null;
+  read_floor_days?: number | null;
   notice?: string;
   on_hold?: boolean | null;
   hold_ids?: string[] | null;
@@ -11498,8 +11505,10 @@ export interface KnowledgeSourceUpdateInput {
   repo?: string | null;
   /** Shared source of a native kind only: the options to set, each null or absent kept as stored (BAD_CONFIG with reason `kind_options` for another source, a key the */
   kind_options?: KnowledgeSourceKindOptions | null;
-  /** slack only: true says the caller posted the notice in each channel added or read again; required with add_items, add_links or read_again on a slack source (with */
+  /** slack only: true says the caller posted the notice in each channel added or read again, or in every channel when backfill_days widens the window; required with  */
   members_notified?: boolean | null;
+  /** slack only: a new backfill window, 0-3,650 days, default unchanged; a wider one needs members_notified. */
+  backfill_days?: number | null;
   /** slack only: channel ids the source holds to check and read again from now, each with its backfill_days before; after a channel turned private, was shared, delet */
   read_again?: string[];
   /** slack only: an emoji name; a thread whose first message carries it from anyone is not read, and removed with its decisions if stored; an unthreaded message that */
@@ -11555,6 +11564,8 @@ export interface KnowledgeSourceUpdateOutput {
   /** With `copies` `expiring`: when the paused source's copies are deleted unless it is resumed and verified first, ISO UTC; '' otherwise. */
   copies_delete_at?: string;
   channels?: KnowledgeSourceChannel[];
+  backfill_days?: number | null;
+  read_floor_days?: number | null;
   notice?: string;
   /** Slack only: the opt-out reaction this call stored, '' when it cleared one; null when the call left the reaction as it was, and for other kinds. */
   optout_reaction?: string | null;
@@ -16719,6 +16730,7 @@ export interface MemorySearchInput {
   stated_dates_only?: boolean;
   since?: string | null;
   until?: string | null;
+  coverage?: "summary" | "full";
 }
 
 export interface MemorySearchOutput {
@@ -24277,7 +24289,7 @@ export const OPS: readonly OpSpec[] = [
   { name: "knowledge.source.set_retention", group: "knowledge", method: "sourceSetRetention", idempotent: false, role: "admin", maturity: "experimental", budgetP99Ms: 5000, audit: true, readOnly: false },
   { name: "knowledge.source.set_rules", group: "knowledge", method: "sourceSetRules", idempotent: false, role: "admin", maturity: "experimental", budgetP99Ms: 5000, audit: true, readOnly: false },
   { name: "knowledge.source.sync_now", group: "knowledge", method: "sourceSyncNow", idempotent: true, role: "writer", maturity: "experimental", budgetP99Ms: 300, audit: true, readOnly: false },
-  { name: "knowledge.source.update", group: "knowledge", method: "sourceUpdate", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 60000, audit: true, readOnly: false, appliedFields: {"repo": "", "members_notified": "", "read_again": "", "recording_links": "", "confirm": "", "optout_reaction": "", "authority": "card", "description": "card", "item_descriptions": "card", "item_tags": "card", "kind_options": "", "tags": "card"} },
+  { name: "knowledge.source.update", group: "knowledge", method: "sourceUpdate", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 60000, audit: true, readOnly: false, appliedFields: {"repo": "", "members_notified": "", "read_again": "", "backfill_days": "", "recording_links": "", "confirm": "", "optout_reaction": "", "authority": "card", "description": "card", "item_descriptions": "card", "item_tags": "card", "kind_options": "", "tags": "card"} },
   { name: "knowledge.source.worker.claim", group: "knowledge", method: "sourceWorkerClaim", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 800, audit: false, readOnly: false, replays: false },
   { name: "knowledge.source.worker.commit", group: "knowledge", method: "sourceWorkerCommit", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 1000, audit: true, readOnly: false },
   { name: "knowledge.source.worker.put", group: "knowledge", method: "sourceWorkerPut", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 3000, audit: false, readOnly: false, replays: false },

@@ -52,7 +52,7 @@ BUNDLES = ("export", "upload")
 TRANSFERS_MIGRATION = 156  # tests/unit/test_instance_transfers.py ties it to the file
 # The migration that adds an absorb's columns: a replica that predates it would run an
 # absorb as an upload, so none is queued or run while one serves.
-ABSORB_MIGRATION = 294  # tests/unit/test_instance_absorb_op.py ties it to the file
+ABSORB_MIGRATION = 295  # tests/unit/test_instance_absorb_op.py ties it to the file
 
 
 def lease_name(transfer_id: str) -> str:
