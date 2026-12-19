@@ -53,6 +53,32 @@ def test_the_absorb_migration_is_the_one_that_adds_its_columns() -> None:
         assert re.search(rf"instance_transfers ADD COLUMN IF NOT EXISTS {column} String", text)
 
 
+def test_retention_of_their_own_is_read_from_the_source_s_authority() -> None:
+    """Under the Postgres authority the check reads the source's Postgres, which keeps an
+    org's retention past the upgrade's copy and its namespaces ahead of their mirror; under
+    the ClickHouse authority it reads its ClickHouse."""
+
+    class Rows:
+        def __init__(self, rows: list[tuple[str, str]] | None) -> None:
+            self.rows = rows
+
+        def query(self, sql: str, parameters: Any) -> Any:
+            assert self.rows is not None, "read the source's ClickHouse"
+            return type("Result", (), {"result_rows": self.rows})
+
+    class Side:
+        def own_retention(self, orgs: list[str]) -> list[str]:
+            return ["acme/team"]
+
+    unread = Rows(None)
+    with pytest.raises(ia.AbsorbRefused, match="retention of their own: acme/team\\."):
+        ia._refuse_custom_retention(unread, "loom", ["acme"], Side())  # type: ignore[arg-type]
+    held = Rows([("acme", ""), ("acme", "team")])
+    with pytest.raises(ia.AbsorbRefused, match="retention of their own: acme, acme/team\\."):
+        ia._refuse_custom_retention(held, "loom", ["acme"], None)
+    ia._refuse_custom_retention(Rows([]), "loom", ["acme"], None)
+
+
 def test_a_rollback_deletes_the_absorbs_records_as_each_authority_stores_them() -> None:
     """The statements a rollback runs name the ledger's kind column and, under the Postgres
     authority, the job a transfer is, whose payload holds that column."""

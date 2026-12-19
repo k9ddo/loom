@@ -223,6 +223,56 @@ async def test_the_orgs_grants_groups_and_collections_land_in_this_deployments_h
         assert held and landed == held, table
 
 
+async def test_the_orgs_retention_is_read_from_its_postgres_and_its_row_lands(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under the Postgres authority an org's default retention and its namespaces' are
+    Postgres rows: the check for retention of their own reads them there, and the copy
+    carries the org's row."""
+    import asyncpg
+
+    from server.cli import consolidate_pg as cp
+
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    retention = (
+        "INSERT INTO loom.org_retention (org, retention_days, retention_changed_at, "
+        "retention_lowered_at, updated_by, updated_at, version) "
+        "VALUES ($1, $2, now(), now(), 'admin', now(), 1)"
+    )
+    namespace = "INSERT INTO loom.namespaces (org, namespace, warm_days) VALUES ($1, $2, $3)"
+    await _execute(
+        source,
+        (retention, (ORG, 0)),
+        (retention, ("other", 30)),
+        (namespace, (ORG, "team", 0)),
+        (namespace, ("other", "team", 7)),
+    )
+
+    async def own() -> list[str]:
+        conn = await asyncpg.connect(source)
+        try:
+            return sorted(await cp.own_retention(conn, [ORG]))
+        finally:
+            await conn.close()
+
+    assert await own() == []
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    report = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    assert report.tables["org_retention"] == 1
+    read = "SELECT org, retention_days, version FROM loom.org_retention ORDER BY org"
+    assert [tuple(r) for r in await _fetch(target, read)] == [(ORG, 0, 1)]
+    await _execute(
+        source,
+        ("UPDATE loom.org_retention SET retention_days = 30 WHERE org = $1", (ORG,)),
+        ("UPDATE loom.namespaces SET warm_days = 7 WHERE org = $1", (ORG,)),
+    )
+    assert await own() == [ORG, f"{ORG}/team"]
+
+
 async def test_a_value_the_source_root_does_not_open_refuses_the_copy(
     pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

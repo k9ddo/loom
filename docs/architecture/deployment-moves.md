@@ -449,9 +449,11 @@ instead of replacing:
   it on the source), originals in a bucket this deployment has no bucket to copy into,
   cannot read, or shares keys with through either root, its originals' or its offloads'
   beside it (an erasure deletes an org's objects by prefix under both), and an org or
-  namespace with retention of
-  its own, whose rows this deployment's TTLs would expire by its defaults until its
-  reconcile installed the source's values.
+  namespace with retention of its own, whose rows this deployment's TTLs would expire by
+  its defaults until its reconcile installed the source's values. Under the Postgres
+  authority that check reads the source's Postgres: its ClickHouse keeps no org retention
+  past the upgrade's copy and mirrors its namespaces a delivery behind. The Postgres copy
+  carries the org's retention row (`org_retention`) with its other settings.
 
 ## Tests
 

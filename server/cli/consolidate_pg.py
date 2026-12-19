@@ -95,6 +95,7 @@ CARRIED: frozenset[str] = frozenset(
         "org_admins",
         "org_model_calls",
         "org_oidc_connections",
+        "org_retention",
         "org_token_issuers",
         "org_usage_counts",
         "principal_group_members",
@@ -271,6 +272,18 @@ async def source_orgs(conn: Any) -> list[str]:
         ["", "-", "*"],
     )
     return [str(r["org"]) for r in rows]
+
+
+async def own_retention(conn: Any, orgs: list[str]) -> list[str]:
+    """The orgs, and the namespaces as `org/namespace`, of `orgs` that set retention of their
+    own in this Postgres, the authority for both."""
+    rows = await conn.fetch(
+        "SELECT org, '' AS namespace FROM loom.org_retention WHERE org = ANY($1::text[]) "
+        "AND retention_days > 0 UNION ALL SELECT org, namespace FROM loom.namespaces "
+        "WHERE org = ANY($1::text[]) AND (retention_days > 0 OR warm_days > 0)",
+        orgs,
+    )
+    return [f"{r['org']}/{r['namespace']}" if r["namespace"] else str(r["org"]) for r in rows]
 
 
 async def owed(conn: Any, orgs: list[str]) -> dict[str, int]:

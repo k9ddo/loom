@@ -419,7 +419,7 @@ def _preflight(
     (src, source), (dst, target), side = checked.there, checked.here, checked.pg_side
     resuming = bool(done) or copied
     _target_checks(dst, target.database, orgs, resuming)
-    _refuse_custom_retention(src, source.database, orgs)
+    _refuse_custom_retention(src, source.database, orgs, side)
     found = {"ClickHouse": _bucket_objects(src, source.database, orgs)}
     if side is not None:
         found["Postgres"] = side.check(orgs, resuming)
@@ -652,6 +652,26 @@ class _PgSide:
         except OSError as e:
             raise AbsorbRefused(f"the source's Postgres could not be reached: {e}") from None
 
+    def own_retention(self, orgs: list[str]) -> list[str]:
+        """The orgs and namespaces of `orgs` with retention of their own in the source's
+        Postgres (`consolidate_pg.own_retention`)."""
+        import asyncio
+
+        from server.cli import consolidate_pg as cp
+        from server.cli import move_pg
+
+        async def go() -> list[str]:
+            conn = await move_pg.connect(str(self.dsn), password=self.password)
+            try:
+                return await cp.own_retention(conn, orgs)
+            finally:
+                await conn.close()
+
+        try:
+            return asyncio.run(go())
+        except OSError as e:
+            raise AbsorbRefused(f"the source's Postgres could not be reached: {e}") from None
+
     def copied(self, absorb_id: str) -> bool:
         """Whether the absorb's Postgres copy committed on this deployment's Postgres."""
         import asyncio
@@ -867,19 +887,26 @@ def _target_checks(dst: Any, database: str, orgs: list[str], resuming: bool) -> 
         )
 
 
-def _refuse_custom_retention(src: Any, database: str, orgs: list[str]) -> None:
+def _refuse_custom_retention(
+    src: Any, database: str, orgs: list[str], side: _PgSide | None
+) -> None:
     """An org or namespace with retention of its own: this deployment's TTLs would apply
-    its defaults to the copied rows until its reconcile installs the source's values."""
-    found = [
-        f"{o}/{n}" if n else o
-        for o, n in src.query(
-            f"SELECT org, '' FROM `{database}`.org_retention FINAL WHERE org IN "
-            "{orgs:Array(String)} AND retention_days > 0 UNION ALL "
-            f"SELECT org, namespace FROM `{database}`.namespaces FINAL WHERE org IN "
-            "{orgs:Array(String)} AND (retention_days > 0 OR warm_days > 0)",
-            parameters={"orgs": orgs},
-        ).result_rows
-    ]
+    its defaults to the copied rows until its reconcile installs the source's values. Under
+    the Postgres authority both are read from the source's Postgres: its ClickHouse keeps no
+    org retention past the upgrade's copy, and mirrors its namespaces a delivery behind."""
+    if side is not None:
+        found = side.own_retention(orgs)
+    else:
+        found = [
+            f"{o}/{n}" if n else o
+            for o, n in src.query(
+                f"SELECT org, '' FROM `{database}`.org_retention FINAL WHERE org IN "
+                "{orgs:Array(String)} AND retention_days > 0 UNION ALL "
+                f"SELECT org, namespace FROM `{database}`.namespaces FINAL WHERE org IN "
+                "{orgs:Array(String)} AND (retention_days > 0 OR warm_days > 0)",
+                parameters={"orgs": orgs},
+            ).result_rows
+        ]
     if found:
         raise AbsorbRefused(
             "retention of their own: "
