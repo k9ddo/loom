@@ -19,7 +19,8 @@ are learned from provider responses, once per model:
   twice the most it has spent (at most `llm_hidden_reasoning_reserve_max`) and
   is added to every caller's cap. A reply that hit the cap with no visible text
   is re-sent once with the ceiling as its reserve; its own count then sets the
-  model's reserve.
+  model's reserve. A starved reply that reports no count is taken to have spent
+  its whole cap, as a starved 400 below is.
 * **Starved by an error.** Some endpoints answer a cap spent on reasoning with a
   400 ("could not finish the message because max_tokens …") instead of a
   `length` stop; it is handled like a starved reply: re-sent with room.
@@ -160,8 +161,11 @@ def starved_cap(model: str, cap: int, hidden: int) -> int:
     """The cap to re-send a reply that spent the whole cap on reasoning: the
     caller's cap plus the full reserve ceiling. A starved reply says only that
     reasoning needs more than it got; the ceiling bounds the re-send (billing
-    is for tokens used), and the re-sent reply's own count sets the reserve."""
-    note_hidden(model, hidden)
+    is for tokens used), and the re-sent reply's own count sets the reserve.
+    A reply that reports no reasoning count (a server that leaves its reasoning
+    in the reply's text) is taken to have spent the cap it was sent with, as a
+    starved 400 is, so the model's next call carries room."""
+    note_hidden(model, hidden or max(cap, STARVED_FLOOR))
     t = traits(model)
     want = cap + max(_reserve_max(), t.reserve)
     return min(want, t.max_output) if t.max_output else want

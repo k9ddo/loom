@@ -106,60 +106,62 @@ def test_usage_and_cost_land_on_the_span(monkeypatch: pytest.MonkeyPatch) -> Non
     assert span.attrs["gen_ai.usage.cost"] == pytest.approx(llm_cost_usd("gpt-4o-mini", 1000, 500))
 
 
-def test_the_span_prices_a_call_as_its_ledger_row_does() -> None:
-    """A free local server's call is booked under the `local` price; its span names the
-    served model (here one the table prices) but costs what the ledger row does. Through
-    Vertex's booking of one reply, which records the span itself."""
-    from types import SimpleNamespace
-
-    from server.llm.openai import Reply
-    from server.llm.vertex import _report
-    from server.observability.cost_accumulator import LOCAL_MODEL_PRICE
-
-    span = _FakeSpan()
-    gen = genai._Generation(span, "gpt-4o-mini")
-    reply = Reply(text="", tokens_in=1000, tokens_out=500, cached_in=0, hidden=0, stop_reason="")
-    _report(gen, LOCAL_MODEL_PRICE, SimpleNamespace(system="", user=""), reply)
-    assert span.attrs["gen_ai.usage.input_tokens"] == 1000
-    assert span.attrs["gen_ai.usage.cost"] == 0.0
+def _chat_reply(text: str, finish: str, completion: int, reasoning: int) -> dict[str, Any]:
+    return {
+        "choices": [{"message": {"content": text}, "finish_reason": finish}],
+        "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": completion,
+            "completion_tokens_details": {"reasoning_tokens": reasoning},
+        },
+    }
 
 
-def test_a_re_sent_calls_span_costs_the_sum_of_its_ledger_rows() -> None:
-    """Two 200,000-token prompts each bill at gpt-5.4's base rate; their 400,000-token sum
-    would pass its 272,000-token tier, and the span still costs what the two rows do."""
-    from server.llm.billing import Billed
-    from server.llm.openai import Reply
+def test_the_span_prices_a_call_as_its_ledger_rows_do(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A free local server's call is booked under the `local` price, one ledger row per
+    request; its span names the served model (here one the table prices) but costs what
+    the rows do and counts every request, a reply starved by reasoning and its re-send."""
+    import contextlib
+
+    import httpx
+
+    from server.llm import openai as openai_mod
+    from server.llm import traits
+    from server.llm.local import LocalLLMClient
     from server.observability import cost_accumulator
 
-    starved = Reply(
-        text="",
-        tokens_in=200_000,
-        tokens_out=1_000,
-        cached_in=0,
-        hidden=1_000,
-        stop_reason="length",
-    )
-    answer = Reply(
-        text="hi",
-        tokens_in=200_000,
-        tokens_out=2_000,
-        cached_in=50_000,
-        hidden=0,
-        stop_reason="stop",
-    )
+    assert cost_accumulator.is_priced("gpt-4o-mini")
+    # The starved reply teaches the model a reserve; this test's alone.
+    monkeypatch.setattr(traits, "_TRAITS", {})
+    replies = [
+        httpx.Response(200, json=_chat_reply("", "length", 100, 100)),
+        httpx.Response(200, json=_chat_reply("ok", "stop", 400, 0)),
+    ]
     span = _FakeSpan()
+    opened: list[str] = []
+
+    @contextlib.contextmanager
+    def _span(**kw: Any) -> Any:
+        opened.append(kw["model"])
+        yield genai._Generation(span, kw["model"])
+
+    monkeypatch.setattr(genai, "generation_span", _span)
+    monkeypatch.setattr("server.llm.local.is_free_local_server", lambda: True)
+
+    async def call() -> Any:
+        transport = httpx.MockTransport(lambda _request: replies.pop(0))
+        async with httpx.AsyncClient(transport=transport) as client:
+            monkeypatch.setattr(openai_mod, "_http_client", lambda: client)
+            return await LocalLLMClient("gpt-4o-mini").complete("s", "u", max_tokens=100)
+
     with cost_accumulator.isolated_op() as acc:
-        billed = Billed("gpt-5.4")
-        billed.add(starved.usage)
-        billed.add(answer.usage)
-        billed.record(genai._Generation(span, "gpt-5.4"))
-    summed = cost_accumulator.turn_cost_usd(
-        "gpt-5.4", input_tokens=350_000, output_tokens=3_000, cache_read_tokens=50_000
-    )
-    assert acc.llm_calls == 2
-    assert span.attrs["gen_ai.usage.cost"] == pytest.approx(acc.cost_usd)
-    assert span.attrs["gen_ai.usage.cost"] < summed
-    assert span.attrs["gen_ai.usage.input_tokens"] == 400_000
+        result = asyncio.run(call())
+    assert (result.text, result.tokens_in, result.tokens_out) == ("ok", 2000, 500)
+    assert (acc.llm_calls, list(acc.by_model), acc.cost_usd) == (2, ["local"], 0.0)
+    assert opened == ["gpt-4o-mini"]
+    assert span.attrs["gen_ai.usage.input_tokens"] == 2000
+    assert span.attrs["gen_ai.usage.output_tokens"] == 500
+    assert span.attrs["gen_ai.usage.cost"] == 0.0
 
 
 @pytest.mark.parametrize(

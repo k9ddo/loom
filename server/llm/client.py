@@ -12,9 +12,11 @@ from server.core.llm_provider import KEY_ENV_BY_PROVIDER
 @dataclass(frozen=True)
 class LLMResult:
     text: str
-    # Summed over every reply the call was billed for (a reply starved by reasoning and
-    # its re-send both are), and tokens_out counts hidden reasoning: neither is the
-    # length of `text`.
+    # Summed over every reply one client's call was billed for (a reply starved by
+    # reasoning and its re-send both are), and tokens_out counts hidden reasoning: neither
+    # is the length of `text`. A result a fallback model answered (FallbackLLMClient)
+    # counts that model's replies alone; those the primary was billed for before it
+    # failed are in the cost ledger, not here.
     tokens_in: int
     tokens_out: int
     provider: str

@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any, ClassVar
 
@@ -67,15 +67,15 @@ _SCHEMA_FIELDS = frozenset(
 )
 
 
-def spent(replies: Sequence[Reply]) -> Reply:
-    """The last of a call's replies, its answer, counting the tokens of every request the
-    call sent: a starved reply and its re-send are both billed."""
+def _summed(starved: Reply, resent: Reply) -> Reply:
+    """The re-send's reply, counting the tokens of both requests: a starved reply and its
+    re-send are both billed."""
     return replace(
-        replies[-1],
-        tokens_in=sum(r.tokens_in for r in replies),
-        tokens_out=sum(r.tokens_out for r in replies),
-        cached_in=sum(r.cached_in for r in replies),
-        hidden=sum(r.hidden for r in replies),
+        resent,
+        tokens_in=starved.tokens_in + resent.tokens_in,
+        tokens_out=starved.tokens_out + resent.tokens_out,
+        cached_in=starved.cached_in + resent.cached_in,
+        hidden=starved.hidden + resent.hidden,
     )
 
 
@@ -275,7 +275,7 @@ class VertexLLMClient:
                 if reply.starved and reply.hidden:
                     # Each send books its own ledger entry; the result counts both.
                     cap = traits.starved_cap(self.model, call.max_tokens, reply.hidden)
-                    reply = spent((reply, await self._send(call, cap, response_options, deadline)))
+                    reply = _summed(reply, await self._send(call, cap, response_options, deadline))
         return LLMResult(
             text=reply.text,
             tokens_in=reply.tokens_in,

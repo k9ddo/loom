@@ -621,6 +621,38 @@ async def test_a_reply_starved_by_thinking_is_sent_once_more_with_room(
     assert stub.calls[1]["json"]["max_tokens"] == 10 + settings.llm_hidden_reasoning_reserve_max
 
 
+@pytest.mark.asyncio
+async def test_a_reply_starved_with_no_thinking_count_gives_the_next_call_room(
+    monkeypatch: pytest.MonkeyPatch, keyed
+) -> None:
+    """A starved reply whose usage reports no thinking tokens is taken to have spent its
+    cap, so the next call goes out with twice the starved floor over its cap."""
+    starved = _thought("", 10, stop="max_tokens")
+    del starved["usage"]["output_tokens_details"]
+    stub = _SeqHTTP([starved, _thought("yes", 0), _thought("yes", 0)])
+    monkeypatch.setattr(anthropic_mod, "_http_client", lambda: stub)
+    client = AnthropicLLMClient(model="claude-thinker")
+
+    await client.complete("", "judge", max_tokens=10)
+    await client.complete("", "judge", max_tokens=10)
+
+    assert stub.calls[2]["json"]["max_tokens"] == 10 + 2 * traits.STARVED_FLOOR
+
+
+@pytest.mark.asyncio
+async def test_a_model_never_starved_keeps_the_bare_cap(
+    monkeypatch: pytest.MonkeyPatch, keyed
+) -> None:
+    stub = _SeqHTTP([_thought("yes", 0), _thought("yes", 0)])
+    monkeypatch.setattr(anthropic_mod, "_http_client", lambda: stub)
+    client = AnthropicLLMClient(model="claude-thinker")
+
+    await client.complete("", "judge", max_tokens=10)
+    await client.complete("", "judge", max_tokens=10)
+
+    assert [c["json"]["max_tokens"] for c in stub.calls] == [10, 10]
+
+
 class _Replies:
     """Answers each post with the next reply, raising it when it is an exception."""
 

@@ -362,6 +362,36 @@ def test_a_capped_reply_with_only_reasoning_is_sent_once_more_with_room(
     ]
 
 
+_CUT_IN_THE_BLOCK = _content(
+    "<think>The user wants the facts. First, the",
+    "length",
+    {"prompt_tokens": 1, "completion_tokens": 100},
+)
+
+
+@pytest.mark.parametrize("cut", [True, False], ids=["cut-inside-the-block", "never-cut"])
+def test_a_model_cut_in_its_inline_reasoning_carries_room_on_its_next_call(
+    monkeypatch, cut: bool
+) -> None:
+    """A server that leaves reasoning in the content reports no reasoning tokens. A reply
+    cut inside its block is taken to have spent the cap it was sent with, so the model's
+    next call goes out with twice that cap (at least twice the starved floor) over its
+    own; a model never cut keeps the bare cap."""
+    from server.settings import settings
+
+    first = [_Resp(200, _CUT_IN_THE_BLOCK), _Resp(200, _OK)] if cut else [_Resp(200, _OK)]
+    sent, results = _complete_results(
+        "a-thinking-model", monkeypatch, [*first, _Resp(200, _OK)], calls=2
+    )
+    assert [r.text for r in results] == ["ok", "ok"]
+    if cut:
+        ceiling = settings.llm_hidden_reasoning_reserve_max
+        floor = traits.STARVED_FLOOR
+        assert [s["max_tokens"] for s in sent] == [100, 100 + ceiling, 100 + 2 * floor]
+    else:
+        assert [s["max_tokens"] for s in sent] == [100, 100]
+
+
 class _Span:
     """The usage a call records on its generation span."""
 
@@ -604,6 +634,40 @@ def test_a_re_sent_judge_verdict_sets_the_reserve_by_its_own_reasoning(
 ) -> None:
     _achat(model, [httpx.Response(200, json=starved), httpx.Response(200, json=answer)])
     assert traits.traits(model).reserve == 2 * 3000
+
+
+@pytest.mark.parametrize(
+    ("model", "starved", "answer", "cap_field"),
+    [
+        (
+            "a-thinking-judge",
+            _content("<think>weigh the answer against the", "length", _usage(40, 8)),
+            _content("yes"),
+            "max_completion_tokens",
+        ),
+        (
+            "claude-thinking-judge",
+            {**_THINKING_STARVED, "usage": {"input_tokens": 40, "output_tokens": 8}},
+            _THINKING_ANSWER,
+            "max_tokens",
+        ),
+    ],
+    ids=["chat-completions", "messages"],
+)
+def test_a_judge_starved_with_no_reasoning_count_carries_room_on_its_next_call(
+    model: str, starved: dict, answer: dict, cap_field: str
+) -> None:
+    """A starved verdict whose reply reports no reasoning tokens is taken to have spent its
+    cap, so the judge's next call goes out with twice the starved floor over its cap."""
+    from server.settings import settings
+
+    replies = [httpx.Response(200, json=starved), httpx.Response(200, json=answer)]
+    _text, _counted, starved_sent = _achat(model, replies)
+    text, _counted, next_sent = _achat(model, [httpx.Response(200, json=answer)])
+    assert text == "yes"
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    assert [s[cap_field] for s in starved_sent] == [8, 8 + ceiling]
+    assert [s[cap_field] for s in next_sent] == [8 + 2 * traits.STARVED_FLOOR]
 
 
 @pytest.mark.parametrize(
