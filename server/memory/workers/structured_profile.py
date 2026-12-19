@@ -654,7 +654,11 @@ async def _ask(
             org=org, namespace=ns, operation="worker.structured_profile", started=started
         )
     if out.stop_reason in _CUT_OFF:
-        raise CutOff(f"the answer was cut off at its {cap}-token cap")
+        # A client may send another cap than `cap` (a learned reasoning reserve added, a
+        # learned output limit applied), and the cap it sent is not known here.
+        raise CutOff(
+            f"the answer was cut off at the client's output cap (the worker asked for {cap} tokens)"
+        )
     answer = parse_answer(out.text)
     if answer is None:
         raise ValueError("the profile model's answer is not a JSON object")

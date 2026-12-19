@@ -309,14 +309,11 @@ class AnthropicLLMClient:
             if json_mode:
                 text = strip_code_fence(text)
             total = billed.total()  # tokens_in counts the cache shares in: Usage.tokens_in
-            try:
-                # Bounded prompt + completion, and the prompt-version link. Here
-                # rather than at the call sites because this is the only place
-                # that holds the system prompt, the user prompt AND the model's
-                # reply together — and it covers every caller by construction.
-                gen.record_content(system=system, user=user, output=text or "")
-            except Exception:  # noqa: BLE001 — content capture must not fail the call
-                pass
+            # Bounded prompt + completion, and the prompt-version link. Here
+            # rather than at the call sites because this is the only place
+            # that holds the system prompt, the user prompt AND the model's
+            # reply together — and it covers every caller by construction.
+            gen.record_content(system=system, user=user, output=text or "")
         return LLMResult(
             text=text or "",
             tokens_in=total.tokens_in,

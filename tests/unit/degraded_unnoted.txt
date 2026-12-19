@@ -319,11 +319,9 @@ server/knowledge/app/vector_reuse.py::_lookup::1                                
 server/knowledge/app/vector_search_option.py::_read::1                                 noted_by_caller  # a fact that decides whether `hnsw` may be set: unreadable refuses it, and the status answers the sentence that names the unread fact as `refusal`
 server/knowledge/app/writes.py::_drop_own_chunks::1                                    write  # cleanup of an erased write's chunks; the write's own error answers
 server/knowledge/app/writes.py::_drop_own_chunks::2                                    write  # retiring a failed write's unpublished chunks; the write's own error answers
-server/llm/anthropic.py::AnthropicLLMClient.complete::1                                telemetry  # content capture of the call
-server/llm/anthropic.py::_refusal::1                                                   noted_by_caller  # None sends the 400 on: AnthropicLLMClient.complete raises it in _raise_for_status
+server/llm/anthropic.py::_refusal::1                                                   noted_by_caller  # None sends the 400 on: AnthropicLLMClient._send raises it in _raise_for_status
 server/llm/bedrock.py::_record::1                                                      telemetry  # cost and content capture of the call
 server/llm/billing.py::Billed.add::1                                                   telemetry  # the ledger entry of one request of the call
-server/llm/billing.py::Billed.record::1                                                telemetry  # the usage and cost of the call on its span
 server/llm/cache.py::CachedLLMClient._get::1                                           cache_fallback  # a failed cache read calls the provider
 server/llm/cache.py::CachedLLMClient._put._bg::1                                       write  # a lost cache write costs one provider call later
 server/llm/cache.py::CachedLLMClient._put::1                                           telemetry  # the stage label of the cache row
@@ -334,7 +332,6 @@ server/llm/cache.py::wrap_scoped::1                                             
 server/llm/fallback.py::FallbackLLMClient.complete::1                                  full_answer_fallback  # the secondary model answers in full; complete notes fallback_model_answered once it has
 server/llm/fallback.py::FallbackLLMClient.complete::2                                  telemetry  # the fallback metric; the answer and its note stand
 server/llm/identity.py::_kept_read::1                                                  full_answer_fallback  # the kept copy names the same identity; both change only on re-registration
-server/llm/openai.py::_record_content::1                                               telemetry  # content capture of the call
 server/llm/openai.py::learn_from_refusal::1                                            noted_by_caller  # False sends the 400 on: OpenAILLMClient._read raises it in _raise_for_status
 server/memory/app/amend.py::_mirror_start::1                                           write
 server/memory/app/apply.py::_mirror::1                                                 write

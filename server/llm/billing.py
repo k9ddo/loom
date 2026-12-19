@@ -63,21 +63,20 @@ class Billed:
 
     def record(self, gen: Any) -> None:
         """The requests' summed usage, and the cost of their ledger entries, to the call's
-        span. Fail-quiet, so it never replaces the call's error."""
+        span. It does not raise, so where a client calls it in its `finally` (the OpenAI and
+        Anthropic clients) it never replaces the call's error: the sum and the price lookup
+        are arithmetic and a dict lookup, and `record_usage` catches its own errors."""
         if not self.sent:
             return
-        try:
-            from server.observability.cost_accumulator import is_priced
+        from server.observability.cost_accumulator import is_priced
 
-            total = self.total()
-            gen.record_usage(
-                total.tokens_in,
-                total.tokens_out,
-                priced=is_priced(self.price_model),
-                cached_input_tokens=min(total.cache_read, total.tokens_in),
-                cache_write_5m_tokens=total.cache_write_5m,
-                cache_write_1h_tokens=total.cache_write_1h,
-                cost_usd=self.cost_usd,
-            )
-        except Exception:  # noqa: BLE001 — span attribution must not fail the call
-            pass
+        total = self.total()
+        gen.record_usage(
+            total.tokens_in,
+            total.tokens_out,
+            priced=is_priced(self.price_model),
+            cached_input_tokens=min(total.cache_read, total.tokens_in),
+            cache_write_5m_tokens=total.cache_write_5m,
+            cache_write_1h_tokens=total.cache_write_1h,
+            cost_usd=self.cost_usd,
+        )

@@ -93,12 +93,12 @@ async def achat(
                 b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text"
             )
             u = data.get("usage") or {}
-            usage = {
+            block = {
                 "prompt_tokens": int(u.get("input_tokens") or 0),
                 "completion_tokens": int(u.get("output_tokens") or 0),
             }
             starved = _anthropic._thinking_starved(data)
-            return text, usage, _anthropic._thinking_tokens(data), starved
+            return text, block, _anthropic._thinking_tokens(data), starved
 
         def cap_field(sent: dict[str, Any]) -> str | None:
             return "max_tokens"
@@ -125,10 +125,10 @@ async def achat(
 
         def read(data: dict[str, Any]) -> tuple[str, dict[str, int], int, bool]:
             reply = wire.reply(data)
-            usage = {"prompt_tokens": reply.tokens_in, "completion_tokens": reply.tokens_out}
+            block = {"prompt_tokens": reply.tokens_in, "completion_tokens": reply.tokens_out}
             # The pinned function, not Reply.starved: a property cannot be pinned.
             starved = _openai.is_starved(reply.stop_reason, reply.text)
-            return reply.text, usage, reply.hidden, starved
+            return reply.text, block, reply.hidden, starved
 
         def cap_field(sent: dict[str, Any]) -> str | None:
             return wire.cap_field(sent)
@@ -141,15 +141,15 @@ async def achat(
         payload = build()
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     r.raise_for_status()
-    text, billed, hidden, starved = read(r.json())
-    count_usage(usage, billed)
+    text, block, hidden, starved = read(r.json())
+    count_usage(usage, block)
     traits.note_hidden(model, hidden)
     field = cap_field(payload)
     if starved and field:
         payload[field] = traits.starved_cap(model, int(payload[field]), hidden)
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
         r.raise_for_status()
-        text, billed, hidden, _starved = read(r.json())
-        count_usage(usage, billed, calls=0)
+        text, block, hidden, _starved = read(r.json())
+        count_usage(usage, block, calls=0)
         traits.note_hidden(model, hidden)
     return text.strip()

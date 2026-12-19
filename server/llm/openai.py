@@ -285,14 +285,6 @@ async def _post(
     return r
 
 
-def _record_content(gen: Any, call: Call, output: str) -> None:
-    """The call's prompt and answer to its span; content capture never fails the call."""
-    try:
-        gen.record_content(system=call.system, user=call.user, output=output)
-    except Exception:  # noqa: BLE001 — content capture must not fail the call
-        pass
-
-
 class OpenAILLMClient:
     # The module that reports this client's usage (usage meter).
     usage_reporter: ClassVar[str] = "server.llm.billing"
@@ -371,7 +363,7 @@ class OpenAILLMClient:
                 # Also when the call fails after a billed reply (a starved reply whose
                 # re-send was refused or ran out of retries): its span carries that spend.
                 billed.record(gen)
-            _record_content(gen, call, reply.text)
+            gen.record_content(system=call.system, user=call.user, output=reply.text)
         total = billed.total()
         return LLMResult(
             text=reply.text,
