@@ -11650,14 +11650,15 @@ in ClickHouse as before.
      `tests/unit/test_server_timing.py` and `tests/unit/test_me_routes_measured.py` check
      N's side; the mixed-version gate does not check this rule.
 507. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+512. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
-     `278_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `117_absorb_copies.sql`; the transfer kind `absorb`; the op
+     `280_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
+     Postgres migration `118_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
      `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
-     replica, in every deployment sharing the database, has a schema version below 278, or
+     replica, in every deployment sharing the database, has a schema version below 280, or
      no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
      absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
      not serve. `loom deployment move` and `loom instance absorb` are N's commands: each
