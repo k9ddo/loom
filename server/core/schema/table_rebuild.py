@@ -520,11 +520,14 @@ def guidance(
     pre: bool | None,
     *,
     steps: bool = False,
+    settled: bool | None = True,
 ) -> str:
     """The next step from what the three names hold. `live` / `twin` / `pre`: None
     when the name is absent, else whether it holds the target layout; `run` is the
     tool's command line up to its flags; `steps`: the declaring file has steps on the
-    old layout, whose run after a swap reads the rollback copy. Pure."""
+    old layout, whose run after a swap reads the rollback copy; `settled`: after a swap,
+    False when this run stopped before its post-swap delta copies, None when it is not the
+    run that swapped, which alone knows. Pure."""
     tw, pr = f"loom.{table}{TWIN_SUFFIX}", f"loom.{table}{PRE_SUFFIX}"
     if live is None:
         return f"loom.{table} is absent: inspect {tw} and {pr} by hand before anything else"
@@ -541,10 +544,26 @@ def guidance(
             f"either by hand"
         )
     if live and pre is not None:
+        # The post-swap delta copies bring the rows written to the old table in the seconds
+        # around the exchange: until they ran, dropping it would lose those.
+        alone = f"rows written in the seconds around the exchange may be only in {pr}"
+        if settled is False:
+            return (
+                f"swapped, then stopped before its post-swap delta copies: {alone}. "
+                f"`{run} --rollback --yes` brings them back, then "
+                f"`{run} --drop-pre-rebuild --yes` drops the new-layout copy and `{run} --yes` "
+                "copies again"
+            )
         kept = f"swapped: `{run} --rollback --yes` undoes it, `--drop-pre-rebuild --yes` keeps it"
-        if steps and pre is False:
+        if settled is None:
             kept += (
-                f"; a run stopped after its exchange is finished first by `{run} --yes`, "
+                " once the run that swapped logged both `post-swap delta rows:` lines; before "
+                f"them {alone}, so roll back instead"
+            )
+        if steps and pre is False:
+            after = "after them" if settled is None else "after its exchange"
+            kept += (
+                f"; a run stopped {after} is finished first by `{run} --yes`, "
                 f"which runs the steps on the old layout again, reading {pr}"
             )
         return kept

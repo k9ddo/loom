@@ -499,14 +499,34 @@ def test_a_run_stopped_before_its_post_swap_deltas_names_the_rollback_alone(
     monkeypatch.setattr(tool.Rebuild, "copy_new", stopped)
     ch = _CH(code_test_facets=_table(OLD, 5))
     assert _run(ch, "--yes") == tr.INTERRUPTED
-    step = _next(capsys.readouterr().out)
-    assert "before its post-swap delta copies" in step and "--rollback --yes" in step
-    assert "--drop-pre-rebuild" not in step
+    _rollback_first(_next(capsys.readouterr().out))
     later = tool.Rebuild(
         ch, tool.parse(["--table", "code_test_facets", "--migrations-dir", REBUILD_FIXTURE])
     ).report_state()
     assert "--drop-pre-rebuild --yes" in later
     assert "once the run that swapped logged both `post-swap delta rows:` lines" in later
+
+
+def _rollback_first(step: str) -> None:
+    """The next step of a run stopped before its post-swap deltas: the rollback, then the
+    drop of the new-layout copy, then a new run."""
+    assert "before its post-swap delta copies" in step
+    order = [step.index(f"{flags}`") for flags in ("--rollback --yes", "--drop-pre-rebuild --yes")]
+    assert order == sorted(order) and step.rstrip().endswith("copies again")
+
+
+def test_a_signal_held_over_the_exchange_names_the_rollback_first(capsys: Any) -> None:
+    """A signal during the exchange is raised once the pair is done, before the run's first
+    post-swap delta copy."""
+
+    class _Signalled(_CH):
+        def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
+            super().command(stmt, parameters, settings)
+            if stmt.startswith("EXCHANGE TABLES"):
+                os.kill(os.getpid(), signal.SIGTERM)
+
+    assert _run(_Signalled(code_test_facets=_table(OLD, 5)), "--yes") == tr.INTERRUPTED
+    _rollback_first(_next(capsys.readouterr().out))
 
 
 def test_the_next_step_follows_what_the_three_names_hold() -> None:
@@ -526,6 +546,12 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     swapped = tr.guidance("t", "run", True, None, False, steps=True)
     assert "`run --rollback --yes`" in swapped and "`run --yes`" in swapped
     assert "`run --yes`" not in g(True, None, False)
+    # The run that swapped knows whether its post-swap deltas ran; another names the drop
+    # with that condition, and with steps finishes a run stopped after them.
+    _rollback_first(tr.guidance("t", "run", True, None, False, steps=True, settled=False))
+    later = tr.guidance("t", "run", True, None, False, steps=True, settled=None)
+    assert "keeps it once the run that swapped logged both" in later
+    assert "a run stopped after them is finished first by `run --yes`" in later
 
 
 def test_the_tool_reports_the_layouts_as_on_or_off_target(capsys: Any) -> None:
@@ -585,6 +611,8 @@ def _in_image(path: PurePosixPath) -> list[PurePosixPath]:
             continue
         *sources, dest = [w for w in words[1:] if not w.startswith("--")]
         into = PurePosixPath(dest)
+        if into.is_absolute() and not into.is_relative_to("/app"):
+            continue  # outside the WORKDIR, off PYTHONPATH
         into = into.relative_to("/app") if into.is_absolute() else into
         for src in map(PurePosixPath, sources):
             if src == path:
