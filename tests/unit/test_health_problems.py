@@ -141,9 +141,12 @@ def test_keyed_embedder_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "refuses to start" in p.message and "embeds nothing" in p.message
     assert "fake" not in p.message + p.fix  # nothing falls back
     assert p.fix.startswith("Set OPENAI_API_KEY") and "LOOM_EMBEDDING_MODEL=local" in p.fix
-    # Each store is rebuilt by its own command: `loom reembed` leaves documents and code.
-    for command in ("loom reembed", "loom rechunk --apply", "loom code backfill --embed"):
-        assert command in p.fix
+    # `loom reembed` leaves documents, code and other stores: the fix points at the guide
+    # that names each one, and never at a namespace-wide rechunk, which turns every
+    # ingested file into a text document.
+    assert "`loom reembed` covers memories, entities and conversations" in p.fix
+    assert "'Embedding key at boot' in docs/operations/upgrades.md" in p.fix
+    assert "rechunk" not in p.fix
     assert derive_status(True, problems) == "degraded"
     assert "embedder_key_missing" not in _codes(
         collect_problems(s, HealthState(env={"OPENAI_API_KEY": "sk"}))

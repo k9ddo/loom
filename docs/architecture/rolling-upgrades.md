@@ -13003,15 +13003,23 @@ in ClickHouse as before.
      pod while N-1 keeps serving and writing fake rows; under the `Recreate` strategy, on
      a single Compose server or with one workers replica nothing serves until the key is
      set ([upgrades](../operations/upgrades.md#embedding-key-at-boot)). The key changes
-     no embedding-space field, so N then rolls, and each store's own command rebuilds its
-     `fake-ngram-<dim>` rows: `loom reembed` the memory, entity and conversation vectors,
-     `loom rechunk --apply` a namespace's documents, and `loom code backfill --embed` a
-     code index; `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` instead keeps serving them and is
-     published as any other embedding-space change. N's `compatible` embedder needs no
-     key, where N-1 serves a keyless one with the fake: while both serve, N-1 writes
-     `fake-ngram-<dim>` rows and N writes under the endpoint's model label, and a search
-     on either build matches only the rows of its own label, so the two spaces are never
-     mixed; the same commands after the rollout rebuild the fake rows.
+     no embedding-space field, so N then rolls. `loom reembed`,
+     `loom code backfill --embed` and a rewrite of each document
+     (`loom rechunk --source-uri` for a text document, `knowledge.ingest` of its original
+     for an ingested file) rebuild N-1's `fake-ngram-<dim>` memory, entity, conversation,
+     code chunk and document vectors. No command rebuilds its memory chunks, session and
+     entity summaries, categories, code summaries or cached code answers, which stay out
+     of a search by meaning until a write replaces them under the served model.
+     `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` instead keeps serving every fake row and is
+     published as any other embedding-space change; a real embedder chosen after it in
+     Settings → Models & keys runs the provider rebuild, which embeds every row of every
+     vector table again, the `fake-ngram-<dim>` rows included
+     ([rebuild staging](provider-reconfiguration.md#rebuild-staging)). N's `compatible`
+     embedder needs no key, where N-1 serves a keyless one with the fake: while both
+     serve, N-1 writes `fake-ngram-<dim>` rows and N writes under the endpoint's model
+     label, and a search on either build matches only the rows of its own label, so the
+     two spaces are never mixed; the same steps after the rollout rebuild the fake rows
+     they cover.
      N calls that endpoint where N-1 never did: at a host that is not loopback, a
      restricted namespace's embedding calls on N are refused (503
      `MODEL_ENDPOINT_INSECURE` for a request, a held batch for a job) until

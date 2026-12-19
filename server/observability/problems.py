@@ -255,9 +255,9 @@ def _embedder_key_missing(model: str, keys: tuple[str, ...], state: HealthState)
             f"Set {keys[0]} in the environment of every server and workers process (or, "
             "while a server runs, in Settings → Models & keys), or choose an embedder that "
             "needs no key (LOOM_EMBEDDING_MODEL=local). Vectors stored under another model "
-            "are rebuilt by `loom reembed` (memories, entities, conversations), "
-            "`loom rechunk --apply` per namespace (documents) and "
-            "`loom code backfill --embed` per code index.",
+            "stay out of search until rebuilt: `loom reembed` covers memories, entities "
+            "and conversations, and 'Embedding key at boot' in docs/operations/upgrades.md "
+            "names the rest.",
         )
     if state.refused_configuration:
         saved = (

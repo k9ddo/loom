@@ -235,10 +235,10 @@ lists the checks that prove a call reached the intended provider.
   embedder that needs no key (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own
   endpoint); that is a new vector space, so rebuild stored vectors
   ([models and keys](../getting-started/models-and-keys.md)). Vectors written under
-  `fake-ngram-*` are rebuilt once a real embedder serves: `loom reembed` for memory, entity
-  and conversation vectors, `loom rechunk --org <org> --namespace <ns> --apply` for each
-  namespace's documents and `loom code backfill --org <org> --namespace <ns> --embed` for
-  each code index ([maintenance](./maintenance.md#re-embed-and-re-extract)).
+  `fake-ngram-*` stay out of a search by meaning until they are rebuilt under the served
+  model: [embedding key at boot](./upgrades.md#embedding-key-at-boot) names the step for
+  each store, the stores no command rebuilds, and the provider rebuild that covers them
+  all.
 
 ### The server refuses to start: the local embedder lacks fastembed
 
