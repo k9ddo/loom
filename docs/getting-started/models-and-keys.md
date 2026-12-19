@@ -514,8 +514,9 @@ setting names the same model.
   run to the request timeout (`LOOM_LLM_REQUEST_TIMEOUT_S`). The model's later calls ask
   for room over their cap: twice the cap that was cut, at least 2,048 tokens and at most
   that setting, and each later cut at least doubles it. A call whose first request
-  already carries the whole setting is not sent again when cut. The room lasts until the
-  Loom server restarts: nothing lowers it before then, and Loom fits no request to the
+  already carries the whole setting is not sent again when cut. Each Loom process keeps
+  the room it learned (the server, and the worker process it starts by default) until
+  that process restarts: nothing lowers it before then, and Loom fits no request to the
   model server's context window. On a model server that refuses a request whose prompt
   and cap pass its window, each later request whose prompt, cap and room pass it is
   refused too, failing its call or handing it to a configured fallback model, until that
