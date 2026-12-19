@@ -2,7 +2,9 @@
 each model's request shape from its refusals, through the same call as the OpenAI
 client: a refused field is dropped and never sent again, a refused effort settles on
 the lowest one the model lists, and reasoning tokens the model reports become room over
-the caller's cap. No model name decides any of it."""
+the caller's cap. No model name decides any of it. A reply's text is what follows a
+leading reasoning block, for the client and for a bench judge's verdict alike, and a
+reply cut inside that block is sent once more with room."""
 
 from __future__ import annotations
 
@@ -63,7 +65,14 @@ class _Resp:
             raise httpx.HTTPStatusError("boom", request=self.request, response=self)  # type: ignore[arg-type]
 
 
-def _complete(model: str, monkeypatch, responses: list[_Resp], calls: int = 1) -> list[dict]:
+def _complete(
+    model: str,
+    monkeypatch,
+    responses: list[_Resp],
+    calls: int = 1,
+    texts: list[str] | None = None,
+) -> list[dict]:
+    """The requests `calls` completions sent; with `texts`, each completion's text too."""
     sent: list[dict] = []
 
     class _Client:
@@ -76,7 +85,9 @@ def _complete(model: str, monkeypatch, responses: list[_Resp], calls: int = 1) -
     monkeypatch.setattr(oa, "_raise_for_status", lambda r, _label: r.raise_for_status())
     client = LocalLLMClient(model)
     for _ in range(calls):
-        asyncio.run(client.complete("s", "u", max_tokens=100))
+        result = asyncio.run(client.complete("s", "u", max_tokens=100))
+        if texts is not None:
+            texts.append(result.text)
     return sent
 
 
@@ -324,8 +335,10 @@ def test_a_reply_cut_inside_its_reasoning_is_sent_once_more_with_room(monkeypatc
     from server.settings import settings
 
     cut = _Resp(200, _content("<think>The user wants the facts. First, the", "length"))
-    sent = _complete("qwen3:4b", monkeypatch, [cut, _Resp(200, _OK)])
+    texts: list[str] = []
+    sent = _complete("qwen3:4b", monkeypatch, [cut, _Resp(200, _OK)], texts=texts)
     assert len(sent) == 2
+    assert texts == ["ok"]
     # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
     assert sent[1]["max_tokens"] == 100 + settings.llm_hidden_reasoning_reserve_max
 
