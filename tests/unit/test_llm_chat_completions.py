@@ -65,15 +65,17 @@ class _Resp:
             raise httpx.HTTPStatusError("boom", request=self.request, response=self)  # type: ignore[arg-type]
 
 
-def _complete(
-    model: str,
-    monkeypatch,
-    responses: list[_Resp],
-    calls: int = 1,
-    texts: list[str] | None = None,
-) -> list[dict]:
-    """The requests `calls` completions sent; with `texts`, each completion's text too."""
+def _complete(model: str, monkeypatch, responses: list[_Resp], calls: int = 1) -> list[dict]:
+    sent, _texts = _complete_texts(model, monkeypatch, responses, calls)
+    return sent
+
+
+def _complete_texts(
+    model: str, monkeypatch, responses: list[_Resp], calls: int = 1
+) -> tuple[list[dict], list[str]]:
+    """The requests `calls` completions sent, and each completion's text."""
     sent: list[dict] = []
+    texts: list[str] = []
 
     class _Client:
         async def post(self, url, headers=None, json=None, **_kw):
@@ -85,10 +87,8 @@ def _complete(
     monkeypatch.setattr(oa, "_raise_for_status", lambda r, _label: r.raise_for_status())
     client = LocalLLMClient(model)
     for _ in range(calls):
-        result = asyncio.run(client.complete("s", "u", max_tokens=100))
-        if texts is not None:
-            texts.append(result.text)
-    return sent
+        texts.append(asyncio.run(client.complete("s", "u", max_tokens=100)).text)
+    return sent, texts
 
 
 def test_a_model_that_refuses_temperature_learns_it_once(monkeypatch) -> None:
@@ -335,8 +335,7 @@ def test_a_reply_cut_inside_its_reasoning_is_sent_once_more_with_room(monkeypatc
     from server.settings import settings
 
     cut = _Resp(200, _content("<think>The user wants the facts. First, the", "length"))
-    texts: list[str] = []
-    sent = _complete("qwen3:4b", monkeypatch, [cut, _Resp(200, _OK)], texts=texts)
+    sent, texts = _complete_texts("qwen3:4b", monkeypatch, [cut, _Resp(200, _OK)])
     assert len(sent) == 2
     assert texts == ["ok"]
     # The server reported no reasoning tokens, so the re-send gets the whole ceiling.

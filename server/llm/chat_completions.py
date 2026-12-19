@@ -21,9 +21,6 @@ from server.llm.openai import Call, Reply, count, effort_for
 # The output cap's field OpenAI reads first.
 CAP_FIELD = "max_completion_tokens"
 
-# The tags of a reasoning block a server without a reasoning parser leaves in `content`.
-_OPEN, _CLOSE = "<think>", "</think>"
-
 
 def _answer(content: str) -> str:
     """`content` after a reasoning block at its start. A reply that opens with
@@ -31,11 +28,12 @@ def _answer(content: str) -> str:
     block has no answer yet, so a capped one reads as starved and is re-sent with room.
     Any other reply is kept whole, since a `</think>` in it can be text quoting the
     tag; so the reasoning of a thinking-only build, whose chat template opens the block
-    in the prompt, is read as its answer."""
+    in the prompt, is read as its answer. The tags are literals, so the judges that read
+    replies through here (bench/judge_configs.py) fingerprint them."""
     text = content.lstrip()
-    if not text.startswith(_OPEN):
+    if not text.startswith("<think>"):
         return content
-    _reasoning, close, rest = text.partition(_CLOSE)
+    _reasoning, close, rest = text.partition("</think>")
     return rest.lstrip() if close else ""
 
 
