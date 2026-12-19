@@ -365,6 +365,15 @@ def _minutes(endpoint: move_ch.Endpoint) -> list[tuple[Any, ...]]:
     ]
 
 
+def _absorb_telemetry(a: cc.Absorb) -> cc.AbsorbReport | None:
+    """`consolidate_ch.absorb_telemetry` with each side's roll-up database as the absorb's
+    checks find it."""
+    theirs = move_ch.telemetry_database(move_ch.connect(a.source), a.source.database)
+    ours = move_ch.telemetry_database(move_ch.connect(a.target), a.target.database)
+    assert (theirs, ours) == (f"{a.source.database}_sli", f"{a.target.database}_sli")
+    return cc.absorb_telemetry(a, theirs, ours)
+
+
 def _refresh(endpoint: move_ch.Endpoint) -> None:
     view = f"`{endpoint.database}_sli`.sli_minute_refresh"
     client = move_ch.connect(endpoint)
@@ -391,7 +400,7 @@ def test_the_orgs_minutes_of_the_sli_roll_up_land_in_every_pass(
         a = cc.Absorb(there, here, ORGS, uuid.uuid4().hex[:8], "absorb:it:*", None, final=final)
         a.committed = committed
         a.progress = print
-        return cc.absorb_telemetry(a)
+        return _absorb_telemetry(a)
 
     acme = [r for r in _minutes(there) if r[0] == "acme"]
     report = run(final=False)
@@ -434,7 +443,7 @@ def test_this_deployment_folds_none_of_the_ledger_rows_an_absorb_copies(
     assert dst.query(
         f"SELECT count(), max(ingested_at) FROM `{here.database}`.agent_events"
     ).result_rows == [(5, datetime(1970, 1, 1))]
-    assert cc.absorb_telemetry(a) is not None
+    assert _absorb_telemetry(a) is not None
     _refresh(here)
     got = [r for r in _minutes(here) if r[0] == "acme"]
     assert [r[:4] for r in got] == [r[:4] for r in acme]

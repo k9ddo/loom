@@ -455,6 +455,9 @@ def _move(args: argparse.Namespace) -> int:
         # Before anything is written: a source whose SLI roll-up is ambiguous refuses.
         move_ch.telemetry_database(move_ch.connect(source.clickhouse), source.clickhouse.database)
     _prepare_targets(source, target, steps, resuming)
+    if steps.copy_clickhouse:
+        # The target's too, now migrated: before the first row is copied.
+        move_ch.telemetry_database(tgt, target.clickhouse.database)
     move_id = _move_id(tgt, target, source)
     record = partial(_write_move, source=source, target=target, started=started, move_id=move_id)
     record(tgt, target.clickhouse.database, role="target", state="copying")
@@ -667,6 +670,8 @@ def _print_plan(source: Side, target: Side, steps: Steps, args: argparse.Namespa
                     else f"       ✗ loom.{name}: a table rebuild runs on the source, or stopped "
                     "part way; --apply refuses until it is finished or cleared"
                 )
+        except MoveRefused as e:
+            print(f"    {n}. ✗ copy every ClickHouse table: {e}; --apply refuses")
         except Exception as e:  # noqa: BLE001 — the plan still prints; --apply fails on it
             print(f"    {n}. copy every ClickHouse table (the source could not be read: {e})")
         n += 1

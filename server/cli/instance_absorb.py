@@ -175,6 +175,7 @@ class _Checked:
     pg_side: _PgSide | None  # under the Postgres authority
     deployment_id: str
     held_there: list[str]
+    telemetry: _Telemetry
 
 
 def _checked(request: Request, say: Say) -> _Checked:
@@ -202,12 +203,21 @@ def _checked(request: Request, say: Say) -> _Checked:
     except move_ch.MoveRefused as e:
         raise AbsorbRefused(str(e)) from None
     _check_versions(src, source.database, dst, target.database, pg_side)
-    _check_roll_ups(src, source.database, dst, target.database)
+    telemetry = _check_roll_ups(src, source.database, dst, target.database)
     held_there = _held_there(src, source.database, pg_side)
-    return _Checked((src, source), (dst, target), pg_side, deployment_id, held_there)
+    return _Checked((src, source), (dst, target), pg_side, deployment_id, held_there, telemetry)
 
 
-def _check_roll_ups(src: Any, source_db: str, dst: Any, target_db: str) -> None:
+@dataclass(frozen=True)
+class _Telemetry:
+    """The databases of the SLI roll-ups the schemas feed (`move_ch.telemetry_database`):
+    the source's, and this deployment's, which holds one wherever the source does."""
+
+    there: str | None
+    here: str | None
+
+
+def _check_roll_ups(src: Any, source_db: str, dst: Any, target_db: str) -> _Telemetry:
     """Refuse a source whose SLI roll-up this deployment has nowhere to take, or either
     side where more than one database's roll-up folds the schema's ledger."""
     from server.cli import move_ch
@@ -222,6 +232,7 @@ def _check_roll_ups(src: Any, source_db: str, dst: Any, target_db: str) -> None:
             f"this deployment holds no SLI roll-up beside {target_db}: run this build's "
             "migrations here"
         )
+    return _Telemetry(theirs, ours)
 
 
 def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda: False) -> Outcome:
@@ -251,8 +262,10 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
         _refuse_beside_whole(dst, target.database, checked, source)
     copied = pg_side is not None and pg_side.copied(absorb_id)
     _check_pass(request, copied)
-    owed = _preflight(request, (src, source), (dst, target), orgs, pg_side, done, copied, say)
-    copy = _Landing((src, source), (dst, target), orgs, absorb_id, landed, pg_side, fence)
+    owed = _preflight(request, checked, orgs, done, copied, say)
+    copy = _Landing(
+        (src, source), (dst, target), orgs, absorb_id, landed, pg_side, fence, checked.telemetry
+    )
     left = copy.orgs_left(done, copied)
     if request.dry_run:
         if left:
@@ -366,10 +379,8 @@ def _absorbed_orgs(request: Request, held_there: list[str], source: Any) -> list
 
 def _preflight(
     request: Request,
-    there: tuple[Any, Any],
-    here: tuple[Any, Any],
+    checked: _Checked,
     orgs: list[str],
-    side: _PgSide | None,
     done: Mapping[Any, Any],
     copied: bool,
     say: Say,
@@ -377,7 +388,7 @@ def _preflight(
     """The checks before a copy, then its plan: what the source's Postgres still owes.
     `done` holds what earlier passes recorded, and `copied` says whether one's Postgres
     copy committed here."""
-    (src, source), (dst, target) = there, here
+    (src, source), (dst, target), side = checked.there, checked.here, checked.pg_side
     resuming = bool(done) or copied
     _target_checks(dst, target.database, orgs, resuming)
     _refuse_custom_retention(src, source.database, orgs)
@@ -391,7 +402,8 @@ def _preflight(
             "the source still serves (" + ", ".join(live) + "): stop every process of it, or "
             "pass --live for a pass that holds back its accounts"
         )
-    _plan(src, source, orgs, request, resuming, say, postgres=side is not None)
+    sli = checked.telemetry.there
+    _plan(src, source, orgs, request, resuming, say, sli=sli, postgres=side is not None)
     return side.plan(orgs, request.live, copied) if side is not None else {}
 
 
@@ -407,6 +419,7 @@ class _Landing:
     landed: dict[str, Any] | None  # the record an earlier run left here
     side: _PgSide | None
     fence: _Fence
+    telemetry: _Telemetry
 
     def run(
         self,
@@ -423,7 +436,7 @@ class _Landing:
         from server.cli import move_ch
         from server.core import object_store as objects
 
-        (src, source), (dst, target), orgs = self.there, self.here, self.orgs
+        (_, source), (dst, target), orgs = self.there, self.here, self.orgs
         reseal = _resealer(request.source_root)
         a = cc.Absorb(
             source=source,
@@ -442,23 +455,13 @@ class _Landing:
             # Every last pass: a copy recorded already is checked against the source again.
             a.commit = lambda: side.copy(a, reseal)
             a.after_copy = frozenset(absorb_objects.CH_TABLES)
+        if not request.live:
+            self._settle(say)
         row = self._row(request, source, target)
         _record_move(dst, target.database, row, say)
         self._track_orgs(done, committed, say)
-        if not request.live and (
-            behind := move_ch.settle_roll_ups(
-                src,
-                source.database,
-                say,
-                telemetry=move_ch.telemetry_database(src, source.database),
-            )
-        ):
-            say(
-                f"  the source's roll-ups {', '.join(behind)} have not refreshed since its "
-                "processes stopped: their roll-ups of what it took last stay behind"
-            )
         try:
-            sli = cc.absorb_telemetry(a)
+            sli = cc.absorb_telemetry(a, self.telemetry.there, self.telemetry.here)
             report = cc.absorb_all(a)
             if sli:
                 report.tables[:0] = sli.tables
@@ -480,6 +483,27 @@ class _Landing:
         self.fence.write(landed, orgs)
         return Outcome(orgs, rows=report.rows, landed=True)
 
+    def _settle(self, say: Say) -> None:
+        """Wait, before a last pass copies, until the source's roll-ups fold what its
+        processes took last. A roll-up of the ledger still behind refuses: this deployment
+        folds none of the ledger rows the absorb copies (`consolidate_ch.RESET`), so a row
+        the source's views have not folded would count in no roll-up. The others are named."""
+        from server.cli import move_ch
+
+        (src, source), sli = self.there, self.telemetry.there
+        if late := move_ch.settle_ledger(src, source.database, say, telemetry=sli):
+            raise AbsorbRefused(
+                f"the source's roll-ups {', '.join(late)} have not folded the last rows of "
+                "its ledger, and this deployment folds none of the ledger rows an absorb "
+                "copies: let them catch up (the source's `system.view_refreshes` holds each "
+                "one's status and last exception), then run the absorb again"
+            )
+        if behind := move_ch.settle_roll_ups(src, source.database, say, telemetry=sli):
+            say(
+                f"  the source's roll-ups {', '.join(behind)} have not refreshed since its "
+                "processes stopped: their roll-ups of what it took last stay behind"
+            )
+
     def _track_orgs(self, done: Mapping[Any, Any], committed: bool, say: Say) -> None:
         """Keep the absorb's record of the orgs it copied rows of here (`ORGS_RECORD`), and
         delete what earlier passes copied of an org the source no longer holds, which a
@@ -489,7 +513,6 @@ class _Landing:
         copy committed, the orgs are served here and any change of them refuses, an org
         taken on included, before a unit copies a row of it."""
         from server.cli import consolidate_ch as cc
-        from server.cli import move_ch
         from server.core import object_store as objects
 
         (dst, target), orgs = self.here, self.orgs
@@ -504,7 +527,7 @@ class _Landing:
         copies = cc.copied_objects(dst, target.database, left, here.root) if here else []
         asyncio.run(objects.delete_locations(copies))
         dropped = cc.drop_orgs(dst, target.database, left)
-        if sli := move_ch.telemetry_database(dst, target.database):
+        if sli := self.telemetry.here:
             dropped |= {f"{sli}.{t}": n for t, n in cc.drop_orgs(dst, sli, left).items()}
         state = self.side.drop_worker_state(left) if self.side is not None else 0
         cc.record_orgs(dst, target.database, self.absorb_id, orgs)
@@ -898,20 +921,20 @@ def _plan(
     resuming: bool,
     say: Say,
     *,
+    sli: str | None,
     postgres: bool = False,
 ) -> None:
-    """Print the rows each table brings, the SLI roll-up's included, those a pass while the
-    source serves leaves to the last run marked: the identity tables, and under the
+    """Print the rows each table brings, the SLI roll-up's (in `sli`) included, those a pass
+    while the source serves leaves to the last run marked: the identity tables, and under the
     Postgres authority (`postgres`) the originals' tables too (`Absorb.after_copy`)."""
     from server.cli import consolidate_ch as cc
-    from server.cli import move_ch
     from server.core.ch_names import TELEMETRY
 
     tables = cc.org_tables(src, source.database)
     late = set(absorb_objects.CH_TABLES) if postgres else set()
     say(f"absorb {', '.join(orgs)} from {source.describe}{' (resuming)' if resuming else ''}")
     total = 0
-    if sli := move_ch.telemetry_database(src, source.database):
+    if sli:
         # Copied first in each pass (`consolidate_ch.absorb_telemetry`).
         for name, table in cc.org_tables(src, sli).items():
             n, _ = cc.org_tally(src, sli, table, orgs, None)

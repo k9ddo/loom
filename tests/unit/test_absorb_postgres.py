@@ -344,7 +344,9 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
     monkeypatch.setattr(ia._Landing, "_track_orgs", lambda self, done, committed, say: None)
     monkeypatch.setattr(absorb_objects, "here", lambda: None)
     monkeypatch.setattr(cc, "absorb_all", lambda a: seen.append(a) or cc.AbsorbReport())
-    monkeypatch.setattr(cc, "absorb_telemetry", lambda a: seen.append("sli") or None)
+    monkeypatch.setattr(
+        cc, "absorb_telemetry", lambda a, theirs, ours: seen.append(("sli", theirs, ours)) or None
+    )
     endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
     landing = ia._Landing(
         there=(object(), endpoint),
@@ -354,13 +356,14 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
         landed=None,
         side=object() if postgres else None,  # type: ignore[arg-type]
         fence=object(),  # type: ignore[arg-type]
+        telemetry=ia._Telemetry("team_telemetry", "loom_telemetry"),
     )
     request = ia.Request(clickhouse="http://source:8123", live=True, dry_run=False)
     lines: list[str] = []
     landing.run(request, {}, {}, lines.append, lambda: False)
     # The SLI roll-up first, in a pass while the source serves too.
     sli, a = seen
-    assert sli == "sli"
+    assert sli == ("sli", "team_telemetry", "loom_telemetry")
     assert a.after_copy == (frozenset(absorb_objects.CH_TABLES) if postgres else frozenset())
     assert (a.commit is not None) == postgres
     waits = "Postgres, the originals' rows, accounts" if postgres else "accounts"
@@ -378,7 +381,6 @@ def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_las
 
     names = ("memory", "document_blobs", "namespaces")
     sli = "team_telemetry"
-    monkeypatch.setattr(move_ch, "telemetry_database", lambda client, db: sli)
     monkeypatch.setattr(
         cc,
         "org_tables",
@@ -389,7 +391,7 @@ def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_las
     lines: list[str] = []
     request = ia.Request(clickhouse="http://source:8123", live=True, source_root="root")
     source = move_ch.Endpoint("team", "loom", lambda: None, "server")
-    ia._plan(None, source, ["globex"], request, False, lines.append, postgres=postgres)
+    ia._plan(None, source, ["globex"], request, False, lines.append, sli=sli, postgres=postgres)
     last = " (with the last run)"
     accounts = f"  namespaces: 2 rows{last}"
     if postgres:  # the originals land after the accounts, the Postgres copy before both

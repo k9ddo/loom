@@ -151,6 +151,24 @@ def test_a_watermark_read_across_orgs_is_reset_on_every_row_an_absorb_copies() -
     assert ("memory_exposure_breadth_hourly", "ts_hwm") in cc.RESET
 
 
+def test_a_last_pass_waits_on_the_mark_of_each_roll_up_that_sums_the_ledger() -> None:
+    """`move_ch.settle_ledger` reads a mark for each view that folds the ledger past one,
+    in the table the view appends to, under the floor its view folds past."""
+    views = {
+        name.split(".")[1]: stmt
+        for name, stmt in _appending_views().items()
+        if "ingested_at > " in stmt
+    }
+    marks = move_ch.ledger_marks("loom", "loom_telemetry")
+    assert set(views) == set(marks)
+    for name, stmt in views.items():
+        target = re.search(r"APPEND TO (\w+)\.(\w+)", stmt)
+        assert target, name
+        assert f"FROM `{target[1]}`.{target[2]} WHERE " in marks[name], name
+        for floor in re.findall(r"now64\(3\) - toInterval\w+\(\d+\)", marks[name]):
+            assert floor in stmt, (name, floor)
+
+
 def test_a_ledger_a_roll_up_sums_past_its_intake_is_taken_at_the_epoch_when_copied() -> None:
     """The cost, spend and SLI roll-ups sum the ledger rows taken since their mark. A
     copied row taken as the source took it is above this deployment's mark when the source
@@ -445,7 +463,14 @@ def test_a_pass_of_some_orgs_refuses_once_an_absorb_of_all_was_begun(
         "_move_row",
         lambda client, db, key, role: {"state": states[key]} if key in states else None,
     )
-    checked = instance_absorb._Checked((None, None), (None, None), None, "d1", ["acme", "globex"])
+    checked = instance_absorb._Checked(
+        (None, None),
+        (None, None),
+        None,
+        "d1",
+        ["acme", "globex"],
+        instance_absorb._Telemetry(None, None),
+    )
     source = argparse.Namespace(describe="the ClickHouse at team-a")
     instance_absorb._refuse_beside_whole(None, "loom", checked, source)
     begun["absorb:d1:*"] = {("memory", "all"): cc.Done("p1", 3, 7)}
@@ -493,14 +518,6 @@ class _Recorder:
         assert table == "loom.move_partitions" and rows[0][1:3] == ["", "orgs"]
         self.records.append(json.loads(rows[0][3]))
 
-    def query(self, sql: str, parameters: Any = None, **_: Any) -> Any:
-        # The SLI roll-up's refresh view, beside the schema it folds.
-        assert "system.tables" in sql and parameters == {"v": "sli_minute_refresh"}
-        view = (
-            "CREATE MATERIALIZED VIEW loom_telemetry.sli_minute_refresh ... FROM loom.agent_events"
-        )
-        return argparse.Namespace(result_rows=[("loom_telemetry", view)])
-
 
 @pytest.mark.parametrize("committed", [False, True])
 def test_an_org_that_left_the_source_between_passes_takes_what_was_copied_of_it(
@@ -543,6 +560,7 @@ def test_an_org_that_left_the_source_between_passes_takes_what_was_copied_of_it(
         landed=None,
         side=Side(),  # type: ignore[arg-type]
         fence=None,  # type: ignore[arg-type]
+        telemetry=instance_absorb._Telemetry(None, "loom_telemetry"),
     )
     lines: list[str] = []
     if committed:

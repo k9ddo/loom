@@ -180,12 +180,20 @@ def _private_rollup(ch_client, db: str) -> None:
 
 
 def _insert_private(
-    ch_client, db: str, ts, ingested_at, status: str, *, latency_ms: int = 20, budget_ms: int = 100
+    ch_client,
+    db: str,
+    ts,
+    ingested_at,
+    status: str,
+    *,
+    latency_ms: int = 20,
+    budget_ms: int = 100,
+    org: str = "o",
 ) -> None:
     """One ledger request row in `db`, stamped `ingested_at` as ClickHouse would."""
     ch_client.insert(
         f"{db}.agent_events",
-        [[ts, ingested_at, "o", "n", "a", "memory.get", uuid.uuid4().hex, "http", "read",
+        [[ts, ingested_at, org, "n", "a", "memory.get", uuid.uuid4().hex, "http", "read",
           status, status == "ok", "" if status == "ok" else "INTERNAL_ERROR", latency_ms,
           budget_ms, "request"]],
         column_names=["ts", "ingested_at", "org", "namespace", "agent", "operation",
@@ -326,7 +334,7 @@ def test_a_zero_budget_makes_every_success_slow(ch_client) -> None:
 def test_rows_committed_after_the_mark_passed_them_are_counted_as_missed(ch_client) -> None:
     """A ledger part that becomes visible after the rollup's mark passed its
     rows is never folded; `loom.sli.rollup_missed_rows` counts them."""
-    from datetime import timedelta
+    from datetime import UTC, datetime, timedelta
 
     from server.observability.otel_probes import _SLI_MISSED_SQL
 
@@ -342,6 +350,15 @@ def test_rows_committed_after_the_mark_passed_them_are_counted_as_missed(ch_clie
         # Visible only now, stamped before the mark.
         _insert_private(ch_client, db, stamped, stamped + timedelta(seconds=1), "server")
         assert _refresh_private(ch_client, db) == (1, 0, 0, 1)
+        assert ch_client.query(missed_sql).result_rows[0][0] == 1
+        # An absorbed org's minute, copied with its ledger row at the epoch: each org is
+        # compared apart, so its requests hide no miss of another org in that minute.
+        _insert_private(ch_client, db, stamped, datetime(1970, 1, 1, tzinfo=UTC), "ok", org="p")
+        ch_client.command(
+            f"INSERT INTO {db}.sli_minute (minute, slo_class, operation, transport, org, "
+            "requests) VALUES ({minute:DateTime}, 'read', 'memory.get', 'http', 'p', 5)",
+            parameters={"minute": stamped.replace(second=0, microsecond=0)},
+        )
         assert ch_client.query(missed_sql).result_rows[0][0] == 1
     finally:
         ch_client.command(f"DROP DATABASE IF EXISTS {db} SYNC")

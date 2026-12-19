@@ -205,6 +205,7 @@ same bucket settings.
 | `the source Postgres belongs to a cell`                       | a cell moves with `loom cell`                                                                     |
 | `partition ... kept changing while it was read`               | a process still writes to the source: stop it                                                     |
 | `a table rebuild runs on the source, or stopped part way`     | finish or clear it with the tool that made it (its `--dry-run` names the step)                    |
+| `the SLI roll-ups of ... all fold ...'s ledger`               | drop `sli_minute_refresh` in each database `LOOM_CH_TELEMETRY_DATABASE` does not name             |
 
 ## Where to use it
 

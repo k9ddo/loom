@@ -114,7 +114,11 @@ decodes a row, so no datetime is read in the host's zone.
   reads only the ledger's last 31: past those, the roll-up is the only copy. Its database
   is copied the same way after the schema's, found on each side as the one whose refresh
   view folds that schema's ledger (`move_ch.telemetry_database`), and recorded in the
-  schema's `move_partitions` under the `loom_telemetry.` prefix.
+  schema's `move_partitions` under the `loom_telemetry.` prefix. Where more than one
+  database's view folds the ledger, as after `LOOM_CH_TELEMETRY_DATABASE` changed, which
+  one holds the minutes the deployment reads is not the store's to say: the move refuses
+  such a source before it prepares the target, and such a target once migrated, before
+  the first row is copied. The dry run's plan marks the refusal.
 - **A partition at a time.** A partition is read from the source in ClickHouse's Native
   format and written as it arrives into a staging copy of the target's table, then replaces
   the target's partition (`REPLACE PARTITION`). No materialized view fires on the target,
@@ -235,9 +239,9 @@ instead of replacing:
   into a staging copy of this deployment's table, checked there against the source's by
   count and row-hash sum (the source's part set unchanged across the read and the check;
   a collapsing engine's rows copied a part at a time in block order and read with `FINAL`
-  alike, as in a move), and attached with `ATTACH PARTITION … FROM`, which appends parts beside the other orgs'
-  and fires no materialized view; the views' own tables are copied as tables. A table the
-  two sides partition differently is copied whole.
+  alike, as in a move), and attached with `ATTACH PARTITION … FROM`, which appends parts
+  beside the other orgs' and fires no materialized view; the views' own tables are copied
+  as tables. A table the two sides partition differently is copied whole.
 - **Roll-ups.** A refreshable view folds its source tables into its own table past a
   watermark, and the absorb copies both. Most keep the watermark in a sentinel row of org
   `''`, which no absorb copies; one that reads it as the largest value across every org's
@@ -249,15 +253,23 @@ instead of replacing:
     (`agent_events.ingested_at`, `agent_events_private.ingested_at`). A row the source took
     after this deployment's mark would be folded here a second time, so each copied ledger
     row is taken at the epoch here (`RESET`), below every mark: the source's roll-ups stay
-    its only fold, and a copied row's `ingested_at` reads the epoch here.
+    its only fold, and a copied row's `ingested_at` reads the epoch here, in
+    `sql_v1_agent_events` too.
   - The memory roll-ups fold past a value the source wrote (a memory's version, an
     exposure's time) and keep distinct sets, maxima or a row's latest version, which a
     second fold of a row leaves as they were (`tests/unit/test_absorb_tables.py`).
 
-  The copied roll-ups must then hold the source's last rows: the last pass first waits, up
-  to three minutes, until each of the source's appending views refreshed at least
-  `FOLD_LAG_S` after its last process stopped (`move_ch.settle_roll_ups`), and names any
-  still behind.
+  The copied roll-ups must then hold the source's last rows. The last pass first waits
+  until the mark of each of the source's cost, spend and SLI roll-ups
+  (`move_ch.ledger_marks`) reached the newest ledger row the source took. A refresh folds
+  at most an hour past the first row it has not folded, so a source whose views fell
+  hours behind takes a refresh, a minute, for each hour: the wait lasts while a mark
+  moves, and ends three minutes after none did (`move_ch.settle_ledger`). A roll-up still
+  behind then refuses the pass, since a ledger row its view had not folded would count in
+  no roll-up of this deployment; the refusal names it, and a run once its views caught up
+  goes on. The pass then waits, up to three minutes, until each of the source's other
+  appending views refreshed at least `FOLD_LAG_S` after its last process stopped
+  (`move_ch.settle_roll_ups`), and names any still behind.
 
 - **The SLI roll-up.** The orgs' rows of `sli_minute`, in the database beside each schema
   (as in a move), are content: each pass absorbs them first, so before the Postgres copy
@@ -272,7 +284,8 @@ instead of replacing:
   keyed by name across the deployment, so one is copied only under a name no other org's
   bot holds here, and never one that wields platform_admin, which reaches every org, each
   judged by the version of it a read with `FINAL` keeps on the source: an older version of
-  a bot since made an admin, or moved to another org, stays behind too. Values derived from the org's name (person tags, personal collection names, suppression hashes,
+  a bot since made an admin, or moved to another org, stays behind too. Values derived
+  from the org's name (person tags, personal collection names, suppression hashes,
   `audit_log.row_hash`) stay valid because the org keeps its name; renaming an org on the
   way in would have to recompute each of them, so a rename goes through
   `loom instance merge`.

@@ -91,8 +91,9 @@ READ_SETTINGS: Mapping[str, Any] = {"max_execution_time": 0}
 # keeps another row. So a copy of such a table reads each source part on one thread, in
 # block order, and inserts it as a part of its own (`ordered_parts`, `copy_rows`).
 _ORDERED_READ: Mapping[str, Any] = {**READ_SETTINGS, "max_threads": 1}
-# A URL's scheme (RFC 3986), which a redaction keeps.
-_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+# The schemes a ClickHouse URL takes (`parse_clickhouse_url`), which a redaction keeps: any
+# other text before `://` may be a user and a password that starts with `//`.
+_SCHEME = re.compile(r"^https?://", re.IGNORECASE)
 _CHUNK = 1 << 20
 # A partition whose source parts changed while it was read is read again, this many times.
 _READ_TRIES = 5
@@ -215,6 +216,110 @@ def settle_roll_ups(
     return behind
 
 
+_EPOCH = "toDateTime64(0, 3)"
+
+
+def ledger_marks(database: str, telemetry: str | None) -> dict[str, str]:
+    """The roll-ups that sum the ledger from a mark of their own, by refresh view, and the
+    mark each has folded to as its refresh reads it: the `ingested_hwm` of its rows of org
+    '', under the floor older rows are never folded past. A refresh folds the rows taken
+    past it, at most an hour past the first of them. The SLI roll-up's (`telemetry`, its
+    database) where there is one. tests/integration/test_move_copy_ch.py reads them on the
+    views of this build's schema."""
+    db = quoted(database)
+    month = "toStartOfMonth(now('UTC'))"
+
+    def cost(day: str) -> str:
+        return (
+            f"ifNull((SELECT max(ingested_hwm) FROM {db}.agent_cost_rollup_daily WHERE org = '' "
+            f"AND namespace = '' AND agent = '' AND day = {day} AND operation = ''), {_EPOCH})"
+        )
+
+    marks = {
+        # A mark for last month's rows and one for this month's: each refresh writes both.
+        "agent_cost_rollup_refresh": f"least({cost(f'{month} - toIntervalMonth(1)')}, "
+        f"{cost(month)})",
+        "agent_spend_hourly_refresh": "greatest(ifNull((SELECT max(ingested_hwm) FROM "
+        f"{db}.agent_spend_hourly WHERE org = '' AND namespace = '' AND scope = 'w'), "
+        f"{_EPOCH}), now64(3) - toIntervalHour(25))",
+    }
+    if telemetry:
+        marks[_SLI_VIEW] = (
+            f"greatest(ifNull((SELECT max(ingested_hwm) FROM {quoted(telemetry)}.sli_minute "
+            "WHERE slo_class = '' AND minute >= toStartOfMinute(now() - toIntervalDay(31))), "
+            f"{_EPOCH}), now64(3) - toIntervalDay(31))"
+        )
+    return marks
+
+
+def _marks(client: Any, database: str, telemetry: str | None) -> dict[str, int]:
+    """Each ledger roll-up's mark (`ledger_marks`), in milliseconds since the epoch."""
+    marks = ledger_marks(database, telemetry)
+    row = client.query(
+        "SELECT " + ", ".join(f"toUnixTimestamp64Milli({m})" for m in marks.values())
+    ).result_rows[0]
+    return {view: int(ms) for view, ms in zip(marks, row, strict=True)}
+
+
+def _newest_ledger_row(client: Any, database: str, floor_ms: int) -> int:
+    """When the newest ledger row past `floor_ms` was taken, in milliseconds since the
+    epoch; 0 where none was (the epoch, at which an absorb copies its rows,
+    `consolidate_ch.RESET`, is never past a mark)."""
+    legs = ", ".join(
+        f"(SELECT toUnixTimestamp64Milli(max(ingested_at)) FROM {quoted(database)}.{t} "
+        "WHERE ingested_at > fromUnixTimestamp64Milli({floor:Int64}))"
+        for t in ("agent_events", "agent_events_private")
+    )
+    return int(
+        client.query(f"SELECT greatest({legs})", parameters={"floor": floor_ms}).result_rows[0][0]
+    )
+
+
+def _lag_text(ms: int) -> str:
+    minutes = max(1, -(-ms // 60_000))
+    return f"{minutes // 60}h {minutes % 60}m" if minutes >= 60 else f"{minutes}m"
+
+
+def settle_ledger(
+    client: Any,
+    database: str,
+    say: Callable[[str], None],
+    *,
+    telemetry: str | None = None,
+    timeout_s: float = SETTLE_S,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> list[str]:
+    """Wait until each roll-up of a stopped server that sums its ledger (`ledger_marks`)
+    has folded the newest ledger row; the views still behind once `timeout_s` passed with
+    no mark of theirs moving. An absorb copies the ledger at the epoch, which no refresh
+    here folds, so a row the source's own refreshes have not folded by its last pass would
+    be in no roll-up of either side. A refresh folds at most an hour of rows, so the wait
+    of a source whose views fell hours behind lasts as long as they gain."""
+    marks = _marks(client, database, telemetry)
+    newest = _newest_ledger_row(client, database, min(marks.values()))
+
+    def behind() -> list[str]:
+        return [view for view, mark in marks.items() if mark < newest]
+
+    def lags() -> str:
+        return ", ".join(f"{v} ({_lag_text(newest - marks[v])} behind)" for v in behind())
+
+    if behind():
+        say(f"  waiting for the source's ledger roll-ups to fold its last rows: {lags()}")
+    told = clock()
+    deadline = told + timeout_s
+    while behind() and clock() < deadline:
+        sleep(_SETTLE_POLL_S)
+        was, marks = marks, _marks(client, database, telemetry)
+        if any(marks[v] > was[v] for v in was):
+            deadline = clock() + timeout_s
+        if behind() and clock() - told >= 60:
+            told = clock()
+            say(f"  still folding: {lags()}")
+    return behind()
+
+
 @dataclass(frozen=True)
 class ServerAddress:
     host: str
@@ -259,8 +364,8 @@ def parse_clickhouse_url(url: str, password: str = "") -> ServerAddress:
 
 def _redacted(url: str) -> str:
     """`url` with its password masked, with or without a scheme. The user information runs
-    to the last `@`, as a password may hold one, and from a scheme only where one leads:
-    a password may hold `://` too."""
+    to the last `@`, as a password may hold one, and from an http or https scheme only
+    where one leads (`_SCHEME`): a password may hold `://` too."""
     userinfo, at, tail = url.rpartition("@")
     scheme = m.group(0) if (m := _SCHEME.match(userinfo)) else ""
     user, colon, _password = userinfo[len(scheme) :].partition(":")

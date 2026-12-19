@@ -129,14 +129,20 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   released) comes with `--org`, and a run without `--org` names it. Under the Postgres
   authority an absorb takes the whole source, so such an org comes with
   `loom instance merge` instead.
-- **The cutover.** With every process of the source stopped, `--apply` waits, up to three
-  minutes after the stop, for the source's roll-ups (costs, search statistics, service
-  levels) to fold what it took last, copies what changed since the last run, lands the
-  accounts, grants and sign-in links, and checks each table's rows of the orgs by count
-  and hash against the source's. A run that stops resumes where it stopped; a run after
-  the cutover copies nothing. Once no active org of the source is
+- **The cutover.** With every process of the source stopped, `--apply` waits for the
+  source's roll-ups (costs, spend, search statistics, service levels) to fold what it took
+  last, copies what changed since the last run, lands the accounts, grants and sign-in
+  links, and checks each table's rows of the orgs by count and hash against the source's.
+  The wait lasts as long as the cost, spend and service-level roll-ups gain on the
+  source's last request, a minute for each hour they fell behind, and refuses the run if
+  one stops gaining short of it: this deployment counts the orgs' copied requests only
+  through those roll-ups. Read the source's `system.view_refreshes` for the failing
+  refresh, let the views catch up, and run again. A run that stops resumes where it
+  stopped; a run after the cutover copies nothing. Once no active org of the source is
   left, the source records that it moved and refuses to start; `loom deployment move
---release-source` on it undoes that.
+--release-source` on it undoes that. The orgs' copied request rows read `ingested_at`
+  1970-01-01 here, in `sql_v1_agent_events` too: this deployment takes them at the epoch so
+  that its own roll-ups do not count them a second time.
 - **One org at a time.** With `--org`, the source keeps serving its other orgs after the
   cutover. Its own org directory then holds each absorbed org suspended, so with auth on
   its processes answer 403 `ORG_SUSPENDED` for it and its workers take none of its items;

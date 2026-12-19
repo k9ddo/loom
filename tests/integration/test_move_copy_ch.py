@@ -2,7 +2,8 @@
 unmerged source parts, a collapsing engine keeps the one their block order decides: the
 last without a version or at a version tie, and `anyLast`. The copy keeps that row too,
 whatever order a read on several threads would deliver the parts in, and its check reads
-the copy with FINAL. The SLI roll-up's database beside the schema is copied with it.
+the copy with FINAL. The SLI roll-up's database beside the schema is copied with it. An
+absorb's last pass waits on the marks of this build's ledger roll-ups.
 
 Databases of their own on the test's ClickHouse stand for the source and the target; each
 is dropped after."""
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -177,3 +179,113 @@ def test_a_source_without_an_sli_roll_up_copies_none(
     there, here = stores
     options = move_ch.CopyOptions(move_id="it-none", run_id=uuid.uuid4().hex[:8])
     assert move_ch.copy_telemetry(there, here, options) is None
+
+
+# The views that sum the ledger past a mark of their own, by the database they live in.
+_LEDGER_VIEWS = {
+    "loom": ("agent_cost_rollup_refresh", "agent_spend_hourly_refresh"),
+    "loom_telemetry": ("sli_minute_refresh",),
+}
+
+
+@pytest.fixture
+def ledger(ch_client: Any) -> Iterator[tuple[move_ch.Endpoint, str]]:
+    """A source schema with this build's ledger and its cost and spend roll-ups, and an SLI
+    roll-up's database beside it, each roll-up fed by its view as this build's migrations
+    created it; the views refresh when a test says so, the first time as they are made."""
+    db = f"it_ledger_{uuid.uuid4().hex[:12]}"
+    tel = f"{db}_telemetry"
+    try:
+        for name in (db, tel):
+            ch_client.command("CREATE DATABASE {db:Identifier}", parameters={"db": name})
+        for t in ("agent_events", "agent_events_private", "agent_cost_rollup_daily"):
+            ch_client.command(f"CREATE TABLE `{db}`.{t} AS loom.{t}")
+        ch_client.command(f"CREATE TABLE `{db}`.agent_spend_hourly AS loom.agent_spend_hourly")
+        ch_client.command(f"CREATE TABLE `{tel}`.sli_minute AS loom_telemetry.sli_minute")
+        yield _endpoint(db), tel
+    finally:
+        for name in (db, tel):
+            ch_client.command(
+                "DROP DATABASE IF EXISTS {db:Identifier} SYNC", parameters={"db": name}
+            )
+
+
+def _make_views(ch_client: Any, db: str, tel: str) -> None:
+    for home, views in _LEDGER_VIEWS.items():
+        for view in views:
+            sql = ch_client.query(
+                "SELECT create_table_query FROM system.tables "
+                "WHERE database = {d:String} AND name = {n:String}",
+                parameters={"d": home, "n": view},
+            ).result_rows[0][0]
+            sql = sql.replace("REFRESH EVERY 1 MINUTE", "REFRESH EVERY 1 YEAR")
+            sql = sql.replace("loom_telemetry.", f"`{tel}`.").replace("loom.", f"`{db}`.")
+            ch_client.command(sql)
+    _refresh_views(ch_client, db, tel, again=False)
+
+
+def _refresh_views(ch_client: Any, db: str, tel: str, *, again: bool = True) -> None:
+    for home, views in _LEDGER_VIEWS.items():
+        for view in views:
+            name = f"`{tel if home == 'loom_telemetry' else db}`.{view}"
+            if again:
+                ch_client.command(f"SYSTEM REFRESH VIEW {name}")
+            ch_client.command(f"SYSTEM WAIT VIEW {name}")
+
+
+def _paid_requests(ch_client: Any, table: str, *taken: datetime) -> None:
+    """A paid request row of acme taken at each of `taken`, as ClickHouse stamps it."""
+    ch_client.insert(
+        table,
+        [
+            [at, at, "acme", "n", "a", "memory.get", uuid.uuid4().hex, "http", "read", "ok",
+             True, 20, 100, "request", 0.5]
+            for at in taken
+        ],
+        column_names=["ts", "ingested_at", "org", "namespace", "agent", "operation",
+                      "request_id", "transport", "slo_class", "status_class", "success",
+                      "latency_ms", "budget_ms", "kind", "upstream_cost_usd"],
+    )  # fmt: skip
+
+
+def test_a_last_pass_waits_until_each_ledger_roll_up_folded_the_newest_row(
+    ch_client: Any, ledger: tuple[move_ch.Endpoint, str]
+) -> None:
+    """The source stopped with its roll-ups behind: a refresh folds an hour past the first
+    row it has not, so the views made over a ledger whose first row was taken three hours
+    ago fold to two hours ago, short of the newest row. The wait names each view and lasts
+    until a refresh folds the rest."""
+    source, tel = ledger
+    now = ch_client.query("SELECT now64(3)").result_rows[0][0].replace(tzinfo=UTC)
+    _paid_requests(
+        ch_client, f"{source.database}.agent_events", now - timedelta(hours=3),
+        now - timedelta(minutes=30),
+    )  # fmt: skip
+    _paid_requests(
+        ch_client, f"{source.database}.agent_events_private", now - timedelta(minutes=20)
+    )
+    _make_views(ch_client, source.database, tel)
+    src = move_ch.connect(source)
+    said: list[str] = []
+    # No time to wait: every view is named.
+    behind = move_ch.settle_ledger(src, source.database, said.append, telemetry=tel, timeout_s=0)
+    assert behind == sorted(view for views in _LEDGER_VIEWS.values() for view in views)
+    assert said[0].startswith("  waiting for the source's ledger roll-ups to fold its last rows")
+    refreshes: list[float] = []
+
+    def refresh(_: float) -> None:
+        refreshes.append(_)
+        _refresh_views(ch_client, source.database, tel)
+
+    assert (
+        move_ch.settle_ledger(src, source.database, said.append, telemetry=tel, sleep=refresh) == []
+    )
+    assert len(refreshes) == 1
+    # Each mark the wait read is its view's own: every ledger row folded, once.
+    rolled = src.query(
+        f"SELECT (SELECT countMerge(ops_state) FROM `{source.database}`.agent_cost_rollup_daily "
+        f"WHERE org = 'acme'), (SELECT sum(cost_usd) FROM `{source.database}`.agent_spend_hourly "
+        f"WHERE org = 'acme' AND scope = 'n'), (SELECT sum(requests) FROM `{tel}`.sli_minute "
+        "WHERE org = 'acme')"
+    ).result_rows[0]
+    assert (rolled[0], float(rolled[1]), rolled[2]) == (3, 1.5, 2)

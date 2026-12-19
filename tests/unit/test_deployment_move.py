@@ -62,7 +62,7 @@ def test_a_bare_host_is_https() -> None:
 @pytest.mark.parametrize(
     ("url", "printed"),
     [
-        ("tcp://loom:hunter2@host:9000", "tcp://loom:***@host:9000"),
+        ("tcp://loom:hunter2@host:9000", "tcp:***@host:9000"),
         ("https://loom:hunter2@[::1:8443/loom", "https://loom:***@[::1:8443/loom"),
         ("https://loom:hunter2@host:port/loom", "https://loom:***@host:port/loom"),
         ("https://loom:hunter2@host:99999/loom", "https://loom:***@host:99999/loom"),
@@ -71,6 +71,9 @@ def test_a_bare_host_is_https() -> None:
         ("loom:hun@ter2@[::1:8443", "loom:***@[::1:8443"),
         ("loom:hun://ter2@host:port/loom", "loom:***@host:port/loom"),
         ("https://loom:hun://ter2@host:port/loom", "https://loom:***@host:port/loom"),
+        # User `loom`, password `//hunter2`.
+        ("loom://hunter2@host:8443/loom", "loom:***@host:8443/loom"),
+        ("HTTPS://loom:hunter2@host:port/loom", "HTTPS://loom:***@host:port/loom"),
     ],
 )
 def test_a_url_that_names_no_clickhouse_is_refused_without_its_password(
@@ -745,6 +748,130 @@ def test_a_source_s_roll_ups_still_behind_at_the_deadline_are_named_and_the_copy
     said: list[str] = []
     assert move_ch.settle_roll_ups(_Refreshes([], fail=True), "loom", said.append) == []
     assert said[0].startswith("  the source's view refreshes could not be read")
+
+
+class _Ledger:
+    """A stopped server whose ledger's newest row was taken at `newest` (ms) and whose
+    ledger roll-ups read the marks of `marks`, one read after another, the last again."""
+
+    def __init__(self, newest: int, marks: list[dict[str, int]]) -> None:
+        self.newest = newest
+        self.marks = marks
+        self.sent: list[Any] = []
+
+    def query(self, sql: str, parameters: Any = None, **_: Any) -> _Rows:
+        self.sent.append((sql, parameters))
+        if "max(ingested_at)" in sql:
+            return _Rows([[self.newest]])
+        marks = self.marks.pop(0) if len(self.marks) > 1 else self.marks[0]
+        return _Rows([list(marks.values())])
+
+
+class _Clock:
+    """Monotonic time that moves only as the wait sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.slept: list[float] = []
+
+    def sleep(self, s: float) -> None:
+        self.slept.append(s)
+        self.now += s
+
+
+_HOUR = 3_600_000
+_COST, _SPEND, _SLI = (
+    "agent_cost_rollup_refresh",
+    "agent_spend_hourly_refresh",
+    "sli_minute_refresh",
+)
+
+
+def _marks(cost: int, spend: int, sli: int) -> dict[str, int]:
+    return {_COST: cost, _SPEND: spend, _SLI: sli}
+
+
+def test_a_last_pass_waits_while_the_ledger_roll_ups_gain_on_the_newest_row() -> None:
+    """A refresh folds an hour of rows at most: a view three hours behind takes three,
+    each moving the deadline on, and the wait names how far each view trails."""
+    newest = 100 * _HOUR
+    client = _Ledger(
+        newest,
+        [
+            _marks(newest - 3 * _HOUR, newest, newest - _HOUR),
+            _marks(newest - 2 * _HOUR, newest, newest),
+            _marks(newest - _HOUR, newest, newest),
+            _marks(newest, newest, newest),
+        ],
+    )
+    clock, said = _Clock(), []
+    behind = move_ch.settle_ledger(
+        client,
+        "loom",
+        said.append,
+        telemetry="loom_telemetry",
+        timeout_s=4,
+        sleep=clock.sleep,
+        clock=lambda: clock.now,
+    )
+    assert behind == [] and len(clock.slept) == 3
+    assert said == [
+        "  waiting for the source's ledger roll-ups to fold its last rows: "
+        "agent_cost_rollup_refresh (3h 0m behind), sli_minute_refresh (1h 0m behind)"
+    ]
+    # The newest row is looked for past the lowest mark only, once: the source is stopped.
+    newest_reads = [p for sql, p in client.sent if "max(ingested_at)" in sql]
+    assert newest_reads == [{"floor": newest - 3 * _HOUR}]
+    marks_sql = client.sent[0][0]
+    assert "`loom`.agent_cost_rollup_daily" in marks_sql
+    assert "`loom_telemetry`.sli_minute" in marks_sql
+
+
+def test_a_ledger_roll_up_that_stops_gaining_is_named_once_the_wait_runs_out() -> None:
+    newest = 100 * _HOUR
+    gaining = [_marks(newest - _HOUR + i * 60_000, newest, newest) for i in range(40)]
+    client = _Ledger(newest, gaining)
+    clock, said = _Clock(), []
+    behind = move_ch.settle_ledger(
+        client, "loom", said.append, telemetry="loom_telemetry", timeout_s=60,
+        sleep=clock.sleep, clock=lambda: clock.now,
+    )  # fmt: skip
+    assert behind == [_COST]
+    # Each gain moved the deadline on: 39 reads gained, then a minute without a gain.
+    assert len(clock.slept) == 39 + 60 / move_ch._SETTLE_POLL_S
+    # A line a minute while it waits.
+    assert said[1:] and all(line.startswith("  still folding: agent_cost") for line in said[1:])
+    assert len(said) - 1 == int(clock.now // 60)
+
+
+def test_a_source_without_an_sli_roll_up_waits_on_the_schema_s_ledger_roll_ups_alone() -> None:
+    client = _Ledger(0, [{_COST: 5, _SPEND: 5}])
+    assert move_ch.settle_ledger(client, "loom", lambda _: None) == []
+    assert "sli_minute" not in client.sent[0][0]
+    assert set(move_ch.ledger_marks("loom", None)) == {_COST, _SPEND}
+
+
+def test_an_absorb_refuses_a_last_pass_whose_ledger_roll_ups_stay_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from server.cli import instance_absorb as ia
+
+    seen: list[Any] = []
+
+    def settle(client: Any, db: str, say: Any, *, telemetry: str | None) -> list[str]:
+        seen.append((client, db, telemetry))
+        return [_COST]
+
+    monkeypatch.setattr(move_ch, "settle_ledger", settle)
+    monkeypatch.setattr(move_ch, "settle_roll_ups", lambda *a, **k: seen.append("roll-ups") or [])
+    source = move_ch.server_endpoint(ServerAddress("h", 8123, "loom", "", False, "team_a"))
+    landing = ia._Landing(
+        ("src", source), ("dst", source), ["acme"], "absorb:d:*", None, None, None,  # type: ignore[arg-type]
+        ia._Telemetry("team_a_telemetry", "loom_telemetry"),
+    )  # fmt: skip
+    with pytest.raises(ia.AbsorbRefused, match="agent_cost_rollup_refresh have not folded"):
+        landing._settle(lambda _: None)
+    assert seen == [("src", "team_a", "team_a_telemetry")]
 
 
 # ---- the Postgres copy -------------------------------------------------------------------

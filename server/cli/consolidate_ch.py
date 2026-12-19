@@ -345,23 +345,17 @@ def absorb_all(a: Absorb) -> AbsorbReport:
     return report
 
 
-def absorb_telemetry(a: Absorb) -> AbsorbReport | None:
-    """Absorb the orgs' rows of the source schema's SLI roll-up into this deployment's
-    (`move_ch.telemetry_database`), recorded in the schema's records under its alias; None
-    where the source holds none. It is content: copied in every pass, before the schema's
-    tables, so before the Postgres copy and the identity tables, and replaced by a later
-    pass until then. This deployment folds none of the ledger rows the absorb copies
-    (`RESET`), so the copied minutes are their only fold here; the mark is a row of org
-    '', which no absorb copies."""
-    theirs = move_ch.telemetry_database(move_ch.connect(a.source), a.source.database)
-    if theirs is None:
+def absorb_telemetry(a: Absorb, theirs: str | None, ours: str | None) -> AbsorbReport | None:
+    """Absorb the orgs' rows of the source schema's SLI roll-up, in `theirs`, into this
+    deployment's, in `ours` (`move_ch.telemetry_database`; `instance_absorb._check_roll_ups`
+    refuses a source that holds one where this deployment holds none), recorded in the
+    schema's records under its alias; None where the source holds none. It is content:
+    copied in every pass, before the schema's tables, so before the Postgres copy and the
+    identity tables, and replaced by a later pass until then. This deployment folds none of
+    the ledger rows the absorb copies (`RESET`), so the copied minutes are their only fold
+    here; the mark is a row of org '', which no absorb copies."""
+    if theirs is None or ours is None:
         return None
-    ours = move_ch.telemetry_database(move_ch.connect(a.target), a.target.database)
-    if ours is None:
-        raise move_ch.MoveRefused(
-            f"this deployment holds no SLI roll-up beside {a.target.database}: run this "
-            "build's migrations here"
-        )
     return absorb_all(
         replace(
             a,
