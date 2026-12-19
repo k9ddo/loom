@@ -22,6 +22,7 @@ from typing import Any, Literal
 from server.cli import absorb_objects, move_ch
 from server.cli.move_ch import Endpoint, Table
 from server.core import ch_errors
+from server.core.ch_names import SCHEMA, TELEMETRY
 
 # This deployment's tables with an `org` column that an absorb does not copy, and why.
 NOT_CARRIED: Mapping[str, str] = {
@@ -245,6 +246,15 @@ class Absorb:
     # Where the originals the source keeps as objects are copied to here; None when this
     # deployment has no bucket, which the absorb refuses before a pass if any such is held.
     relocation: absorb_objects.Relocation | None = None
+    # The database of this deployment that holds the absorb's records ('' for `target`'s),
+    # and the alias `target`'s tables go by in them: the SLI roll-up's database is recorded
+    # in the schema's records (`absorb_telemetry`).
+    records: str = ""
+    alias: str = SCHEMA
+
+    def key(self, table: str) -> str:
+        """A table's name in the absorb's records."""
+        return table if self.alias == SCHEMA else f"{self.alias}.{table}"
 
     @property
     def late(self) -> frozenset[str]:
@@ -291,7 +301,7 @@ def absorb_all(a: Absorb) -> AbsorbReport:
     source_tables = org_tables(src, a.source.database)
     target_tables = org_tables(dst, a.target.database)
     differ = move_ch.check_columns(
-        {n: t for n, t in source_tables.items() if n in target_tables}, target_tables
+        {n: t for n, t in source_tables.items() if n in target_tables}, target_tables, a.alias
     )
     if differ:
         raise move_ch.MoveRefused(
@@ -301,7 +311,7 @@ def absorb_all(a: Absorb) -> AbsorbReport:
     sealed = sealed_columns()
     if BOTS in target_tables:
         a.filters[BOTS] = bot_filter(dst, a.target.database, a.orgs)
-    done = recorded(dst, a.target.database, a.absorb_id)
+    done = recorded(dst, a.records or a.target.database, a.absorb_id)
     report = AbsorbReport()
     names = ordered((n for n in source_tables if n in target_tables), a.after_copy)
     first = a.commit if a.final else None
@@ -313,12 +323,46 @@ def absorb_all(a: Absorb) -> AbsorbReport:
         tr = TableReport(name)
         report.tables.append(tr)
         unit = _Unit(a, src, dst, source_tables[name], target_tables[name], sealed.get(name))
-        unit.absorb({k[1]: v for k, v in done.items() if k[0] == name}, tr)
+        unit.absorb({k[1]: v for k, v in done.items() if k[0] == a.key(name)}, tr)
         if tr.rows or tr.partitions:
-            a.progress(f"  ✓ {name}: {tr.rows:,} rows, {tr.partitions} partition(s) copied")
+            a.progress(f"  ✓ {a.key(name)}: {tr.rows:,} rows, {tr.partitions} partition(s) copied")
     if first is not None:
         first()
     return report
+
+
+def absorb_telemetry(a: Absorb) -> AbsorbReport | None:
+    """Absorb the orgs' rows of the source schema's SLI roll-up into this deployment's
+    (`move_ch.telemetry_database`), after `absorb_all` with the same run, recorded in the
+    schema's records; None where the source holds none. The roll-up lands as a late table
+    does, in the last pass and after the Postgres copy: this deployment folds none of the
+    orgs' ledger rows the absorb copies, all older than its own mark, so the copied minutes
+    are the only fold of them here. Its mark is a row of org '', which no absorb copies."""
+    if not a.final:
+        return None
+    theirs = move_ch.telemetry_database(move_ch.connect(a.source), a.source.database)
+    if theirs is None:
+        return None
+    ours = move_ch.telemetry_database(move_ch.connect(a.target), a.target.database)
+    if ours is None:
+        raise move_ch.MoveRefused(
+            f"this deployment holds no SLI roll-up beside {a.target.database}: run this "
+            "build's migrations here"
+        )
+    source = move_ch.in_database(a.source, theirs)
+    late = frozenset(org_tables(move_ch.connect(source), theirs))
+    return absorb_all(
+        replace(
+            a,
+            source=source,
+            target=move_ch.in_database(a.target, ours),
+            records=a.target.database,
+            alias=TELEMETRY,
+            filters={},
+            commit=None,
+            after_copy=late,
+        )
+    )
 
 
 @dataclass
@@ -404,7 +448,7 @@ class _Unit:
             todo[pid] = sets
         if diverged:
             raise Diverged(
-                f"{self.table.name}: the source's rows of these orgs in "
+                f"{self.a.key(self.table.name)}: the source's rows of these orgs in "
                 f"{', '.join(sorted(diverged)[:5])} changed since the Postgres copy "
                 "committed, from when they are served here, so neither side is "
                 "overwritten: keep the source stopped from the last pass on"
@@ -521,7 +565,7 @@ class _Unit:
         checked in staging, not here: this deployment's own refreshable views append to
         their tables on their schedule, and once the orgs are served here its rows of them
         are not the source's alone. The attach then moves the checked parts as they are."""
-        what = f"{self.table.name} partition {pid or move_ch.WHOLE}"
+        what = f"{self.a.key(self.table.name)} partition {pid or move_ch.WHOLE}"
         for _attempt in range(move_ch._READ_TRIES):
             before = self._source_parts(pid)
             self.dst.command(f"TRUNCATE TABLE {self._q(staging)}")
@@ -815,8 +859,8 @@ def record(
     dst: Any, a: Absorb, table: str, pid: str, source_parts: str, tally: tuple[int, int]
 ) -> None:
     dst.insert(
-        f"{a.target.database}.{move_ch.PARTITIONS_TABLE}",
-        [[a.absorb_id, table, pid, source_parts, tally[0], tally[1], datetime.now(UTC)]],
+        f"{a.records or a.target.database}.{move_ch.PARTITIONS_TABLE}",
+        [[a.absorb_id, a.key(table), pid, source_parts, tally[0], tally[1], datetime.now(UTC)]],
         column_names=[
             "move_id",
             "table_name",

@@ -427,13 +427,22 @@ class _Landing:
         row = self._row(request, source, target)
         _record_move(dst, target.database, row, say)
         self._track_orgs(done, committed, say)
-        if not request.live and (behind := move_ch.settle_roll_ups(src, source.database, say)):
+        if not request.live and (
+            behind := move_ch.settle_roll_ups(
+                src,
+                source.database,
+                say,
+                telemetry=move_ch.telemetry_database(src, source.database),
+            )
+        ):
             say(
                 f"  the source's roll-ups {', '.join(behind)} have not refreshed since its "
                 "processes stopped: their roll-ups of what it took last stay behind"
             )
         try:
             report = cc.absorb_all(a)
+            if sli := cc.absorb_telemetry(a):
+                report.tables += sli.tables
         except cc.Diverged as e:
             raise AbsorbRefused(str(e)) from None
         except (move_ch.MoveRefused, RuntimeError, objects.ObjectStoreError) as e:
@@ -461,6 +470,7 @@ class _Landing:
         copy committed, the orgs are served here and any change of them refuses, an org
         taken on included, before a unit copies a row of it."""
         from server.cli import consolidate_ch as cc
+        from server.cli import move_ch
         from server.core import object_store as objects
 
         (dst, target), orgs = self.here, self.orgs
@@ -475,6 +485,8 @@ class _Landing:
         copies = cc.copied_objects(dst, target.database, left, here.root) if here else []
         asyncio.run(objects.delete_locations(copies))
         dropped = cc.drop_orgs(dst, target.database, left)
+        if sli := move_ch.telemetry_database(dst, target.database):
+            dropped |= {f"{sli}.{t}": n for t, n in cc.drop_orgs(dst, sli, left).items()}
         state = self.side.drop_worker_state(left) if self.side is not None else 0
         cc.record_orgs(dst, target.database, self.absorb_id, orgs)
         say(

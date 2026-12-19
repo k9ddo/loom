@@ -323,6 +323,13 @@ _RAISED_BY_EACH_WRITE = {
     "memory_spelling_freq": ("ts_hwm", "max"),
     # Each written turn counts in its month's document row (term 0).
     "session_term_freq": ("rows", "sum"),
+    # Each folded request counts.
+    "loom_telemetry.sli_minute": ("requests", "sum"),
+}
+# The SLI roll-up's database, which a move and an absorb copy beside the schema.
+_TELEMETRY_TABLES = {
+    f"loom_telemetry.{n}"
+    for n in re.findall(r"^CREATE TABLE IF NOT EXISTS loom_telemetry\.(\w+)", schema_text(), re.M)
 }
 
 
@@ -336,7 +343,8 @@ def test_every_aggregate_the_schema_stores_reads_the_same_after_any_merge() -> N
     classified = _EXACT_RESULTS | _SKETCHES | move_ch.UNHASHED_STATES | move_ch.SET_VALUED
     seen: set[str] = set()
     loose: set[str] = set()
-    for name in tables():
+    assert _TELEMETRY_TABLES
+    for name in sorted(tables() | _TELEMETRY_TABLES):
         cols = columns(name)
         fns = {c: move_ch.aggregate_function(t) for c, t in cols.items()}
         for c, fn in fns.items():
@@ -359,7 +367,9 @@ def test_a_table_the_source_s_views_append_to_after_its_stop_sums_no_float() -> 
     after the Postgres commit their marks rise in a partition whose rows only merged; a
     float a summing engine adds there would read differently after the merge, and the
     absorb would refuse a unit no one wrote to."""
-    appended = set(re.findall(r"REFRESH EVERY [^\n]*? APPEND TO loom\.(\w+)", schema_text()))
+    appended = set(
+        re.findall(r"REFRESH EVERY [^\n]*? APPEND TO (loom(?:_telemetry)?\.\w+)", schema_text())
+    )
     assert appended
     for name in appended:
         if engine(name).startswith(("SummingMergeTree", "AggregatingMergeTree")):
@@ -454,6 +464,44 @@ def test_a_partition_a_lightweight_delete_masked_expects_the_rows_a_read_returns
 class _Rows:
     def __init__(self, rows: list[list[Any]]) -> None:
         self.result_rows = rows
+
+
+class _Views:
+    """A store's `system.tables` as `move_ch.telemetry_database` reads it: the refresh views
+    named `sli_minute_refresh`, each with the ledger it folds."""
+
+    def __init__(self, views: dict[str, str]) -> None:
+        self.views = views
+
+    def query(self, sql: str, parameters: Any = None, **_: Any) -> _Rows:
+        assert "system.tables" in sql and parameters == {"v": "sli_minute_refresh"}
+        return _Rows(
+            [
+                [db, f"CREATE MATERIALIZED VIEW {db}.sli_minute_refresh ... FROM {ledger} WHERE"]
+                for db, ledger in self.views.items()
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    ("views", "database", "found"),
+    [
+        ({"loom_telemetry": "loom.agent_events"}, "loom", "loom_telemetry"),
+        # Two schemas on one service, each with its own roll-up: a name that ends in
+        # another's is not it.
+        ({"loom_telemetry": "loom.agent_events", "b_t": "b.agent_events"}, "b", "b_t"),
+        ({"t": "myloom.agent_events"}, "loom", None),
+        ({"t": "loom.agent_events_v2"}, "loom", None),
+        ({"t": "`team-a`.agent_events"}, "team-a", "t"),
+        ({}, "loom", None),
+        # Two views folding one ledger: neither is taken for it.
+        ({"t1": "loom.agent_events", "t2": "loom.agent_events"}, "loom", None),
+    ],
+)
+def test_the_sli_roll_up_s_database_is_the_one_whose_view_folds_the_schema_s_ledger(
+    views: dict[str, str], database: str, found: str | None
+) -> None:
+    assert move_ch.telemetry_database(_Views(views), database) == found
 
 
 class _Store:
@@ -627,7 +675,11 @@ def test_a_last_pass_waits_until_the_source_s_roll_ups_fold_what_it_took_last() 
     ]
     sql, params = client.sent[0]
     assert "APPEND TO" in sql and "max(heartbeat_at) FROM `loom`.instances" in sql
-    assert params == {"db": "loom", "lag": move_ch.FOLD_LAG_S}
+    assert params == {"dbs": ["loom"], "lag": move_ch.FOLD_LAG_S}
+    # The SLI roll-up's view is waited for beside the schema's.
+    client = _Refreshes([])
+    move_ch.settle_roll_ups(client, "loom", said.append, telemetry="loom_telemetry")
+    assert client.sent[0][1] == {"dbs": ["loom", "loom_telemetry"], "lag": move_ch.FOLD_LAG_S}
 
 
 def test_a_source_s_roll_ups_still_behind_at_the_deadline_are_named_and_the_copy_goes_on() -> None:
@@ -744,16 +796,31 @@ def test_a_move_record_writes_every_column_of_loom_deployment_moves() -> None:
     assert written["started_at"] == started and "secret" not in written["target"]
 
 
-def test_a_copied_partition_record_writes_every_column_of_loom_move_partitions() -> None:
+@pytest.mark.parametrize(
+    ("database", "options", "name"),
+    [
+        ("loom", move_ch.CopyOptions("m1", "r"), "memory"),
+        # The SLI roll-up's database is recorded in the schema's records, under its alias.
+        (
+            "telemetry_b",
+            move_ch.CopyOptions("m1", "r", records="loom", alias="loom_telemetry"),
+            "loom_telemetry.memory",
+        ),
+    ],
+)
+def test_a_copied_partition_record_writes_every_column_of_loom_move_partitions(
+    database: str, options: move_ch.CopyOptions, name: str
+) -> None:
     client = _Recorder()
     part = Partition("202612", "abc", 7, 100)
-    move_ch._record(client, "loom", "m1", "memory", part, move_ch.Tally(7, 42))
+    target = move_ch.Endpoint("x", database, lambda: None, "server")
+    move_ch._record(client, target, options, "memory", part, move_ch.Tally(7, 42))
     [(table, [row], names)] = client.inserts
     assert table == "loom.move_partitions"
     assert names == _columns("move_partitions")
     assert dict(zip(names, row[:-1], strict=False)) == {
         "move_id": "m1",
-        "table_name": "memory",
+        "table_name": name,
         "partition_id": "202612",
         "source_parts": "abc",
         "rows": 7,

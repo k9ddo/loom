@@ -427,6 +427,14 @@ class _Recorder:
         assert table == "loom.move_partitions" and rows[0][1:3] == ["", "orgs"]
         self.records.append(json.loads(rows[0][3]))
 
+    def query(self, sql: str, parameters: Any = None, **_: Any) -> Any:
+        # The SLI roll-up's refresh view, beside the schema it folds.
+        assert "system.tables" in sql and parameters == {"v": "sli_minute_refresh"}
+        view = (
+            "CREATE MATERIALIZED VIEW loom_telemetry.sli_minute_refresh ... FROM loom.agent_events"
+        )
+        return argparse.Namespace(result_rows=[("loom_telemetry", view)])
+
 
 @pytest.mark.parametrize("committed", [False, True])
 def test_an_org_that_left_the_source_between_passes_takes_what_was_copied_of_it(
@@ -438,7 +446,9 @@ def test_an_org_that_left_the_source_between_passes_takes_what_was_copied_of_it(
     dst = _Recorder(done)
     deleted: list[Any] = []
     monkeypatch.setattr(
-        cc, "drop_orgs", lambda client, db, orgs: deleted.append(("rows", orgs)) or {"memory": 4}
+        cc,
+        "drop_orgs",
+        lambda client, db, orgs: deleted.append(("rows", db, orgs)) or {"memory": 4},
     )
     monkeypatch.setattr(
         cc,
@@ -487,12 +497,13 @@ def test_an_org_that_left_the_source_between_passes_takes_what_was_copied_of_it(
     assert deleted == [
         ("named", ["globex"], "s3://central/loom"),
         ("objects", ["s3://c/o"]),
-        ("rows", ["globex"]),
+        ("rows", "loom", ["globex"]),
+        ("rows", "loom_telemetry", ["globex"]),
         ("state", ["globex"]),
     ]
     assert lines == [
         "  globex left the source since an earlier pass; deleted what was copied of them "
-        "here: 4 rows, 1 objects in this deployment's bucket, 1 vector state rows"
+        "here: 8 rows, 1 objects in this deployment's bucket, 1 vector state rows"
     ]
     # A later pass with the same orgs writes nothing.
     dst.records.clear()

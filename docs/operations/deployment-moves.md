@@ -7,7 +7,8 @@ deployment onto ClickHouse Cloud and ClickHouse Managed Postgres. Loom moves the
 itself, table by table, with no dump files and no client tools of the databases. The
 design is in [deployment moves](../architecture/deployment-moves.md).
 
-A move keeps the deployment as it is: its orgs, users, tokens, keys, history and settings.
+A move keeps the deployment as it is: its orgs, users, tokens, keys, history and settings,
+and the service-level minutes in `loom_telemetry` the SLO dashboards read.
 To bring two installations together, merge one into the other with
 [`loom instance merge`](consolidation.md#merge-another-installation-in-one-command).
 

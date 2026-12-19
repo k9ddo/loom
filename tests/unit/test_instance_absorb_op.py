@@ -313,7 +313,7 @@ def test_the_copy_stops_between_tables_once_asked(monkeypatch: pytest.MonkeyPatc
     tables = {n: object() for n in ("memory", "tasks", "namespaces")}
     monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
     monkeypatch.setattr(cc, "org_tables", lambda client, db: tables)
-    monkeypatch.setattr(move_ch, "check_columns", lambda source, target: [])
+    monkeypatch.setattr(move_ch, "check_columns", lambda source, target, alias: [])
     monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
     monkeypatch.setattr(cc, "sealed_columns", dict)
 

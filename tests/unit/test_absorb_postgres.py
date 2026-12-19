@@ -297,7 +297,7 @@ def test_the_postgres_copy_runs_once_before_the_first_identity_table(
     tables = {n: object() for n in names}
     monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
     monkeypatch.setattr(cc, "org_tables", lambda client, db: tables)
-    monkeypatch.setattr(move_ch, "check_columns", lambda source, target: [])
+    monkeypatch.setattr(move_ch, "check_columns", lambda source, target, alias: [])
     monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
     monkeypatch.setattr(cc, "sealed_columns", dict)
 

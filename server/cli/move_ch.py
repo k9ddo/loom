@@ -35,7 +35,7 @@ from datetime import UTC, datetime
 from functools import cache, partial
 from typing import Any
 
-from server.core.ch_names import NamedClient
+from server.core.ch_names import SCHEMA, TELEMETRY, NamedClient
 from server.core.schema.staging_tables import codec_settings, staging_ddl
 from server.core.schema.table_rebuild import PRE_SUFFIX, TWIN_SUFFIX
 
@@ -56,6 +56,11 @@ NOT_COPIED: Mapping[str, str] = {
 }
 # The partitions a move copied and verified, on the target.
 PARTITIONS_TABLE = "move_partitions"
+# The SLI roll-up beside the schema (`ch_telemetry_database`, `loom_telemetry` by default)
+# keeps 400 days of service-level minutes, and a refold reads only the ledger's last 31: a
+# move and an absorb copy its database too, recording it in the schema's records under the
+# alias (`telemetry_database`).
+_SLI_VIEW = "sli_minute_refresh"
 # Tables a restore or a move creates for itself, and the engine's own (".inner",
 # ".tmp.inner_id" of a refreshable view).
 _OWN_PREFIXES = ("_restore_", "_move_", ".")
@@ -157,20 +162,22 @@ SETTLE_S = 180.0
 _SETTLE_POLL_S = 5.0
 
 
-def unsettled_views(client: Any, database: str) -> list[str]:
-    """The views of a stopped store that append roll-ups and have not refreshed since its
-    processes stopped by more than the fold lag: their tables may lack the roll-ups of what
-    the processes took last, which a refresh may append in the middle of a copy."""
+def unsettled_views(client: Any, database: str, telemetry: str | None = None) -> list[str]:
+    """The views of a stopped store that append roll-ups, its SLI roll-up's database's
+    (`telemetry`) included, and have not refreshed since its processes stopped by more than
+    the fold lag: their tables may lack the roll-ups of what the processes took last, which
+    a refresh may append in the middle of a copy."""
+    dbs = [database, *([telemetry] if telemetry else [])]
     return [
         str(r[0])
         for r in client.query(
-            "SELECT view FROM system.view_refreshes WHERE database = {db:String} "
-            "AND view IN (SELECT name FROM system.tables WHERE database = {db:String} "
+            "SELECT view FROM system.view_refreshes WHERE (database, view) IN "
+            "(SELECT database, name FROM system.tables WHERE database IN {dbs:Array(String)} "
             "AND engine = 'MaterializedView' AND create_table_query LIKE '% APPEND TO %') "
             "AND (last_success_time IS NULL OR last_success_time < "
             f"(SELECT max(heartbeat_at) FROM {quoted(database)}.instances) "
             "+ toIntervalSecond({lag:UInt32})) ORDER BY view",
-            parameters={"db": database, "lag": FOLD_LAG_S},
+            parameters={"dbs": dbs, "lag": FOLD_LAG_S},
         ).result_rows
     ]
 
@@ -180,6 +187,7 @@ def settle_roll_ups(
     database: str,
     say: Callable[[str], None],
     *,
+    telemetry: str | None = None,
     timeout_s: float = SETTLE_S,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[str]:
@@ -190,12 +198,12 @@ def settle_roll_ups(
     views fold again what the copied rows hold, or never fold what they lack."""
     deadline = time.monotonic() + timeout_s
     try:
-        behind = unsettled_views(client, database)
+        behind = unsettled_views(client, database, telemetry)
         if behind:
             say(f"  waiting for the source's roll-ups to fold its last rows: {', '.join(behind)}")
         while behind and time.monotonic() < deadline:
             sleep(_SETTLE_POLL_S)
-            behind = unsettled_views(client, database)
+            behind = unsettled_views(client, database, telemetry)
     except Exception as e:  # noqa: BLE001 — a login that cannot read the refreshes copies without the wait
         say(f"  the source's view refreshes could not be read; the copy does not wait: {e}")
         return []
@@ -370,21 +378,47 @@ def inventory(client: Any, database: str) -> dict[str, Table]:
     }
 
 
+def telemetry_database(client: Any, database: str) -> str | None:
+    """The database of the SLI roll-up the schema in `database` feeds: the one whose
+    refresh view folds that schema's ledger (`agent_events`), as a schema outside `loom`
+    names its own (`ch_telemetry_database`). None where no view or more than one does."""
+    ledger = re.compile(
+        rf"(?<![\w`.-])(?:{re.escape(database)}|{re.escape(quoted(database))})\.agent_events\b"
+    )
+    found = {
+        str(db)
+        for db, query in client.query(
+            "SELECT database, create_table_query FROM system.tables "
+            "WHERE name = {v:String} AND engine = 'MaterializedView'",
+            parameters={"v": _SLI_VIEW},
+        ).result_rows
+        if ledger.search(str(query))
+    }
+    return found.pop() if len(found) == 1 else None
+
+
+def in_database(endpoint: Endpoint, database: str) -> Endpoint:
+    """`endpoint`'s store, another of its databases."""
+    return replace(endpoint, database=database)
+
+
 def copied(tables: Mapping[str, Table]) -> list[Table]:
     return [t for name, t in tables.items() if name not in NOT_COPIED]
 
 
-def check_columns(source: Mapping[str, Table], target: Mapping[str, Table]) -> list[str]:
+def check_columns(
+    source: Mapping[str, Table], target: Mapping[str, Table], alias: str = SCHEMA
+) -> list[str]:
     """What keeps a table from copying: missing on the target, or stored columns that
     differ. Both stores run this build's migrations, so each names a store not migrated
     to it. A KeeperMap table the target lacks is no problem: a ClickHouse without a
-    Keeper takes the fallback the migration leaves it."""
+    Keeper takes the fallback the migration leaves it. `alias` names the database."""
     problems: list[str] = []
     for table in copied(source):
         other = target.get(table.name)
         if other is None:
             if not table.keyed:
-                problems.append(f"loom.{table.name} is missing on the target")
+                problems.append(f"{alias}.{table.name} is missing on the target")
             continue
         ours = [(c.name, c.type) for c in table.stored]
         theirs = [(c.name, c.type) for c in other.stored]
@@ -392,7 +426,7 @@ def check_columns(source: Mapping[str, Table], target: Mapping[str, Table]) -> l
             missing = sorted(set(ours) - set(theirs))
             extra = sorted(set(theirs) - set(ours))
             problems.append(
-                f"loom.{table.name} stores other columns on the target "
+                f"{alias}.{table.name} stores other columns on the target "
                 f"(source only: {missing or 'none'}; target only: {extra or 'none'})"
             )
     return problems
@@ -478,11 +512,12 @@ def quoted(name: str) -> str:
 
 
 # Aggregate functions whose result a read with FINAL cannot hash: `quantiles` samples past
-# 8,192 values, so two reads of the same rows can differ after a merge. A `uniqCombined`
+# 8,192 values and a t-digest's centroids follow the order it was fed, so two reads of the
+# same rows can differ after a merge. A `uniqCombined`
 # sketch is hashed, but may read the same after a new row folds in. A table that stores
 # either also stores a column each write to it raises, which the hash moves with
 # (`tests/unit/test_deployment_move.py` names it).
-UNHASHED_STATES = frozenset({"quantiles"})
+UNHASHED_STATES = frozenset({"quantiles", "quantilesTDigest"})
 # Set-valued results, whose array order follows the merges: hashed sorted.
 SET_VALUED = frozenset({"groupUniqArray", "groupUniqArrayArray"})
 _FUNCTION = re.compile(r"^(?:Simple)?AggregateFunction\((\w+)")
@@ -665,14 +700,14 @@ def recorded(client: Any, database: str, move_id: str) -> dict[tuple[str, str], 
 
 
 def _record(
-    client: Any, database: str, move_id: str, table: str, part: Partition, tallied: Tally
+    client: Any, target: Endpoint, options: CopyOptions, table: str, part: Partition, tallied: Tally
 ) -> None:
     client.insert(
-        f"{database}.{PARTITIONS_TABLE}",
+        f"{options.records or target.database}.{PARTITIONS_TABLE}",
         [
             [
-                move_id,
-                table,
+                options.move_id,
+                options.key(table),
                 part.id,
                 part.parts,
                 tallied.rows,
@@ -729,6 +764,15 @@ class CopyOptions:
     run_id: str
     parallel: int = 4
     hashed: bool = True
+    # The target database that holds the move's records ('' for the copied one), and the
+    # alias the copied database's tables go by in them and in the output: the SLI roll-up's
+    # database is recorded in the schema's records (`TELEMETRY`).
+    records: str = ""
+    alias: str = SCHEMA
+
+    def key(self, table: str) -> str:
+        """A table's name in the move's records."""
+        return table if self.alias == SCHEMA else f"{self.alias}.{table}"
 
 
 class _Clients(threading.local):
@@ -753,10 +797,10 @@ def copy_all(
     src, dst = connect(source), connect(target)
     refuse_rebuilding(src, source.database)
     ours, theirs = inventory(src, source.database), inventory(dst, target.database)
-    problems = check_columns(ours, theirs)
+    problems = check_columns(ours, theirs, options.alias)
     if problems:
         raise MoveRefused("the two stores hold different schemas: " + "; ".join(problems))
-    done = recorded(dst, target.database, options.move_id)
+    done = recorded(dst, options.records or target.database, options.move_id)
     report = CopyReport()
     holder: dict[int, _Clients] = {}
     lock = threading.Lock()
@@ -779,13 +823,14 @@ def copy_all(
             try:
                 tr = future.result()
             except Exception as e:  # noqa: BLE001 — reported with the tables that copied
-                report.failures.append(f"loom.{table.name}: {e}")
-                log(f"  ✗ loom.{table.name}: {e}")
+                report.failures.append(f"{options.alias}.{table.name}: {e}")
+                log(f"  ✗ {options.alias}.{table.name}: {e}")
                 continue
             report.tables.append(tr)
             if tr.partitions or tr.dropped:
                 log(
-                    f"  ✓ loom.{tr.table}: {tr.rows:,} rows in {tr.partitions} partition(s) "
+                    f"  ✓ {options.alias}.{tr.table}: {tr.rows:,} rows in {tr.partitions} "
+                    "partition(s) "
                     f"({size_text(tr.bytes)}, {tr.seconds:.1f} s)"
                     + (f", {tr.skipped} unchanged" if tr.skipped else "")
                     + (f", {tr.dropped} dropped" if tr.dropped else "")
@@ -794,6 +839,33 @@ def copy_all(
     report.tables.sort(key=lambda t: t.table)
     report.seconds = time.monotonic() - started
     return report
+
+
+def copy_telemetry(
+    source: Endpoint,
+    target: Endpoint,
+    options: CopyOptions,
+    *,
+    log: Callable[[str], None] = print,
+) -> CopyReport | None:
+    """Copy the database of the source schema's SLI roll-up into the target schema's
+    (`telemetry_database`) as `copy_all` copies the schema, recorded in the target schema's
+    records under the `loom_telemetry` alias; None where the source holds none."""
+    theirs = telemetry_database(connect(source), source.database)
+    if theirs is None:
+        return None
+    ours = telemetry_database(connect(target), target.database)
+    if ours is None:
+        raise MoveRefused(
+            f"the target holds no SLI roll-up beside {target.database}: run this build's "
+            "migrations there"
+        )
+    return copy_all(
+        in_database(source, theirs),
+        in_database(target, ours),
+        replace(options, records=target.database, alias=TELEMETRY),
+        log=log,
+    )
 
 
 def size_text(n: int) -> str:
@@ -829,7 +901,7 @@ def _copy_table(
     staging: str | None = None
     try:
         for pid, part in sorted(ours.items()):
-            was = done.get((table.name, pid))
+            was = done.get((options.key(table.name), pid))
             there = theirs.get(pid)
             if was is not None and was[0] == part.parts and there is not None and there.rows:
                 tr.skipped += 1
@@ -928,7 +1000,7 @@ def _copy_partition(
             "DROP PARTITION ID {p:String}",
             parameters={"p": pid},
         )
-    _record(c.target, target.database, options.move_id, table.name, before, ours)
+    _record(c.target, target, options, table.name, before, ours)
     tr.partitions += 1
     tr.rows += ours.rows
     tr.bytes += before.bytes
@@ -1017,7 +1089,7 @@ def _copy_relaid(
     Every source row goes into one staging copy of the target's table, whose partitions
     then replace the target's; the table is checked and recorded whole."""
     whole = part_sets(ours)
-    was = done.get((table.name, WHOLE))
+    was = done.get((options.key(table.name), WHOLE))
     if was is not None and was[0] == whole.parts and any(p.rows for p in theirs.values()):
         tr.skipped += 1
         return
@@ -1063,7 +1135,7 @@ def _copy_relaid(
             tr.dropped += 1
     finally:
         c.target.command(f"DROP TABLE IF EXISTS {staging} SYNC")
-    _record(c.target, target.database, options.move_id, table.name, before, ours_tally)
+    _record(c.target, target, options, table.name, before, ours_tally)
     tr.partitions += len(staged)
     tr.rows += ours_tally.rows
     tr.bytes += before.bytes

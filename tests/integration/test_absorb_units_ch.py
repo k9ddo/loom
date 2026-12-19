@@ -5,9 +5,10 @@ there is one, and a late table lands beside what this deployment wrote of the or
 once. Before it, a lightweight update on the source copies its partition again. An
 aggregate state is judged by its result: a row folded into a key with something new is a
 write, before the commit and after it. Of one key's rows in several unmerged source parts,
-the copy keeps the one the source's engine keeps.
+the copy keeps the one the source's engine keeps. The orgs' minutes of the SLI roll-up
+beside the schema land in the last pass.
 
-Two databases of their own on the test's ClickHouse stand for the source's and this
+Databases of their own on the test's ClickHouse stand for the source's and this
 deployment's; each is dropped after."""
 
 from __future__ import annotations
@@ -255,3 +256,94 @@ def test_a_key_in_several_unmerged_source_parts_lands_as_the_source_reads_it(
     read = "SELECT version FROM `{db}`.unversioned FINAL WHERE org = 'acme' AND k = 'k1'"
     assert src.query(read.format(db=there.database)).result_rows == [(4,)]
     assert move_ch.connect(here).query(read.format(db=here.database)).result_rows == [(4,)]
+
+
+@pytest.fixture
+def with_telemetry(
+    ch_client: Any, stores: tuple[move_ch.Endpoint, move_ch.Endpoint]
+) -> Iterator[tuple[move_ch.Endpoint, move_ch.Endpoint]]:
+    """Each store with a ledger and, in a database of its own, an SLI roll-up whose view
+    folds it."""
+    names = [f"{e.database}_sli" for e in stores]
+    try:
+        for store, name in zip(stores, names, strict=True):
+            ch_client.command(
+                f"CREATE TABLE `{store.database}`.agent_events (org String, ts DateTime) "
+                "ENGINE = MergeTree ORDER BY ts"
+            )
+            ch_client.command("CREATE DATABASE {db:Identifier}", parameters={"db": name})
+            ch_client.command(f"CREATE TABLE `{name}`.sli_minute AS loom_telemetry.sli_minute")
+            ch_client.command(
+                f"CREATE MATERIALIZED VIEW `{name}`.sli_minute_refresh TO `{name}`.sli_minute "
+                "AS SELECT toStartOfMinute(ts) AS minute, 'interactive' AS slo_class, org, "
+                f"toUInt64(1) AS requests FROM `{store.database}`.agent_events"
+            )
+        yield stores
+    finally:
+        for name in names:
+            ch_client.command(
+                "DROP DATABASE IF EXISTS {db:Identifier} SYNC", parameters={"db": name}
+            )
+
+
+def _minute(endpoint: move_ch.Endpoint, org: str, slo_class: str, days: int) -> None:
+    """One roll-up row of `org`, `days` old, as a refresh appends it; slo_class '' with org
+    '' is a refresh's mark."""
+    move_ch.connect(endpoint).command(
+        f"INSERT INTO `{endpoint.database}_sli`.sli_minute (minute, slo_class, operation, org, "
+        "requests, latency, ingested_hwm) SELECT toStartOfMinute(now() - toIntervalDay("
+        f"{days})), '{slo_class}', '', '{org}', 3, "
+        "quantilesTDigestState(0.5, 0.95, 0.99)(toUInt32(number)), now64(3) - toIntervalDay("
+        f"{days}) FROM numbers(3)",
+        settings={"async_insert": 0},
+    )
+
+
+def _minutes(endpoint: move_ch.Endpoint) -> list[tuple[Any, ...]]:
+    return [
+        tuple(r)
+        for r in move_ch.connect(endpoint)
+        .query(
+            "SELECT org, slo_class, minute, requests, finalizeAggregation(latency), ingested_hwm "
+            f"FROM `{endpoint.database}_sli`.sli_minute FINAL ORDER BY org, slo_class, minute"
+        )
+        .result_rows
+    ]
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_the_orgs_minutes_of_the_sli_roll_up_land_in_the_last_pass(
+    with_telemetry: tuple[move_ch.Endpoint, move_ch.Endpoint], committed: bool
+) -> None:
+    """Older than the ledger's 31 days a refold reads, a minute is held by the roll-up alone.
+    This deployment folds none of the orgs' ledger rows the absorb copies, older than its
+    own mark, so the copied minutes are their only fold here; the source's mark, of org
+    '', stays behind."""
+    there, here = with_telemetry
+    for days in (200, 1):
+        _minute(there, "acme", "interactive", days)
+        _minute(there, "globex", "interactive", days)
+    _minute(there, "", "", 0)
+    _minute(here, "initech", "interactive", 1)
+    _minute(here, "", "", 0)
+    ours = _minutes(here)
+
+    def run(final: bool) -> cc.AbsorbReport | None:
+        a = cc.Absorb(there, here, ORGS, uuid.uuid4().hex[:8], "absorb:it:*", None, final=final)
+        a.committed = committed
+        a.progress = print
+        return cc.absorb_telemetry(a)
+
+    # A pass while the source serves holds the roll-up back.
+    assert run(final=False) is None
+    assert _minutes(here) == ours
+    report = run(final=True)
+    assert report is not None and report.rows == 2
+    acme = [r for r in _minutes(there) if r[0] == "acme"]
+    assert _minutes(here) == sorted([*ours, *acme])
+    done = cc.recorded(move_ch.connect(here), here.database, "absorb:it:*")
+    assert {t for t, _ in done} == {"loom_telemetry.sli_minute"}
+    # A rerun finds the minutes recorded and copies none again.
+    again = run(final=True)
+    assert again is not None and again.rows == 0
+    assert _minutes(here) == sorted([*ours, *acme])

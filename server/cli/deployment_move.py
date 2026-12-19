@@ -537,22 +537,24 @@ def _copy_clickhouse(source: Side, target: Side, move_id: str, args: argparse.Na
     print(f"→ copy every ClickHouse table (move {move_id})", flush=True)
     if source.clickhouse.kind == "server" and not args.allow_live:
         # A Lite store's views are held still as the move opens it (`move_ch.hold_views`).
-        src = move_ch.connect(source.clickhouse)
-        if behind := move_ch.settle_roll_ups(src, source.clickhouse.database, print):
+        src, db = move_ch.connect(source.clickhouse), source.clickhouse.database
+        telemetry = move_ch.telemetry_database(src, db)
+        if behind := move_ch.settle_roll_ups(src, db, print, telemetry=telemetry):
             print(
                 f"  the source's roll-ups {', '.join(behind)} have not refreshed since its "
                 "processes stopped: the target's own views fold what they lack"
             )
-    report = move_ch.copy_all(
-        source.clickhouse,
-        target.clickhouse,
-        move_ch.CopyOptions(
-            move_id=move_id,
-            run_id=uuid.uuid4().hex[:8],
-            parallel=args.parallel,
-            hashed=args.verify == "hash",
-        ),
+    options = move_ch.CopyOptions(
+        move_id=move_id,
+        run_id=uuid.uuid4().hex[:8],
+        parallel=args.parallel,
+        hashed=args.verify == "hash",
     )
+    report = move_ch.copy_all(source.clickhouse, target.clickhouse, options)
+    if sli := move_ch.copy_telemetry(source.clickhouse, target.clickhouse, options):
+        report.tables += sli.tables
+        report.failures += sli.failures
+        report.seconds += sli.seconds
     print(
         f"  {len(report.tables)} tables, {report.rows:,} rows, "
         f"{move_ch.size_text(report.bytes)} in {report.seconds:.1f} s"
@@ -649,6 +651,10 @@ def _print_plan(source: Side, target: Side, steps: Steps, args: argparse.Namespa
             src, db = move_ch.connect(source.clickhouse), source.clickhouse.database
             tables = move_ch.copied(move_ch.inventory(src, db))
             rows, size = _source_size(src, db, [t.name for t in tables])
+            if telemetry := move_ch.telemetry_database(src, db):
+                sli = move_ch.copied(move_ch.inventory(src, telemetry))
+                more = _source_size(src, telemetry, [t.name for t in sli])
+                tables, rows, size = [*tables, *sli], rows + more[0], size + more[1]
             held = f"{rows:,} rows, {move_ch.size_text(size)}"
             print(f"    {n}. copy {len(tables)} ClickHouse tables ({held})")
             for name, kind in move_ch.rebuild_copies(src, db).items():

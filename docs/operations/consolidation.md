@@ -129,9 +129,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   authority an absorb takes the whole source, so such an org comes with
   `loom instance merge` instead.
 - **The cutover.** With every process of the source stopped, `--apply` waits, up to three
-  minutes after the stop, for the source's roll-ups (costs, search statistics) to fold
-  what it took last, copies what changed since the last run, lands the accounts, grants
-  and sign-in links, and checks each table's rows of the orgs by count and hash against
+  minutes after the stop, for the source's roll-ups (costs, search statistics, service
+  levels) to fold what it took last, copies what changed since the last run, lands the
+  accounts, grants, sign-in links and the orgs' service-level minutes, and checks each table's rows of the orgs by count and hash against
   the source's. A run that stops resumes where it
   stopped; a run after the cutover copies nothing. Once no active org of the source is
   left, the source records that it moved and refuses to start; `loom deployment move

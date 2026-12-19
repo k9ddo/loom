@@ -109,6 +109,12 @@ decodes a row, so no datetime is read in the host's zone.
   and the move's records (`NOT_COPIED`, each with its reason;
   `tests/unit/test_deployment_move.py`). Views are not copied: the target's migrations
   created them, and their target tables are copied as tables.
+- **The SLI roll-up.** `sli_minute` lives in a database of its own beside the schema
+  (`ch_telemetry_database`) and keeps 400 days of service-level minutes, where a refold
+  reads only the ledger's last 31: past those, the roll-up is the only copy. Its database
+  is copied the same way after the schema's, found on each side as the one whose refresh
+  view folds that schema's ledger (`move_ch.telemetry_database`), and recorded in the
+  schema's `move_partitions` under the `loom_telemetry.` prefix.
 - **A partition at a time.** A partition is read from the source in ClickHouse's Native
   format and written as it arrives into a staging copy of the target's table, then replaces
   the target's partition (`REPLACE PARTITION`). No materialized view fires on the target,
@@ -135,7 +141,9 @@ decodes a row, so no datetime is read in the host's zone.
   partition again, and the target's own views fold, from the target's copy of the base
   tables, whatever the copied roll-ups had not. A Lite store's views start as the move
   opens it: each running refresh is let finish, then the views are stopped for as long as
-  the move's process runs (`hold_views`), so the store holds still while it is read.
+  the move's process runs (`hold_views`), so the store holds still while it is read. A
+  last pass from a server first waits for its views to fold what its processes took last,
+  the SLI roll-up's included (`move_ch.settle_roll_ups`).
 - **Recorded.** Each verified partition is recorded on the target in
   `loom.move_partitions` with the hash of the source part set it was read from. A later run
   of the same move copies only partitions whose part set changed, and drops target
@@ -239,6 +247,12 @@ instead of replacing:
   last rows: the last pass first waits, up to three minutes, until each of the source's
   appending views refreshed at least `FOLD_LAG_S` after its last process stopped
   (`move_ch.settle_roll_ups`), and names any still behind.
+- **The SLI roll-up.** The orgs' rows of `sli_minute`, in the database beside each
+  schema (as in a move), are absorbed after the schema's tables in the last pass alone,
+  as a late table, so after the Postgres copy where there is one
+  (`consolidate_ch.absorb_telemetry`). This deployment folds none of the orgs' ledger rows
+  the absorb copies, all older than its mark, so the copied minutes are their only fold
+  here; the mark is a row of org `''`, which no absorb copies.
 - **Values tied to a deployment.** A credential sealed under the source's root secret is
   opened with it and sealed again under this one's (`secrets_at_rest.sealed_from`); the
   crawl approval names the source's scope and signing authority and is cleared. A bot is
