@@ -1265,6 +1265,7 @@ async def test_the_conversation_leg_cuts_a_query_past_the_excerpt_limit_from_all
     Qwen3 would embed it beside the memory leg's head. The conversation leg cuts the whole
     query, as the memory leg does: the two wait on one cache key and Qwen3 runs one
     inference."""
+    from server.core.token_counter import TRUNCATION_MARK
     from server.embedding import _cache as query_cache
     from server.embedding.bound import bounded_embed
     from server.knowledge.domain.conversations import EMBEDDED_EXCERPT_CHARS
@@ -1287,7 +1288,7 @@ async def test_the_conversation_leg_cuts_a_query_past_the_excerpt_limit_from_all
     assert memory == conversation
     ((sent,),) = _StubTextEmbedding.calls
     assert sent.startswith(_QWEN3_QUERY + "w0 w1") and e.count_tokens(sent) <= 96
-    assert sent.endswith("…[truncated for embedding]")
+    assert sent.endswith(TRUNCATION_MARK.strip())
 
 
 @pytest.mark.asyncio
