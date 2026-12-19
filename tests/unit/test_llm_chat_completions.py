@@ -336,10 +336,26 @@ def test_a_reply_cut_inside_its_reasoning_is_sent_once_more_with_room(monkeypatc
 
     cut = _Resp(200, _content("<think>The user wants the facts. First, the", "length"))
     sent, texts = _complete_texts("a-thinking-model", monkeypatch, [cut, _Resp(200, _OK)])
-    assert len(sent) == 2
     assert texts == ["ok"]
     # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
-    assert sent[1]["max_tokens"] == 100 + settings.llm_hidden_reasoning_reserve_max
+    assert [s["max_tokens"] for s in sent] == [
+        100,
+        100 + settings.llm_hidden_reasoning_reserve_max,
+    ]
+
+
+def test_a_capped_reply_whose_reasoning_closes_with_nothing_after_is_sent_once_more(
+    monkeypatch,
+) -> None:
+    from server.settings import settings
+
+    spent = _Resp(200, _content("<think>The user wants the facts.</think>", "length"))
+    sent, texts = _complete_texts("a-thinking-model", monkeypatch, [spent, _Resp(200, _OK)])
+    assert texts == ["ok"]
+    assert [s["max_tokens"] for s in sent] == [
+        100,
+        100 + settings.llm_hidden_reasoning_reserve_max,
+    ]
 
 
 def _achat(model: str, replies: list[httpx.Response]) -> tuple[str, dict[str, int], list[dict]]:

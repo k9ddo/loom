@@ -56,11 +56,12 @@ PLACEHOLDER_MODEL: Final = "-"
 # The request of every judge that goes through bench/judges.py: it fixes the
 # temperature and the JSON-object mode.
 _ACHAT: Final = "bench.judges:achat"
-# The chat-completions wire `achat` sends through: the request's fields, the effort and
-# cap it reads, the field a refusal drops; the reply's text after a leading reasoning
-# block; and a reply that reasoning starved sent once more with room. As for every name
-# here, a function these call counts only when it is named. `traits.traits` is not: it
-# reads the process's learned traits, so only the lists it starts from are pinned.
+# The chat-completions wire `achat` sends through: the request builder and the effort
+# and cap it reads, the reader of a 400 refusal, the reply's text after a leading
+# reasoning block, and a reply that reasoning starved sent once more with room. As for
+# every name here, a function these call counts only when it is named, so the helpers
+# the refusal reader calls to pick what it drops are not. `traits.traits` is not either:
+# it reads the process's learned traits, so only the lists it starts from are pinned.
 _CHAT_WIRE: Final = (
     "server.llm.chat_completions:ChatCompletions.payload",
     "server.llm.openai:effort_for",
@@ -68,14 +69,20 @@ _CHAT_WIRE: Final = (
     "server.llm.openai:learn_from_refusal",
     "server.llm.chat_completions:ChatCompletions.reply",
     "server.llm.chat_completions:_answer",
-    "server.llm.openai:starved",
+    "server.llm.openai:is_starved",
     "server.llm.traits:starved_cap",
     "server.llm.traits:_reserve_max",
     "server.llm.traits:note_hidden",
 )
-# The constants those read: the cap's field and the models sent no temperature.
+# The constants those and `achat` read: the cap's field, the fields a model may refuse,
+# the effort order, the starved floor, the refusal rounds, and the models sent no
+# temperature.
 _CHAT_WIRE_CONSTANTS: Final = (
     "server.llm.chat_completions:CAP_FIELD",
+    "server.llm.chat_completions:ChatCompletions.optional",
+    "server.llm.traits:EFFORT_ORDER",
+    "server.llm.traits:STARVED_FLOOR",
+    "server.llm.traits:MAX_NEGOTIATION",
     "server.llm.traits:_DEFAULT_SAMPLING_MODELS",
     "server.llm.traits:_DEFAULT_SAMPLING_RE",
 )

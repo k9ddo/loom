@@ -59,10 +59,10 @@ class Reply:
 
     @property
     def starved(self) -> bool:
-        return starved(self.stop_reason, self.text)
+        return is_starved(self.stop_reason, self.text)
 
 
-def starved(stop_reason: str, text: str) -> bool:
+def is_starved(stop_reason: str, text: str) -> bool:
     """A reply that hit the cap with no visible text. A function rather than the property
     alone, so the judges that re-send such a reply can fingerprint it."""
     return stop_reason == "length" and not text.strip()

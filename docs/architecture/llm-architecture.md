@@ -529,15 +529,12 @@ traits once per model per process:
   `LOOM_LLM_HIDDEN_REASONING_RESERVE_MAX`), added to every caller's cap. A reply that hit
   the cap with no visible text is re-sent once with the ceiling as its reserve.
 
-On a local server the lowest effort, `none`, is the thinking switch: Ollama 0.12.4 or
-later maps it to `think: false`, and vLLM 0.22.0 or later and llama.cpp's `llama-server`
-from build b10121 set the chat template's `enable_thinking` to false. Loom sends no
-other thinking control (no `think` field, `/no_think` suffix or `chat_template_kwargs`).
-A thinking-only model still reasons on a call that asks for no format; on Ollama its
-JSON-format replies skip the reasoning. Ollama reports no reasoning tokens, so a
-model it serves learns no reserve; only the starved re-send gives a thinking model room
-there, when its reasoning comes in a field of its own or in a block that opens with
-`<think>`.
+On a local server the lowest effort, `none`, is the thinking switch, on the servers and
+versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)
+names. Loom sends no other thinking control (no `think` field, `/no_think` suffix or
+`chat_template_kwargs`). Ollama reports no reasoning tokens, so a model it serves learns
+no reserve; only the starved re-send gives a thinking model room there, when its
+reasoning comes in a field of its own or in a block that opens with `<think>`.
 
 The Vertex AI client sends an output cap with the same hidden-reasoning reserve, sends
 no reasoning effort and learns no other traits from its responses.
