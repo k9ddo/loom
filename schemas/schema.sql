@@ -16,13 +16,13 @@
 -- Do NOT hand-edit. Edit schemas/migrations/*.sql and re-dump.
 -- CI verifies this file matches what migrations would produce.
 --
--- Counts: 279 tables + 6 views + 26 materialized views.
+-- Counts: 280 tables + 6 views + 26 materialized views.
 
 CREATE DATABASE IF NOT EXISTS `loom`;
 CREATE DATABASE IF NOT EXISTS `loom_telemetry`;
 
 -- ======================================================================
--- Tables (279)
+-- Tables (280)
 -- ======================================================================
 
 -- loom.acl_versions
@@ -2028,6 +2028,34 @@ ENGINE = ReplacingMergeTree(version)
 ORDER BY (org, namespace, source_uri, dataset_id, doc_version)
 SETTINGS non_replicated_deduplication_window = 1000, index_granularity = 1024;
 
+-- loom.decision_proposals
+CREATE TABLE IF NOT EXISTS loom.decision_proposals
+(
+    `org` LowCardinality(String),
+    `namespace` LowCardinality(String),
+    `agent` LowCardinality(String) DEFAULT '-',
+    `user_id` String DEFAULT '-',
+    `session_id` String DEFAULT '-',
+    `memory_key` String,
+    `proposal_id` String,
+    `base_record_id` String DEFAULT '',
+    `record_json` String DEFAULT '{}',
+    `said_at` DateTime64(3, 'UTC'),
+    `doc_namespace` String,
+    `source_uri` String,
+    `doc_user_id` String DEFAULT '',
+    `quotes` String DEFAULT '[]',
+    `state` LowCardinality(String),
+    `decided_by` String DEFAULT '',
+    `decided_at` Nullable(DateTime64(3, 'UTC')),
+    `created_at` DateTime64(3, 'UTC') DEFAULT now64(3),
+    `version` UInt64 DEFAULT toUInt64(toUnixTimestamp64Nano(now64(9))),
+    INDEX source_uri_bloom source_uri TYPE bloom_filter(0.01) GRANULARITY 4
+)
+ENGINE = ReplacingMergeTree(version)
+ORDER BY (org, namespace, agent, user_id, session_id, memory_key, proposal_id)
+SETTINGS index_granularity = 256, non_replicated_deduplication_window = 1000;
+
 -- loom.decision_reviews
 CREATE TABLE IF NOT EXISTS loom.decision_reviews
 (
@@ -2085,6 +2113,12 @@ CREATE TABLE IF NOT EXISTS loom.decision_sources
     `judged_version` UInt64 DEFAULT 0,
     `changed_at` DateTime64(3, 'UTC') DEFAULT now64(3),
     `version` UInt64,
+    `said_at` Nullable(DateTime64(3, 'UTC')),
+    `speaker` String DEFAULT '',
+    `speaker_keys` Array(String) DEFAULT [],
+    `record_ids` Array(String) DEFAULT [],
+    `scope` String DEFAULT '',
+    `stance` LowCardinality(String) DEFAULT '',
     INDEX source_uri_bloom source_uri TYPE bloom_filter(0.01) GRANULARITY 4,
     INDEX memory_id_bloom memory_id TYPE bloom_filter(0.01) GRANULARITY 4
 )
