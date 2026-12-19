@@ -123,8 +123,13 @@ decodes a row, so no datetime is read in the host's zone.
   copy must match the source partition by its row count and a sum of `cityHash64` over
   every stored column before it replaces the target's partition, which is not read back:
   the target's own refreshable views append to their tables on their schedule. A
-  collapsing engine whose staging copy merged on arrival is checked by its `FINAL` count
-  instead.
+  collapsing engine keeps, of one key's rows, the one its parts' block order decides (the
+  last without a version or at a version tie, `anyLast`, a collapsing sign), and a read on
+  several threads interleaves the parts: such a table is copied a source part at a time,
+  in block order, each read on one thread and inserted as a part of its own
+  (`move_ch.ordered_parts`), and its staging copy must also read as the source with
+  `FINAL`, by count and hash. One whose staging copy merged on arrival is checked by its
+  `FINAL` count instead.
 - **Refreshable views.** A server's views keep running through a move. One that folds
   what the source took last appends to the source's table, so the next pass copies that
   partition again, and the target's own views fold, from the target's copy of the base
@@ -220,8 +225,9 @@ instead of replacing:
   so their rows collide with none: ids are random, every content key starts with `org`,
   and accounts are rows of their org. Each source partition's rows of the orgs are read
   into a staging copy of this deployment's table, checked there against the source's by
-  count and row-hash sum (the source's part set unchanged across the read and the check),
-  and attached with `ATTACH PARTITION … FROM`, which appends parts beside the other orgs'
+  count and row-hash sum (the source's part set unchanged across the read and the check;
+  a collapsing engine's rows copied a part at a time in block order and read with `FINAL`
+  alike, as in a move), and attached with `ATTACH PARTITION … FROM`, which appends parts beside the other orgs'
   and fires no materialized view; the views' own tables are copied as tables. A table the
   two sides partition differently is copied whole.
 - **Roll-ups.** A refreshable view folds its source tables into its own table past a

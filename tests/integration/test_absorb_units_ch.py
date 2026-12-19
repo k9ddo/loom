@@ -4,7 +4,8 @@ parts and its tally and is no write, nor are another org's rows, an insert of th
 there is one, and a late table lands beside what this deployment wrote of the orgs since,
 once. Before it, a lightweight update on the source copies its partition again. An
 aggregate state is judged by its result: a row folded into a key with something new is a
-write, before the commit and after it.
+write, before the commit and after it. Of one key's rows in several unmerged source parts,
+the copy keeps the one the source's engine keeps.
 
 Two databases of their own on the test's ClickHouse stand for the source's and this
 deployment's; each is dropped after."""
@@ -55,6 +56,11 @@ def stores(ch_client: Any) -> Iterator[tuple[move_ch.Endpoint, move_ch.Endpoint]
                 f"CREATE TABLE `{name}`.retained (org String, k String, version UInt64, at Date) "
                 "ENGINE = MergeTree PARTITION BY toYYYYMM(at) ORDER BY (org, k) "
                 "SETTINGS enable_block_number_column = 1, enable_block_offset_column = 1"
+            )
+            # A table whose engine keeps, of one key's rows, the last one written.
+            ch_client.command(
+                f"CREATE TABLE `{name}`.unversioned (org String, k String, version UInt64, "
+                "at Date) ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(at) ORDER BY (org, k)"
             )
             # A roll-up of the shape memory_exposure_breadth_hourly keeps: one exact set per key.
             ch_client.command(
@@ -228,3 +234,24 @@ def test_a_roll_up_unit_after_the_commit_stands_through_a_merge_and_refuses_a_ne
     _fold(there, "acme", "k1", "c")
     with pytest.raises(cc.Diverged, match="exposure: the source's rows of these orgs"):
         _absorb(there, here, "exposure", committed=True, columns="org, k")
+
+
+def test_a_key_in_several_unmerged_source_parts_lands_as_the_source_reads_it(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    there, here = stores
+    src = move_ch.connect(there)
+    src.command(f"SYSTEM STOP MERGES `{there.database}`.unversioned")
+    # Each version of the key in a part of its own beside enough other keys of the org that
+    # a read on several threads interleaves the parts.
+    for version in range(1, 5):
+        src.command(
+            f"INSERT INTO `{there.database}`.unversioned SELECT 'acme', 'f' || toString(number) "
+            f"|| '-{version}', 0, toDate('2026-12-01') FROM numbers(20000) "
+            f"UNION ALL SELECT 'acme', 'k1', {version}, toDate('2026-12-01')",
+            settings={"async_insert": 0, "optimize_on_insert": 0},
+        )
+    _absorb(there, here, "unversioned", committed=False)
+    read = "SELECT version FROM `{db}`.unversioned FINAL WHERE org = 'acme' AND k = 'k1'"
+    assert src.query(read.format(db=there.database)).result_rows == [(4,)]
+    assert move_ch.connect(here).query(read.format(db=here.database)).result_rows == [(4,)]

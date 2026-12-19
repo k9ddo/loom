@@ -526,8 +526,8 @@ class _Unit:
             self.dst.command(f"TRUNCATE TABLE {self._q(staging)}")
             written = self._stage(pid, staging)
             ours = self._tally(pid)
-            problem = self._staged_differs(pid, staging, ours, written)
             kept = self._kept(pid) if self.table.collapsing else ours
+            problem = self._staged_differs(pid, staging, ours, kept, written)
             if self._source_parts(pid) == before:
                 break
         else:
@@ -540,16 +540,32 @@ class _Unit:
         return ours[0], kept
 
     def _staged_differs(
-        self, pid: str | None, staging: str, ours: tuple[int, int], written: int
+        self,
+        pid: str | None,
+        staging: str,
+        ours: tuple[int, int],
+        kept: tuple[int, int],
+        written: int,
     ) -> str | None:
-        """What keeps a staged unit from matching the source's rows of the orgs; None when
-        it matches."""
+        """What keeps a staged unit from matching the source's rows of the orgs (`ours` as
+        stored, `kept` as the record keeps them); None when it matches."""
         if written != ours[0]:
             return f"wrote {written} rows, the source reads {ours[0]}"
         db, staged = self.a.target.database, replace(self.table, name=staging)
         theirs = org_tally(self.dst, db, staged, self.a.orgs, None, skip=self.rewritten)
         if theirs == ours:
-            return None
+            if not self.table.collapsing:
+                return None
+            # The same rows can read otherwise, as a move's copy can (`move_ch._check_staged`).
+            read = org_tally(
+                self.dst, db, staged, self.a.orgs, None, skip=self.rewritten, final=True
+            )
+            if read == kept:
+                return None
+            return (
+                f"the copy reads {read[0]} of the orgs' rows with FINAL (hash {read[1]}), "
+                f"the source {kept[0]} (hash {kept[1]})"
+            )
         if self.table.collapsing and _final_rows(
             self.src, self.a.source.database, self.table, self.a.orgs, pid, self.extra
         ) == _final_rows(self.dst, db, staged, self.a.orgs, None):
@@ -600,28 +616,36 @@ class _Unit:
                 self.a.relocation.copy(str(uri))
             params = {**params, "root": self.a.relocation.root}
         select = f"SELECT {', '.join(exprs)} FROM {source} AS t WHERE {where}"
+        db = self.a.source.database
+        parts = move_ch.ordered_parts(self.src, db, self.table, pid)
         if not self.resealed:
-            summary = self.dst.raw_insert(
-                table=self._q(staging),
-                column_names=cols,
-                insert_block=move_ch.stream(self.src, select, params),
-                fmt="Native",
-                settings=dict(move_ch.INSERT_SETTINGS),
+            return move_ch.copy_rows(
+                self.src, self.dst, self._q(staging), cols, select, params, parts
             )
-            return int(getattr(summary, "written_rows", 0) or 0)
-        rows = [list(r) for r in self.src.query(select, parameters=params).result_rows]
-        for i, col in enumerate(cols):
-            if col in self.resealed:
-                for r in rows:
-                    r[i] = self._rewrite(col, r[i])
-        if rows:
-            self.dst.insert(
-                f"{self.a.target.database}.{staging}",
-                rows,
-                column_names=cols,
-                settings=dict(move_ch.INSERT_SETTINGS),
-            )
-        return len(rows)
+        written = 0
+        for part in [None] if parts is None else parts:  # in block order, as `copy_rows`
+            sql, args = select, params
+            if part is not None:
+                sql, args = f"{select} AND _part = {{_part:String}}", {**params, "_part": part}
+            rows = [
+                list(r)
+                for r in self.src.query(
+                    sql, parameters=args, settings=dict(move_ch.ordered_read(part))
+                ).result_rows
+            ]
+            for i, col in enumerate(cols):
+                if col in self.resealed:
+                    for r in rows:
+                        r[i] = self._rewrite(col, r[i])
+            if rows:
+                self.dst.insert(
+                    f"{self.a.target.database}.{staging}",
+                    rows,
+                    column_names=cols,
+                    settings=dict(move_ch.INSERT_SETTINGS),
+                )
+            written += len(rows)
+        return written
 
     def _rewrite(self, column: str, value: Any) -> str:
         if not value or (self.table.name, column) in CLEARED:

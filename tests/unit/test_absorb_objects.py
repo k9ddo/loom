@@ -124,6 +124,8 @@ def test_a_partition_s_originals_are_copied_before_its_rows_and_its_rows_name_th
 
     class Src:
         def query(self, sql: str, parameters: Any = None) -> Any:
+            if "FROM system.parts" in sql:  # the one part the collapsing table is read by
+                return argparse.Namespace(result_rows=[("p1_1_1_0",)])
             assert "DISTINCT location" in sql and "location != ''" in sql
             order.append("listed")
             return argparse.Namespace(result_rows=[(SOURCES[0],), (SOURCES[1],)])
@@ -135,7 +137,7 @@ def test_a_partition_s_originals_are_copied_before_its_rows_and_its_rows_name_th
 
     selects: list[tuple[str, dict[str, Any]]] = []
 
-    def stream(client: Any, sql: str, params: dict[str, Any]) -> Any:
+    def stream(client: Any, sql: str, params: dict[str, Any], settings: Any = None) -> Any:
         selects.append((sql, dict(params)))
         return iter(())
 

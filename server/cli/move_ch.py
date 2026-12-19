@@ -80,6 +80,12 @@ INSERT_SETTINGS: Mapping[str, Any] = {
 }
 # A source read runs as long as its partition needs.
 READ_SETTINGS: Mapping[str, Any] = {"max_execution_time": 0}
+# A collapsing engine keeps, of one key's rows, the one their block order decides: the
+# last without a version or at a version tie, `anyLast`, a collapsing sign. A read of
+# several parts on several threads interleaves them, and a copy inserted in that order
+# keeps another row. So a copy of such a table reads each source part on one thread, in
+# block order, and inserts it as a part of its own (`ordered_parts`, `copy_rows`).
+_ORDERED_READ: Mapping[str, Any] = {**READ_SETTINGS, "max_threads": 1}
 _CHUNK = 1 << 20
 # A partition whose source parts changed while it was read is read again, this many times.
 _READ_TRIES = 5
@@ -517,17 +523,23 @@ class Tally:
 
 
 def tally(
-    client: Any, database: str, table: Table, partition: str | None, *, hashed: bool
+    client: Any,
+    database: str,
+    table: Table,
+    partition: str | None,
+    *,
+    hashed: bool,
+    final: bool = False,
 ) -> Tally:
     """A partition's rows (all of a KeeperMap table's with None) and, with `hashed`,
-    their hash sum."""
+    their hash sum; with `final`, as a read with FINAL sees them."""
     where = "" if partition is None else " WHERE _partition_id = {p:String}"
     params = {} if partition is None else {"p": partition}
-    source = f"{quoted(database)}.{quoted(table.name)}"
+    source = f"{quoted(database)}.{quoted(table.name)}{' FINAL' if final else ''}"
     if hashed:
         try:
             n, h = client.query(
-                f"SELECT count(), {hash_expr(table.stored)} FROM {source}{where}",
+                f"SELECT count(), {hash_expr(table.stored, final=final)} FROM {source}{where}",
                 parameters=params,
                 settings=dict(READ_SETTINGS),
             ).result_rows[0]
@@ -552,10 +564,13 @@ def final_count(client: Any, database: str, table: str, partition: str | None) -
     )
 
 
-def stream(client: Any, sql: str, params: Mapping[str, Any]) -> Iterator[bytes]:
-    stream = client.raw_stream(
-        sql, parameters=dict(params), settings=dict(READ_SETTINGS), fmt="Native"
-    )
+def stream(
+    client: Any,
+    sql: str,
+    params: Mapping[str, Any],
+    settings: Mapping[str, Any] = READ_SETTINGS,
+) -> Iterator[bytes]:
+    stream = client.raw_stream(sql, parameters=dict(params), settings=dict(settings), fmt="Native")
     try:
         while chunk := stream.read(_CHUNK):
             yield chunk
@@ -565,9 +580,66 @@ def stream(client: Any, sql: str, params: Mapping[str, Any]) -> Iterator[bytes]:
 
 def _select(database: str, table: Table, partition: str | None) -> tuple[str, dict[str, str]]:
     cols = ", ".join(quoted(c.name) for c in table.stored)
-    where = "" if partition is None else " WHERE _partition_id = {p:String}"
+    where = "true" if partition is None else "_partition_id = {p:String}"
     params = {} if partition is None else {"p": partition}
-    return f"SELECT {cols} FROM {quoted(database)}.{quoted(table.name)}{where}", params
+    return f"SELECT {cols} FROM {quoted(database)}.{quoted(table.name)} WHERE {where}", params
+
+
+def ordered_parts(
+    client: Any, database: str, table: Table, partition: str | None
+) -> list[str] | None:
+    """The source parts a copy of a collapsing table reads one by one, in block order, of
+    one partition (every partition with None); None for an engine that keeps every row,
+    which one read copies. A lightweight update's patch parts apply to the parts they
+    patch as those are read."""
+    if not table.collapsing:
+        return None
+    where = "" if partition is None else " AND partition_id = {p:String}"
+    return [
+        str(name)
+        for (name,) in client.query(
+            "SELECT name FROM system.parts WHERE database = {db:String} AND table = {t:String} "
+            f"AND active AND NOT startsWith(partition_id, 'patch-'){where} "
+            "ORDER BY partition_id, min_block_number, max_block_number, level",
+            parameters={"db": database, "t": table.name}
+            | ({} if partition is None else {"p": partition}),
+        ).result_rows
+    ]
+
+
+def ordered_read(part: str | None) -> Mapping[str, Any]:
+    """The settings of a source read: of one part, on one thread, so its rows keep their
+    order (`ordered_parts`)."""
+    return READ_SETTINGS if part is None else _ORDERED_READ
+
+
+def copy_rows(
+    src: Any,
+    dst: Any,
+    into: str,
+    columns: list[str],
+    select: str,
+    params: Mapping[str, Any],
+    parts: list[str] | None,
+) -> int:
+    """Stream the source rows `select` reads into `into` on the target; how many were
+    written. With `parts` (`ordered_parts`), once per part in that order, on one thread
+    each, each its own insert: the copy's parts keep the source's block order. `select`
+    ends in its WHERE clause."""
+    written = 0
+    for part in [None] if parts is None else parts:
+        sql, args = select, dict(params)
+        if part is not None:
+            sql, args = f"{select} AND _part = {{_part:String}}", {**args, "_part": part}
+        summary = dst.raw_insert(
+            table=into,
+            column_names=columns,
+            insert_block=stream(src, sql, args, ordered_read(part)),
+            fmt="Native",
+            settings=dict(INSERT_SETTINGS),
+        )
+        written += int(getattr(summary, "written_rows", 0) or 0)
+    return written
 
 
 # ---- the record on the target ------------------------------------------------------------
@@ -815,14 +887,9 @@ def _copy_partition(
         if before is None:
             return  # gone since it was listed: the next pass drops the target's copy
         expected = readable_rows(c.source, source.database, table.name, before, pid)
+        parts = ordered_parts(c.source, source.database, table, pid)
         c.target.command(f"TRUNCATE TABLE {staged}")
-        summary = c.target.raw_insert(
-            table=staged,
-            column_names=cols,
-            insert_block=stream(c.source, sql, params),
-            fmt="Native",
-            settings=dict(INSERT_SETTINGS),
-        )
+        written = copy_rows(c.source, c.target, staged, cols, sql, params, parts)
         ours, problem, note = _check_staged(c, source, target, table, staging, pid, options)
         after = partitions(c.source, source.database, table.name).get(pid)
         if after is not None and after.parts == before.parts:
@@ -832,7 +899,6 @@ def _copy_partition(
             f"partition {pid} kept changing while it was read ({_READ_TRIES} tries): "
             "stop every process of the source"
         )
-    written = int(getattr(summary, "written_rows", 0) or 0)
     if written != expected:
         raise RuntimeError(f"partition {pid}: wrote {written} rows, the source reads {expected}")
     if problem:
@@ -891,6 +957,19 @@ def _check_staged(
             f"the source {ours.rows} (hash {ours.checksum})",
             None,
         )
+    if table.collapsing and options.hashed:
+        # The same rows can read otherwise: of one key's rows the engine keeps the one its
+        # block order decides. Unmerged, the copy's parts are the source's, so a read with
+        # FINAL folds both alike, float sums included.
+        read_ours = tally(c.source, source.database, table, pid, hashed=True, final=True)
+        read_theirs = tally(c.target, target.database, staged, None, hashed=True, final=True)
+        if read_theirs != read_ours:
+            return (
+                ours,
+                f"{what}: the copy reads {read_theirs.rows} rows with FINAL (hash "
+                f"{read_theirs.checksum}), the source {read_ours.rows} (hash {read_ours.checksum})",
+                None,
+            )
     return ours, None, None
 
 
@@ -941,14 +1020,9 @@ def _copy_relaid(
         for _attempt in range(_READ_TRIES):
             before = part_sets(partitions(c.source, source.database, table.name))
             expected = readable_rows(c.source, source.database, table.name, before, None)
+            parts = ordered_parts(c.source, source.database, table, None)
             c.target.command(f"TRUNCATE TABLE {staging}")
-            summary = c.target.raw_insert(
-                table=staging,
-                column_names=cols,
-                insert_block=stream(c.source, sql, params),
-                fmt="Native",
-                settings=dict(INSERT_SETTINGS),
-            )
+            written = copy_rows(c.source, c.target, staging, cols, sql, params, parts)
             ours_tally, problem, note = _check_staged(c, source, target, table, name, None, options)
             after = part_sets(partitions(c.source, source.database, table.name))
             if after.parts == before.parts:
@@ -958,7 +1032,6 @@ def _copy_relaid(
                 f"the table kept changing while it was read ({_READ_TRIES} tries): "
                 "stop every process of the source"
             )
-        written = int(getattr(summary, "written_rows", 0) or 0)
         if written != expected:
             raise RuntimeError(f"wrote {written} rows, the source reads {expected}")
         if problem:

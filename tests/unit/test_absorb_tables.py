@@ -127,8 +127,14 @@ def test_a_reset_column_is_set_in_the_copy_and_left_out_of_its_tallies() -> None
     read: list[str] = []
 
     class Src:
+        def query(self, sql: str, **kw: Any) -> Any:
+            assert "FROM system.parts" in sql  # the parts a collapsing table is read by
+            return argparse.Namespace(result_rows=[("202612_1_1_0",)])
+
         def raw_stream(self, sql: str, **kw: Any) -> Any:
             read.append(sql)
+            assert kw["parameters"]["_part"] == "202612_1_1_0"
+            assert kw["settings"]["max_threads"] == 1
             return argparse.Namespace(read=lambda n: b"", close=lambda: None)
 
     class Dst:
@@ -145,6 +151,7 @@ def test_a_reset_column_is_set_in_the_copy_and_left_out_of_its_tallies() -> None
     assert sql.startswith(
         "SELECT `hour`, `org`, toDateTime(0) AS `ts_hwm` FROM `loom`.`memory_exposure_breadth"
     )
+    assert sql.endswith(" AND _part = {_part:String}")
 
 
 def test_a_filter_joins_the_org_condition() -> None:
