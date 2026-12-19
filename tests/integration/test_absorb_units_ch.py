@@ -489,3 +489,15 @@ def test_this_deployment_folds_none_of_the_ledger_rows_an_absorb_copies(
     _refresh(here)
     got = [r for r in _minutes(here) if r[0] == "acme"]
     assert [r[:4] for r in got] == [r[:4] for r in acme]
+
+
+def test_an_absorb_copies_the_org_tables_but_the_grants_to_sql_users(
+    ch_client: Any, stores: tuple[move_ch.Endpoint, move_ch.Endpoint]
+) -> None:
+    """A grant names a ClickHouse user, which this deployment's ClickHouse may hold under the
+    same name for someone else, so the absorb's tables leave `sql_access` out."""
+    there, _ = stores
+    for table in ("sql_access", "namespaces"):
+        ch_client.command(f"CREATE TABLE `{there.database}`.{table} AS loom.{table}")
+    tables = cc.org_tables(move_ch.connect(there), there.database)
+    assert "namespaces" in tables and "sql_access" not in tables

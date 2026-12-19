@@ -192,7 +192,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   approvals are cleared, so each crawled source is approved again. Caches, leases, the
   source's own move records and its governance outbox stay behind too: the outbox's
   records of removals serve restores of the source's own backups, so keep its stores for
-  as long as those backups.
+  as long as those backups. Grants to the source's SQL users stay behind, since this
+  deployment's ClickHouse may hold a user of the same name for someone else: grant each
+  one again here (`loom sql-access grant`).
 - **The audit trail.** Each copied audit row keeps its time and hash; this deployment's
   audit verifier reports the windows they land in as late inserts, not as tampering.
 

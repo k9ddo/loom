@@ -15,6 +15,7 @@ import pytest
 
 from server.cli import absorb_objects, instance_absorb, move_ch
 from server.cli import consolidate_ch as cc
+from server.cli import consolidate_pg as cp
 from server.cli.secrets import SEALED
 from server.identity.store.deployment_moves import MOVE_COLUMNS
 
@@ -23,6 +24,8 @@ SCHEMA = Path(__file__).resolve().parents[2] / "schemas" / "schema.sql"
 APPENDED_ACROSS_ORGS = {
     "memory_code_link_queue": "a plain MergeTree queue: rows never replace one another",
     "memory_usage_totals": "summed per key with the org's own rows; another org's sum is kept",
+    "sso_links": "keyed by email, org and namespace: another org's link is another key",
+    "erasure_requests": "keyed by a random id, so a copied request replaces no other org's",
 }
 
 
@@ -37,7 +40,8 @@ def _org_tables() -> dict[str, tuple[str, str]]:
         )
         if not m or not re.search(r"^\s*`?org`?\s", m.group(2), re.M):
             continue
-        key = re.search(r"(?:ORDER BY|PRIMARY KEY)\s*\(?\s*([^\n]*)", stmt)
+        # The table's own key, after its ENGINE: a projection's ORDER BY comes before it.
+        key = re.search(r"(?:ORDER BY|PRIMARY KEY)\s*\(?\s*([^\n]*)", stmt[m.end() :])
         out[m.group(1)] = (m.group(3), key.group(1) if key else "")
     return out
 
@@ -1137,3 +1141,10 @@ def test_a_unit_copied_before_an_org_appeared_is_copied_again_when_it_holds_that
     got = _absorb_units(monkeypatch, False, units, ("acme", "globex"))
     assert got["copied"] == got["dropped"] == ["holds-globex"]
     assert got["recorded"] == ["acme-alone", "holds-globex"]
+
+
+def test_an_absorb_leaves_the_grants_to_sql_users_behind() -> None:
+    """A grant names a ClickHouse user, which this deployment's ClickHouse may hold under the
+    same name for someone else: neither copy carries the grants."""
+    assert "sql_access" in cc.NOT_CARRIED
+    assert "sql_access" in cp.LEFT_BEHIND

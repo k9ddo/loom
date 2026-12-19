@@ -153,6 +153,7 @@ LEFT_BEHIND: Mapping[str, str] = {
     "conversation_marks": "when the source's publications landed, for its own reads",
     "governance_outbox": "the source's removal records, in its commit order, for restores of "
     "its own backups: a restore here holds none of the orgs from before the absorb",
+    "sql_access": "grants to the source's SQL users, as in the ClickHouse copy",
 }
 # Derived here from the copied rows.
 REBUILT: Mapping[str, str] = {
