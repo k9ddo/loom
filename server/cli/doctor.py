@@ -973,8 +973,8 @@ def _doctor_models_served() -> bool | None:
     """Whether the environment's model settings, which the doctor grades, are the ones the
     deployment serves: True when no configuration saved in Settings → Models & keys is
     committed (none saved, a reset to the environment's, or no table yet before the
-    migrations), False when one is, None when the rows cannot be read within 5 s. They are
-    read where the boot reads them (`boot.held_configurations`): under the Postgres
+    migrations), False when one is, None when the rows cannot be read within 5 s. The
+    boot's own reading answers (`boot.environment_models_served`): under the Postgres
     authority, from Postgres once the upgrade's copy has passed, after the deployment
     check, and a ClickHouse that records no authority yet answers True without that read:
     only a booted server saves a configuration, and a boot records the authority before
@@ -983,12 +983,11 @@ def _doctor_models_served() -> bool | None:
     its key, the one line the answer grades; True without a read otherwise."""
     import asyncio
 
-    from server.boot import held_configurations
+    from server.boot import environment_models_served
     from server.core import pg, pg_profile
     from server.core.ch import BEFORE_MIGRATIONS_CODES, get_client
     from server.core.ch_errors import error_code
     from server.embedding.embedder import key_refusal
-    from server.insights.domain.provider_setup import environment_serves
     from server.settings import settings
 
     try:
@@ -999,7 +998,7 @@ def _doctor_models_served() -> bool | None:
     if not settings.ch_host:
         return None
 
-    async def read() -> bool:
+    async def read() -> bool | None:
         client = get_client()
         try:
             await connect_declared(
@@ -1010,8 +1009,7 @@ def _doctor_models_served() -> bool | None:
                 if await pg_profile.recorded_authority(client) is None:
                     return True
                 await pg_profile.check_configured(client)
-            rows, _ = await held_configurations(client)
-            return environment_serves(rows)
+            return await environment_models_served(client)
         finally:
             first = sys.exception()
             try:
@@ -1023,7 +1021,8 @@ def _doctor_models_served() -> bool | None:
     try:
         return asyncio.run(asyncio.wait_for(read(), timeout=5))
     except Exception as e:  # noqa: BLE001 — a doctor line must never crash the doctor
-        # No database or table yet: the first boot migrates and finds nothing saved.
+        # The connection or the authority record: no database or table yet, so the first
+        # boot migrates and finds nothing saved; anything else, or the 5 s bound, unknown.
         return True if error_code(e) in BEFORE_MIGRATIONS_CODES else None
 
 

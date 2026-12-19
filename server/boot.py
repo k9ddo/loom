@@ -1262,6 +1262,24 @@ async def held_configurations(ch: Any) -> tuple[list[dict[str, Any]], bool]:
         return await provider_configuration.configurations(ch=ch), False
 
 
+async def environment_models_served(ch: Any) -> bool | None:
+    """Whether the environment's model settings and keys are the ones served, read from
+    `held_configurations`: True when no configuration saved in Settings → Models & keys
+    is committed, or a reset to the environment's is, and when there is no table or
+    database yet, as before the first migrations nothing is saved; False when a saved
+    one is committed; None when the rows cannot be read. The boot's early embedder check
+    and `loom doctor` both read it."""
+    from server.core.ch import BEFORE_MIGRATIONS_CODES
+    from server.core.ch_errors import error_code
+    from server.insights.domain.provider_setup import environment_serves
+
+    try:
+        rows, _ = await held_configurations(ch)
+    except Exception as e:  # noqa: BLE001 — an unread store answers None, for the caller to grade
+        return True if error_code(e) in BEFORE_MIGRATIONS_CODES else None
+    return environment_serves(rows)
+
+
 async def _admit(ch: Any, *, discard_failed: bool) -> dict[str, Any] | None:
     """Refuse the files while a model change is pending; with `discard_failed`, return one
     that failed before publication for the caller to discard. Under Postgres, until
@@ -1994,29 +2012,20 @@ async def require_environment_embedder(ch: Any) -> None:
     """`require_embedder` before this process enrolls as a provider participant, where no
     saved model configuration can change its answer: the environment's embedder cannot
     embed, and no configuration saved in Settings → Models & keys is committed, or a reset
-    to the environment's is (no table yet, before the first migrations, counts as none),
-    in the store that holds the rows now (`held_configurations`: under the Postgres
-    authority, ClickHouse's until the upgrade's copy has passed). A boot refused once
-    enrolled leaves its participant row running, as a failed boot cannot certify its
-    retirement, and that row blocks every later reconfiguration's drain. Where a saved
-    configuration is committed, or the rows cannot be read here, `require_embedder`
-    decides once that configuration loads. Reads nothing when the environment's embedder
-    can embed. Under the Postgres authority it reads Postgres before the boot checks that
-    Postgres is the deployment's (`start_postgres`, `require_storage_authority`): the read
-    writes nothing, and only chooses between refusing here and going on to those checks."""
+    to the environment's is (`environment_models_served`, which reads the store that holds
+    the rows now: under the Postgres authority, ClickHouse's until the upgrade's copy has
+    passed). A boot refused once enrolled leaves its participant row running, as a failed
+    boot cannot certify its retirement, and that row blocks every later reconfiguration's
+    drain. Where a saved configuration is committed, or the rows cannot be read here,
+    `require_embedder` decides once that configuration loads. Reads nothing when the
+    environment's embedder can embed. Under the Postgres authority it reads Postgres before
+    the boot checks that Postgres is the deployment's (`start_postgres`,
+    `require_storage_authority`): the read writes nothing, and only chooses between
+    refusing here and going on to those checks."""
     if (refused := _embedder_refusal()) is None:
         return
-    from server.core.ch import BEFORE_MIGRATIONS_CODES
-    from server.core.ch_errors import error_code
-    from server.insights.domain.provider_setup import environment_serves
-
-    try:
-        rows, _ = await held_configurations(ch)
-    except Exception as e:  # noqa: BLE001 — unread rows leave the refusal to require_embedder
-        if error_code(e) not in BEFORE_MIGRATIONS_CODES:
-            return
-        rows = []
-    if environment_serves(rows):
+    # None (rows that cannot be read) leaves the refusal to `require_embedder` too.
+    if await environment_models_served(ch):
         _refuse_embedder(refused)
 
 

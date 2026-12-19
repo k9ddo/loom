@@ -305,6 +305,44 @@ async def test_an_environment_embedder_that_can_embed_reads_nothing(
     assert reads == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "served"),
+    [
+        ([], True),
+        ([_RESET, _ACTIVE], True),
+        ([_QUEUED], True),
+        ([_ACTIVE], False),
+        ([_QUEUED, _ACTIVE], False),
+        (_NOTHING_SAVED, True),
+        (
+            Exception("Code: 81. DB::Exception: Database loom does not exist. (UNKNOWN_DATABASE)"),
+            True,
+        ),
+        (Exception("Code: 210. DB::NetException: Connection refused. (NETWORK_ERROR)"), None),
+    ],
+    ids=[
+        "none-saved",
+        "reset-to-environment",
+        "pending-only",
+        "saved",
+        "pending-over-saved",
+        "no-table",
+        "no-database",
+        "unread",
+    ],
+)
+async def test_whether_the_environments_models_serve_is_read_once_for_the_boot_and_the_doctor(
+    monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Exception, served: bool | None
+) -> None:
+    """The one reading the early embedder check and `loom doctor` share: the committed row
+    decides, no table or database counts as nothing saved, and any other failure is
+    unknown, which neither caller reads as nothing saved."""
+    reads = _saved(monkeypatch, answer)
+    assert await boot.environment_models_served(object()) is served
+    assert reads == [True]
+
+
 def _postgres_holding(
     monkeypatch: pytest.MonkeyPatch, *, copied: bool, postgres: list[dict[str, Any]]
 ) -> list[str]:
