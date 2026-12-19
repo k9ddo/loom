@@ -206,6 +206,25 @@ describe("Transfers", () => {
     expect(screen.queryByText(/the server is restarting/)).toBeNull();
   });
 
+  it("stops reading a queued absorb once a read is refused for good", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.absorbDeployment.mockResolvedValue(transfer({ id: "a4", kind: "absorb", status: "running", result: {} }));
+    api.getTransfer.mockRejectedValue(new ApiError({ status: 404, code: "not_found", message: "no such transfer" }));
+    render(<Transfers />);
+    fireEvent.click(await screen.findByRole("button", { name: "Absorb a deployment" }));
+    fireEvent.change(screen.getByLabelText("The source's ClickHouse"), { target: { value: "https://h" } });
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    await waitFor(() => expect(api.absorbDeployment).toHaveBeenCalled());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(await screen.findByText(/no such transfer/)).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9000);
+    });
+    expect(api.getTransfer).toHaveBeenCalledTimes(1);
+  });
+
   it("names a refused absorb and keeps what was typed for the next try", async () => {
     api.absorbDeployment.mockRejectedValue(
       new ApiError({

@@ -48,9 +48,10 @@ def _row(key: str, cutoff: datetime | None = None, **kw: object) -> ar.Row:
         # A bot the absorb does not carry, and a token the source minted for a person.
         ("sa:taken-here", None, False),
         ("sa:ann-1a2b3c", None, False),
-        # A cutoff naming neither ends tokens the source minted, which do not verify here.
-        (revocation.CUTOFF_PREFIX + "bob@acme.example", _AT, False),
-        ("bob@acme.example", _AT, False),
+        # A cutoff naming neither ends only tokens issued before it, and an issuer both
+        # deployments trust signs tokens that verify here too.
+        (revocation.CUTOFF_PREFIX + "bob@acme.example", _AT, True),
+        ("bob@acme.example", _AT, True),
         # A token id of Loom's form revokes nothing else here.
         (_TOKEN, None, True),
         # A person revoked outright, by an operator or SCIM, and another issuer's token id.
@@ -79,16 +80,47 @@ def test_a_person_the_source_revoked_outright_refuses_until_revoked_here() -> No
     rows = [_row("Ann@acme.example"), _row(revocation.SCIM_PREFIX + "cy@acme.example")]
     why = ar.refusal(rows, ["acme"], [], [])
     assert why is not None
-    assert "2 subject(s)" in why and "'ann@acme.example'" in why and "'cy@acme.example'" in why
+    assert "2 subject(s)" in why and "'Ann@acme.example'" in why and "'cy@acme.example'" in why
     assert "loom revoke-token --subject" in why
-    # Revoked here outright, on its own key or SCIM's in any case, each clears; a cutoff
-    # here does not, as a token minted after it stays valid.
-    here = [_row("ann@acme.example"), _row(revocation.SCIM_PREFIX + "CY@acme.example", _AT)]
-    assert "'cy@acme.example'" in (ar.refusal(rows, ["acme"], [], here) or "")
-    here[1] = _row("cy@acme.example")
+    # Revoked here outright as written, on its own key or SCIM's, each clears. In another
+    # case it does not, as the token gates match a key exactly; nor does a cutoff here, as
+    # a token minted after it stays valid.
+    here = [_row("ann@acme.example"), _row(revocation.SCIM_PREFIX + "cy@acme.example", _AT)]
+    why = ar.refusal(rows, ["acme"], [], here) or ""
+    assert "'Ann@acme.example'" in why and "'cy@acme.example'" in why
+    here = [_row("Ann@acme.example"), _row(revocation.SCIM_PREFIX + "cy@acme.example")]
     assert ar.refusal(rows, ["acme"], [], here) is None
     # What the absorb copies or leaves behind never refuses.
     assert ar.refusal([_row("acme/user:u-1"), _row("globex/user:u-1")], ["acme"], [], []) is None
+
+
+def test_the_refusal_names_every_subject_and_offers_the_wait_only_when_each_lapses() -> None:
+    lapsing = [_row(f"p{i}@acme.example") for i in range(8)]
+    why = ar.refusal(lapsing, ["acme"], [], []) or ""
+    assert "8 subject(s)" in why and all(f"'p{i}@acme.example'" in why for i in range(8))
+    assert "wait until the source's revocations lapse" in why
+    never = _row(revocation.SCIM_PREFIX + "q@acme.example", expires_at=datetime(2105, 12, 31))
+    assert "wait" not in (ar.refusal([*lapsing, never], ["acme"], [], []) or "")
+
+
+def test_a_carried_row_that_names_no_org_or_bot_leaves_its_reason_and_revoker() -> None:
+    """This deployment's org admins list a row that names no org, and its revoker may be a
+    person of an org the absorb leaves behind."""
+    kept = dict(reason="left", revoked_by="human:ann@acme.example")
+    rows = [
+        _row(_TOKEN, **kept),
+        _row(revocation.CUTOFF_PREFIX + "bob@acme.example", _AT, **kept),
+        _row("acme/user:u-1", **kept),
+        _row("sa:acme-ci", **kept),
+        _row("globex/user:u-1", **kept),
+    ]
+    got = {r.key: (r.reason, r.revoked_by) for r in ar.carried(rows, ["acme"], ["ACME-CI"])}
+    assert got == {
+        _TOKEN: ("", ""),
+        revocation.CUTOFF_PREFIX + "bob@acme.example": ("", ""),
+        "acme/user:u-1": ("left", "human:ann@acme.example"),
+        "sa:acme-ci": ("left", "human:ann@acme.example"),
+    }
 
 
 def test_a_carried_revocation_over_one_held_here_keeps_both() -> None:

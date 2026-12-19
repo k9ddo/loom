@@ -1,8 +1,10 @@
 """An absorb's token revocations between two ClickHouse deployments on a real server
 (`server/cli/absorb_revocations.py`): the unexpired revocations that name the absorbed org
-or a bot it brings land, each over this deployment's revocation of its key; another org's,
-a bot's whose name another org holds here and a lapsed one stay behind; and a person the
-source revoked outright refuses the absorb until this deployment revokes them too.
+or a bot it brings land, each over this deployment's revocation of its key and past a
+lapsed one; a cutoff naming neither lands without its reason; another org's, a bot's whose
+name another org holds here and a lapsed one stay behind; more keys than one parameter
+carries land; and a person the source revoked outright refuses the absorb until this
+deployment revokes them too, as written.
 
 Databases of their own on the test's ClickHouse stand for the source's and this
 deployment's; each is dropped after."""
@@ -85,11 +87,15 @@ def test_the_orgs_revocations_land_over_this_deployments(
         ("other/user:u-1", False, 24, "", 2),
         ("sa:deploy-bot", False, 24, "", 2),
         ("acme/user:lapsed", False, -1, "", 2),
-        (revocation.CUTOFF_PREFIX + "bob@a.example", True, 24, "", 2),
+        (revocation.CUTOFF_PREFIX + "bob@a.example", True, 24, "offboarded", 2),
     )
-    _revoke(ch_client, here, ("sa:ci-bot", True, 48, "rotated", 7))
-    assert ar.carry_ch(ch_client, there, ch_client, here, ORGS) == 5
+    # A lapsed row here at a higher version would hide a copy under it from FINAL.
+    _revoke(
+        ch_client, here, ("sa:ci-bot", True, 48, "rotated", 7), ("acme/user:u-1", False, -2, "", 9)
+    )
+    assert ar.carry_ch(ch_client, there, ch_client, here, ORGS) == 6
     rows = {r.key: r for r in ar.ch_rows(ch_client, here)}
+    person = revocation.CUTOFF_PREFIX + "bob@a.example"
     assert sorted(rows) == sorted(
         [
             "acme/user:u-1",
@@ -97,13 +103,16 @@ def test_the_orgs_revocations_land_over_this_deployments(
             revocation.CUTOFF_PREFIX + revocation.ORG_ADMIN_PREFIX + "acme/al@a.example",
             "sa:ci-bot",
             _TOKEN,
+            person,
         ]
     )
     bot = rows["sa:ci-bot"]
     assert (bot.issued_before, bot.reason, bot.version) == (None, "rotated", 8)
     assert bot.expires_at > datetime.now() + timedelta(hours=40)
+    assert rows["acme/user:u-1"].version == 10
+    assert (rows[person].issued_before is not None, rows[person].reason) == (True, "")
     # A later pass copies them again, to the same rows.
-    assert ar.carry_ch(ch_client, there, ch_client, here, ORGS) == 5
+    assert ar.carry_ch(ch_client, there, ch_client, here, ORGS) == 6
     assert {r.key: r for r in ar.ch_rows(ch_client, here)}["acme/user:u-1"] == rows["acme/user:u-1"]
 
 
@@ -120,7 +129,24 @@ def test_a_person_the_source_revoked_outright_refuses_until_revoked_here(
     )
     why = ar.ch_refusal(ch_client, there, ch_client, here, ORGS)
     assert why is not None and "'ann@a.example'" in why and "'cy@a.example'" in why
+    # The token gates match a key exactly, so a revocation here in another case admits it.
     _revoke(
         ch_client, here, ("Ann@a.example", False, 24, "", 1), ("cy@a.example", False, 24, "", 1)
     )
+    why = ar.ch_refusal(ch_client, there, ch_client, here, ORGS)
+    assert why is not None and "'ann@a.example'" in why and "'cy@a.example'" not in why
+    _revoke(ch_client, here, ("ann@a.example", False, 24, "", 1))
     assert ar.ch_refusal(ch_client, there, ch_client, here, ORGS) is None
+
+
+def test_more_token_ids_than_one_parameter_carries_land(
+    ch_client: Any, databases: tuple[str, str]
+) -> None:
+    """6,000 ids render past ClickHouse's 128 KiB field limit in one parameter."""
+    there, here = databases
+    ids = [uuid.uuid4().hex for _ in range(6000)]
+    _revoke(ch_client, there, *((i, False, 24, "logout", 1) for i in ids))
+    _revoke(ch_client, here, (ids[0], False, 48, "here", 3))
+    assert ar.carry_ch(ch_client, there, ch_client, here, ORGS) == 6000
+    rows = {r.key: r for r in ar.ch_rows(ch_client, here)}
+    assert set(ids) <= set(rows) and rows[ids[0]].reason == "here"

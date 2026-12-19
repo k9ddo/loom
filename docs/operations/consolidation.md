@@ -179,11 +179,13 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   again; a compiler-tier upload under way is uploaded again.
 
 - **Revocations.** The team's revocations of the orgs' end users, org admins and bots
-  land before their accounts do, so nobody the team revoked reaches the orgs here. A
-  person the team revoked outright, by name or by SCIM, names no org, and their
-  revocation spans the team's deployment: the absorb refuses until this deployment revokes
-  them too (`loom revoke-token --subject <subject>`, which revokes them in every org
-  here), or until the team's revocation lapses.
+  land before their accounts do, so nobody the team revoked reaches the orgs here. Its
+  cutoffs that name no org and its revoked token ids land too, without the team's reason
+  and revoker. A person the team revoked outright, by name or by SCIM, names no org, and
+  their revocation spans the team's deployment: the absorb refuses, naming each such
+  subject, until this deployment revokes each one too, spelled as the refusal names it
+  (`loom revoke-token --subject <subject>`, which revokes them in every org here). When
+  each of the team's revocations lapses, the refusal says that waiting for them works too.
 - **What stays behind.** Tokens and sign-in sessions, which the source's keys signed:
   people sign in here again, and agents and bots take new tokens here. A bot whose name
   another org's bot holds here, or one that wields `platform_admin`, stays behind. Crawl

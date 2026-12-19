@@ -240,10 +240,11 @@ class Absorb:
     progress: Callable[[str], None] = print
     filters: dict[str, Filter] = field(default_factory=dict)  # table: rows it copies of the orgs'
     # Run once in the last pass, after the content tables and before the first late one
-    # (`late`): the Postgres copy, from whose commit the orgs are served here. The tables
-    # that grant anyone a way into an org under the Postgres authority (its namespaces,
+    # (`late`). Under the Postgres authority, the Postgres copy, from whose commit the orgs
+    # are served here: the tables that grant anyone a way into an org (its namespaces,
     # grants, admins, accounts, bots and sign-in connections) are Postgres's, so nobody
-    # reaches the orgs here before it.
+    # reaches the orgs here before it. With ClickHouse alone, the copy of the orgs' token
+    # revocations, which lands before those tables do.
     commit: Callable[[], None] | None = None
     # Tables that land in the last pass alone, after the identity tables: under the Postgres
     # authority the originals' rows, as this deployment's blob GC deletes a ClickHouse bytes
@@ -464,7 +465,8 @@ class _Unit:
             if unsealed and self.a.committed and sets:
                 left_out.add(pid)
             resealing = unsealed and not self.a.committed
-            if pid in done and _bare(sets) == _bare(done[pid].parts) and not resealing:
+            bare = _sealed_as(sets, "")
+            if pid in done and bare == _sealed_as(done[pid].parts, "") and not resealing:
                 continue
             # A unit the source no longer holds rows of the orgs in tallies none; unread for
             # one no run recorded or one copied again.
@@ -773,12 +775,6 @@ class _Unit:
 def _unsealed(recorded_parts: str) -> bool:
     """Whether a unit's record says its pass left its sealed values out (`UNSEALED`)."""
     return recorded_parts.split("/", 1)[0].endswith(UNSEALED)
-
-
-def _bare(recorded_parts: str) -> str:
-    """A unit's record without its `UNSEALED` mark."""
-    orgs, slash, rest = recorded_parts.partition("/")
-    return orgs.removesuffix(UNSEALED) + slash + rest
 
 
 def _sealed_as(sets: str, was: str) -> str:

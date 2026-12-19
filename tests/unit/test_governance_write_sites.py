@@ -59,6 +59,10 @@ JOURNALLED_ELSEWHERE = {
     "server.core.org_admins:<module>": (
         "the Postgres statements `grant` and `revoke` run inside governed_write"
     ),
+    "server.cli.absorb_revocations_pg:<module>": (
+        "an absorb's copy of the source's revocations: `carry` runs `_CARRY` on the "
+        "absorb's own connection (`move_pg.connect`), outside the pool the guard watches"
+    ),
 }
 
 

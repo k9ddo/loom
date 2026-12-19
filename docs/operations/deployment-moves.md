@@ -53,11 +53,11 @@ dashboard and the API ([absorb from the dashboard](consolidation.md#absorb-from-
   it, never both at once. The move runs with the build the deployment already runs: it
   reads each store's migration ledger and refuses stores at another version, and it
   prepares the target with the same build. A deployment on an older release is
-  [upgraded](upgrades.md) in place first, on the type it has: a ClickHouse deployment on
-  the release line before upgrades on its ClickHouse, then moves to ClickHouse and
-  Postgres. A
-  table rebuild that upgrade ran leaves its rollback copy, `loom.<table>_pre_rebuild`,
-  on the source: the move copies the table and leaves the copy there.
+  [upgraded](upgrades.md) in place first, on the type it has. For example, a ClickHouse
+  deployment on the previous release line upgrades on ClickHouse, and then moves to
+  ClickHouse and Postgres. A table rebuild that upgrade ran leaves its rollback copy,
+  `loom.<table>_pre_rebuild`, on the source: the move copies the table and leaves the
+  copy there.
 - **Stop every process of the source.** The move refuses while one serves (it reads
   `loom.instances`), and Loom Lite's lock refuses while Lite runs. A pre-copy pass made
   while the source serves shortens the stop (below).

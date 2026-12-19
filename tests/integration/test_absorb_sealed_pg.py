@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -308,8 +309,10 @@ async def test_the_orgs_revocations_land_past_this_deployments_revocation_counte
     """The revocations that name the org or a bot it brings land in the copy's transaction,
     each taking a seq past this deployment's counter, which its processes' delta reads
     follow; another org's, a bot's whose name another org holds here and a lapsed one stay
-    behind, and a key revoked on both sides keeps both. A person the source revoked outright
-    refuses the absorb until this deployment revokes them too."""
+    behind, a key revoked on both sides keeps both, and one lapsed here takes the source's
+    row whole. A cutoff naming neither lands without its reason. A person the source
+    revoked outright refuses the absorb until this deployment revokes them too, as
+    written."""
     import asyncpg
 
     from server.cli import absorb_revocations_pg
@@ -352,14 +355,34 @@ async def test_the_orgs_revocations_land_past_this_deployments_revocation_counte
         ),
     )
     person = (insert, ("scim", "ann@acme.example", False, 24, "", 1, 9))
-    await _execute(source, person)
+    await _execute(
+        source, person, (insert, ("cutoff", "bob@acme.example", True, 24, "left", 2, 10))
+    )
+    # Lapsed here: an outright revocation of a key the source revokes outright, with its own
+    # reason, and a later cutoff of a key the source cuts off.
+    lapsed = (
+        "INSERT INTO loom.revoked_tokens (kind, key, folded, issued_before, expires_at, "
+        "reason, version, seq) VALUES ($1, $2, lower($2), $3, now() - interval '2 hours', "
+        "'stale', 9, $4)"
+    )
+    await _execute(
+        target,
+        (lapsed, ("subject_or_jti", f"{ORG}/user:u-1", None, 3)),
+        (lapsed, ("cutoff", f"{ORG}/user:u-2", datetime.now(UTC) + timedelta(hours=1), 4)),
+    )
     src, dst = await asyncpg.connect(source), await asyncpg.connect(target)
     try:
         held = await held_bots(dst, [ORG])
         why = await absorb_revocations_pg.refusal(src, dst, [ORG], held)
         assert why is not None and "'ann@acme.example'" in why
+        # The token gates match a key exactly, so a revocation here in another case admits it.
         await _execute(
-            target, (insert, ("subject_or_jti", "Ann@acme.example", False, 24, "", 1, 6))
+            target, (insert, ("subject_or_jti", "Ann@acme.example", False, 24, "", 1, 1))
+        )
+        why = await absorb_revocations_pg.refusal(src, dst, [ORG], held)
+        assert why is not None and "'ann@acme.example'" in why
+        await _execute(
+            target, (insert, ("subject_or_jti", "ann@acme.example", False, 24, "", 1, 2))
         )
         assert await absorb_revocations_pg.refusal(src, dst, [ORG], held) is None
     finally:
@@ -370,10 +393,11 @@ async def test_the_orgs_revocations_land_past_this_deployments_revocation_counte
     report = await absorb_postgres(
         source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
     )
-    assert report.revocations == 5
+    assert report.revocations == 6
     rows = await _fetch(
         target,
-        "SELECT kind, key, issued_before IS NULL AS outright, reason, version, seq "
+        "SELECT kind, key, issued_before IS NULL AS outright, issued_before < now() AS past, "
+        "expires_at > now() AS live, reason, version, seq "
         "FROM loom.revoked_tokens WHERE seq > 6 ORDER BY seq",
     )
     assert sorted((r["kind"], r["key"]) for r in rows) == sorted(
@@ -383,12 +407,19 @@ async def test_the_orgs_revocations_land_past_this_deployments_revocation_counte
             ("org_scim", f"{ORG}/bob@acme.example"),
             ("subject_or_jti", "sa:ci-bot"),
             ("subject_or_jti", token),
+            ("cutoff", "bob@acme.example"),
         ]
     )
-    assert [r["seq"] for r in rows] == [7, 8, 9, 10, 11]
-    assert await _fetch(target, "SELECT seq FROM loom.revocation_seq") == [(11,)]
-    bot = next(r for r in rows if r["key"] == "sa:ci-bot")
+    assert [r["seq"] for r in rows] == [7, 8, 9, 10, 11, 12]
+    assert await _fetch(target, "SELECT seq FROM loom.revocation_seq") == [(12,)]
+    by_key = {r["key"]: r for r in rows}
+    bot = by_key["sa:ci-bot"]
     assert (bot["outright"], bot["reason"], bot["version"]) == (True, "rotated", 8)
+    # The lapsed rows took the source's whole: its reason, its earlier cutoff, its expiry.
+    renewed, cut = by_key[f"{ORG}/user:u-1"], by_key[f"{ORG}/user:u-2"]
+    assert (renewed["live"], renewed["reason"], renewed["version"]) == (True, "", 10)
+    assert (cut["live"], cut["outright"], cut["past"], cut["reason"]) == (True, False, True, "")
+    assert by_key["bob@acme.example"]["reason"] == ""
 
 
 async def test_a_value_the_source_root_does_not_open_refuses_the_copy(

@@ -465,17 +465,22 @@ instead of replacing:
   next revocation seq that this deployment's delta reads follow; with ClickHouse alone,
   just before the first identity table, in each last pass. An org admin removal counts
   for every org its key starts with, as an org name kept from before the DNS-label rule
-  may hold `/`. A key this deployment revokes
-  already keeps both revocations: outright when either is, else the later cutoff, and the
-  later expiry. A cutoff that names neither ends tokens the source's keys signed, which do
-  not verify here, and an `sa:` subject of no bot it carries is a token the source minted
-  or another org's bot here, so both stay behind; a token id of Loom's form is copied, as
-  it revokes nothing else here and an org's own issuer may mint one. A subject revoked
-  outright that names no org (a person, by an operator or by SCIM, or another issuer's
-  token id) spans the source deployment: every pass refuses until this deployment revokes
-  it outright too, which revokes it in every org here, or until it lapses. A copy would
-  decide that for this deployment's other orgs, and leaving it behind would let the
-  person sign in here again.
+  may hold `/`. A key this deployment revokes already keeps both revocations: outright when
+  either is, else the later cutoff, and the later expiry. A lapsed row here is replaced by
+  the source's under a version past it, so its outright revocation or later cutoff does not
+  come back. A cutoff that names neither is copied: it ends only tokens issued before it,
+  in every org here, and an issuer both deployments trust signs tokens that verify here
+  too. A token id of Loom's form is copied, as it revokes nothing else here and an org's own
+  issuer may mint one. Both copies leave their reason and revoker behind, as this
+  deployment's org admins list such rows. An `sa:` subject of no bot the absorb carries is
+  a token the source minted or another org's bot here, so it stays behind. A subject
+  revoked outright that names no org (a person, by an operator or by SCIM, or another
+  issuer's token id) spans the source deployment: every pass refuses, naming each such
+  subject, until this deployment revokes it outright too, in the same case, as the token
+  gates match a key exactly; that revokes it in every org here. A copy would make that
+  decision for this deployment's other orgs, and leaving the row behind would let the
+  person sign in here again. The refusal offers waiting for the source's revocations to
+  lapse only when each of them does.
 
 ## Tests
 

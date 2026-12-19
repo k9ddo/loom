@@ -30,6 +30,7 @@ import { hasPlatformAdminClaim } from "../../lib/role";
 import { useAbortableEffect } from "../../lib/hooks";
 import { formatBytesShort } from "../../lib/format";
 import { humanizeError } from "../../lib/errorWords";
+import { ApiError } from "../../lib/errors";
 import { saveBlob } from "../../lib/download";
 import { EmptyState } from "../../components/EmptyState";
 import { ListState } from "../../components/ui/ListState";
@@ -434,6 +435,10 @@ function BringInDialog({ onClose }: { onClose: () => void }) {
 
 type AbsorbStep = "plan" | "live" | "final";
 
+/** A 4xx other than a timeout or a rate limit: reading again gets the same answer. */
+const refusedForGood = (e: unknown): boolean =>
+  e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
+
 const ABSORB_STEP: Record<AbsorbStep, { label: string; live: boolean; apply: boolean }> = {
   plan: { label: "Plan", live: true, apply: false },
   live: { label: "Copy while it serves", live: true, apply: true },
@@ -459,6 +464,7 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A failed read leaves `current` as it was, so it counts here to schedule the next one.
+  // A refusal that will not change (the transfer deleted, the role gone) stops the reads.
   const [failedReads, setFailedReads] = useState(0);
   const field = (name: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [name]: value }));
   const running = current !== null && OPEN_TRANSFER.has(current.status);
@@ -475,7 +481,7 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
           .catch((e) => {
             if (!live()) return;
             setError(humanizeError(e));
-            setFailedReads((n) => n + 1);
+            if (!refusedForGood(e)) setFailedReads((n) => n + 1);
           });
       }, POLL_MS);
       signal.addEventListener("abort", () => clearTimeout(timer));
