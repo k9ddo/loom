@@ -11665,6 +11665,7 @@ in ClickHouse as before.
 536. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
 538. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
 539. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+540. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `300_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
      Postgres migration `125_absorb_copies.sql`; the transfer kind `absorb`; the op
