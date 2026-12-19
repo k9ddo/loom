@@ -426,6 +426,10 @@ class _Request:
     container: str
 
 
+class _NoRoom(Exception):
+    """A starved turn's re-send would carry no more room than the cut request did."""
+
+
 async def _send(
     client: httpx.AsyncClient,
     model: str,
@@ -454,18 +458,18 @@ async def _send(
     # the reasoning it showed.
     sent_cap = int(payload["max_tokens"])
 
-    def room() -> int | None:
-        return traits.starved_cap(model, limits.max_tokens, sent_cap, spent, reasoned=True)
-
-    if room() is None:
-        return data
-
     def build_with_room() -> dict[str, Any]:
-        body = build()
-        # Sized on each build: a refusal that names the output limit lowers it.
-        return {**body, "max_tokens": room() or body["max_tokens"]}
+        # Sized on each build: a refusal that names the output limit lowers the room, and
+        # once it is no more than the cut request had, the turn keeps the cut reply.
+        room = traits.starved_cap(model, limits.max_tokens, sent_cap, spent, reasoned=True)
+        if room is None:
+            raise _NoRoom
+        return {**build(), "max_tokens": room}
 
-    payload, data = await _post_negotiated(client, model, build_with_room, model_sem)
+    try:
+        payload, data = await _post_negotiated(client, model, build_with_room, model_sem)
+    except _NoRoom:
+        return data
     requests.append(replace(_usage(data, request.forced), resent=True))
     heads.append(_head(payload, request))
     traits.note_hidden(model, _anthropic._thinking_tokens(data))

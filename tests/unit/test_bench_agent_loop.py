@@ -285,6 +285,31 @@ async def test_a_turn_cut_with_the_whole_ceiling_is_not_sent_again() -> None:
     assert [r.resent for r in result.requests] == [False]
 
 
+async def test_a_re_send_whose_refusal_names_the_cut_cap_as_the_limit_is_not_sent() -> None:
+    # The re-send's 400 names an output limit equal to the cut request's cap: rebuilt
+    # within it, the re-send would repeat the cut request, so the turn keeps the cut reply.
+    from server.settings import settings
+
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    limit = LoopLimits().max_tokens
+    refused = httpx.Response(
+        400,
+        json={
+            "type": "error",
+            "error": {
+                "type": "invalid_request_error",
+                "message": f"max_tokens: {limit + ceiling} > {limit}, which is the maximum "
+                f"allowed number of output tokens for {MODEL}",
+            },
+        },
+    )
+    api = _Api(_starved(), refused, _reply(_text("Paris.")))
+    result = await _run(api)
+    assert [b["max_tokens"] for b in api.bodies] == [limit, limit + ceiling]
+    assert [r.resent for r in result.requests] == [False]
+    assert result.answer == ""
+
+
 async def test_every_reply_sets_thinking_reserve() -> None:
     # A reply that thinks without starving raises the next request's cap, as in Loom's client.
     thought = _reply(_use("a"), stop="tool_use", output_tokens_details={"thinking_tokens": 3000})
