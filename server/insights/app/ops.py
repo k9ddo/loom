@@ -484,6 +484,13 @@ UNOPENED_GAP = (
 )
 
 
+# Where which configuration serves could not be read and the settings read here embed.
+UNREAD_REPAIR = (
+    "run loom doctor again where it reads the saved model configurations: LOOM_CH_HOST set, "
+    "and that ClickHouse (and Postgres, under the Postgres authority) answering within 5 s"
+)
+
+
 def _meaning_gap(models_served: bool | None, saved: SavedEmbedder | None) -> tuple[str, str] | None:
     """The detail and repair of the `session_search` line for no search by meaning, whose
     repair is the fix of the problem that names the cause, or how to check what is not
@@ -491,8 +498,9 @@ def _meaning_gap(models_served: bool | None, saved: SavedEmbedder | None) -> tup
     (`models_served` True): their embedder (`_no_meaning`). A committed saved
     configuration serves instead (False): its embedder as `loom doctor` read it
     (`saved`), or, where its envelope does not open, search by meaning is not checked.
-    Which serves could not be read (None): where the settings read here do not embed by
-    meaning, it is not checked."""
+    Which serves could not be read (None): not checked whatever the settings read here
+    embed, as a saved configuration may replace them; the repair names the problem line
+    where they do not embed by meaning."""
     from server.embedding.embedder import saved_embedder_gap
 
     if models_served is False:
@@ -503,16 +511,16 @@ def _meaning_gap(models_served: bool | None, saved: SavedEmbedder | None) -> tup
         _, cause, fix = gap
         return f"unavailable: session search by meaning — {cause}", fix
     found = _no_meaning()
+    if models_served is None:
+        return (
+            "not checked: session search by meaning — which model configuration serves could "
+            "not be read",
+            f"see the problem:{found[0]} line" if found else UNREAD_REPAIR,
+        )
     if found is None:
         return None
-    code, cause, fix = found
-    if models_served is True:
-        return f"unavailable: session search by meaning — {cause}", fix
-    return (
-        "not checked: session search by meaning — which model configuration serves could "
-        "not be read",
-        f"see the problem:{code} line",
-    )
+    _, cause, fix = found
+    return f"unavailable: session search by meaning — {cause}", fix
 
 
 def _no_meaning() -> tuple[str, str, str] | None:

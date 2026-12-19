@@ -58,6 +58,24 @@ async def test_a_deployment_with_no_gap_has_one_ok_check(served: None) -> None:
     assert (check.name, check.status) == ("session_search", "ok")
 
 
+async def test_an_embedder_that_works_is_not_checked_where_which_configuration_serves_is_unread(
+    served: None,
+) -> None:
+    """Fails when the line passes search by meaning while `loom doctor` could not read
+    which configuration serves: a saved configuration replaces an embedder that works
+    too, so it is not checked, with how to check it, as no problem line names a cause."""
+    [check] = await ops_mod.session_search_checks(_CH(), models_served=None)
+    assert (check.name, check.status, check.repair) == (
+        "session_search",
+        "warn",
+        ops_mod.UNREAD_REPAIR,
+    )
+    assert check.detail == (
+        "not checked: session search by meaning — which model configuration serves could "
+        "not be read"
+    )
+
+
 async def test_each_gap_is_a_warn_naming_who_acts(
     served: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

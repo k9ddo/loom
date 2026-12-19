@@ -126,8 +126,9 @@ class HealthState:
     # Cut-off carried writes held past their release or uncountable
     # (`rmt_carry.pinned_overdue()`): None = not a server process.
     carry_pinned: tuple[Mapping[str, Any], ...] | None = None
-    # Why the dashboard's stored model configuration is not applied
-    # (`provider_runtime.refused_configuration()`); '' when it is, or not a server.
+    # Why the dashboard's stored model configuration is not applied: a server's
+    # (`provider_runtime.refused_configuration()`), or `loom doctor`'s own gateway check
+    # of the saved configuration (`provider_runtime.gateway_refusal`); '' otherwise.
     refused_configuration: str = ""
     # The code-index tiers failing past the warn threshold, one row per entry and
     # tier (`server.code.app.index.tier_health.problem_rows`): org, namespace, tier,
@@ -500,8 +501,8 @@ def _runtime_problems(state: HealthState) -> list[Problem]:
                 "model_configuration_refused",
                 "error",
                 "The model configuration saved in the dashboard is not applied: "
-                f"{state.refused_configuration}. Every data-plane request on this server "
-                "is refused (503 GATEWAY_REQUIRED) and it is not ready until a "
+                f"{state.refused_configuration}. A server that reads it refuses every "
+                "data-plane request (503 GATEWAY_REQUIRED) and is not ready until a "
                 "replacement is saved or the configuration is reset; one that needs a "
                 "rebuild is then held as a model change (503 MODEL_CHANGE_IN_PROGRESS) "
                 "until it is applied.",

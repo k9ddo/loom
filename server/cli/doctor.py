@@ -1001,7 +1001,7 @@ def _doctor_models_served() -> _Served:
     refuses the saved configuration the server keeps the environment's settings, holds
     model work and starts without the embedder check, so they are graded as served."""
     from server.core.provider_keys import environment_provider_key
-    from server.embedding.embedder import SavedEmbedder, cannot_embed
+    from server.embedding.embedder import KeysMissing, SavedEmbedder, cannot_embed
     from server.insights.app.provider_credentials import open_configuration
     from server.insights.app.provider_runtime import gateway_refusal
     from server.insights.domain.provider_setup import committed_configuration
@@ -1020,11 +1020,10 @@ def _doctor_models_served() -> _Served:
         return _Served(True, refused=refusal)
     # A loaded configuration's keys come first, an empty one too; the environment's after.
     held: dict[str, bool] = {p: bool(key.get_secret_value()) for p, key in setup.keys.items()}
-    reason = cannot_embed(
-        setup.embedding.provider,
-        lambda provider: held.get(provider, bool(environment_provider_key(provider))),
-    )
-    return _Served(False, SavedEmbedder(setup.embedding.model, reason))
+    provider = setup.embedding.provider
+    reason = cannot_embed(provider, lambda p: held.get(p, bool(environment_provider_key(p))))
+    empty = isinstance(reason, KeysMissing) and held.get(provider) is False
+    return _Served(False, SavedEmbedder(setup.embedding.model, reason, saved_empty=empty))
 
 
 def _doctor_saved_configurations() -> list[dict[str, Any]] | None:

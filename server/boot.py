@@ -1988,7 +1988,7 @@ def embedder_refusal() -> Exception | None:
     key this process lacks (`EmbedderKeyMissing`; an OpenAI model behind a keyless
     inference gateway needs none), or the local embedder without the `fastembed` package
     of the local-embedder extra. None when it can, and for a model name no provider
-    serves, which is left to its build, raising on each use. `loom doctor` reads it too."""
+    serves, which is left to its build, raising on each use."""
     from server.embedding.embedder import (
         LOCAL_EXTRA_FIX,
         EmbedderKeyMissing,

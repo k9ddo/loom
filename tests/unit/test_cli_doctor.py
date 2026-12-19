@@ -405,15 +405,23 @@ def test_the_doctor_opens_the_saved_configuration_for_the_key_its_embedder_needs
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
 
     reason = KeysMissing(("OPENAI_API_KEY",)) if verdict == "lacks-the-key" else None
+    empty = "openai" in keys and environment != ""
     assert doctor._doctor_models_served() == doctor._Served(
-        False, SavedEmbedder("text-embedding-3-large", reason)
+        False, SavedEmbedder("text-embedding-3-large", reason, saved_empty=empty)
     )
     lines = doctor._problem_checks(doctor._doctor_problems())
     found = [(g, d) for n, g, d in lines if n == "problem:embedder_key_missing"]
     if verdict == "lacks-the-key":
         [(grade, detail)] = found
         assert grade == doctor.FAIL
-        assert "neither that configuration nor the environment holds one" in detail
+        if empty:  # setting the environment's key would change nothing
+            assert (
+                "that configuration saves an empty OPENAI_API_KEY, which the environment's "
+                "does not replace" in detail
+            )
+            assert "environment of every server" not in detail
+        else:
+            assert "neither that configuration nor the environment holds one" in detail
         assert "sk-" not in detail
     elif environment:
         assert found == []  # the environment's embedder has its key too
@@ -499,7 +507,10 @@ def test_a_saved_configuration_the_gateway_refuses_is_graded_as_the_server_holds
         True, refused="the embedder is off the gateway"
     )
     lines = {n: (g, d) for n, g, d in doctor._problem_checks(doctor._doctor_problems())}
-    assert lines["problem:model_configuration_refused"][0] == doctor.FAIL
+    grade, detail = lines["problem:model_configuration_refused"]
+    assert grade == doctor.FAIL
+    assert "A server that reads it refuses every data-plane request" in detail
+    assert "on this server" not in detail  # the doctor is not a server
     grade, detail = lines["problem:embedder_key_missing"]
     assert grade == doctor.WARN and "(model_configuration_refused)" in detail
 
@@ -898,18 +909,21 @@ def _session_search_reads(
     monkeypatch.setattr(embedder, "embedder_is_fake", lambda: False)
 
 
+@pytest.mark.doctor_models_read
 def test_the_doctor_prints_each_session_search_gap_with_its_fix(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fails when `loom doctor` leaves out a gap in past-session search that `ops.health`
     reports (the extraction worker off, old parts without the text indexes), prints one
-    without its fix, or grades one other than WARN."""
+    without its fix, or grades one other than WARN. No configuration is saved."""
+    from server.cli import doctor
     from server.cli.doctor import _cmd_doctor
     from server.insights.app.ops import SESSION_BUILD_COMMANDS
     from server.knowledge.domain.session_refs import GAP_EXTRACTION_OFF
     from server.settings import settings
 
+    monkeypatch.setattr(doctor, "_doctor_saved_configurations", lambda: [])
     monkeypatch.setattr(settings, "ch_host", "ch.example.com")
     monkeypatch.setattr(settings, "jwt_secret", "test-secret")
     monkeypatch.setattr("httpx.Client", _passing_httpx_client)
@@ -1044,14 +1058,18 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
         assert fix == embedder.FAKE_EMBEDDER_FIX
 
 
+@pytest.mark.doctor_models_read
 def test_session_search_with_no_gap_is_one_pass_line_and_an_unread_one_a_warn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fails when a deployment with every part of session search prints anything but
-    one PASS line, or when parts the doctor cannot read, or a ClickHouse that refuses
-    the connection, fail the doctor's exit code or crash it."""
+    """Fails when a deployment with every part of session search and no saved
+    configuration prints anything but one PASS line, when one whose saved configurations
+    the doctor cannot read passes search by meaning, or when parts the doctor cannot read,
+    or a ClickHouse that refuses the connection, fail the doctor's exit code or crash it."""
     from server.cli import doctor
+    from server.insights.app.ops import UNREAD_REPAIR
 
+    monkeypatch.setattr(doctor, "_doctor_saved_configurations", lambda: [])
     _session_search_reads(monkeypatch, _SessionPartsCH())
     assert doctor._doctor_session_search_checks() == [
         (
@@ -1060,6 +1078,18 @@ def test_session_search_with_no_gap_is_one_pass_line_and_an_unread_one_a_warn(
             "session search reads recorded and kept turns by words and by meaning",
         )
     ]
+    doctor._doctor_models_served.cache_clear()
+    monkeypatch.setattr(doctor, "_doctor_saved_configurations", lambda: None)
+    assert doctor._doctor_session_search_checks() == [
+        (
+            "session_search",
+            doctor.WARN,
+            "not checked: session search by meaning — which model configuration serves "
+            f"could not be read Fix: {UNREAD_REPAIR}",
+        )
+    ]
+    doctor._doctor_models_served.cache_clear()
+    monkeypatch.setattr(doctor, "_doctor_saved_configurations", lambda: [])
     _session_search_reads(monkeypatch, _SessionPartsCH(fails=True))
     [(name, grade, detail)] = doctor._doctor_session_search_checks()
     assert (name, grade) == ("session_search", doctor.WARN)

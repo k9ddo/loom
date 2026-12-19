@@ -181,10 +181,13 @@ class SavedEmbedder:
     """The embedder a committed configuration saved in Settings → Models & keys serves, as
     `loom doctor` reads it from the configuration's envelope, and why it cannot embed in
     the doctor's environment (`cannot_embed`, over the keys that configuration holds and
-    then the environment's, as a loaded configuration's keys are used); None when it can."""
+    then the environment's, as a loaded configuration's keys are used); None when it can.
+    `saved_empty`: that configuration saves the key empty, which the environment's does
+    not replace."""
 
     model: str
     cannot_embed: KeysMissing | LocalExtraMissing | None
+    saved_empty: bool = False
 
 
 def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
@@ -193,6 +196,13 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
     session-search gap it leaves (`ops.session_search_checks`) both print them."""
     serves = f"the configuration saved in Settings → Models & keys serves {saved.model}"
     reason = saved.cannot_embed
+    if isinstance(reason, KeysMissing) and saved.saved_empty:
+        return (
+            "embedder_key_missing",
+            f"{serves}, which needs {reason.keys[0]}, and that configuration saves an empty "
+            f"{reason.keys[0]}, which the environment's does not replace",
+            f"Save {reason.keys[0]} in Settings → Models & keys while a server runs.",
+        )
     if isinstance(reason, KeysMissing):
         return (
             "embedder_key_missing",

@@ -151,10 +151,10 @@ line naming the cause, with the fix of `problem:fake_embedder`,
 the environment's where no configuration saved in Settings → Models & keys serves, and the
 saved configuration's where one does: the doctor opens it with its `LOOM_JWT_SECRET`, as a
 server does, and grades its embedder with the keys it holds and then the environment's.
-Where that secret does not open it, or the doctor cannot read which serves while the
-environment's embedder does not embed by meaning, the line is a `WARN` saying search by
-meaning is not checked. `sources_capped` counts the mirrored sources assigned to a worker
-whose stored `permission_lag_bound_s` is above the cap the deployment applies
+Where that secret does not open it, or the doctor cannot read which serves, whatever the
+environment's embedder, the line is a `WARN` saying search by meaning is not checked.
+`sources_capped` counts the mirrored sources assigned to a worker whose stored
+`permission_lag_bound_s` is above the cap the deployment applies
 (`knowledge_source_permission_lag_max_seconds`, with its stored override), so every read
 trusts their access lists for the cap only: `WARN` while any is, naming how to raise the
 cap, and also while the cap is below twice the sync interval, the least bound an
