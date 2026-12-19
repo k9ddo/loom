@@ -459,12 +459,33 @@ async def test_empty_token_limited_reply_counts_both_completions_before_returnin
     first, second = (
         json.loads(request.content)["generationConfig"]["maxOutputTokens"] for request in sent
     )
-    assert second > first == 20
+    # The re-send asks for the caller's cap plus the reserve ceiling.
+    assert (first, second) == (20, 20 + settings.llm_hidden_reasoning_reserve_max)
     assert result.text == "answer"
     # The result counts both sends, as the ledger does.
     assert (result.tokens_in, result.tokens_out, result.cached_input_tokens) == (120, 22, 40)
     assert usage.llm_calls == 2
     assert usage.llm_output_tokens == 22
+
+
+async def test_a_cut_request_that_already_carried_the_ceiling_is_not_sent_again(
+    credentials: Credentials, model_responses: tuple[list[httpx.Request], list[httpx.Response]]
+) -> None:
+    sent, responses = model_responses
+    responses.append(_completion("", stop="MAX_TOKENS"))
+    client = vertex.VertexLLMClient(_MODEL)
+    # A reserve at the ceiling: the first request carries the caller's cap plus the
+    # ceiling, all the room a re-send would ask for.
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    traits.note_hidden(client.model, ceiling)
+    with cost_accumulator.isolated_op() as usage:
+        result = await client.complete("", "my note", 20)
+    (request,) = sent
+    assert json.loads(request.content)["generationConfig"]["maxOutputTokens"] == 20 + ceiling
+    assert (result.text, result.stop_reason) == ("", "length")
+    # The result and the ledger count the one send.
+    assert (result.tokens_in, result.tokens_out, result.cached_input_tokens) == (60, 11, 20)
+    assert (usage.llm_calls, usage.llm_output_tokens) == (1, 11)
 
 
 @pytest.mark.parametrize("model", ["https://other.example/model", "gemini-foo/../bar", ""])
