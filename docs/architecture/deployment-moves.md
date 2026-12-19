@@ -463,7 +463,9 @@ instead of replacing:
   rows of the orgs and of the bots it carries before the identity tables: in the last
   pass's Postgres transaction under the Postgres authority, last, as each row takes the
   next revocation seq that this deployment's delta reads follow; with ClickHouse alone,
-  just before the first identity table, in each last pass. A key this deployment revokes
+  just before the first identity table, in each last pass. An org admin removal counts
+  for every org its key starts with, as an org name kept from before the DNS-label rule
+  may hold `/`. A key this deployment revokes
   already keeps both revocations: outright when either is, else the later cutoff, and the
   later expiry. A cutoff that names neither ends tokens the source's keys signed, which do
   not verify here, and an `sa:` subject of no bot it carries is a token the source minted

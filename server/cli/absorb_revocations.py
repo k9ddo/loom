@@ -63,13 +63,22 @@ class Row:
     version: int
 
 
+_ORG_ADMIN = revocation.CUTOFF_PREFIX + revocation.ORG_ADMIN_PREFIX
+
+
 def verdict(row: Row, orgs: Collection[str], bots: Collection[str]) -> bool | None:
     """True when the absorb copies `row`, False when it stays behind, None when it revokes
     outright a subject that names no org, which this deployment must revoke too
     (`refusal`). `bots`: the names of the bots the absorb carries."""
+    if row.key.startswith(_ORG_ADMIN):
+        # An org name from before the DNS-label rule may hold `/`, so the key names every
+        # org it starts with (`revocation.ORG_ADMIN_PREFIX`): carried for too many, never
+        # too few.
+        body = row.key.removeprefix(_ORG_ADMIN)
+        return any(body.startswith(org + "/") for org in orgs)
     org = revocation.key_org(row.key)
     if org != "":
-        return org in orgs  # None, an org admin key with no org, names none
+        return org in orgs
     if bot := revocation.key_bot(row.key):
         return bot in {b.lower() for b in bots}
     if row.issued_before is not None:

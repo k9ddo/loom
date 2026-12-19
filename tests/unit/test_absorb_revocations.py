@@ -65,6 +65,16 @@ def test_the_absorb_copies_the_revocations_that_name_its_orgs_or_bots(
     assert ar.verdict(_row(key, cutoff), ["acme"], ["acme-ci"]) is want
 
 
+def test_an_org_admin_removal_is_carried_for_every_org_its_key_can_name() -> None:
+    """An org name from before the DNS-label rule may hold `/`, so an org admin removal's
+    key names every org it starts with."""
+    removal = _row(_OA + "team/a/al@acme.example", _AT)
+    assert ar.verdict(removal, ["team/a"], []) is True
+    assert ar.verdict(removal, ["team"], []) is True
+    assert ar.verdict(removal, ["team/b", "tea"], []) is False
+    assert ar.verdict(_row(_OA + "/al@acme.example", _AT), ["acme"], []) is False
+
+
 def test_a_person_the_source_revoked_outright_refuses_until_revoked_here() -> None:
     rows = [_row("Ann@acme.example"), _row(revocation.SCIM_PREFIX + "cy@acme.example")]
     why = ar.refusal(rows, ["acme"], [], [])
