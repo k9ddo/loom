@@ -6,11 +6,12 @@ copy lands before the identity tables, so nobody of the orgs signs in to a half 
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from server.cli import absorb_objects, move_ch
+from server.cli import absorb_objects, instance_absorb, move_ch
 from server.cli import consolidate_ch as cc
 from server.cli import consolidate_pg as cp
 from server.cli.secrets import PG_SEALED, SEALED
@@ -332,6 +333,41 @@ def test_the_postgres_copy_runs_once_before_the_first_identity_table(
     late = frozenset(absorb_objects.CH_TABLES)
     assert run(True, late) == ["memory", "tasks", "postgres", *identity, *sorted(late)]
     assert run(False, late) == ["memory", "tasks"]
+
+
+def test_the_units_after_the_postgres_copy_take_the_absorb_as_committed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Postgres side's copy marks the absorb committed once it returns, so every unit
+    after it in the pass takes the path that deletes no row of the orgs here."""
+    tables = {n: object() for n in ("memory", "namespaces")}
+    monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
+    monkeypatch.setattr(cc, "org_tables", lambda client, db: tables)
+    monkeypatch.setattr(move_ch, "check_columns", lambda source, target, alias: [])
+    monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
+    monkeypatch.setattr(cc, "sealed_columns", dict)
+    monkeypatch.setattr(move_ch, "appended_tables", lambda client, db: frozenset())
+    seen: list[tuple[str, bool]] = []
+
+    class Unit:
+        def __init__(self, a: Any, src: Any, dst: Any, st: Any, t: Any, sealed: Any) -> None:
+            self.a, self.name = a, next(n for n, v in tables.items() if v is t)
+
+        def absorb(self, done: Any, tr: Any) -> None:
+            seen.append((self.name, self.a.committed))
+
+    async def absorb_postgres(*args: Any, **kw: Any) -> SimpleNamespace:
+        return SimpleNamespace(copied_before=True, rows=3)
+
+    monkeypatch.setattr(cc, "_Unit", Unit)
+    monkeypatch.setattr(cp, "absorb_postgres", absorb_postgres)
+    endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
+    a = cc.Absorb(endpoint, endpoint, ["globex"], "r", "absorb:d:globex", None, final=True)
+    side = instance_absorb._PgSide("postgres://loom@there/loom", None, "postgres://here/loom")
+    a.commit = lambda: side.copy(a, None)
+    a.progress = lambda line: None
+    cc.absorb_all(a)
+    assert seen == [("memory", False), ("namespaces", True)]
 
 
 @pytest.mark.parametrize("postgres", [False, True])
