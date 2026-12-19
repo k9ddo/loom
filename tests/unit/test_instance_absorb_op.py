@@ -72,7 +72,14 @@ def test_a_postgres_address_keeps_no_password() -> None:
 
 
 @pytest.mark.parametrize(
-    "given", ["ftp://h", "ch.team-a:8443", "https://h/loom?password=x", "https://h:port/loom"]
+    "given",
+    [
+        "ftp://h",
+        "ch.team-a:8443",
+        "https://h/loom?password=x",
+        "https://h:port/loom",
+        "https://[::1:8443/loom",
+    ],
 )
 def test_a_clickhouse_address_of_another_shape_is_refused(given: str) -> None:
     with pytest.raises(absorb_source.BadAddress, match="ClickHouse URL reads"):

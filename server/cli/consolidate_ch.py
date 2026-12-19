@@ -163,15 +163,18 @@ def org_tally(
     *,
     skip: Iterable[str] = (),
     extra: Filter = NO_FILTER,
+    final: bool = False,
 ) -> tuple[int, int]:
     """The orgs' rows in a partition (every partition with None), and their hash sum over
-    the stored columns but `skip` (those an absorb rewrites)."""
+    the stored columns but `skip` (those an absorb rewrites); with `final`, as a read with
+    FINAL sees them, which the engine's merges do not change."""
     left = set(skip)
     cols = tuple(c for c in table.stored if c.name not in left)
     where, params = _where(orgs, partition, extra)
     n, h = client.query(
         f"SELECT count(), {move_ch.hash_expr(cols)} FROM "
-        f"{move_ch.quoted(database)}.{move_ch.quoted(table.name)} WHERE {where}",
+        f"{move_ch.quoted(database)}.{move_ch.quoted(table.name)}"
+        f"{' FINAL' if final else ''} WHERE {where}",
         parameters=params,
         settings=dict(move_ch.READ_SETTINGS),
     ).result_rows[0]
@@ -378,12 +381,13 @@ class _Unit:
             if pid in done and done[pid].parts == sets:
                 continue
             if pid in done and sets:
-                # A merge on the source renames parts without changing a row: the orgs'
-                # rows read alike, so the copy here stands and only its record moves on. A
-                # unit recorded for other orgs (an org the source took on between passes of
-                # an absorb of every org it holds) is judged by its tally over this run's
-                # orgs too: the org's rows may sit in parts copied before.
-                now = self._tally(pid)
+                # The orgs' rows read as recorded (`_kept`): the source's parts changed by a
+                # merge, or by rows of other orgs (the org '' marks its own refreshable views
+                # append each minute, stopped or not), so the copy here stands and only its
+                # record moves on. A unit recorded for other orgs (an org the source took on
+                # between passes of an absorb of every org it holds) is judged by its tally
+                # over this run's orgs too: the org's rows may sit in parts copied before.
+                now = self._kept(pid)
                 if (now[0], now[1]) == (done[pid].rows, done[pid].checksum):
                     record(self.dst, self.a, self.table.name, pid, sets, now)
                     continue
@@ -410,10 +414,10 @@ class _Unit:
         try:
             for pid in sorted(todo):
                 self.a.check_stop()
-                tally = self._copy(None if pid == move_ch.WHOLE else pid, staging)
-                record(self.dst, self.a, self.table.name, pid, todo[pid], tally)
+                rows, kept = self._copy(None if pid == move_ch.WHOLE else pid, staging)
+                record(self.dst, self.a, self.table.name, pid, todo[pid], kept)
                 tr.partitions += 1
-                tr.rows += tally[0]
+                tr.rows += rows
         finally:
             self.dst.command(f"DROP TABLE IF EXISTS {self._q(staging)} SYNC")
 
@@ -428,10 +432,11 @@ class _Unit:
         the Postgres copy committed and the orgs are served here, so that no unit deletes a
         row of theirs here.
 
-        A recorded unit stands while the source took no write there since its copy: its
-        parts changed by the engine's own merges and TTL alone, which raise no part's
-        block number or mutation version (`wrote_since`), and it is recorded again as it
-        reads now. One the source wrote to since, or recorded for other orgs, diverged.
+        It is reached once the orgs' rows no longer read as recorded (`_kept`). A recorded
+        unit stands while the source took no write there since its copy: its rows changed
+        by the engine's TTL alone, which raises no part's block number or mutation version
+        (`wrote_since`), and it is recorded again as it reads now. One the source wrote to
+        since, or recorded for other orgs, diverged.
         A unit no run recorded lands when its table lands after the commit (`Absorb.late`):
         its rows join what this deployment wrote of the orgs since the commit (`_copy`).
         Any other diverged: the run that committed copied every content unit before it, so
@@ -440,7 +445,7 @@ class _Unit:
             was = done[pid].parts
             if was.split("/", 1)[0] != self.a.org_set or wrote_since(was, parts, pid):
                 return "diverged"
-            now = self._tally(pid) if sets else (done[pid].rows, done[pid].checksum)
+            now = self._kept(pid) if sets else (done[pid].rows, done[pid].checksum)
             record(self.dst, self.a, self.table.name, pid, sets, now)
             return "kept"
         return "land" if self.table.name in self.a.late else "diverged"
@@ -457,18 +462,35 @@ class _Unit:
             extra=self.extra,
         )
 
+    def _kept(self, pid: str | None) -> tuple[int, int]:
+        """The orgs' rows of a source unit as its record keeps them: read with FINAL where
+        the engine's merges collapse rows, so a merge on the source leaves the record true."""
+        if not self.table.collapsing:
+            return self._tally(pid)
+        return org_tally(
+            self.src,
+            self.a.source.database,
+            self.table,
+            self.a.orgs,
+            None if pid in (None, move_ch.WHOLE) else pid,
+            skip=self.rewritten,
+            extra=self.extra,
+            final=True,
+        )
+
     def _q(self, name: str) -> str:
         return f"{move_ch.quoted(self.a.target.database)}.{move_ch.quoted(name)}"
 
-    def _copy(self, pid: str | None, staging: str) -> tuple[int, int]:
-        """Land the source's rows of the orgs of one unit here; their tally. Until the
+    def _copy(self, pid: str | None, staging: str) -> tuple[int, tuple[int, int]]:
+        """Land the source's rows of the orgs of one unit here; how many, and their tally as
+        the record keeps it (`_kept`). Until the
         orgs are served here, they replace what an earlier pass attached of them. Once the
         Postgres copy committed they join what this deployment wrote of the orgs since: a
         staged partition is attached unless every row of it is here already, as when a
         run stopped between its attach and its record."""
         if not self.a.committed:
             self._drop_ours(pid)
-        tally = self._stage_checked(pid, staging)
+        rows, kept = self._stage_checked(pid, staging)
         for part in _staged_partitions(self.dst, self.a.target.database, staging):
             if self.a.committed and self._landed(staging, part):
                 continue
@@ -480,7 +502,7 @@ class _Unit:
         if self.relocated:
             assert self.a.relocation is not None
             self.a.relocation.landed()
-        return tally
+        return rows, kept
 
     def _drop_ours(self, pid: str | None) -> None:
         """Delete the orgs' rows an earlier pass attached to this unit: the orgs were not
@@ -496,10 +518,11 @@ class _Unit:
         held = parts.get(pid)
         return held.parts if held else None
 
-    def _stage_checked(self, pid: str | None, staging: str) -> tuple[int, int]:
+    def _stage_checked(self, pid: str | None, staging: str) -> tuple[int, tuple[int, int]]:
         """Write the orgs' rows of one source unit to staging and check them there against
-        the source; their tally. The source's part set is read before the read and after
-        the check: unchanged, the stream and the tally saw the same rows. The copy is
+        the source; how many, and their tally as the record keeps it (`_kept`). The source's
+        part set is read before the read and after the check: unchanged, the stream and
+        both tallies saw the same rows, so the record counts no row the copy missed. The copy is
         checked in staging, not here: this deployment's own refreshable views append to
         their tables on their schedule, and once the orgs are served here its rows of them
         are not the source's alone. The attach then moves the checked parts as they are."""
@@ -510,6 +533,7 @@ class _Unit:
             written = self._stage(pid, staging)
             ours = self._tally(pid)
             problem = self._staged_differs(pid, staging, ours, written)
+            kept = self._kept(pid) if self.table.collapsing else ours
             if self._source_parts(pid) == before:
                 break
         else:
@@ -519,7 +543,7 @@ class _Unit:
             )
         if problem:
             raise RuntimeError(f"{what}: {problem}: stop every process of the source")
-        return ours
+        return ours[0], kept
 
     def _staged_differs(
         self, pid: str | None, staging: str, ours: tuple[int, int], written: int

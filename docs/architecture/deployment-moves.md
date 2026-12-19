@@ -136,7 +136,10 @@ decodes a row, so no datetime is read in the host's zone.
   of the same move copies only partitions whose part set changed, and drops target
   partitions the source no longer holds. That makes a stopped run resumable and a pass
   made while the source serves (`--allow-live`) a pre-copy that leaves the stop only what
-  changed since.
+  changed since. A lightweight update's patch part, listed under
+  `patch-<hash>-<partition id>`, belongs to the partition it applies to: its name joins
+  that partition's part set and its block number the partition's mark, and the
+  partition's rows are counted by a read, which applies it.
 - **Another partition layout.** Under the Postgres authority the migrations create the
   memory tables and the tenant tables without a partition key
   ([partitioning](clickhouse.md#partitioning-and-ttl)), so a table can be partitioned on
@@ -263,7 +266,8 @@ instead of replacing:
   that row and copies nothing: a copy then would bring the source's fence along. A run of
   every org the source holds that finds a landed `*` absorb refuses the orgs it did not
   bring, which the source took on since (a released source serves again), naming them;
-  each comes by its own run with `--org`.
+  each comes by its own run with `--org`, or, under the Postgres authority, where an
+  absorb takes the whole source, by `loom instance merge`.
 - **Fencing the source.** Once no active org of the source is left, the source's
   `deployment_moves` takes the row a move writes (role `source`, state `moved`), and its
   boot refuses. When it keeps other orgs, the absorbed ones are suspended in its own org
@@ -299,10 +303,13 @@ instead of replacing:
   takes the copy while they match, and refuses, naming the tables, once the source wrote
   or holds other orgs (`consolidate_ch.Diverged`). Rows of the orgs here with no such row
   refuse the copy: no absorb copy wrote them. A ClickHouse unit recorded before the commit
-  whose source parts changed stands while the source took no write there: a merge or a
-  TTL deletion changes a part set and a tally but raises no part's block number or
-  mutation version (`Partition.mark`, kept in the unit's record), so the unit is recorded
-  again as it reads; one the source wrote to refuses alike. A unit of an identity or
+  whose source parts changed stands while the orgs' rows read as its record keeps them,
+  read with FINAL where the engine's merges collapse rows: a merge, and the org `''`
+  marks a stopped source's refreshable views still append each minute, leave them so.
+  Once they read otherwise, it stands while the source took no write there: a TTL
+  deletion changes them but raises no part's block number or mutation version
+  (`Partition.mark`, kept in the unit's record), so the unit is recorded again as it
+  reads; one the source wrote to refuses alike. A unit of an identity or
   originals table no run recorded (the run stopped before it) lands beside what this
   deployment wrote of the orgs since the commit, such as the link a sign-in here writes:
   nothing here is deleted, and a staged partition is attached unless every row of it is

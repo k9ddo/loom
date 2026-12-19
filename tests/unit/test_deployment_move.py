@@ -21,7 +21,7 @@ from server.cli.move_ch import Column, MoveRefused, Partition, ServerAddress, Ta
 from server.core import moved_away
 from server.core.paths import PG_MIGRATIONS_DIR
 from server.settings import settings
-from tests.unit.schema_ddl import ddl, tables
+from tests.unit.schema_ddl import ddl, schema_text, tables
 
 
 def _endpoint(name: str) -> move_ch.Endpoint:
@@ -293,6 +293,41 @@ def test_a_table_copied_whole_is_recorded_by_every_partition_s_part_set() -> Non
     assert move_ch.part_sets({**a, "2": Partition("2", "y", 3, 20, masked=True)}).masked
 
 
+def test_a_lightweight_update_s_patch_part_counts_toward_the_partition_it_applies_to() -> None:
+    """A patch part is listed under `patch-<hash>-<partition id>`: it is no partition to copy,
+    and its name and number go to its partition, which a read then counts."""
+    base = ["202612", ["202612_1_1_0"], 2, 100, 0, 1]
+    patch = [
+        "patch-9ecb3b0d0f3f5f3358e49a4106e7f690-202612",
+        ["patch-9ecb-202612_3_3_0_2"],
+        1,
+        9,
+        0,
+        3,
+    ]
+    before = move_ch.partitions(_Listing([base]), "loom", "memory")
+    after = move_ch.partitions(
+        _Listing([base, patch, ["202611", ["202611_2_2_0"], 4, 50, 0, 2]]), "loom", "memory"
+    )
+    assert set(after) == {"202611", "202612"}
+    p = after["202612"]
+    assert (p.rows, p.bytes, p.mark, p.masked) == (2, 109, 3, True)
+    assert p.parts != before["202612"].parts
+    assert not before["202612"].masked and before["202612"].mark == 1
+    assert not after["202611"].masked
+
+
+class _Listing:
+    """A ClickHouse whose system.parts holds `rows`, grouped by partition id."""
+
+    def __init__(self, rows: list[list[Any]]) -> None:
+        self.rows = rows
+
+    def query(self, sql: str, parameters: dict[str, Any]) -> Any:
+        assert "FROM system.parts" in sql and parameters == {"db": "loom", "t": "memory"}
+        return _Rows(self.rows)
+
+
 class _Counting:
     """A source whose count() answers `n` and records the statement."""
 
@@ -513,6 +548,26 @@ def test_a_source_s_roll_ups_still_behind_at_the_deadline_are_named_and_the_copy
 def _pg_tables() -> set[str]:
     text = "\n".join(p.read_text() for p in PG_MIGRATIONS_DIR.glob("*.sql"))
     return set(re.findall(r"CREATE (?:UNLOGGED )?TABLE (?:IF NOT EXISTS )?loom\.(\w+)", text))
+
+
+def test_the_roll_up_wait_follows_the_appending_views_lag_and_schedule() -> None:
+    """`FOLD_LAG_S` is the widest lag an appending view of the loom database leaves to a
+    later refresh, and `SETTLE_S` covers it and one refresh: a migration that widens a lag
+    or slows a schedule fails here, as the last pass would stop waiting too soon."""
+    lags: list[int] = []
+    schedules: set[str] = set()
+    for stmt in re.split(r";\s*\n", schema_text()):
+        m = re.search(
+            r"CREATE MATERIALIZED VIEW (?:IF NOT EXISTS )?loom\.\S+\s+REFRESH (EVERY [^\n]*?) "
+            r"APPEND TO",
+            stmt,
+        )
+        if m:
+            schedules.add(m.group(1))
+            lags += [int(n) for n in re.findall(r"toIntervalSecond\((\d+)\)", stmt)]
+    assert lags and max(lags) == move_ch.FOLD_LAG_S
+    assert schedules == {"EVERY 1 MINUTE"}
+    assert move_ch.SETTLE_S >= move_ch.FOLD_LAG_S + 60
 
 
 def test_every_postgres_table_left_out_exists() -> None:

@@ -647,6 +647,7 @@ class _U:
     """One unit of a table's absorb, as the source and this deployment hold it."""
 
     source: tuple[int, int]  # the source's tally of the orgs' rows now
+    final: tuple[int, int] | None = None  # the same read with FINAL, when merges changed it
     parts: str = "p"  # the source's part set now
     mark: int = 5  # the highest block number or mutation version of its parts now
     record: str | None = None  # None, "same" (its parts now), "was" (others), "fewer" (orgs)
@@ -695,10 +696,14 @@ def _absorb_units(
 
     staged: list[str] = []
 
-    def stage_checked(self: Any, pid: str, staging: str) -> tuple[int, int]:
+    def stage_checked(self: Any, pid: str, staging: str) -> tuple[int, tuple[int, int]]:
         out["copied"].append(pid)
         staged.append(pid)
-        return units[pid].source
+        return units[pid].source[0], units[pid].final or units[pid].source
+
+    def org_tally(client: Any, db: str, t: Any, orgs: Any, part: str, **kw: Any) -> tuple[int, int]:
+        u = units[part]
+        return (u.final or u.source) if kw.get("final") else u.source
 
     monkeypatch.setattr(
         move_ch, "partitions", lambda c, db, t: {p: now(p) for p, u in units.items() if u.exists}
@@ -708,7 +713,7 @@ def _absorb_units(
         "_org_partitions",
         lambda c, db, t, orgs, extra: {p: 1 for p, u in units.items() if u.held},
     )
-    monkeypatch.setattr(cc, "org_tally", lambda client, db, t, orgs, part, **kw: units[part].source)
+    monkeypatch.setattr(cc, "org_tally", org_tally)
     monkeypatch.setattr(cc, "record", lambda d, a, t, pid, sets, tally: out["recorded"].append(pid))
     monkeypatch.setattr(move_ch, "create_staging", lambda *a: "staging")
     monkeypatch.setattr(cc._Unit, "_stage_checked", stage_checked)
@@ -724,12 +729,13 @@ def _absorb_units(
 def test_a_unit_whose_source_only_merged_or_expired_rows_stands_after_the_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A merge collapses a ReplacingMergeTree's versions and a TTL deletes rows: the
-    source's tally changes with no write, and no part takes a number above the mark."""
+    """A merge collapses a ReplacingMergeTree's versions, which a read with FINAL does not
+    see, and a TTL deletes rows: the source's tally changes with no write, and no part
+    takes a number above the mark."""
     units = {
         "unchanged": _U((3, 7), record="same", was_tally=(3, 7)),
         "renamed": _U((3, 7), record="was", was_tally=(3, 7)),
-        "merged": _U((2, 5), record="was", was_tally=(3, 7)),
+        "merged": _U((2, 5), final=(3, 7), record="was", was_tally=(3, 7)),
         "expired": _U((1, 2), mark=4, record="was", was_tally=(3, 7)),
         "dropped-by-ttl": _U((0, 0), record="was", was_tally=(3, 7), held=False, exists=False),
     }
@@ -740,9 +746,21 @@ def test_a_unit_whose_source_only_merged_or_expired_rows_stands_after_the_commit
         "recorded": ["dropped-by-ttl", "expired", "merged", "renamed"],
         "dropped": [],
     }
-    # Before the commit the units whose rows changed are copied over what was attached.
+    # Before the commit the units whose rows changed are copied over what was attached; a
+    # merged one reads as recorded and stands.
     got = _absorb_units(monkeypatch, False, units)
-    assert got["copied"] == got["dropped"] == ["dropped-by-ttl", "expired", "merged"]
+    assert got["copied"] == got["dropped"] == ["dropped-by-ttl", "expired"]
+
+
+def test_a_unit_whose_source_took_other_orgs_rows_and_merged_stands_after_the_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stopped source's refreshable views still append their org '' marks each minute,
+    which raise the partition's mark, and its merges collapse the orgs' rows: read with
+    FINAL they are as recorded, so the unit stands and is recorded again."""
+    units = {"202612": _U((2, 5), final=(1, 3), mark=9, record="was", was_mark=5, was_tally=(1, 3))}
+    got = _absorb_units(monkeypatch, True, units, table_name="agent_cost_rollup_daily")
+    assert got == {"copied": [], "attached": [], "recorded": ["202612"], "dropped": []}
 
 
 @pytest.mark.parametrize(

@@ -125,7 +125,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   An org deleted there between runs takes what earlier runs copied of it here with it.
   Once such an absorb has begun, a run that names only some of its orgs is refused: finish
   it without `--org`. Once it landed, an org the team creates after (with the source
-  released) comes with `--org`, and a run without `--org` names it.
+  released) comes with `--org`, and a run without `--org` names it. Under the Postgres
+  authority an absorb takes the whole source, so such an org comes with
+  `loom instance merge` instead.
 - **The cutover.** With every process of the source stopped, `--apply` waits, up to three
   minutes after the stop, for the source's roll-ups (costs, search statistics) to fold
   what it took last, copies what changed since the last run, lands the accounts, grants
@@ -152,7 +154,7 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   orgs act here, so keep the team stopped: a `--live` run is refused, and a later last
   pass compares the team's Postgres with what the copy recorded and refuses, naming the
   tables, if the team wrote since; a merge or an expiry on the team's ClickHouse is not a
-  write. What the orgs write here after the copy is never deleted: a run that stopped
+  write, nor are the marks its roll-ups keep refreshing after the stop. What the orgs write here after the copy is never deleted: a run that stopped
   after it lands the rest beside their rows.
 
   ```bash

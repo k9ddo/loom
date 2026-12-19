@@ -15,7 +15,10 @@ class BadAddress(ValueError):
 
 
 def _split(url: str, schemes: tuple[str, ...], shape: str) -> tuple[str, str]:
-    parsed = urllib.parse.urlsplit(url.strip())
+    try:
+        parsed = urllib.parse.urlsplit(url.strip())
+    except ValueError:  # an unclosed or misplaced bracket around the host
+        raise BadAddress(f"a {shape}") from None
     if parsed.scheme not in schemes or not parsed.hostname:
         raise BadAddress(f"a {shape}")
     if parsed.query or parsed.fragment:

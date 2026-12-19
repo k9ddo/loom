@@ -140,7 +140,7 @@ def hold_views(client: Any) -> None:
 
 # What a refresh leaves to a later one: the rows its source tables took this long before it
 # started (the widest of the views' lags, `agent_cost_rollup_refresh`'s 70 s).
-# not a setting: the views' SQL fixes the lag; another value waits for the wrong rows
+# not a setting: the views' SQL fixes the lag (tests/unit/test_deployment_move.py checks it)
 FOLD_LAG_S = 70
 # How long a last pass waits for a source's roll-ups before it goes on without them: that
 # lag and one refresh (every view refreshes each minute), with room for the refresh to run.
@@ -385,14 +385,24 @@ class Partition:
     parts: str  # the sha256 of the active part names, which a merge or mutation changes
     rows: int  # stored rows, those a lightweight delete masked included
     bytes: int
-    masked: bool = False  # a part holds rows a lightweight delete masked, which no read returns
-    # The highest block number or mutation version of its parts. An insert, an attach and a
-    # mutation (a lightweight delete or update included) take a number above every one the
-    # partition holds; a merge, a TTL deletion and a dropped part never raise it.
+    # A part holds rows a lightweight delete masked, which no read returns, or a patch part
+    # applies to it: its rows are counted by a read.
+    masked: bool = False
+    # The highest block number or mutation version of its parts, its patch parts included.
+    # An insert, an attach, a mutation and a lightweight update or delete take a number
+    # above every one the partition holds; a merge, a TTL deletion and a dropped part never
+    # raise it.
     mark: int = 0
 
 
+# A lightweight update writes a patch part, listed under `patch-<hash>-<partition id>`: a
+# read of the partition applies it, and it holds no row of its own.
+_PATCH = re.compile(r"^patch-[0-9a-f]+-")
+
+
 def partitions(client: Any, database: str, table: str) -> dict[str, Partition]:
+    """The table's partitions by id, each patch part counted with the partition it applies
+    to: its name in the part set and its number in the mark, none of its rows."""
     rows = client.query(
         "SELECT partition_id, arraySort(groupArray(name)), sum(rows), sum(bytes_on_disk), "
         "max(has_lightweight_delete), max(greatest(max_block_number, data_version)) "
@@ -400,16 +410,28 @@ def partitions(client: Any, database: str, table: str) -> dict[str, Partition]:
         "WHERE database = {db:String} AND table = {t:String} AND active GROUP BY partition_id",
         parameters={"db": database, "t": table},
     ).result_rows
-    return {
-        str(pid): Partition(
-            str(pid),
-            hashlib.sha256("\n".join(map(str, names)).encode()).hexdigest(),
-            int(n),
-            int(b),
-            bool(masked),
-            int(mark),
+    held: dict[str, tuple[list[str], int, int, bool, int]] = {}
+    for pid, names, n, b, masked, mark in rows:
+        base = _PATCH.sub("", str(pid))
+        patch = base != str(pid)
+        was = held.get(base, ([], 0, 0, False, 0))
+        held[base] = (
+            was[0] + [str(name) for name in names],
+            was[1] + (0 if patch else int(n)),
+            was[2] + int(b),
+            was[3] or patch or bool(masked),
+            max(was[4], int(mark)),
         )
-        for pid, names, n, b, masked, mark in rows
+    return {
+        pid: Partition(
+            pid,
+            hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest(),
+            n,
+            b,
+            masked,
+            mark,
+        )
+        for pid, (names, n, b, masked, mark) in held.items()
     }
 
 
