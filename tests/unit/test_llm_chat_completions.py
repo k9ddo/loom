@@ -349,6 +349,19 @@ def test_a_capped_judge_verdict_that_quotes_the_tag_is_not_starved() -> None:
     assert len(sent) == 1
 
 
+def test_a_judge_verdict_after_a_reasoning_block_is_read_without_it() -> None:
+    from bench.judges import achat
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_content("<think>weigh the answer</think>\n\nyes"))
+
+    async def run() -> tuple[str, dict[str, int]]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await achat(client, "gpt-judge", "q", max_tokens=8, api_key="k")
+
+    assert asyncio.run(run()) == ("yes", {"prompt_tokens": 1, "completion_tokens": 1})
+
+
 def test_the_bench_judge_shapes_its_chat_request_with_this_wire() -> None:
     from bench.judges import achat
 

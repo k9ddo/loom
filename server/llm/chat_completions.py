@@ -1,8 +1,9 @@
 """OpenAI's chat-completions request and reply (`POST <root>/chat/completions`).
 
 `LocalLLMClient` speaks it to a server the operator runs, and the bench readers and
-judges (`bench/judges.py`) build their requests with it. The `openai` provider speaks
-the Responses API (server/llm/openai.py); the call around either is shared there.
+judges (`bench/judges.py`) build their requests and read their replies with it. The
+`openai` provider speaks the Responses API (server/llm/openai.py); the call around
+either is shared there.
 
 A reply's text is the message content after any reasoning block the server left at its
 start (`_answer`); reasoning a server returns in its own field is never read.

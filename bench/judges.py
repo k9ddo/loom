@@ -4,9 +4,10 @@ The request is shaped the way Loom's own clients shape it: `server/llm/chat_comp
 and `server/llm/anthropic.py` build the payload, and `server/llm/traits.py` learns
 each model's refused fields, lowest reasoning effort, output limit and the room
 its hidden reasoning needs from the provider's answers; there is no model list here.
-The HTTP call itself is the harness's: its client (so tests can inject a
-transport) and its retry policy (this sends one request per learned shape and
-raises on an HTTP error).
+A chat-completions reply is read the way `LocalLLMClient` reads it, so a reasoning
+block at its start is not the text. The HTTP call itself is the harness's: its
+client (so tests can inject a transport) and its retry policy (this sends one
+request per learned shape and raises on an HTTP error).
 
 A model named `claude*` goes to the Anthropic Messages API (ANTHROPIC_API_KEY);
 every other name to an OpenAI-compatible endpoint (OPENAI_API_KEY,
@@ -125,10 +126,8 @@ async def achat(
             "completion_tokens": int(u.get("output_tokens") or 0),
         }
     else:
-        text = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
-        u = data.get("usage") or {}
-        usage = {
-            "prompt_tokens": int(u.get("prompt_tokens") or 0),
-            "completion_tokens": int(u.get("completion_tokens") or 0),
-        }
+        # Read as `starved` reads it: a reasoning block at the start is not the text.
+        reply = wire.reply(data)
+        text = reply.text
+        usage = {"prompt_tokens": reply.tokens_in, "completion_tokens": reply.tokens_out}
     return text.strip(), usage
