@@ -245,7 +245,16 @@ def parse_clickhouse_url(url: str, password: str = "") -> ServerAddress:
 
 
 def _redacted(url: str) -> str:
-    return re.sub(r"//([^:/@]+):[^@]*@", r"//\1:***@", url)
+    """`url` with its password masked, with or without a scheme. The user information runs
+    to the last `@`, as a password may hold one."""
+    scheme, sep, rest = url.partition("://")
+    if not sep:
+        scheme, rest = "", url
+    userinfo, at, tail = rest.rpartition("@")
+    user, colon, _password = userinfo.partition(":")
+    if not (at and colon):
+        return url
+    return f"{scheme}{sep}{user}:***@{tail}"
 
 
 def server_endpoint(address: ServerAddress) -> Endpoint:
@@ -469,9 +478,10 @@ def quoted(name: str) -> str:
 
 
 # Aggregate functions whose result a read with FINAL cannot hash: `quantiles` samples past
-# 8,192 values, so two reads of the same rows can differ after a merge. A table holding one
-# also holds a `count` state, which each row folded into a key raises
-# (tests/unit/test_deployment_move.py checks it).
+# 8,192 values, so two reads of the same rows can differ after a merge. A `uniqCombined`
+# sketch is hashed, but may read the same after a new row folds in. A table that stores
+# either also stores a column each write to it raises, which the hash moves with
+# (`tests/unit/test_deployment_move.py` names it).
 UNHASHED_STATES = frozenset({"quantiles"})
 # Set-valued results, whose array order follows the merges: hashed sorted.
 SET_VALUED = frozenset({"groupUniqArray", "groupUniqArrayArray"})
@@ -487,10 +497,9 @@ def aggregate_function(type_: str) -> str | None:
 def row_hash(columns: tuple[Column, ...], *, final: bool = False) -> str | None:
     """A row's hash over the stored columns; None with none it can hash. A JSON or dynamic
     value is hashed as its text. An aggregate state is left out of a row as stored. Read
-    with FINAL (`final`), it is hashed by its result: every function the schema stores
-    there (sum over integers and decimals, count, min, max, uniqExact, uniqCombined) gives
-    one result whatever the order of the merges, and folding in a row that leaves the
-    result as it was leaves the state reading the same."""
+    with FINAL (`final`), it is hashed by its result, which no order of the merges changes
+    for a function the schema stores there: exact for a sum over integers or decimals,
+    count, min, max and uniqExact, and the estimate of a `uniqCombined` sketch."""
     parts = []
     for c in columns:
         fn = aggregate_function(c.type)

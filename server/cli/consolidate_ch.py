@@ -381,7 +381,8 @@ class _Unit:
         for pid, sets in {**units, **gone}.items():
             if pid in done and done[pid].parts == sets:
                 continue
-            now: tuple[int, int] | None = None  # a unit the source no longer holds reads none
+            # Unread for a unit the source no longer holds or no run recorded.
+            now: tuple[int, int] | None = None
             if pid in done and sets:
                 # The orgs' rows read as recorded (`_kept`): the source's parts changed by a
                 # merge, or by rows of other orgs (the org '' marks its own refreshable views

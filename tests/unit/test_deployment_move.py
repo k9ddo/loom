@@ -60,18 +60,24 @@ def test_a_bare_host_is_https() -> None:
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "printed"),
     [
-        "tcp://loom:hunter2@host:9000",
-        "https://loom:hunter2@[::1:8443/loom",
-        "https://loom:hunter2@host:port/loom",
-        "https://loom:hunter2@host:99999/loom",
+        ("tcp://loom:hunter2@host:9000", "tcp://loom:***@host:9000"),
+        ("https://loom:hunter2@[::1:8443/loom", "https://loom:***@[::1:8443/loom"),
+        ("https://loom:hunter2@host:port/loom", "https://loom:***@host:port/loom"),
+        ("https://loom:hunter2@host:99999/loom", "https://loom:***@host:99999/loom"),
+        ("loom:hunter2@host:port/loom", "loom:***@host:port/loom"),
+        ("https://loom:hun@ter2@host:port/loom", "https://loom:***@host:port/loom"),
+        ("loom:hun@ter2@[::1:8443", "loom:***@[::1:8443"),
     ],
 )
-def test_a_url_that_names_no_clickhouse_is_refused_without_its_password(url: str) -> None:
+def test_a_url_that_names_no_clickhouse_is_refused_without_its_password(
+    url: str, printed: str
+) -> None:
     with pytest.raises(MoveRefused) as e:
         move_ch.parse_clickhouse_url(url)
-    assert "hunter2" not in str(e.value)
+    assert str(e.value).endswith(f": {printed}")
+    assert "hun" not in str(e.value).replace("https://", "")
 
 
 def test_an_ipv6_host_is_described_in_brackets() -> None:
@@ -306,19 +312,30 @@ def test_a_read_with_final_hashes_each_aggregate_state_by_its_result() -> None:
 
 # What a read with FINAL hashes of an aggregate's result: one result whatever the order of
 # the merges, as `move_ch.row_hash` says, for sums over integers and decimals alone.
-_EXACT_RESULTS = {"any", "anyLast", "count", "max", "min", "sum", "uniqCombined"}
-_EXACT_RESULTS |= {"uniqCombined64", "uniqExact"}
+_EXACT_RESULTS = {"any", "anyLast", "count", "max", "min", "sum", "uniqExact"}
+_SKETCHES = {"uniqCombined", "uniqCombined64"}
+# Of each table that stores a sketch or an unhashed state, the column each write to it
+# raises, with its function: a sketch may read the same after a row folds in.
+_RAISED_BY_EACH_WRITE = {
+    # Each event the roll-up folds counts.
+    "agent_cost_rollup_daily": ("ops_state", "count"),
+    # Each refresh folds versions past the mark, which no key's watermark exceeds.
+    "memory_spelling_freq": ("ts_hwm", "max"),
+    # Each written turn counts in its month's document row (term 0).
+    "session_term_freq": ("rows", "sum"),
+}
 
 
 def test_every_aggregate_the_schema_stores_reads_the_same_after_any_merge() -> None:
     """An absorb records a collapsing unit's rows as a read with FINAL sees them, and after
     its Postgres commit a unit whose rows read otherwise refuses once the source wrote to
     its partition (`consolidate_ch._after_commit`). Each function the schema stores gives
-    one result whatever the order of the merges, or is left out of the hash with a `count`
-    state beside it, which each row folded into a key raises; a sum over floats would read
-    differently after a merge."""
-    classified = _EXACT_RESULTS | move_ch.UNHASHED_STATES | move_ch.SET_VALUED
+    one result whatever the order of the merges; a sum over floats would read differently
+    after a merge. A table whose state may read the same after a write, a sketch or one
+    left out of the hash, keeps a column each write raises."""
+    classified = _EXACT_RESULTS | _SKETCHES | move_ch.UNHASHED_STATES | move_ch.SET_VALUED
     seen: set[str] = set()
+    loose: set[str] = set()
     for name in tables():
         cols = columns(name)
         fns = {c: move_ch.aggregate_function(t) for c, t in cols.items()}
@@ -329,9 +346,12 @@ def test_every_aggregate_the_schema_stores_reads_the_same_after_any_merge() -> N
             assert fn in classified, f"{name}.{c}: classify {fn} for move_ch.row_hash"
             if fn == "sum":
                 assert "Float" not in cols[c], f"{name}.{c}: a float sum depends on merge order"
-        if set(fns.values()) & move_ch.UNHASHED_STATES:
-            assert "AggregateFunction(count)" in cols.values(), name
+        if set(fns.values()) & (_SKETCHES | move_ch.UNHASHED_STATES):
+            loose.add(name)
     assert move_ch.UNHASHED_STATES <= seen, "an unhashed state the schema no longer stores"
+    assert loose == set(_RAISED_BY_EACH_WRITE), "name the column each write raises"
+    for name, (column, fn) in _RAISED_BY_EACH_WRITE.items():
+        assert move_ch.aggregate_function(columns(name)[column]) == fn, f"{name}.{column}"
 
 
 def test_a_table_the_source_s_views_append_to_after_its_stop_sums_no_float() -> None:

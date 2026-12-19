@@ -313,9 +313,10 @@ instead of replacing:
   read with FINAL where the engine's merges collapse rows: a merge, and the org `''`
   marks a stopped source's refreshable views still append each minute, leave them so. That
   read hashes each aggregate state by its result (`move_ch.row_hash`), which no merge order
-  changes and each row folded into a key with something new moves; `quantiles`, which
-  samples, is left out beside a `count` state, and no table those views append to sums a
-  float (`tests/unit/test_deployment_move.py`).
+  changes. A `uniqCombined` sketch may read the same after a row folds in, and
+  `quantiles`, which samples, is left out, so each table that stores either also stores a
+  column every write to it raises (a `count`, a version watermark, a document count), and
+  no table those views append to sums a float (`tests/unit/test_deployment_move.py`).
   Once they read otherwise, it stands while the source took no write there: a TTL
   deletion changes them but raises no part's block number or mutation version
   (`Partition.mark`, kept in the unit's record), so the unit is recorded again as it
