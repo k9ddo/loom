@@ -10075,10 +10075,10 @@ in ClickHouse as before.
      swap, for a removal written in the last seconds before the exchange; a run stopped
      after both of its post-swap delta copies finishes with `--yes`, which runs it that
      way again. Loom Lite runs it before its copy; the runner skips it after the tool's
-     swap, where N-1 writes
-     on the new key. Its tombstone is never an edge's newest row under the old key, so it
-     changes no read there; a rerun on the old key writes nothing, and a repeat after the
-     swap writes rows the new key collapses. From the post-swap step on, every build reads
+     swap, where N-1 writes on the new key. Its tombstone is never an edge's newest row
+     under the old key, so it changes no read there; a rerun on the old key writes
+     nothing, and a repeat after the swap writes rows the new key collapses. From the
+     post-swap step on, every build reads
      an edge removed under the old key as removed. N reads an edge's rows as one edge
      (`operator_edges.collapse`): live while any author's row is live. N's `memory.link`
      refuses a self link with `SELF_LINK`, and its tombstone rescinds the caller's row

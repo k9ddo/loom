@@ -640,8 +640,8 @@ Upgrading to the first release after 1.4 does not roll: it is
      `post-swap delta rows:` lines, rows written during the exchange may be only in the old
      table. Run that rename first, then `--rollback --yes`, which copies the rows written
      since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again. A rollback
-     stopped part way names `--rollback --since <v> --yes` in its `next:` line: run it
-     before the drop.
+     stopped part way names `--rollback --resume --yes` in its `next:` line: run it
+     before the drop and before an erasure.
    - Some refusals wait for an earlier pending file. A `--yes` that stops on
      `does not restate its columns (differs on [...])` can need a column that file adds,
      as migration 272's rebuild of `operator_edges` needs migration 257's. A precheck can

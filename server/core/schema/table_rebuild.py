@@ -525,8 +525,7 @@ def guidance(
     *,
     steps: bool = False,
     settled: bool | None = True,
-    copied_back: bool | None = True,
-    since: int | None = None,
+    rolled_back: bool | None = True,
 ) -> str:
     """The next step from what the three names hold. `live` / `twin` / `pre`: None
     when the name is absent, else whether it holds the target layout; `run` is the
@@ -534,8 +533,8 @@ def guidance(
     old layout, whose run after a swap reads the rollback copy. `settled`, after a swap:
     True (the default) when the run that swapped ran its post-swap delta copies or the
     tool has none, False when this run stopped before them, None when it is not the run
-    that swapped, which alone knows. `copied_back`, after a rollback's exchange, likewise
-    for its copies back, `since` the version they start from. Pure."""
+    that swapped, which alone knows. `rolled_back`, after a rollback's exchange, likewise
+    for whether the rollback logged `ROLLED BACK:`. Pure."""
     tw, pr = f"loom.{table}{TWIN_SUFFIX}", f"loom.{table}{PRE_SUFFIX}"
     if live is None:
         return f"loom.{table} is absent: inspect {tw} and {pr} by hand before anything else"
@@ -578,20 +577,26 @@ def guidance(
     if live:
         return "on the target layout; nothing to do"
     if pre:
-        # The copies back bring the rows written to the new layout since the swap: until
-        # they ran, dropping it would lose those.
+        # The copies back bring the rows written to the new layout since the swap, and the
+        # rollback starts the live table's merges after them: until it finished, dropping
+        # the copy would lose those rows. An erasure of the live table does not reach the
+        # copy, so a resumed copy would bring its rows back.
         alone = f"rows written to the new layout since the swap may be only in {pr}"
-        if copied_back is False:
+        resume = (
+            f"`{run} --rollback --resume --yes`, before an erasure runs, whose rows it would "
+            "bring back"
+        )
+        if rolled_back is False:
             return (
-                f"rolled back, then stopped before its copies back: {alone}. "
-                f"`{run} --rollback --since {since} --yes` copies them, then "
+                f"the rollback stopped before `ROLLED BACK:`: {alone}, and the live table's "
+                f"merges may still be stopped. Finish it with {resume}; then "
                 f"`{run} --drop-pre-rebuild --yes` drops the new-layout copy"
             )
         dropped = f"rolled back: `{run} --drop-pre-rebuild --yes` drops the new-layout copy {pr}"
-        if copied_back is None:
+        if rolled_back is None:
             dropped += (
-                f" once the rollback logged `ROLLED BACK:`; before it {alone}, so run "
-                f"`{run} --rollback --since <v> --yes` first, <v> from its `rollback:` line"
+                f" once the rollback logged `ROLLED BACK:`; before it {alone}: finish it "
+                f"with {resume}"
             )
         return dropped
     if pre is not None:
