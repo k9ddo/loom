@@ -140,9 +140,14 @@ def hold_views(client: Any) -> None:
 
 # What a refresh leaves to a later one: the rows its source tables took this long before it
 # started (the widest of the views' lags, `agent_cost_rollup_refresh`'s 70 s).
+# not a setting: the views' SQL fixes the lag; another value waits for the wrong rows
 FOLD_LAG_S = 70
-# How long a last pass waits for a source's roll-ups before it goes on without them.
+# How long a last pass waits for a source's roll-ups before it goes on without them: that
+# lag and one refresh (every view refreshes each minute), with room for the refresh to run.
+# A view still behind then has stalled, and the run names it.
+# not a setting: the views' lag and schedule fix it
 SETTLE_S = 180.0
+# not a setting: how often the operator's terminal reads the refreshes again; no outcome changes
 _SETTLE_POLL_S = 5.0
 
 

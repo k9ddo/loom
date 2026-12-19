@@ -99,16 +99,21 @@ def test_an_empty_batch_sends_nothing() -> None:
 
 
 # A Postgres write of the table, in a file that names it: a literal insert, an insert
-# into a table named at run time, or a copy. The ClickHouse insert has no INSERT INTO.
-_WRITE = re.compile(r"INSERT\s+INTO\s+loom\.(memory_refusals\b|\{)|copy_records_to_table")
+# into a table named at run time, or a copy of records or of a stream. The ClickHouse
+# insert has no INSERT INTO.
+_WRITE = re.compile(r"INSERT\s+INTO\s+loom\.(memory_refusals\b|\{)|copy_(records_)?to_table")
 # The reviewed writers, by file and name: insert_postgres and the authority mover's refusal
 # insert (copy_refusals), which call hint_unmarked, and the hint statement itself. The
-# mover's `_scope_insert` names its table at run time, from the scope tables only.
+# mover's `_scope_insert` names its table at run time, from the scope tables only. An
+# absorb's Postgres copy brings each org's rows as the source holds them, a literal's
+# 'unmarked' hint or its mark with it.
 _WRITERS = {
     ("server/memory/store/refusals.py", "insert_postgres"),
     ("server/memory/store/refusals.py", "_UNMARKED"),
     ("server/cli/authority_mover.py", "_INSERT_REFUSALS"),
     ("server/cli/authority_mover.py", "_scope_insert"),
+    ("server/cli/consolidate_pg.py", "_copy"),
+    ("server/cli/consolidate_pg.py", "_copy_resealed"),
 }
 
 

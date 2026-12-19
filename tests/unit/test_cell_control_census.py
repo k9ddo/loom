@@ -234,7 +234,7 @@ GENERIC_SQL_EXCLUSIONS = {
         ("_copy_table", "ALTER TABLE", "{quoted(target.database)}"): 1,
         ("_copy_table", "DROP TABLE IF EXISTS", "{_staged(target, staging)}"): 1,
         ("create_staging", "DROP TABLE IF EXISTS", "{staging}"): 1,
-        ("_copy_partition", "TRUNCATE TABLE", "{staging}"): 1,
+        ("_copy_partition", "TRUNCATE TABLE", "{staged}"): 1,
         ("_copy_partition", "ALTER TABLE", "{quoted(target.database)}"): 2,
         ("_copy_relaid", "TRUNCATE TABLE", "{staging}"): 1,
         ("_copy_relaid", "ALTER TABLE", "{quoted(target.database)}"): 2,
@@ -247,7 +247,7 @@ GENERIC_SQL_EXCLUSIONS = {
     # source no longer holds; a cell refuses the absorb.
     "server/cli/consolidate_ch.py": {
         ("_Unit.absorb", "DROP TABLE IF EXISTS", "{self._q(staging)}"): 1,
-        ("_Unit._copy", "TRUNCATE TABLE", "{self._q(staging)}"): 1,
+        ("_Unit._stage_checked", "TRUNCATE TABLE", "{self._q(staging)}"): 1,
         ("_Unit._copy", "ALTER TABLE", "{self._q(self.table.name)}"): 1,
         ("_delete_orgs", "ALTER TABLE", "{move_ch.quoted(database)}"): 1,
     },

@@ -1226,6 +1226,9 @@ _NO_NOTES = {
     "fixed set of ops, not a transfer",
     "doctor.py": "hands the call to the client checks, which grade each probe: a fixed set "
     "of probes, not a transfer",
+    "instance_merge.py": "a transfer from a source that runs this build's release, checked "
+    "before the first op (`_same_release`): no field it is sent goes unapplied, and the "
+    "bundle it answers is checked against its plan",
     "up.py": "prints an example and sends nothing",
 }
 # In a module that prints the notes, the one function that puts an op on the wire.
