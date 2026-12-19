@@ -11660,14 +11660,15 @@ in ClickHouse as before.
 527. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
 528. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
 530. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+532. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
-     `295_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
+     `296_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
      Postgres migration `122_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
      `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
-     replica, in every deployment sharing the database, has a schema version below 295, or
+     replica, in every deployment sharing the database, has a schema version below 296, or
      no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
      absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
      not serve. `loom deployment move` and `loom instance absorb` are N's commands: each
