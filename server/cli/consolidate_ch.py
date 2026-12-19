@@ -65,12 +65,18 @@ BOTS = "machine_identities"
 CLEARED: Mapping[tuple[str, str], str] = {
     ("knowledge_sources", "approval_enc"): "approve each crawled source again",
 }
-# A column a refreshable view reads its watermark from across every org (`max(col)` of its
-# own table with no `org = ''` sentinel), set to this value on each row copied here: a
-# source's newer mark would move this deployment's past rows it has not folded yet, which
-# no refresh then folds (`tests/unit/test_absorb_tables.py`).
+# Columns set to this value on each row copied here (`tests/unit/test_absorb_tables.py`):
+# - a column a refreshable view reads its watermark from across every org (`max(col)` of
+#   its own table with no `org = ''` sentinel): a source's newer mark would move this
+#   deployment's past rows it has not folded yet, which no refresh then folds;
+# - the ledger's `ingested_at`, which the cost, spend and SLI roll-ups fold past and sum:
+#   a copied row the source took after this deployment's mark would be folded here as
+#   well as in the roll-ups copied with it, so no copied row is ever above the mark, and
+#   the copied roll-ups stay the only fold of it.
 RESET: Mapping[tuple[str, str], str] = {
     ("memory_exposure_breadth_hourly", "ts_hwm"): "toDateTime(0)",
+    ("agent_events", "ingested_at"): "toDateTime64(0, 3)",
+    ("agent_events_private", "ingested_at"): "toDateTime64(0, 3)",
 }
 
 
@@ -282,9 +288,11 @@ class Diverged(move_ch.MoveRefused):
     are served here: no run copies over either side, so a rerun refuses alike."""
 
 
-def bot_filter(dst: Any, database: str, orgs: Sequence[str]) -> Filter:
+def bot_filter(dst: Any, database: str, source_database: str, orgs: Sequence[str]) -> Filter:
     """The source bots an absorb copies: those under a name no other org's bot holds here,
-    and none that wields platform_admin, which reaches every org."""
+    and none that wields platform_admin, which reaches every org. A name is judged by its
+    latest version there, as a read with FINAL keeps it, so an older version of a bot since
+    made an admin, or moved to another org, is not copied as a bot of the orgs either."""
     held = [
         r[0]
         for r in dst.query(
@@ -293,7 +301,13 @@ def bot_filter(dst: Any, database: str, orgs: Sequence[str]) -> Filter:
             parameters={"orgs": list(orgs)},
         ).result_rows
     ]
-    return ("platform_admin = 0 AND name NOT IN {held_bots:Array(String)}", {"held_bots": held})
+    theirs = f"{move_ch.quoted(source_database)}.{BOTS}"
+    return (
+        f"platform_admin = 0 AND name IN (SELECT name FROM {theirs} FINAL "
+        "WHERE org IN {orgs:Array(String)} AND platform_admin = 0 "
+        "AND name NOT IN {held_bots:Array(String)})",
+        {"held_bots": held},
+    )
 
 
 def absorb_all(a: Absorb) -> AbsorbReport:
@@ -310,7 +324,7 @@ def absorb_all(a: Absorb) -> AbsorbReport:
         )
     sealed = sealed_columns()
     if BOTS in target_tables:
-        a.filters[BOTS] = bot_filter(dst, a.target.database, a.orgs)
+        a.filters[BOTS] = bot_filter(dst, a.target.database, a.source.database, a.orgs)
     done = recorded(dst, a.records or a.target.database, a.absorb_id)
     report = AbsorbReport()
     names = ordered((n for n in source_tables if n in target_tables), a.after_copy)
@@ -333,13 +347,12 @@ def absorb_all(a: Absorb) -> AbsorbReport:
 
 def absorb_telemetry(a: Absorb) -> AbsorbReport | None:
     """Absorb the orgs' rows of the source schema's SLI roll-up into this deployment's
-    (`move_ch.telemetry_database`), after `absorb_all` with the same run, recorded in the
-    schema's records; None where the source holds none. The roll-up lands as a late table
-    does, in the last pass and after the Postgres copy: this deployment folds none of the
-    orgs' ledger rows the absorb copies, all older than its own mark, so the copied minutes
-    are the only fold of them here. Its mark is a row of org '', which no absorb copies."""
-    if not a.final:
-        return None
+    (`move_ch.telemetry_database`), recorded in the schema's records under its alias; None
+    where the source holds none. It is content: copied in every pass, before the schema's
+    tables, so before the Postgres copy and the identity tables, and replaced by a later
+    pass until then. This deployment folds none of the ledger rows the absorb copies
+    (`RESET`), so the copied minutes are their only fold here; the mark is a row of org
+    '', which no absorb copies."""
     theirs = move_ch.telemetry_database(move_ch.connect(a.source), a.source.database)
     if theirs is None:
         return None
@@ -349,18 +362,16 @@ def absorb_telemetry(a: Absorb) -> AbsorbReport | None:
             f"this deployment holds no SLI roll-up beside {a.target.database}: run this "
             "build's migrations here"
         )
-    source = move_ch.in_database(a.source, theirs)
-    late = frozenset(org_tables(move_ch.connect(source), theirs))
     return absorb_all(
         replace(
             a,
-            source=source,
+            source=move_ch.in_database(a.source, theirs),
             target=move_ch.in_database(a.target, ours),
             records=a.target.database,
             alias=TELEMETRY,
             filters={},
             commit=None,
-            after_copy=late,
+            after_copy=frozenset(),
         )
     )
 
@@ -668,15 +679,10 @@ class _Unit:
                 self.src, self.dst, self._q(staging), cols, select, params, parts
             )
         written = 0
-        for part in [None] if parts is None else parts:  # in block order, as `copy_rows`
-            sql, args = select, params
-            if part is not None:
-                sql, args = f"{select} AND _part = {{_part:String}}", {**params, "_part": part}
+        for sql, args, settings in move_ch.part_reads(select, params, parts):
             rows = [
                 list(r)
-                for r in self.src.query(
-                    sql, parameters=args, settings=dict(move_ch.ordered_read(part))
-                ).result_rows
+                for r in self.src.query(sql, parameters=args, settings=dict(settings)).result_rows
             ]
             for i, col in enumerate(cols):
                 if col in self.resealed:

@@ -69,6 +69,8 @@ def test_a_bare_host_is_https() -> None:
         ("loom:hunter2@host:port/loom", "loom:***@host:port/loom"),
         ("https://loom:hun@ter2@host:port/loom", "https://loom:***@host:port/loom"),
         ("loom:hun@ter2@[::1:8443", "loom:***@[::1:8443"),
+        ("loom:hun://ter2@host:port/loom", "loom:***@host:port/loom"),
+        ("https://loom:hun://ter2@host:port/loom", "https://loom:***@host:port/loom"),
     ],
 )
 def test_a_url_that_names_no_clickhouse_is_refused_without_its_password(
@@ -494,14 +496,46 @@ class _Views:
         ({"t": "loom.agent_events_v2"}, "loom", None),
         ({"t": "`team-a`.agent_events"}, "team-a", "t"),
         ({}, "loom", None),
-        # Two views folding one ledger: neither is taken for it.
-        ({"t1": "loom.agent_events", "t2": "loom.agent_events"}, "loom", None),
     ],
 )
 def test_the_sli_roll_up_s_database_is_the_one_whose_view_folds_the_schema_s_ledger(
     views: dict[str, str], database: str, found: str | None
 ) -> None:
     assert move_ch.telemetry_database(_Views(views), database) == found
+
+
+def test_two_sli_roll_ups_folding_one_ledger_refuse_and_name_both() -> None:
+    views = _Views({"t2": "loom.agent_events", "t1": "loom.agent_events", "b_t": "b.agent_events"})
+    with pytest.raises(move_ch.MoveRefused, match=r"of t1, t2 all fold loom's ledger"):
+        move_ch.telemetry_database(views, "loom")
+
+
+_ONE = {"t": "loom.agent_events"}
+_TWO = {"t1": "loom.agent_events", "t2": "loom.agent_events"}
+
+
+@pytest.mark.parametrize(
+    ("there", "here", "refused"),
+    [
+        (_ONE, {}, "this deployment holds no SLI roll-up beside loom"),
+        (_TWO, _ONE, "of t1, t2 all fold loom's ledger"),
+        (_ONE, _TWO, "of t1, t2 all fold loom's ledger"),
+        ({}, _TWO, "of t1, t2 all fold loom's ledger"),
+        ({}, {}, None),
+        ({}, _ONE, None),
+        (_ONE, _ONE, None),
+    ],
+)
+def test_an_absorb_refuses_an_sli_roll_up_it_has_nowhere_to_take_before_any_copy(
+    there: dict[str, str], here: dict[str, str], refused: str | None
+) -> None:
+    from server.cli import instance_absorb as ia
+
+    if refused is None:
+        ia._check_roll_ups(_Views(there), "loom", _Views(here), "loom")
+        return
+    with pytest.raises(ia.AbsorbRefused, match=refused):
+        ia._check_roll_ups(_Views(there), "loom", _Views(here), "loom")
 
 
 class _Statements:
@@ -722,20 +756,24 @@ def _pg_tables() -> set[str]:
 
 
 def test_the_roll_up_wait_follows_the_appending_views_lag_and_schedule() -> None:
-    """`FOLD_LAG_S` is the widest lag an appending view of the loom database leaves to a
-    later refresh, and `SETTLE_S` covers it and one refresh: a migration that widens a lag
-    or slows a schedule fails here, as the last pass would stop waiting too soon."""
+    """`FOLD_LAG_S` is the widest lag an appending view of the schema or of the SLI
+    roll-up's database leaves to a later refresh, and `SETTLE_S` covers it and one refresh:
+    a migration that widens a lag or slows a schedule fails here, as the last pass would
+    stop waiting too soon."""
     lags: list[int] = []
     schedules: set[str] = set()
+    views: set[str] = set()
     for stmt in re.split(r";\s*\n", schema_text()):
         m = re.search(
-            r"CREATE MATERIALIZED VIEW (?:IF NOT EXISTS )?loom\.\S+\s+REFRESH (EVERY [^\n]*?) "
-            r"APPEND TO",
+            r"CREATE MATERIALIZED VIEW (?:IF NOT EXISTS )?(loom(?:_telemetry)?\.\S+)\s+"
+            r"REFRESH (EVERY [^\n]*?) APPEND TO",
             stmt,
         )
         if m:
-            schedules.add(m.group(1))
+            views.add(m.group(1))
+            schedules.add(m.group(2))
             lags += [int(n) for n in re.findall(r"toIntervalSecond\((\d+)\)", stmt)]
+    assert "loom_telemetry.sli_minute_refresh" in views
     assert lags and max(lags) == move_ch.FOLD_LAG_S
     assert schedules == {"EVERY 1 MINUTE"}
     assert move_ch.SETTLE_S >= move_ch.FOLD_LAG_S + 60

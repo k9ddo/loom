@@ -91,6 +91,8 @@ READ_SETTINGS: Mapping[str, Any] = {"max_execution_time": 0}
 # keeps another row. So a copy of such a table reads each source part on one thread, in
 # block order, and inserts it as a part of its own (`ordered_parts`, `copy_rows`).
 _ORDERED_READ: Mapping[str, Any] = {**READ_SETTINGS, "max_threads": 1}
+# A URL's scheme (RFC 3986), which a redaction keeps.
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _CHUNK = 1 << 20
 # A partition whose source parts changed while it was read is read again, this many times.
 _READ_TRIES = 5
@@ -257,15 +259,14 @@ def parse_clickhouse_url(url: str, password: str = "") -> ServerAddress:
 
 def _redacted(url: str) -> str:
     """`url` with its password masked, with or without a scheme. The user information runs
-    to the last `@`, as a password may hold one."""
-    scheme, sep, rest = url.partition("://")
-    if not sep:
-        scheme, rest = "", url
-    userinfo, at, tail = rest.rpartition("@")
-    user, colon, _password = userinfo.partition(":")
+    to the last `@`, as a password may hold one, and from a scheme only where one leads:
+    a password may hold `://` too."""
+    userinfo, at, tail = url.rpartition("@")
+    scheme = m.group(0) if (m := _SCHEME.match(userinfo)) else ""
+    user, colon, _password = userinfo[len(scheme) :].partition(":")
     if not (at and colon):
         return url
-    return f"{scheme}{sep}{user}:***@{tail}"
+    return f"{scheme}{user}:***@{tail}"
 
 
 def server_endpoint(address: ServerAddress) -> Endpoint:
@@ -384,7 +385,9 @@ def inventory(client: Any, database: str) -> dict[str, Table]:
 def telemetry_database(client: Any, database: str) -> str | None:
     """The database of the SLI roll-up the schema in `database` feeds: the one whose
     refresh view folds that schema's ledger (`agent_events`), as a schema outside `loom`
-    names its own (`ch_telemetry_database`). None where no view or more than one does."""
+    names its own (`ch_telemetry_database`); None where no view does. Refused where more
+    than one does, as after `LOOM_CH_TELEMETRY_DATABASE` changed: which holds the minutes
+    the deployment reads is not the store's to say."""
     ledger = re.compile(
         rf"(?<![\w`.-])(?:{re.escape(database)}|{re.escape(quoted(database))})\.agent_events\b"
     )
@@ -397,7 +400,12 @@ def telemetry_database(client: Any, database: str) -> str | None:
         ).result_rows
         if ledger.search(str(query))
     }
-    return found.pop() if len(found) == 1 else None
+    if len(found) > 1:
+        raise MoveRefused(
+            f"the SLI roll-ups of {', '.join(sorted(found))} all fold {database}'s ledger: "
+            f"drop `{_SLI_VIEW}` in each database LOOM_CH_TELEMETRY_DATABASE does not name"
+        )
+    return found.pop() if found else None
 
 
 def in_database(endpoint: Endpoint, database: str) -> Endpoint:
@@ -655,10 +663,17 @@ def ordered_parts(
     ]
 
 
-def ordered_read(part: str | None) -> Mapping[str, Any]:
-    """The settings of a source read: of one part, on one thread, so its rows keep their
-    order (`ordered_parts`)."""
-    return READ_SETTINGS if part is None else _ORDERED_READ
+def part_reads(
+    select: str, params: Mapping[str, Any], parts: list[str] | None
+) -> Iterator[tuple[str, dict[str, Any], Mapping[str, Any]]]:
+    """The source reads of a copy, as (statement, parameters, settings): one, or with
+    `parts` (`ordered_parts`) one per part in that order, on one thread so its rows keep
+    their order. `select` ends in its WHERE clause."""
+    if parts is None:
+        yield select, dict(params), READ_SETTINGS
+        return
+    for part in parts:
+        yield f"{select} AND _part = {{_part:String}}", {**params, "_part": part}, _ORDERED_READ
 
 
 def copy_rows(
@@ -675,14 +690,11 @@ def copy_rows(
     each, each its own insert: the copy's parts keep the source's block order. `select`
     ends in its WHERE clause."""
     written = 0
-    for part in [None] if parts is None else parts:
-        sql, args = select, dict(params)
-        if part is not None:
-            sql, args = f"{select} AND _part = {{_part:String}}", {**args, "_part": part}
+    for sql, args, settings in part_reads(select, params, parts):
         summary = dst.raw_insert(
             table=into,
             column_names=columns,
-            insert_block=stream(src, sql, args, ordered_read(part)),
+            insert_block=stream(src, sql, args, settings),
             fmt="Native",
             settings=dict(INSERT_SETTINGS),
         )

@@ -239,26 +239,40 @@ instead of replacing:
   and fires no materialized view; the views' own tables are copied as tables. A table the
   two sides partition differently is copied whole.
 - **Roll-ups.** A refreshable view folds its source tables into its own table past a
-  watermark. Most keep the watermark in a sentinel row of org `''`, which no absorb
-  copies; one that reads it as the largest value across every org's rows has that column
-  set to the epoch on each row copied (`RESET`), so a source's newer mark cannot move
-  this deployment's past rows it has not folded. This deployment's views fold none of the
-  copied base rows older than its watermark, so the copied roll-ups must hold the source's
-  last rows: the last pass first waits, up to three minutes, until each of the source's
-  appending views refreshed at least `FOLD_LAG_S` after its last process stopped
-  (`move_ch.settle_roll_ups`), and names any still behind.
-- **The SLI roll-up.** The orgs' rows of `sli_minute`, in the database beside each
-  schema (as in a move), are absorbed after the schema's tables in the last pass alone,
-  as a late table, so after the Postgres copy where there is one
-  (`consolidate_ch.absorb_telemetry`). This deployment folds none of the orgs' ledger rows
-  the absorb copies, all older than its mark, so the copied minutes are their only fold
-  here; the mark is a row of org `''`, which no absorb copies.
+  watermark, and the absorb copies both. Most keep the watermark in a sentinel row of org
+  `''`, which no absorb copies; one that reads it as the largest value across every org's
+  rows has that column set to the epoch on each row copied (`RESET`), so a source's newer
+  mark cannot move this deployment's past rows it has not folded. This deployment's views
+  may fold a copied row beside the roll-up of it copied from the source, and it must count
+  once:
+  - The cost, spend and SLI roll-ups sum the ledger's rows taken past their mark
+    (`agent_events.ingested_at`, `agent_events_private.ingested_at`). A row the source took
+    after this deployment's mark would be folded here a second time, so each copied ledger
+    row is taken at the epoch here (`RESET`), below every mark: the source's roll-ups stay
+    its only fold, and a copied row's `ingested_at` reads the epoch here.
+  - The memory roll-ups fold past a value the source wrote (a memory's version, an
+    exposure's time) and keep distinct sets, maxima or a row's latest version, which a
+    second fold of a row leaves as they were (`tests/unit/test_absorb_tables.py`).
+
+  The copied roll-ups must then hold the source's last rows: the last pass first waits, up
+  to three minutes, until each of the source's appending views refreshed at least
+  `FOLD_LAG_S` after its last process stopped (`move_ch.settle_roll_ups`), and names any
+  still behind.
+
+- **The SLI roll-up.** The orgs' rows of `sli_minute`, in the database beside each schema
+  (as in a move), are content: each pass absorbs them first, so before the Postgres copy
+  and the identity tables, recorded in the schema's records under the `loom_telemetry`
+  alias (`consolidate_ch.absorb_telemetry`). Its mark is a row of org `''`, which no
+  absorb copies. Each pass refuses before any copy where this deployment holds no SLI
+  roll-up and the source does, or where more than one database's view folds either
+  side's ledger (`instance_absorb._check_roll_ups`).
 - **Values tied to a deployment.** A credential sealed under the source's root secret is
   opened with it and sealed again under this one's (`secrets_at_rest.sealed_from`); the
   crawl approval names the source's scope and signing authority and is cleared. A bot is
   keyed by name across the deployment, so one is copied only under a name no other org's
-  bot holds here, and never one that wields platform_admin, which reaches every org. Values
-  derived from the org's name (person tags, personal collection names, suppression hashes,
+  bot holds here, and never one that wields platform_admin, which reaches every org, each
+  judged by the version of it a read with `FINAL` keeps on the source: an older version of
+  a bot since made an admin, or moved to another org, stays behind too. Values derived from the org's name (person tags, personal collection names, suppression hashes,
   `audit_log.row_hash`) stay valid because the org keeps its name; renaming an org on the
   way in would have to recompute each of them, so a rename goes through
   `loom instance merge`.
@@ -328,9 +342,10 @@ instead of replacing:
   marks a stopped source's refreshable views still append each minute, leave them so. That
   read hashes each aggregate state by its result (`move_ch.row_hash`), which no merge order
   changes. A `uniqCombined` sketch may read the same after a row folds in, and
-  `quantiles`, which samples, is left out, so each table that stores either also stores a
-  column every write to it raises (a `count`, a version watermark, a document count), and
-  no table those views append to sums a float (`tests/unit/test_deployment_move.py`).
+  `quantiles` and `quantilesTDigest`, which sample, are left out, so each table that
+  stores one also stores a column every write to it raises (a `count`, a version
+  watermark, a document count, the SLI roll-up's `requests`), and no table those views
+  append to sums a float (`tests/unit/test_deployment_move.py`).
   Once they read otherwise, it stands while the source took no write there: a TTL
   deletion changes them but raises no part's block number or mutation version
   (`Partition.mark`, kept in the unit's record), so the unit is recorded again as it

@@ -344,6 +344,7 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
     monkeypatch.setattr(ia._Landing, "_track_orgs", lambda self, done, committed, say: None)
     monkeypatch.setattr(absorb_objects, "here", lambda: None)
     monkeypatch.setattr(cc, "absorb_all", lambda a: seen.append(a) or cc.AbsorbReport())
+    monkeypatch.setattr(cc, "absorb_telemetry", lambda a: seen.append("sli") or None)
     endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
     landing = ia._Landing(
         there=(object(), endpoint),
@@ -357,7 +358,9 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
     request = ia.Request(clickhouse="http://source:8123", live=True, dry_run=False)
     lines: list[str] = []
     landing.run(request, {}, {}, lines.append, lambda: False)
-    (a,) = seen
+    # The SLI roll-up first, in a pass while the source serves too.
+    sli, a = seen
+    assert sli == "sli"
     assert a.after_copy == (frozenset(absorb_objects.CH_TABLES) if postgres else frozenset())
     assert (a.commit is not None) == postgres
     waits = "Postgres, the originals' rows, accounts" if postgres else "accounts"
@@ -374,7 +377,13 @@ def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_las
     from server.cli import instance_absorb as ia
 
     names = ("memory", "document_blobs", "namespaces")
-    monkeypatch.setattr(cc, "org_tables", lambda client, db: dict.fromkeys(names))
+    sli = "team_telemetry"
+    monkeypatch.setattr(move_ch, "telemetry_database", lambda client, db: sli)
+    monkeypatch.setattr(
+        cc,
+        "org_tables",
+        lambda client, db: {"sli_minute": None} if db == sli else dict.fromkeys(names),
+    )
     monkeypatch.setattr(cc, "org_tally", lambda client, db, table, orgs, part: (2, 0))
     monkeypatch.setattr(cc, "sealed_columns", dict)
     lines: list[str] = []
@@ -387,4 +396,5 @@ def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_las
         expected = ["  memory: 2 rows", accounts, f"  document_blobs: 2 rows{last}"]
     else:
         expected = ["  document_blobs: 2 rows", "  memory: 2 rows", accounts]
-    assert lines[1:4] == expected
+    # The SLI roll-up first, under its alias, in every pass.
+    assert lines[1:6] == ["  loom_telemetry.sli_minute: 2 rows", *expected, "  8 rows in all"]

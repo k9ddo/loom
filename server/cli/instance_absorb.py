@@ -202,8 +202,26 @@ def _checked(request: Request, say: Say) -> _Checked:
     except move_ch.MoveRefused as e:
         raise AbsorbRefused(str(e)) from None
     _check_versions(src, source.database, dst, target.database, pg_side)
+    _check_roll_ups(src, source.database, dst, target.database)
     held_there = _held_there(src, source.database, pg_side)
     return _Checked((src, source), (dst, target), pg_side, deployment_id, held_there)
+
+
+def _check_roll_ups(src: Any, source_db: str, dst: Any, target_db: str) -> None:
+    """Refuse a source whose SLI roll-up this deployment has nowhere to take, or either
+    side where more than one database's roll-up folds the schema's ledger."""
+    from server.cli import move_ch
+
+    try:
+        theirs = move_ch.telemetry_database(src, source_db)
+        ours = move_ch.telemetry_database(dst, target_db)
+    except move_ch.MoveRefused as e:
+        raise AbsorbRefused(str(e)) from None
+    if theirs is not None and ours is None:
+        raise AbsorbRefused(
+            f"this deployment holds no SLI roll-up beside {target_db}: run this build's "
+            "migrations here"
+        )
 
 
 def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda: False) -> Outcome:
@@ -440,9 +458,10 @@ class _Landing:
                 "processes stopped: their roll-ups of what it took last stay behind"
             )
         try:
+            sli = cc.absorb_telemetry(a)
             report = cc.absorb_all(a)
-            if sli := cc.absorb_telemetry(a):
-                report.tables += sli.tables
+            if sli:
+                report.tables[:0] = sli.tables
         except cc.Diverged as e:
             raise AbsorbRefused(str(e)) from None
         except (move_ch.MoveRefused, RuntimeError, objects.ObjectStoreError) as e:
@@ -881,15 +900,24 @@ def _plan(
     *,
     postgres: bool = False,
 ) -> None:
-    """Print the rows each table brings, those a pass while the source serves leaves to
-    the last run marked: the identity tables, and under the Postgres authority
-    (`postgres`) the originals' tables too (`Absorb.after_copy`)."""
+    """Print the rows each table brings, the SLI roll-up's included, those a pass while the
+    source serves leaves to the last run marked: the identity tables, and under the
+    Postgres authority (`postgres`) the originals' tables too (`Absorb.after_copy`)."""
     from server.cli import consolidate_ch as cc
+    from server.cli import move_ch
+    from server.core.ch_names import TELEMETRY
 
     tables = cc.org_tables(src, source.database)
     late = set(absorb_objects.CH_TABLES) if postgres else set()
     say(f"absorb {', '.join(orgs)} from {source.describe}{' (resuming)' if resuming else ''}")
     total = 0
+    if sli := move_ch.telemetry_database(src, source.database):
+        # Copied first in each pass (`consolidate_ch.absorb_telemetry`).
+        for name, table in cc.org_tables(src, sli).items():
+            n, _ = cc.org_tally(src, sli, table, orgs, None)
+            if n:
+                total += n
+                say(f"  {TELEMETRY}.{name}: {n:,} rows")
     for name in cc.ordered(tables, late):
         n, _ = cc.org_tally(src, source.database, tables[name], orgs, None)
         if n:

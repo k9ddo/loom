@@ -117,8 +117,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
 loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source-secret-file team-a.key --apply
 ```
 
-- **While the team works.** `--live --apply` copies while the source serves, and holds
-  back its accounts, grants and sign-in links, so nobody signs in to an org still landing.
+- **While the team works.** `--live --apply` copies while the source serves, its
+  service-level minutes included, and holds back its accounts, grants and sign-in links,
+  so nobody signs in to an org still landing.
   Run it as often as wanted: each run copies again only the partitions whose parts
   changed. Without `--org` it brings every org the source holds, an org created there
   between runs included; a run that names every org the source holds is the same absorb.
@@ -131,9 +132,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
 - **The cutover.** With every process of the source stopped, `--apply` waits, up to three
   minutes after the stop, for the source's roll-ups (costs, search statistics, service
   levels) to fold what it took last, copies what changed since the last run, lands the
-  accounts, grants, sign-in links and the orgs' service-level minutes, and checks each table's rows of the orgs by count and hash against
-  the source's. A run that stops resumes where it
-  stopped; a run after the cutover copies nothing. Once no active org of the source is
+  accounts, grants and sign-in links, and checks each table's rows of the orgs by count
+  and hash against the source's. A run that stops resumes where it stopped; a run after
+  the cutover copies nothing. Once no active org of the source is
   left, the source records that it moved and refuses to start; `loom deployment move
 --release-source` on it undoes that.
 - **One org at a time.** With `--org`, the source keeps serving its other orgs after the

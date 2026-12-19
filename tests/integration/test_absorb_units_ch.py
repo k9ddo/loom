@@ -5,8 +5,9 @@ there is one, and a late table lands beside what this deployment wrote of the or
 once. Before it, a lightweight update on the source copies its partition again. An
 aggregate state is judged by its result: a row folded into a key with something new is a
 write, before the commit and after it. Of one key's rows in several unmerged source parts,
-the copy keeps the one the source's engine keeps. The orgs' minutes of the SLI roll-up
-beside the schema land in the last pass.
+the copy keeps the one the source's engine keeps, and a bot is judged by the version it
+keeps. The orgs' minutes of the SLI roll-up beside the schema land in every pass, and this
+deployment folds none of the ledger rows an absorb copies.
 
 Databases of their own on the test's ClickHouse stand for the source's and this
 deployment's; each is dropped after."""
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import pytest
@@ -258,26 +259,76 @@ def test_a_key_in_several_unmerged_source_parts_lands_as_the_source_reads_it(
     assert move_ch.connect(here).query(read.format(db=here.database)).result_rows == [(4,)]
 
 
+def test_a_bot_is_judged_by_its_latest_version_on_the_source(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    """Of one bot's rows in unmerged source parts, the filter keeps a name by the version a
+    read with FINAL keeps: a bot since made a platform admin, or moved to another org, is
+    not copied, and the copy reads as the source with FINAL; one since made no admin is,
+    at that version. A name another org's bot holds here stays behind."""
+    there, here = stores
+    cols = ["name", "org", "platform_admin", "version"]
+    for e in stores:
+        move_ch.connect(e).command(
+            f"CREATE TABLE `{e.database}`.{cc.BOTS} (name String, org String, "
+            "platform_admin UInt8, version UInt64) ENGINE = ReplacingMergeTree(version) "
+            "ORDER BY name"
+        )
+    src, dst = move_ch.connect(there), move_ch.connect(here)
+    for table, rows in (
+        (there, [("ci", "acme", 0, 1), ("moved", "acme", 0, 1), ("admin", "acme", 1, 1)]),
+        (there, [("ci", "acme", 1, 2), ("moved", "other", 0, 2), ("admin", "acme", 0, 2)]),
+        (there, [("kept", "acme", 0, 1), ("taken", "acme", 0, 1)]),
+        (here, [("taken", "globex", 0, 1)]),
+    ):
+        move_ch.connect(table).insert(
+            f"{table.database}.{cc.BOTS}", rows, column_names=cols, settings={"async_insert": 0}
+        )
+    parts = f"SELECT count() FROM system.parts WHERE database = '{there.database}' AND active"
+    assert src.query(f"{parts} AND table = '{cc.BOTS}'").result_rows == [(3,)]
+    a = cc.Absorb(there, here, ORGS, uuid.uuid4().hex[:8], "absorb:it:*", None, progress=print)
+    a.filters[cc.BOTS] = cc.bot_filter(dst, here.database, there.database, ORGS)
+    source = move_ch.inventory(src, there.database)[cc.BOTS]
+    target = move_ch.inventory(dst, here.database)[cc.BOTS]
+    tr = cc.TableReport(cc.BOTS)
+    cc._Unit(a, src, dst, source, target, None).absorb({}, tr)
+    assert tr.rows == 2
+    assert dst.query(
+        f"SELECT {', '.join(cols)} FROM `{here.database}`.{cc.BOTS} FINAL ORDER BY name"
+    ).result_rows == [("admin", "acme", 0, 2), ("kept", "acme", 0, 1), ("taken", "globex", 0, 1)]
+
+
 @pytest.fixture
 def with_telemetry(
     ch_client: Any, stores: tuple[move_ch.Endpoint, move_ch.Endpoint]
 ) -> Iterator[tuple[move_ch.Endpoint, move_ch.Endpoint]]:
     """Each store with a ledger and, in a database of its own, an SLI roll-up whose view
-    folds it."""
+    folds the ledger's rows taken past its mark, as `sli_minute_refresh` does; the view
+    refreshes when a test says so."""
     names = [f"{e.database}_sli" for e in stores]
     try:
         for store, name in zip(stores, names, strict=True):
             ch_client.command(
-                f"CREATE TABLE `{store.database}`.agent_events (org String, ts DateTime) "
-                "ENGINE = MergeTree ORDER BY ts"
+                f"CREATE TABLE `{store.database}`.agent_events (org String, ts DateTime64(3), "
+                "ingested_at DateTime64(3) DEFAULT now64(3)) ENGINE = MergeTree "
+                "PARTITION BY toYYYYMM(ts) ORDER BY (org, ts)"
             )
             ch_client.command("CREATE DATABASE {db:Identifier}", parameters={"db": name})
             ch_client.command(f"CREATE TABLE `{name}`.sli_minute AS loom_telemetry.sli_minute")
+            # Each refresh folds the rows taken since the last one's mark and appends its
+            # own, of org '': the first refresh runs as the view is created.
             ch_client.command(
-                f"CREATE MATERIALIZED VIEW `{name}`.sli_minute_refresh TO `{name}`.sli_minute "
-                "AS SELECT toStartOfMinute(ts) AS minute, 'interactive' AS slo_class, org, "
-                f"toUInt64(1) AS requests FROM `{store.database}`.agent_events"
+                f"CREATE MATERIALIZED VIEW `{name}`.sli_minute_refresh REFRESH EVERY 1 YEAR "
+                f"APPEND TO `{name}`.sli_minute AS WITH (SELECT max(ingested_hwm) FROM "
+                f"`{name}`.sli_minute WHERE slo_class = '') AS folded, now64(3) AS fold_to "
+                "SELECT toStartOfMinute(ts) AS minute, 'interactive' AS slo_class, org, "
+                "count() AS requests, fold_to AS ingested_hwm "
+                f"FROM `{store.database}`.agent_events "
+                "WHERE ingested_at > ifNull(folded, toDateTime64(0, 3)) AND ingested_at <= fold_to "
+                "GROUP BY minute, org UNION ALL SELECT toStartOfMinute(now()) AS minute, "
+                "'' AS slo_class, '' AS org, toUInt64(0) AS requests, now64(3) AS ingested_hwm"
             )
+            ch_client.command(f"SYSTEM WAIT VIEW `{name}`.sli_minute_refresh")
         yield stores
     finally:
         for name in names:
@@ -300,50 +351,90 @@ def _minute(endpoint: move_ch.Endpoint, org: str, slo_class: str, days: int) -> 
 
 
 def _minutes(endpoint: move_ch.Endpoint) -> list[tuple[Any, ...]]:
+    """The roll-up's rows; a refresh's mark holds no latency, whose quantiles read NaN, so
+    they are compared as text."""
     return [
         tuple(r)
         for r in move_ch.connect(endpoint)
         .query(
-            "SELECT org, slo_class, minute, requests, finalizeAggregation(latency), ingested_hwm "
+            "SELECT org, slo_class, minute, requests, toString(finalizeAggregation(latency)), "
+            "ingested_hwm "
             f"FROM `{endpoint.database}_sli`.sli_minute FINAL ORDER BY org, slo_class, minute"
         )
         .result_rows
     ]
 
 
-@pytest.mark.parametrize("committed", [False, True])
-def test_the_orgs_minutes_of_the_sli_roll_up_land_in_the_last_pass(
-    with_telemetry: tuple[move_ch.Endpoint, move_ch.Endpoint], committed: bool
+def _refresh(endpoint: move_ch.Endpoint) -> None:
+    view = f"`{endpoint.database}_sli`.sli_minute_refresh"
+    client = move_ch.connect(endpoint)
+    client.command(f"SYSTEM REFRESH VIEW {view}")
+    client.command(f"SYSTEM WAIT VIEW {view}")
+
+
+def test_the_orgs_minutes_of_the_sli_roll_up_land_in_every_pass(
+    with_telemetry: tuple[move_ch.Endpoint, move_ch.Endpoint],
 ) -> None:
     """Older than the ledger's 31 days a refold reads, a minute is held by the roll-up alone.
-    This deployment folds none of the orgs' ledger rows the absorb copies, older than its
-    own mark, so the copied minutes are their only fold here; the source's mark, of org
-    '', stays behind."""
+    A pass while the source serves copies the orgs' minutes, the source's mark, of org '',
+    staying behind; a later pass finds them recorded, after the Postgres copy too, from
+    when a minute the source took since is its write."""
     there, here = with_telemetry
     for days in (200, 1):
         _minute(there, "acme", "interactive", days)
         _minute(there, "globex", "interactive", days)
     _minute(there, "", "", 0)
     _minute(here, "initech", "interactive", 1)
-    _minute(here, "", "", 0)
     ours = _minutes(here)
 
-    def run(final: bool) -> cc.AbsorbReport | None:
+    def run(final: bool, committed: bool = False) -> cc.AbsorbReport | None:
         a = cc.Absorb(there, here, ORGS, uuid.uuid4().hex[:8], "absorb:it:*", None, final=final)
         a.committed = committed
         a.progress = print
         return cc.absorb_telemetry(a)
 
-    # A pass while the source serves holds the roll-up back.
-    assert run(final=False) is None
-    assert _minutes(here) == ours
-    report = run(final=True)
-    assert report is not None and report.rows == 2
     acme = [r for r in _minutes(there) if r[0] == "acme"]
+    report = run(final=False)
+    assert report is not None and report.rows == 2
     assert _minutes(here) == sorted([*ours, *acme])
     done = cc.recorded(move_ch.connect(here), here.database, "absorb:it:*")
     assert {t for t, _ in done} == {"loom_telemetry.sli_minute"}
-    # A rerun finds the minutes recorded and copies none again.
-    again = run(final=True)
-    assert again is not None and again.rows == 0
+    for committed in (False, True):
+        again = run(final=True, committed=committed)
+        assert again is not None and again.rows == 0
+    _minute(there, "acme", "interactive", 1)
+    with pytest.raises(cc.Diverged, match=r"loom_telemetry\.sli_minute"):
+        run(final=True, committed=True)
     assert _minutes(here) == sorted([*ours, *acme])
+
+
+def test_this_deployment_folds_none_of_the_ledger_rows_an_absorb_copies(
+    with_telemetry: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    """The source took the orgs' last requests after this deployment's mark: copied as
+    taken, this deployment's next refresh would fold them beside the source's minutes of
+    them. Each copied row is taken at the epoch (`RESET`), so the source's minutes stay
+    their only fold here."""
+    there, here = with_telemetry
+    src, dst = move_ch.connect(there), move_ch.connect(here)
+    src.command(
+        f"INSERT INTO `{there.database}`.agent_events (org, ts) "
+        "SELECT 'acme', now64(3) - toIntervalSecond(number) FROM numbers(5)",
+        settings={"async_insert": 0},
+    )
+    _refresh(there)
+    acme = [r for r in _minutes(there) if r[0] == "acme"]
+    assert sum(r[3] for r in acme) == 5
+    a = cc.Absorb(there, here, ORGS, uuid.uuid4().hex[:8], "absorb:it:*", None, progress=print)
+    tr = cc.TableReport("agent_events")
+    source = move_ch.inventory(src, there.database)["agent_events"]
+    target = move_ch.inventory(dst, here.database)["agent_events"]
+    cc._Unit(a, src, dst, source, target, None).absorb({}, tr)
+    assert tr.rows == 5
+    assert dst.query(
+        f"SELECT count(), max(ingested_at) FROM `{here.database}`.agent_events"
+    ).result_rows == [(5, datetime(1970, 1, 1))]
+    assert cc.absorb_telemetry(a) is not None
+    _refresh(here)
+    got = [r for r in _minutes(here) if r[0] == "acme"]
+    assert [r[:4] for r in got] == [r[:4] for r in acme]

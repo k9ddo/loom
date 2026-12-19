@@ -107,11 +107,77 @@ def _watermarks_across_orgs() -> set[tuple[str, str]]:
     return out
 
 
+def _appending_views() -> dict[str, str]:
+    """Each refreshable view that appends to a table, of the schema or of the SLI roll-up's
+    database, by name: its statement."""
+    out = {}
+    for stmt in re.split(r";\s*\n", SCHEMA.read_text()):
+        m = re.search(
+            r"CREATE MATERIALIZED VIEW (?:IF NOT EXISTS )?(loom(?:_telemetry)?\.\w+)\s+"
+            r"REFRESH [^\n]* APPEND TO",
+            stmt,
+        )
+        if m:
+            out[m.group(1)] = stmt
+    return out
+
+
+def _columns(table: str) -> set[str]:
+    m = re.search(
+        rf"CREATE TABLE (?:IF NOT EXISTS )?loom\.{table}\s*\((.*?)\n\)\s*\nENGINE",
+        SCHEMA.read_text(),
+        re.S,
+    )
+    assert m, table
+    return set(re.findall(r"^\s*`(\w+)`", m.group(1), re.M))
+
+
+def _ledgers_folded_past_intake() -> set[tuple[str, str]]:
+    """(table, `ingested_at`) of each table with an `org` column a view folds past a mark
+    of when this deployment took its rows."""
+    out = set()
+    for stmt in _appending_views().values():
+        if "ingested_at > " in stmt:
+            for t in set(re.findall(r"FROM loom\.(\w+)", stmt)) & set(_org_tables()):
+                if "ingested_at" in _columns(t):
+                    out.add((t, "ingested_at"))
+    return out
+
+
 def test_a_watermark_read_across_orgs_is_reset_on_every_row_an_absorb_copies() -> None:
     # memory_doc_stats and the other roll-ups keep theirs in a sentinel row of org '',
     # which no absorb copies.
-    assert _watermarks_across_orgs() == set(cc.RESET)
+    assert _watermarks_across_orgs() | _ledgers_folded_past_intake() == set(cc.RESET)
     assert ("memory_exposure_breadth_hourly", "ts_hwm") in cc.RESET
+
+
+def test_a_ledger_a_roll_up_sums_past_its_intake_is_taken_at_the_epoch_when_copied() -> None:
+    """The cost, spend and SLI roll-ups sum the ledger rows taken since their mark. A
+    copied row taken as the source took it is above this deployment's mark when the source
+    took it last, and folded here beside the source's roll-up of it, which the absorb
+    copies too: taken at the epoch, it is below every mark."""
+    folded = _ledgers_folded_past_intake()
+    assert folded == {("agent_events", "ingested_at"), ("agent_events_private", "ingested_at")}
+    assert {cc.RESET[k] for k in folded} == {"toDateTime64(0, 3)"}
+    views = {v for v, stmt in _appending_views().items() if "ingested_at > " in stmt}
+    assert views == {
+        "loom.agent_cost_rollup_refresh",
+        "loom.agent_spend_hourly_refresh",
+        "loom_telemetry.sli_minute_refresh",
+    }
+
+
+def test_a_roll_up_folding_past_a_mark_the_source_sets_counts_a_row_folded_twice_once() -> None:
+    """A view that folds by a value the source wrote (a memory's version, an exposure's
+    time) can fold a copied row here beside the roll-up of it copied from the source. Each
+    keeps distinct sets, maxima or a row's latest version, which a second fold leaves as
+    they were; a sum or a count would count the row twice, so a summing view folds past
+    `ingested_at`, which a copy resets."""
+    others = {v: s for v, s in _appending_views().items() if "ingested_at > " not in s}
+    assert len(others) >= 5
+    for view, stmt in others.items():
+        body = stmt.replace("HAVING count() > 0", "")  # a guard against an empty fold
+        assert not re.findall(r"\b(?:sum|count|avg|quantile)\w*\(", body), view
 
 
 def test_a_reset_column_is_set_in_the_copy_and_left_out_of_its_tallies() -> None:
