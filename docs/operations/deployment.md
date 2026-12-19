@@ -1044,9 +1044,9 @@ keep the fake LLM.
   `GEMINI_API_KEY` or `GOOGLE_API_KEY`) refuses to start: the server and workers log the
   key and stop once the configuration saved in Settings → Models & keys is loaded, and
   `loom doctor` reports `embedder_key_missing`, an error unless a saved configuration
-  serves instead. An LLM without its key falls
-  back to the fake client and reports `llm_key_missing`, a warn that
-  `LOOM_REQUIRE_REAL_PROVIDERS=true` makes an error (`/v1/health` then reads
+  serves instead, or a warn when the doctor cannot read the saved configurations. An LLM
+  without its key falls back to the fake client and reports `llm_key_missing`, a warn
+  that `LOOM_REQUIRE_REAL_PROVIDERS=true` makes an error (`/v1/health` then reads
   `status: degraded`). A `compatible` embedding endpoint takes `LOOM_EMBEDDING_API_KEY`
   only if it asks for one.
 - **Fallback.** `LOOM_LLM_FALLBACK_MODEL` names a second model (any provider) that

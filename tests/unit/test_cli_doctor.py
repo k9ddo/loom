@@ -394,6 +394,34 @@ def test_under_postgres_a_clickhouse_no_server_booted_fails_the_missing_key(
     assert not client.connected
 
 
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize(
+    "authority",
+    [
+        DatabaseError("Code: 210. DB::NetException: Connection reset by peer. (NETWORK_ERROR)"),
+        {"authority": "clickhouse", "epoch": 1, "deployment_id": "d1"},
+        {"authority": "migrating", "epoch": 2, "deployment_id": "d1"},
+    ],
+    ids=["record-unread", "clickhouse-record", "migrating-record"],
+)
+def test_under_postgres_an_authority_record_the_doctor_cannot_use_is_not_read_as_none(
+    monkeypatch: pytest.MonkeyPatch, authority: Exception | dict[str, Any]
+) -> None:
+    """Only a missing record or table means no boot saved anything. A record read that
+    fails, or one naming another authority, cannot say whether a configuration serves:
+    the line warns, and no configuration is read."""
+    from server.cli import doctor
+    from server.core import pg
+
+    client = _ConfigurationCH([{"state": "active"}], authority=authority)
+    _keyless_environment(monkeypatch, client)
+    monkeypatch.setattr(pg, "enabled", lambda: True)
+
+    assert doctor._doctor_models_served() is None
+    assert client.sql == []
+    assert not client.connected
+
+
 def test_doctor_reports_jwt_secret_status(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
