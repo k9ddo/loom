@@ -10,10 +10,13 @@ import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
+from server.code.app.index.embed_text import clip_for_embedding
 from server.code.domain.extract.lang_reference import unembedded_by_design
 from server.core.repo_base import _CHClient
+from server.embedding._provider import CutPath
+from server.embedding.documents import fit_inputs
 from server.embedding.embedder import Embedder
 from server.insights.app.provider_rebuild_target import RebuildEmbedder
 from server.insights.domain.provider_rebuild import EMBEDDING_SURFACES
@@ -45,6 +48,25 @@ TEXT_COLUMNS = {
 SPECIAL_TEXT_TABLES = frozenset({"categories", "chunks", "code_chunks", "qa_item_embeddings"})
 # Raw-passage tables: a row whose text reads as high is staged without a vector (see rebuild_batch).
 PASSAGE_TABLES = frozenset({"conversation_embeddings", "memory_chunks", "session_summaries"})
+# Tables whose vectors are of queries, compared with a search's query vector: rebuilt as
+# queries, every other table as documents. A cached `code.ask` answer's question was
+# embedded as any query, and is rebuilt as one (`RebuildTarget.embed_queries`).
+QUERY_VECTOR_TABLES = frozenset({"code_answers", "query_nodes"})
+# The query table a search writes, rebuilt as searches (`RebuildTarget.embed_searches`):
+# its stored query text is cut as a search cuts its query (`bounded_embed`). The row keeps
+# only the query as typed, not the dates, HyDE passage or respelling a search may have
+# embedded with it, so such a node's vector changes.
+SEARCH_QUERY_TABLES = frozenset({"query_nodes"})
+# Who a document table's text is cut for, as its write path cuts it; the code tables are
+# cut as code ingest cuts them (`clip_for_embedding`). A knowledge chunk is never cut where
+# it is written, sized for the embedder that wrote it; one past the target's limit is cut
+# as a search cuts a sentence window of such a chunk.
+_CUT_PATHS: dict[str, CutPath] = {
+    "qa_item_embeddings": "tracker",
+    "conversation_embeddings": "conversation",
+    "chunks": "span",
+}
+_CODE_TABLES = frozenset({"code_chunks", "code_summaries"})
 _CALL_BATCH = 64
 
 log = logging.getLogger(__name__)
@@ -55,6 +77,32 @@ def _types(error: BaseException) -> str:
     if isinstance(error, BaseExceptionGroup):
         return ", ".join(sorted({_types(child) for child in error.exceptions}))
     return f"{type(error).__module__}.{type(error).__qualname__}"
+
+
+class RebuildTarget(Embedder, Protocol):
+    """The target embedder of a rebuild: its document vectors (`embed_many`), its query
+    vectors (`embed_queries`) and its search query vectors (`embed_searches`), all
+    uncached."""
+
+    async def embed_queries(self, texts: list[str]) -> list[list[float]]: ...
+
+    async def embed_searches(self, texts: list[str]) -> list[list[float]]: ...
+
+
+async def _embedded(table: str, target: RebuildTarget, texts: list[str]) -> list[list[float]]:
+    """`texts`' vectors with their table's purpose: a query table's as queries, which the
+    target cuts as the table's writer did, a search or `embed`; any other's as documents,
+    each cut to the target's limit as its write path cuts it, so a text the previous
+    embedder took whole is not a failed batch."""
+    if table in SEARCH_QUERY_TABLES:
+        return await target.embed_searches(texts)
+    if table in QUERY_VECTOR_TABLES:
+        return await target.embed_queries(texts)
+    if table in _CODE_TABLES:
+        return await target.embed_many(await clip_for_embedding(texts, target))
+    return await target.embed_many(
+        await fit_inputs(target, texts, path=_CUT_PATHS.get(table, "memory"))
+    )
 
 
 class RebuildBatchError(ValueError):
@@ -269,7 +317,7 @@ def _unembedded(row: Mapping[str, Any]) -> bool:
 async def rebuild_batch(
     table: str,
     rows: Sequence[Mapping[str, Any]],
-    target: Embedder,
+    target: RebuildTarget,
     *,
     source_texts: Mapping[int, str] | None = None,
     ch: _CHClient | None = None,
@@ -278,6 +326,10 @@ async def rebuild_batch(
 
     Model holds leave empty vectors until the coordinator retries this page.
     Verification prevents publishing those rows before their vectors are rebuilt.
+
+    A table of query vectors (`QUERY_VECTOR_TABLES`) is rebuilt as queries, a search's
+    (`SEARCH_QUERY_TABLES`) as searches, every other as documents, each text cut as its
+    write path cuts it.
 
     A raw passage (`PASSAGE_TABLES`) whose text reads as high is staged
     without a vector and never sent to the provider; verification reads its text
@@ -319,7 +371,7 @@ async def rebuild_batch(
             part = positions[start : start + _CALL_BATCH]
             try:
                 with customer.attributed(who):
-                    produced = await target.embed_many([texts[i] for i in part])
+                    produced = await _embedded(table, target, [texts[i] for i in part])
             except customer.GROUP_HOLDS as error:
                 # Switched off during the batch, or the identity refused, asked to wait
                 # or unread: its rows wait.

@@ -33,6 +33,7 @@ from server.auth.own_namespace import creator_owns
 from server.core import bm25, pg, scan_slots
 from server.core.ch import get_client
 from server.embedding import get_embedder
+from server.embedding.bound import fit_search_query
 from server.identity.domain.read_scope import ReadFilters
 from server.knowledge.app import bm25 as bm25_app
 from server.knowledge.app import state_publish, thread_heads
@@ -414,7 +415,10 @@ async def _meaning(
     An embedder that fails leaves the words leg to answer alone."""
     embedder = get_embedder()
     try:
-        vector = await embedder.embed(q.query[:EMBEDDED_EXCERPT_CHARS])
+        # Cut from the whole query, as every leg of a search cuts it, then sliced: a cut
+        # depends on all of the text.
+        text = (await fit_search_query(embedder, q.query))[:EMBEDDED_EXCERPT_CHARS]
+        vector = await embedder.embed(text)
     except Exception as e:  # noqa: BLE001 — the words leg answers without the meaning leg
         log.warning("conversation search: query embedding failed: %s", type(e).__name__)
         degradations.partial("embedder", "conversation_semantic_dropped", e)

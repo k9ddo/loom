@@ -92,7 +92,7 @@ def apply_environment_configuration() -> None:
     settings._dashboard_local_llm_root = ""
     install_provider_keys({})
     llm_client.reset()
-    embedder.reset()
+    embedder.reset(keep_local=True)
 
 
 def environment_embedding() -> embedding_space.Identity:
@@ -169,7 +169,7 @@ def apply_configuration(setup: ProviderSetupInput) -> None:
         {provider: secret.get_secret_value() for provider, secret in setup.keys.items()}
     )
     llm_client.reset()
-    embedder.reset()
+    embedder.reset(keep_local=True)
 
 
 def _active_setup(active: dict[str, Any]) -> ProviderSetupInput | None:

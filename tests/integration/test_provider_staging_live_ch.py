@@ -95,6 +95,8 @@ class _TestEmbedder:
     async def embed_many(self, texts):
         return [[1.0, 0.0, 0.0] for _ in texts]
 
+    embed_queries = embed_searches = embed_many  # the tables of query vectors
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("table", REBUILD_TABLES)
@@ -317,6 +319,8 @@ class _EightDimEmbedder:
 
     async def embed_many(self, texts):
         return [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for _ in texts]
+
+    embed_queries = embed_searches = embed_many  # the tables of query vectors
 
 
 @pytest.mark.asyncio

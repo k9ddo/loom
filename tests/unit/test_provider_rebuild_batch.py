@@ -13,6 +13,8 @@ from server.embedding.fake import FakeNGramEmbedder
 from server.insights.app import provider_rebuild_batch
 from server.insights.app.provider_rebuild_batch import (
     PASSAGE_TABLES,
+    QUERY_VECTOR_TABLES,
+    SEARCH_QUERY_TABLES,
     SPECIAL_TEXT_TABLES,
     TEXT_COLUMNS,
     RebuildBatchError,
@@ -30,7 +32,11 @@ def target():
         return [[0.6, 0.8] for _ in texts]
 
     return SimpleNamespace(
-        model_name="target-model", dim=2, embed_many=AsyncMock(side_effect=embed)
+        model_name="target-model",
+        dim=2,
+        embed_many=AsyncMock(side_effect=embed),
+        embed_queries=AsyncMock(side_effect=embed),
+        embed_searches=AsyncMock(side_effect=embed),
     )
 
 
@@ -116,6 +122,93 @@ async def test_a_key_with_no_axis_text_and_a_vector_still_fails(target):
     row = {**row_for("memory_embeddings"), "memory_key": "___"}
     with pytest.raises(RebuildBatchError, match="source_text_missing"):
         await rebuild_batch("memory_embeddings", [row], target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("table", sorted(set(TEXT_COLUMNS) | SPECIAL_TEXT_TABLES))
+async def test_each_table_is_rebuilt_with_its_vectors_purpose(table, target):
+    """A cached `code.ask` answer's question and a search's query node are compared with
+    a query's vector: rebuilt as queries, the node's as a search's, cut as a search cuts
+    it. Every other table stores documents."""
+    await rebuild_batch(table, [row_for(table)], target, source_texts={0: "tracker source"})
+    awaited = (
+        target.embed_searches.await_count,
+        target.embed_queries.await_count,
+        target.embed_many.await_count,
+    )
+    if table == "query_nodes":
+        assert awaited == (1, 0, 0)
+    elif table == "code_answers":
+        assert awaited == (0, 1, 0)
+    else:
+        assert awaited == (0, 0, 1)
+
+
+def test_the_query_tables_are_the_cached_answer_and_the_search_node():
+    assert QUERY_VECTOR_TABLES == {"code_answers", "query_nodes"}
+    assert SEARCH_QUERY_TABLES == {"query_nodes"}
+
+
+class _Words:
+    """A target that counts words and holds five a text."""
+
+    model_name, dim, max_input_tokens = "target-model", 2, 5
+
+    def __init__(self):
+        self.sent: list[list[str]] = []
+
+    def count_tokens(self, text):
+        return len(text.split())
+
+    async def embed_many(self, texts):
+        self.sent.append(list(texts))
+        return [[0.6, 0.8] for _ in texts]
+
+    async def embed_queries(self, texts):
+        raise AssertionError("no query table here")
+
+    embed_searches = embed_queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("table", "path"),
+    [
+        ("memory_embeddings", "memory"),
+        ("entity_vectors", "memory"),
+        ("conversation_embeddings", "conversation"),
+        ("qa_item_embeddings", "tracker"),
+        ("chunks", "span"),
+        ("code_summaries", "code"),
+        ("code_chunks", "code"),
+    ],
+)
+async def test_a_text_past_the_targets_limit_is_cut_as_its_write_path_cuts_it(
+    table, path, monkeypatch
+):
+    """The previous embedder took it whole; the target cuts it, counted, rather than fail
+    the batch."""
+    from server.core.token_counter import TRUNCATION_MARK
+    from tests.unit.embedder_tokens import count_embed_inputs
+
+    counted = count_embed_inputs(monkeypatch)
+    long = " ".join(f"w{i}" for i in range(40))
+    row = row_for(table)
+    if table in TEXT_COLUMNS:
+        row[TEXT_COLUMNS[table]] = long
+    if table == "code_chunks":
+        row["context_text"] = long
+    if table == "chunks":
+        row.update(context="", content=long)
+    if table == "memory_embeddings":
+        row["memory_key"] = "dog"  # its key vector's text: short, never cut
+    words = _Words()
+    out = await rebuild_batch(table, [row], words, source_texts={0: long})
+    (sent,) = words.sent
+    assert sent[0].startswith("w0 w1") and sent[0].endswith(TRUNCATION_MARK.strip())
+    assert all(words.count_tokens(t) <= 5 for t in sent)
+    assert {c["path"] for c in counted["cut"]} == {path}
+    assert out.rows[0]["embedding_dim"] == 2
 
 
 @pytest.mark.asyncio
@@ -235,7 +328,7 @@ async def test_a_raw_targets_failure_logs_the_providers_own_type(caplog):
         await rebuild_batch(
             "chunks",
             [row_for("chunks")],
-            RebuildEmbedder("model", 2, fetch, FakeNGramEmbedder(dim=2)),
+            RebuildEmbedder("model", 2, fetch, fetch, FakeNGramEmbedder(dim=2)),
         )
     assert "rebuild batch (httpx.HTTPStatusError)" in caplog.text
     assert "secret" not in caplog.text

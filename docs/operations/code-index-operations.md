@@ -443,6 +443,12 @@ docker exec loom-workers loom code backfill-prs --namespace code-myrepo --org ac
   streams, so a file of many chunks is embedded across all
   of them, and `LOOM_LOCAL_EMBEDDING_BATCH_SIZE` does not apply. A process holds the
   model once (about 250 MB for `bge-small`) and about 20 MB more per stream.
+  `local:qwen3-0.6b` takes no streams: each stream would hold up to a 2048-token text's
+  activations, so it embeds batches within its token budget, one inference at a time on
+  the process's share of the CPUs, and logs why at the start. Each worker process holds
+  its own copy of the model, about 1.7 GB for `local:qwen3-0.6b`, up to 0.9 GB more
+  while it embeds, and 2 GB for `local:arctic-m-v2`, whose streams add about 85 MB each
+  while they embed long chunks; the sized count below counts both.
   `--phase embed` and a hosted model embed as before: one batched call at a time for
   each file or page.
 - One process parses and extracts at about one core. `--workers N` runs the index
@@ -484,7 +490,12 @@ docker exec loom-workers loom code backfill-prs --namespace code-myrepo --org ac
   yet, and an entry with `embed_reuse_from`, which copies the vectors that namespace
   holds. Where such a run still embeds most of its chunks (that namespace holds few of
   them, or the embedding model changed since the namespace was indexed), pass
-  `--workers 1` below 16 CPUs.
+  `--workers 1` below 16 CPUs. It stays at one with `local:qwen3-0.6b`, whatever the
+  run embeds: the model already runs one inference at a time on every CPU, and each
+  worker would hold another copy of it. With `local:arctic-m-v2`, whatever the run
+  embeds, it is at most the copies of the model (2 GB each) that the memory still free
+  holds once the streams' activations are set aside, one stream per CPU at about 85 MB
+  however many workers share them: 2 workers on 32 CPUs with 8 GiB free.
   It stays at one where free memory cannot be read (no `/proc/meminfo` and
   no cgroup memory limit, as on a host that is not Linux): nothing there says a second
   worker fits, so `--workers N` or the setting names the count. It stays at one when a

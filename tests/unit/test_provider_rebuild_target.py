@@ -50,7 +50,7 @@ async def test_failed_raw_batch_cancels_and_awaits_siblings():
         finally:
             finished.set()
 
-    instance = target.RebuildEmbedder("model", 2, fetch, FakeNGramEmbedder(dim=2))
+    instance = target.RebuildEmbedder("model", 2, fetch, fetch, FakeNGramEmbedder(dim=2))
     with pytest.raises(ExceptionGroup):
         await instance.embed_many(["good", "bad"])
     assert finished.is_set()
@@ -81,7 +81,7 @@ async def test_a_raw_identity_hold_drains_its_siblings_and_keeps_its_type(kind):
             finished.set()
 
     with pytest.raises(type(error)) as caught:
-        await target.RebuildEmbedder("model", 2, fetch, FakeNGramEmbedder(dim=2)).embed_many(
+        await target.RebuildEmbedder("model", 2, fetch, fetch, FakeNGramEmbedder(dim=2)).embed_many(
             ["sibling", "held"]
         )
     assert caught.value is error
@@ -106,7 +106,7 @@ async def test_a_mixed_raw_failure_keeps_the_provider_error():
         raise ValueError("provider failed")
 
     with pytest.raises(ExceptionGroup) as caught:
-        await target.RebuildEmbedder("model", 2, fetch, FakeNGramEmbedder(dim=2)).embed_many(
+        await target.RebuildEmbedder("model", 2, fetch, fetch, FakeNGramEmbedder(dim=2)).embed_many(
             ["held", "bad"]
         )
     assert caught.value.subgroup(ValueError) is not None
@@ -124,7 +124,7 @@ async def test_cancelling_a_raw_batch_finishes_its_requests():
             finished.set()
 
     batch = asyncio.create_task(
-        target.RebuildEmbedder("model", 2, fetch, FakeNGramEmbedder(dim=2)).embed_many(["a"])
+        target.RebuildEmbedder("model", 2, fetch, fetch, FakeNGramEmbedder(dim=2)).embed_many(["a"])
     )
     await started.wait()
     batch.cancel()
@@ -149,7 +149,84 @@ async def test_nested_raw_holds_keep_the_longest_wait_or_the_unread_switch(unrea
 
     wanted = switch if unread else long
     with pytest.raises(type(wanted)) as caught:
-        await target.RebuildEmbedder("model", 2, fetch, FakeNGramEmbedder(dim=2)).embed_many(
+        await target.RebuildEmbedder("model", 2, fetch, fetch, FakeNGramEmbedder(dim=2)).embed_many(
             ["held"]
         )
     assert caught.value is wanted
+
+
+@pytest.mark.asyncio
+async def test_a_local_target_rebuilds_documents_and_queries_each_by_its_own_raw_path(monkeypatch):
+    """A switch to a local model rebuilds a stored document as a document, a stored query
+    as a query and a search's stored query as a search's, all uncached: a model with a
+    query instruction gives it only to the queries, and a model with a query lane cuts a
+    search's query to it."""
+    calls: list[tuple[str, str]] = []
+
+    class Local:
+        max_input_tokens = 512
+
+        def __init__(self, spec):
+            assert spec == "local:arctic-m-v2"
+
+        def count_tokens(self, text):
+            return len(text.split())
+
+        async def _embed_document_raw(self, text):
+            calls.append(("document", text))
+            return [1.0, 0.0]
+
+        async def _embed_query_raw(self, text):
+            calls.append(("query", text))
+            return [0.0, 1.0]
+
+        async def _embed_search_raw(self, text):
+            calls.append(("search", text))
+            return [0.6, 0.8]
+
+        async def embed(self, text):
+            raise AssertionError("the cached query path must not be used")
+
+    monkeypatch.setattr(target, "LocalEmbedder", Local)
+    instance = target.rebuild_target(("local", "local:arctic-m-v2", 768, "", False), None)
+    assert await instance.embed_many(["a doc"]) == [[1.0, 0.0]]
+    assert await instance.embed_queries(["a  query"]) == [[0.0, 1.0]]
+    assert await instance.embed_searches(["a  search"]) == [[0.6, 0.8]]
+    assert calls == [("document", "a doc"), ("query", "a  query"), ("search", "a  search")]
+    assert instance.max_input_tokens == 512 and instance.count_tokens("two words") == 2
+
+
+@pytest.mark.asyncio
+async def test_a_hosted_target_gets_a_query_as_its_embed_would(monkeypatch):
+    """Bedrock's document and query purposes stay apart; a query is whitespace-normalised
+    and cut to the limit, counted on path "query", as a search's embed sends it."""
+    from tests.unit.embedder_tokens import count_embed_inputs
+
+    counted = count_embed_inputs(monkeypatch)
+    documents = AsyncMock(side_effect=lambda text: [1.0, 0.0])
+    queries = AsyncMock(side_effect=lambda text: [0.0, 1.0])
+
+    class Bedrock:
+        model_name = "cohere.embed-v4:0"
+        max_input_tokens = 5
+
+        def __init__(self, *, model, dim):
+            pass
+
+        def count_tokens(self, text):
+            return len(text.split())
+
+        _embed_document_raw = documents
+        _embed_one_raw = queries
+
+    monkeypatch.setattr(target, "BedrockEmbedder", Bedrock)
+    instance = target.rebuild_target(("bedrock", "cohere.embed-v4:0", 2, "", False), None)
+    await instance.embed_many(["one  two"])
+    await instance.embed_queries(["where   is\nit", " ".join(f"w{i}" for i in range(9))])
+    await instance.embed_searches([" ".join(f"w{i}" for i in range(9))])
+    documents.assert_awaited_once_with("one  two")
+    sent = [call.args[0] for call in queries.await_args_list]
+    assert sent[0] == "where is it"
+    assert sent[1].startswith("w0") and len(sent[1].split()) <= 5
+    assert sent[2] == sent[1], "a search's query is cut as any other"
+    assert counted["cut"] == [{"path": "query"}] * 2

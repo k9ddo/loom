@@ -21,7 +21,14 @@ def test_embedding_setup_accepts_hosted_providers(provider: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("model", "width"), [("local", 384), ("local:bge-base", 768), ("local:minilm", 384)]
+    ("model", "width"),
+    [
+        ("local", 384),
+        ("local:bge-base", 768),
+        ("local:minilm", 384),
+        ("local:qwen3-0.6b", 1024),
+        ("local:arctic-m-v2", 768),
+    ],
 )
 def test_a_named_local_model_takes_its_own_width(model: str, width: int) -> None:
     # The width sent is the one the form last showed; the model's own wins.

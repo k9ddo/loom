@@ -108,7 +108,8 @@ capture verification stays off unless you name verification models under **Advan
 models per job**. Choosing a model here leaves the conflict resolver's switch alone.
 
 The dashboard's embedding choices are the hosted providers and the local models
-(`local`, `local:bge-base`, `local:minilm`), which run on the server with no key. The
+(`local`, `local:bge-base`, `local:minilm`, `local:arctic-m-v2`, `local:qwen3-0.6b`,
+compared [below](#local-models)), which run on the server with no key. The
 image carries `local`; the first check of another local model downloads its files into
 `LOOM_LOCAL_EMBEDDING_MODEL_DIR`, which must be writable. Under the Helm chart's
 read-only root filesystem that is a directory under `/app/var`, which then holds every
@@ -201,6 +202,26 @@ The server image carries the local model; a source install needs the `local-embe
 extra and downloads missing model files on first use. On the released stack it is
 already the embedder ([keep it](#recommended-use-the-dashboard)).
 
+#### Local models
+
+| `LOOM_EMBEDDING_MODEL`     | Model                                   | Width | Input limit (tokens) | Languages    | Download | Licence    | Matryoshka widths |
+| -------------------------- | --------------------------------------- | ----- | -------------------- | ------------ | -------- | ---------- | ----------------- |
+| `local`, `local:bge-small` | BAAI/bge-small-en-v1.5                  | 384   | 512                  | English      | 67 MB    | MIT        | none              |
+| `local:bge-base`           | BAAI/bge-base-en-v1.5                   | 768   | 512                  | English      | 210 MB   | MIT        | none              |
+| `local:minilm`             | sentence-transformers/all-MiniLM-L6-v2  | 384   | 256                  | English      | 90 MB    | Apache-2.0 | none              |
+| `local:arctic-m-v2`        | Snowflake/snowflake-arctic-embed-m-v2.0 | 768   | 512                  | multilingual | 1.23 GB  | Apache-2.0 | 256               |
+| `local:qwen3-0.6b`         | Qwen/Qwen3-Embedding-0.6B, 8-bit        | 1024  | 2048                 | multilingual | 1.12 GB  | Apache-2.0 | 32 to 1024        |
+
+The two multilingual models are larger and slower. `local:arctic-m-v2` takes about
+1.6 GB in each server process (2 GB on x86), and its files state 512 tokens, not the 8192
+its card names. `local:qwen3-0.6b` takes about 1.7 GB in each server process and pins 2048
+of the 32,768 tokens its files state, since a longer input needs gigabytes of memory on a
+CPU. Size the memory for them by the
+[deployment guide](../operations/deployment.md#local-embedding-models). Both embed a
+search query with the instruction their card gives and a stored text as it is.
+The Matryoshka column names the widths a `prefix:<dim>:` vector leg keeps the model's
+quality at ([second vector legs](../architecture/llm-architecture.md#protocol-and-paths)).
+
 For another service that implements the OpenAI embeddings API, configure its API
 root, model ID and native output width:
 
@@ -230,6 +251,42 @@ embedding space. If a replacement endpoint serves different weights under the sa
 ID, configure it to expose a distinct model ID and use that ID for the rebuild. The
 re-embed command skips rows already labeled with the configured model ID; changing only
 the endpoint does not rewrite those rows, even if the vectors differ at the same width.
+
+#### Embeddings from Ollama
+
+Ollama serves the OpenAI embeddings API, so the compatible provider uses it. Pull the
+model first (`ollama pull qwen3-embedding:0.6b`), then:
+
+```dotenv
+LOOM_EMBEDDING_PROVIDER=compatible
+# From the Docker stack; a source checkout or Loom Lite uses http://localhost:11434/v1
+LOOM_EMBEDDING_BASE_URL=http://host.docker.internal:11434/v1
+LOOM_EMBEDDING_MODEL=qwen3-embedding:0.6b
+LOOM_EMBEDDING_DIM=1024
+# Ollama ignores the key; the compatible provider needs one set:
+LOOM_EMBEDDING_API_KEY=ollama
+# The context Ollama runs the model with; 4096 tokens below 24 GiB of GPU memory:
+LOOM_EMBEDDING_MAX_INPUT_TOKENS=4096
+```
+
+Set `LOOM_EMBEDDING_MAX_INPUT_TOKENS` to the context Ollama runs the model with. Ollama's
+[context length guide](https://docs.ollama.com/context-length) sets its default by GPU
+memory, 4096 tokens below 24 GiB and more on a larger GPU, and `OLLAMA_CONTEXT_LENGTH` on
+`ollama serve` sets another. Ollama's `/v1/embeddings` cuts a longer input to fit with no
+error: its [embed API](https://docs.ollama.com/api/embed) truncates unless a request sets
+`truncate` to false, which that endpoint never does. Loom keeps its inputs within 0.8 of
+the limit. Without an API key Loom serves the fake embedder instead. The call is plain HTTP
+with no real key, so a namespace holding restricted content reaches a host other than
+`localhost` only when `LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` lists it, as in the
+[local LLM preset](#a-model-server-on-your-machine-no-api-key), which also covers
+reaching the host from a container. In the dashboard, choose **Other (OpenAI-compatible
+API)**.
+
+Loom sends a query and a stored text to this endpoint as they are, with no instruction.
+The [model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) asks for one before a
+query and reports retrieval about 1% to 5% lower without it. These vectors are not
+`local:qwen3-0.6b`'s, which embeds a query after the instruction, so moving between the
+two is a change of embedding space and a rebuild.
 
 ### Amazon Bedrock
 

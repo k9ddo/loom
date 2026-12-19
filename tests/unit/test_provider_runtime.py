@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import sys
+import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -293,7 +295,54 @@ def test_apply_single_provider_settings_and_reset_clients(monkeypatch: pytest.Mo
     assert runtime.settings.require_real_providers
     assert provider_key("anthropic") == "saved-llm-key"
     llm_reset.assert_called_once()
-    embedding_reset.assert_called_once()
+    # A served local embedder of the same model is kept (`embedder.reset`).
+    embedding_reset.assert_called_once_with(keep_local=True)
+
+
+def _local_setup(model: str) -> ProviderSetupInput:
+    from server.settings.catalog import LOCAL_EMBEDDING_MODELS
+
+    width = LOCAL_EMBEDDING_MODELS[model.removeprefix("local:")][1]
+    return ProviderSetupInput.model_validate(
+        {
+            "llm": {"provider": "anthropic", "model": "claude-test"},
+            "embedding": {"provider": "local", "model": model, "dimensions": width},
+            "keys": {"anthropic": "saved-llm-key"},
+        }
+    )
+
+
+def test_an_apply_keeps_the_served_local_embedder_only_while_its_settings_name_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails when an apply path resets the embedder before it sets the new settings, which
+    the reset reads: a switch to another local model would keep the old embedder, and
+    searches would embed with its vectors against rows rebuilt for the new one. A save or
+    a reset that keeps the local model keeps its loaded embedder. A stand-in `fastembed`:
+    building the embedder loads no model, and CI's unit job runs without the extra."""
+    from server.embedding.local import LocalEmbedder
+
+    fastembed = types.ModuleType("fastembed")
+    fastembed.TextEmbedding = object  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fastembed", fastembed)
+    monkeypatch.setattr(runtime.embedder, "settings", runtime.settings)
+    minilm = _local_setup("local:minilm")
+    runtime.settings.embedding_provider = "local"
+    runtime.settings.embedding_model = "local:minilm"
+    runtime.settings.embedding_dim = minilm.embedding.dimensions
+    runtime.environment_settings()  # captured as the environment's
+    served = runtime.embedder.get_embedder()
+    assert isinstance(served, LocalEmbedder)
+
+    runtime.apply_configuration(minilm)  # a new LLM or key, the same embedder
+    assert runtime.embedder.built_embedder() is served
+    runtime.apply_environment_configuration()
+    assert runtime.embedder.built_embedder() is served
+    runtime.apply_configuration(_local_setup("local:bge-small"))
+    assert runtime.embedder.built_embedder() is None
+    assert runtime.embedder.get_embedder().model_name == "local:bge-small"
+    runtime.apply_environment_configuration()
+    assert runtime.embedder.built_embedder() is None
 
 
 def test_health_recognizes_saved_keys_without_environment(monkeypatch: pytest.MonkeyPatch) -> None:

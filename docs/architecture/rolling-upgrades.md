@@ -13052,6 +13052,54 @@ in ClickHouse as before.
      `tests/unit/test_live_query_reduce.py` checks N's answer while the fleet is behind;
      the mixed-version gate does not check this rule.
 
+579. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
+     vectors embedded as documents** (no migration): N lists two local aliases N-1 does
+     not. A model configuration saved with either one (Admin › Models,
+     `POST /v1/admin/models`) is one N-1's `EmbeddingSetup` rejects, so N-1 behaves as
+     under rule 177: a process refuses to start, one already running logs a refresh
+     failure and keeps its earlier model settings, and an N-1 coordinator that takes
+     `configuration_lock` while the rebuild to that model is pending marks the switch
+     failed with `rebuild_target_failed`. Set with `LOOM_EMBEDDING_MODEL` instead, N-1
+     starts, but its width probe fails and every embed refuses the unknown alias. N also
+     embeds three stored vectors as documents that N-1 embeds as queries: a code
+     summary's card, a code description and a namespace category. N sends their raw text
+     (`embed_many`; a card and a description cut as ingest cuts code, a category on the
+     memory path) where N-1 sends it whitespace-normalised through `embed`, cut as a
+     query, so the two builds give one row slightly different vectors in the same space.
+     A card or a description longer than ingest's 20,000-character cap differs more: N
+     embeds its head and N-1 the whole text up to the model's input limit, so under a
+     model whose limit holds more than that head the two vectors are of different texts.
+     Under Bedrock, the rows N-1 embedded through `embed` (the summary worker,
+     `loom code describe`, category registration), before the upgrade or while both serve,
+     are also Cohere's `search_query` vectors where N asks for `search_document`: beside
+     the text above, the request differs only in that input type, to the same model at the
+     same width, so both kinds stay in the model's one space. Such a row keeps N-1's vector
+     until it is written again (a rebuild to another embedder, its summary regenerated, its
+     category registered again), and search still compares it, at a similarity that
+     differs as its vector does. A rebuild re-embeds such a row as a
+     document: a save of the same model under another ID that names it at the same width
+     (with or without the `bedrock:` routing prefix, or its inference profile) queues one,
+     as the saved model is the embedding's identity. A save of the same settings queues
+     none, and `loom reembed` rewrites only rows of another model. While both builds take turns on
+     the steps of one rebuild to a hosted model, each page is embedded as the build that
+     takes it embeds: N stages `code_answers` and `query_nodes` as query vectors and
+     cuts a stored text past the target's limit, and N-1 stages them as documents and
+     fails the job with `rebuild_rebuild_failed` on such a text. A job that fails so
+     needs the administrator's retry once every replica runs N, and the pages N-1 staged
+     keep document vectors in those two tables until a later rebuild. A rebuild to
+     `local`, `local:bge-small`, `local:bge-base` or `local:minilm` that both builds
+     take steps of differs the other way: N-1 embeds every page through the query path
+     (`embed`: cut as a query and whitespace-normalised), and N embeds a page of any
+     table but `code_answers` and `query_nodes` as raw document text (`embed_many`, cut
+     as its write path cuts it), so the target table holds slightly different vectors in
+     the same space until a row is embedded again, as a card does above. No code gate
+     holds the new aliases: step 8 of the
+     [upgrade procedure](../operations/upgrades.md#upgrade-procedure) chooses one only
+     once every replica runs N, and the [rollback](../operations/upgrades.md#rollback)
+     returns to an alias N-1 lists first. `tests/unit/test_local_models.py`,
+     `tests/unit/test_local_embedder.py` and `tests/unit/test_embed_purpose_census.py`
+     check N's side, and the mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

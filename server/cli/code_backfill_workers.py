@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import math
 import multiprocessing
 import signal
 import sys
@@ -41,11 +42,14 @@ from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from server.cli._proc import cancel_for_shutdown
 from server.cli.dispatch import run_parsed
 from server.code.app.index.ingest_headers import HEADER_EXTS
+
+if TYPE_CHECKING:
+    from server.embedding.local_models import PinnedModel
 
 _SPAWN = multiprocessing.get_context("spawn")  # a fresh interpreter: no copy of the parent's loop
 
@@ -172,7 +176,7 @@ def _groups(batches: list[tuple[int, list[str]]]) -> list[tuple[str, list[tuple[
     return [(g, part) for g, part in (("headers", headers), ("sources", sources)) if part]
 
 
-def sized(files: int, *, hosted: bool, local: bool) -> int:
+def sized(files: int, *, hosted: bool, model: PinnedModel | None, reused: bool) -> int:
     """The worker processes of a run that names no count.
 
     One for every two CPUs the process may use: a worker extracts at about one core,
@@ -181,8 +185,9 @@ def sized(files: int, *, hosted: bool, local: bool) -> int:
     `web_workers.MAX_WORKERS`. One per 50 files: a smaller run stays in this process,
     which starts nothing.
 
-    One for every eight CPUs when a local model embeds the run's chunks inline
-    (`local`). Embedding is then nearly all of the work, and one process's model
+    One for every eight CPUs when the run's local model (`model`, the pin of the model
+    that embeds inline) embeds its chunks, unless the run copies most of their vectors
+    (`reused`). Embedding is then nearly all of the work, and one process's model
     already runs it on every CPU, as one-thread streams. A worker adds one core of
     extraction and divides those streams, and a worker's share idles whenever its batch
     has less to embed than another's. So each worker started has at least eight
@@ -190,13 +195,31 @@ def sized(files: int, *, hosted: bool, local: bool) -> int:
 
     One when a hosted embedder embeds inline (`hosted`): each worker sends its own
     provider calls and nothing bounds them across processes, so N workers would send
-    N times the calls of one."""
+    N times the calls of one.
+
+    The pin bounds the count whether the run embeds many of its chunks or few: each
+    worker that embeds a chunk loads a copy of the model. One when the model has a token
+    budget per inference (`PinnedModel.max_batch_tokens`): it takes no streams and runs
+    one inference at a time on every CPU the process has, and each worker would hold
+    another copy of the model and of one budget's activations (about 2.6 GB for
+    `local:qwen3-0.6b`) where one GiB is counted. A model whose process outgrows that
+    GiB on streams (`PinnedModel.footprint`, about 2 GB loaded for `local:arctic-m-v2`)
+    has no more workers than the memory still free holds a copy for each, beside the
+    activations of one stream per CPU: the workers share the CPUs' streams, so the run
+    holds those whatever its count."""
     from server.core import web_workers
 
-    if hosted:
+    if hosted or (model is not None and model.max_batch_tokens is not None):
         return 1
-    cpus = web_workers.cpu_limit() // (8 if local else 2)
-    return max(1, min(web_workers.default_workers(free=True), cpus, files // 50))
+    cpus = web_workers.cpu_limit()
+    embeds = model is not None and not reused
+    n = min(web_workers.default_workers(free=True), cpus // (8 if embeds else 2), files // 50)
+    if model is not None and model.footprint is not None:
+        free = web_workers.free_memory()
+        if free != math.inf:  # where it cannot be read, `default_workers` counted one
+            room = free - cpus * model.footprint.stream
+            n = min(n, int(room // model.footprint.loaded))
+    return max(1, n)
 
 
 def side_by_side(batches: list[tuple[int, list[str]]]) -> bool:

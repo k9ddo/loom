@@ -86,6 +86,23 @@ async def test_clip_for_embedding_cuts_at_the_embedders_token_limit(
     assert counted["cut"] == [{"path": "code"}]  # one per text, by either cut
 
 
+async def test_a_code_card_is_cut_as_its_recovery_and_rebuild_cut_it(
+    counted: dict[str, list[dict[str, str]]],
+) -> None:
+    """Fails when the summary worker sends a card past the character cap whole: its vector
+    would be another text's than the one the recovery worker and a rebuild embed."""
+    from server.code.workers import summary
+
+    e = TokenEmbedder(limit=10_000)
+    card = "x" * (EMBED_MAX_CHARS + 1_000)  # three tokens: only the character cap cuts it
+    live = {"org": "acme", "namespace": "code-a", "scope_type": "file", "scope_path": "a.py"}
+    row = await summary._card_row(e, live, card, "llm", "h")
+    ((sent,),) = e.calls
+    assert len(sent) == EMBED_MAX_CHARS and sent.endswith(TRUNCATION_MARK)
+    assert counted["cut"] == [{"path": "code"}]
+    assert row["summary"] == card and len(row["embedding"]) == e.dim
+
+
 async def test_embed_shrinking_counts_each_halving(
     counted: dict[str, list[dict[str, str]]],
 ) -> None:
@@ -144,13 +161,15 @@ async def test_a_span_window_past_the_limit_is_cut_and_still_narrows(
 _DIRECT_EMBED_MANY = {
     "server/embedding/": "the embedders themselves, and the cut and its callers' helpers",
     "server/insights/app/provider_rebuild_batch.py": (
-        "re-embeds stored inputs into a staging space through the target's own fetch: a "
-        "hosted or compatible target refuses one past its limit and the batch fails; the "
-        "local and fake targets fetch through `embed`, which cuts it, counted as a query"
+        "its code tables' texts passed clip_for_embedding; a query table's go through "
+        "embed_queries or embed_searches, which cut as its writer's embed or search does; "
+        "every other table's pass fit_inputs on the path its write path cuts on"
     ),
+    "server/cli/code_maintenance.py": "its input passed clip_for_embedding",
     "server/code/app/index/ingest.py": "its inputs passed clip_for_embedding",
     "server/code/app/index/round_models.py": "its inputs passed clip_for_embedding",
     "server/code/workers/embed_recovery.py": "its inputs passed clip_for_embedding",
+    "server/code/workers/summary.py": "its input passed clip_for_embedding",
     "server/knowledge/app/vector_reuse.py": (
         "document windows, which fit the embedder's limit by its own count; one past it is refused"
     ),

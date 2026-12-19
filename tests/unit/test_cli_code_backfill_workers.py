@@ -18,6 +18,7 @@ import dataclasses
 import functools
 import json
 import logging
+import math
 import multiprocessing
 import os
 import signal
@@ -798,7 +799,8 @@ def test_each_worker_is_told_how_many_the_run_started(monkeypatch: pytest.Monkey
 
 
 def _host(monkeypatch: pytest.MonkeyPatch, *, cpus: int, free_gib: int) -> None:
-    """A host with `cpus` CPUs and room for `free_gib` processes in its free memory."""
+    """A host with `cpus` CPUs and `free_gib` GiB of free memory, room for as many
+    processes."""
     from server.core import web_workers
 
     def _default_workers(*, free: bool) -> int:
@@ -807,6 +809,7 @@ def _host(monkeypatch: pytest.MonkeyPatch, *, cpus: int, free_gib: int) -> None:
 
     monkeypatch.setattr(web_workers, "default_workers", _default_workers)
     monkeypatch.setattr(web_workers, "cpu_limit", lambda: cpus)
+    monkeypatch.setattr(web_workers, "free_memory", lambda: float(free_gib * 1024**3))
 
 
 @pytest.mark.parametrize(
@@ -835,17 +838,71 @@ def test_a_run_that_names_no_count_is_sized_from_the_host_and_its_files(
     embedding: int,
 ) -> None:
     """`embedding` is the count when a local model embeds the run's chunks inline: a
-    worker is started only for eight CPUs of its own to embed on."""
+    worker is started only for eight CPUs of its own to embed on. One with a token budget
+    runs one inference at a time on every CPU, and a worker would hold another copy."""
+    from server.embedding.local_models import PINNED
+
     _host(monkeypatch, cpus=cpus, free_gib=free_gib)
-    assert pool.sized(files, hosted=False, local=False) == workers
-    assert pool.sized(files, hosted=False, local=True) == embedding
-    assert pool.sized(files, hosted=True, local=False) == 1  # would multiply provider calls
+    small, budgeted = PINNED["bge-small"], PINNED["qwen3-0.6b"]
+    assert pool.sized(files, hosted=False, model=None, reused=False) == workers
+    assert pool.sized(files, hosted=False, model=None, reused=True) == workers
+    assert pool.sized(files, hosted=False, model=small, reused=True) == workers
+    assert pool.sized(files, hosted=False, model=small, reused=False) == embedding
+    assert pool.sized(files, hosted=True, model=None, reused=False) == 1  # provider calls
+    assert pool.sized(files, hosted=False, model=budgeted, reused=False) == 1
+    assert pool.sized(files, hosted=False, model=budgeted, reused=True) == 1
+
+
+@pytest.mark.parametrize(
+    ("cpus", "free_gib", "embedding", "reused"),
+    [
+        (32, 60, 4, 8),  # a copy for every worker the CPUs give
+        (32, 12, 4, 5),  # 12.9 GB less 32 streams' 2.7 GB holds five 2 GB copies
+        (32, 8, 2, 2),  # 8.6 GB less 2.7 GB holds two
+        (32, 6, 1, 1),  # 6.4 GB less 2.7 GB holds one
+        (32, 2, 1, 1),  # not even the streams fit: the command's own process
+        (8, 6, 1, 2),  # 6.4 GB less 8 streams' 0.7 GB holds two
+    ],
+)
+def test_a_model_too_large_for_a_worker_s_gib_has_a_copy_for_each_worker_in_free_memory(
+    monkeypatch: pytest.MonkeyPatch, cpus: int, free_gib: int, embedding: int, reused: int
+) -> None:
+    """`local:arctic-m-v2` holds about 2 GB loaded and about 85 MB more for each stream
+    embedding a long text. The run's streams are one per CPU whatever its worker count,
+    and each worker that embeds a chunk loads its own copy, whether the run embeds most of
+    its chunks or few."""
+    from server.embedding.local_models import PINNED
+
+    _host(monkeypatch, cpus=cpus, free_gib=free_gib)
+    arctic = PINNED["arctic-m-v2"]
+    assert arctic.footprint is not None and arctic.max_batch_tokens is None
+    assert pool.sized(50_000, hosted=False, model=arctic, reused=False) == embedding
+    assert pool.sized(50_000, hosted=False, model=arctic, reused=True) == reused
+
+
+def test_a_model_s_footprint_bounds_no_count_where_free_memory_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """There `default_workers` already counts one, and nothing is divided by infinity."""
+    from server.core import web_workers
+    from server.embedding.local_models import PINNED
+
+    _host(monkeypatch, cpus=32, free_gib=60)
+    monkeypatch.setattr(web_workers, "default_workers", lambda *, free: 1)
+    monkeypatch.setattr(web_workers, "free_memory", lambda: math.inf)
+    assert pool.sized(50_000, hosted=False, model=PINNED["arctic-m-v2"], reused=True) == 1
 
 
 @pytest.mark.parametrize(
     ("flag", "setting", "model", "reused", "edge_pass", "workers"),
     [
         (None, 0, "local:bge-small", False, True, 4),  # sized for the model's streams
+        (None, 0, "local:qwen3-0.6b", False, True, 1),  # a token budget: no streams
+        (None, 0, "local:qwen3-0.6b", True, True, 1),  # each worker would load the model
+        (2, 0, "local:qwen3-0.6b", False, True, 2),  # the flag still wins
+        (None, 0, "local:arctic-m-v2", False, True, 4),  # 60 GiB holds a copy for each
+        (None, 0, "local:arctic-m-v2", True, True, 8),
+        (None, 0, "local", True, True, 8),  # the default alias, bge-small
         (None, 0, "local:bge-small", True, True, 8),  # vectors copied: sized for extraction
         (None, 0, None, False, True, 8),  # no inline embedding: no provider call to multiply
         (None, 0, "text-embedding-3-small", False, True, 1),  # a hosted embedder

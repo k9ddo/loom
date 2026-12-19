@@ -197,6 +197,7 @@ scip = [
 # message when missing.
 local-embedder = [
   "fastembed>=0.9.1",   # the first to allow pillow 13, which fixes critical CVEs in 12.x
+  "onnxruntime>=1.23",  # the first to run local:qwen3-0.6b's 8-bit weights (MatMulNBits)
   "tokenizers>=0.23.2", # counts an input in the model's own tokens before inference
 ]
 

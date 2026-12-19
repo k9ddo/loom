@@ -12,8 +12,8 @@ namespace still finds its limit. Memory: the tightest of `memory.max` /
 `WORKER_MEMORY_BYTES` per process. Never below one.
 
 `loom code backfill` sizes its worker processes with the same count, on the
-memory still free (`free=True`): it starts beside a running server or
-ClickHouse, so what they hold is not its to use.
+memory still free (`free=True`, `free_memory`): it starts beside a running server
+or ClickHouse, so what they hold is not its to use.
 """
 
 from __future__ import annotations
@@ -182,6 +182,22 @@ def process_share(memory: float | None = None, *, chdb: bool, workers: int) -> f
     return memory / 2 if chdb else memory / max(1, workers)
 
 
+def free_memory(
+    *, proc_cgroup: str | None = None, meminfo: str | None = None, root: Path = CGROUP_ROOT
+) -> float:
+    """Bytes still free to this process: the least of MemAvailable and each cgroup
+    limit less the cgroup's working set (infinite where none can be read)."""
+    if proc_cgroup is None:
+        proc_cgroup = _read(Path("/proc/self/cgroup")) or ""
+    if meminfo is None:
+        meminfo = _read(Path("/proc/meminfo")) or ""
+    return min(
+        _min_limit(_cgroup_dirs(proc_cgroup, root, ""), _v2_mem_free),
+        _min_limit(_cgroup_dirs(proc_cgroup, root, "memory"), _v1_mem_free),
+        _meminfo_bytes(meminfo, "MemAvailable"),
+    )
+
+
 def default_workers(
     *,
     cpus: int | None = None,
@@ -190,20 +206,15 @@ def default_workers(
     root: Path = CGROUP_ROOT,
     free: bool = False,
 ) -> int:
-    """`free` counts the memory still free instead of the limits: MemAvailable, and
-    each cgroup limit less the cgroup's working set. Where none of them can be read
-    (no /proc/meminfo and no cgroup limit, as off Linux) the free count is one:
-    nothing says a second process fits."""
+    """`free` counts the memory still free instead of the limits (`free_memory`).
+    Where it cannot be read (no /proc/meminfo and no cgroup limit, as off Linux) the
+    free count is one: nothing says a second process fits."""
     if proc_cgroup is None:
         proc_cgroup = _read(Path("/proc/self/cgroup")) or ""
     if meminfo is None:
         meminfo = _read(Path("/proc/meminfo")) or ""
     if free:
-        mem = min(
-            _min_limit(_cgroup_dirs(proc_cgroup, root, ""), _v2_mem_free),
-            _min_limit(_cgroup_dirs(proc_cgroup, root, "memory"), _v1_mem_free),
-            _meminfo_bytes(meminfo, "MemAvailable"),
-        )
+        mem = free_memory(proc_cgroup=proc_cgroup, meminfo=meminfo, root=root)
     else:
         mem = memory_limit(proc_cgroup=proc_cgroup, meminfo=meminfo, root=root)
     n = float(min(cpu_limit(cpus=cpus, proc_cgroup=proc_cgroup, root=root), MAX_WORKERS))

@@ -102,6 +102,8 @@ def _built(monkeypatch: pytest.MonkeyPatch, model: str, provider: str) -> Any:
         ("local:bge-small", "local", 512),
         ("local:bge-base", "local", 512),
         ("local:minilm", "local", 256),
+        ("local:qwen3-0.6b", "local", 2048),
+        ("local:arctic-m-v2", "local", 512),
         ("embed-model", "compatible", None),
     ],
 )

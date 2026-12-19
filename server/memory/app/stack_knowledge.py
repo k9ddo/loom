@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from server import embedding
+from server.embedding.bound import fit_search_query
 from server.knowledge.app import hit_documents, pg_serving, search
 from server.knowledge.app.knowledge_search import not_noise
 from server.knowledge.app.search import ChunkHit, HybridSearchQuery
@@ -72,7 +73,7 @@ async def collect(
     if plan.org != org:
         raise ValueError("document read scope changed")
     embedder = embedding.get_embedder()
-    vector = await embedder.embed(seed)
+    vector = await embedder.embed(await fit_search_query(embedder, seed))
     agent = request_rule_agent(agent)
 
     def query(width: int) -> HybridSearchQuery:

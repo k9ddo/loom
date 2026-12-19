@@ -138,8 +138,10 @@ async def _run_worker(repo, monkeypatch, cfg=None, **overrides):
     for k, v in overrides.items():
         monkeypatch.setattr(settings, k, v)
     embedder = MagicMock()
-    embedder.model_name = "m"
-    embedder.embed = AsyncMock(return_value=[0.1, 0.2])
+    embedder.model_name, embedder.dim, embedder.max_input_tokens = "m", 2, None
+    # A card is stored as a document.
+    embedder.embed_many = AsyncMock(return_value=[[0.1, 0.2]])
+    embedder.embed = AsyncMock(side_effect=AssertionError("a card is no query"))
     llm = MagicMock()
     llm.model = "llm"
     llm.complete = AsyncMock(return_value=MagicMock(text="card text"))

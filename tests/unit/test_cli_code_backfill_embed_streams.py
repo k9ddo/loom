@@ -1,5 +1,5 @@
 """`loom code backfill --embed` gives a local model each process's share of the CPUs to
-embed on, as one-thread streams; a hosted model's calls are left as they are."""
+embed on (`LocalEmbedder.share_cpus`); a hosted model's calls are left as they are."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ class _Local(_Hosted):
     def __init__(self) -> None:
         self.shares: list[int] = []
 
-    def one_thread_streams(self, processes: int) -> None:
+    def share_cpus(self, processes: int) -> None:
         self.shares.append(processes)
 
 

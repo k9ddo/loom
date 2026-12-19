@@ -123,9 +123,16 @@ refresh.
 The first coordinator checkpoint freezes endpoint/model identity and valid
 configured prefix widths. Restarting does not adopt changed prefix settings.
 Rebuild clients use raw provider requests with explicit credentials, bypassing
-both process and shared serving caches. Sibling requests finish cancellation
-before a failed batch releases ownership. Activation clears process-cache vectors
-and the old probed width before rebuilding serving calibration.
+both process and shared serving caches. Each table keeps its purpose: `code_answers`
+and `query_nodes` are re-embedded as queries, every other table as documents, and each
+text is cut to the target's limit as its write path cuts it (a code row on the `code`
+path, a document chunk on `span`), so a text sized for the old embedder does not fail
+the batch; a search's stored query (`query_nodes`) is cut as a search cuts its query,
+to a local pin's query lane where the pin sets one. A node stores only the query as
+typed, not the dates, HyDE passage or respelling its search may have embedded with it,
+so the rebuild gives such a node the vector of the bare query. Sibling requests finish
+cancellation before a failed batch releases ownership. Activation clears process-cache
+vectors and the old probed width before rebuilding serving calibration.
 
 ### Where a stopped participant can be retired
 

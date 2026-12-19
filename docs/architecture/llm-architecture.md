@@ -64,14 +64,14 @@ Selection follows this order:
    is Bedrock. Any other name raises `unknown embedding model`; a compatible endpoint
    needs an explicit provider.
 
-| Provider     | Module                           | Model names                                                                | Needs                                                                                           | Notes                                                                                                                    |
-| ------------ | -------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `fake`       | `server/embedding/fake.py`       | `fake-ngram-<dim>`                                                         | nothing                                                                                         | Hashed character trigrams, L2-normalised. Deterministic; the dev default.                                                |
-| `local`      | `server/embedding/local.py`      | `local` (`bge-small`), `local:bge-small`, `local:bge-base`, `local:minilm` | the `local-embedder` extra (`fastembed`)                                                        | CPU ONNX; 384, 768 and 384 dimensions. Inference is local; missing model files download on first use.                    |
-| `openai`     | `server/embedding/openai.py`     | `text-embedding-3-small`, `text-embedding-3-large`                         | `OPENAI_API_KEY`                                                                                | Requests `dimensions=LOOM_EMBEDDING_DIM`.                                                                                |
-| `gemini`     | `server/embedding/gemini.py`     | `gemini-embedding-001`                                                     | `GEMINI_API_KEY` or `GOOGLE_API_KEY`                                                            | Requests `outputDimensionality=LOOM_EMBEDDING_DIM` (up to 3072).                                                         |
-| `compatible` | `server/embedding/compatible.py` | the endpoint's embedding model ID                                          | `LOOM_EMBEDDING_BASE_URL`, `LOOM_EMBEDDING_API_KEY` or configured workload-token authentication | [OpenAI-compatible embeddings](../getting-started/models-and-keys.md#claude-for-the-llm); optional dimensions parameter. |
-| `bedrock`    | `server/embedding/bedrock.py`    | Cohere Embed v4 model or inference-profile ID                              | deployment AWS credentials                                                                      | [Native Bedrock](#native-bedrock); no API-key fallback.                                                                  |
+| Provider     | Module                           | Model names                                                                                                         | Needs                                                                                           | Notes                                                                                                                    |
+| ------------ | -------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `fake`       | `server/embedding/fake.py`       | `fake-ngram-<dim>`                                                                                                  | nothing                                                                                         | Hashed character trigrams, L2-normalised. Deterministic; the dev default.                                                |
+| `local`      | `server/embedding/local.py`      | `local` (`bge-small`), `local:bge-small`, `local:bge-base`, `local:minilm`, `local:arctic-m-v2`, `local:qwen3-0.6b` | the `local-embedder` extra (`fastembed`, `onnxruntime`)                                         | CPU ONNX; 384, 768, 384, 768 and 1024 dimensions. Inference is local; missing model files download on first use.         |
+| `openai`     | `server/embedding/openai.py`     | `text-embedding-3-small`, `text-embedding-3-large`                                                                  | `OPENAI_API_KEY`                                                                                | Requests `dimensions=LOOM_EMBEDDING_DIM`.                                                                                |
+| `gemini`     | `server/embedding/gemini.py`     | `gemini-embedding-001`                                                                                              | `GEMINI_API_KEY` or `GOOGLE_API_KEY`                                                            | Requests `outputDimensionality=LOOM_EMBEDDING_DIM` (up to 3072).                                                         |
+| `compatible` | `server/embedding/compatible.py` | the endpoint's embedding model ID                                                                                   | `LOOM_EMBEDDING_BASE_URL`, `LOOM_EMBEDDING_API_KEY` or configured workload-token authentication | [OpenAI-compatible embeddings](../getting-started/models-and-keys.md#claude-for-the-llm); optional dimensions parameter. |
+| `bedrock`    | `server/embedding/bedrock.py`    | Cohere Embed v4 model or inference-profile ID                                                                       | deployment AWS credentials                                                                      | [Native Bedrock](#native-bedrock); no API-key fallback.                                                                  |
 
 **Width.** The served width is `LOOM_EMBEDDING_DIM` (default 3072, or 1536 for native
 Bedrock when unset). OpenAI and Gemini are asked for that width; choose a model that
@@ -89,21 +89,106 @@ Local ONNX inference uses `LOOM_LOCAL_EMBEDDING_BATCH_SIZE` texts per batch
 memory together; every input still receives a vector in input order. Larger batches
 use more memory. The batch size changes neither the model nor the embedding space.
 
+A model whose activations grow fast with its input also pins a token budget
+(`PinnedModel.max_batch_tokens`, 2048 for `qwen3-0.6b`). Its texts are sorted by token
+count and split into batches that each hold at most that many padded tokens and at most
+`LOOM_LOCAL_EMBEDDING_BATCH_SIZE` texts, and the vectors are written back in input
+order.
+
+One inference of such a model runs at a time in a process, on a thread kept for that
+model, whichever embedder instance or event loop asks: two at once would hold two
+budgets' activations. A query (`embed`) within the pin's `query_lane_tokens`, 96 for
+`qwen3-0.6b`, its prefix counted, runs on a second thread kept for the model's queries
+instead, beside that inference. A long document holds that inference for seconds on a
+CPU, longer than a search allows its query embed (`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`).
+
+A search cuts its query to the lane first (`fit_search_query`, through the embedder's
+`fit_search`), so a long one searches by its head. `bounded_embed` cuts it for
+`memory.search` and `knowledge.search`. Each other leg that embeds a search's query cuts
+it before `embed`:
+
+- the conversation leg of `conversation.search` and `loom_search`;
+- the profile leg of `loom_search`;
+- the knowledge leg of `memory.stack` and `context.pack`;
+- `memory.ask`'s identifier and mention reads;
+- `procedure.match`'s goal;
+- `namespace.search_categories`.
+
+The legs of one search that embed the same text share one cached vector (`memory.search`
+may add the dates a query names, a respelled identifier or a HyDE passage), and none
+waits behind a document (`SEARCH_QUERY_CALLS` in
+`tests/unit/test_embed_purpose_census.py`).
+
+Every other query keeps the input limit: `code.ask`'s question, `code.search`'s query (an
+issue body it embeds by its first 512 words) and hypothetical passage, the duplicate
+check's draft, a bisect's report and extraction's context. One past the lane takes its
+turn with the documents.
+
+The lane is as long as a query that still answers inside that bound beside a document at
+the input limit, since both share the session's threads
+([deployment guide](../operations/deployment.md#local-embedding-models)). It holds at
+most an eighth of one budget's activations, since they grow with the input and its
+square.
+
+A model pinned with serial batches (`PinnedModel.serial_batches`, `arctic-m-v2`) runs its
+document batches one at a time in a process on such a thread too, each on every thread
+the process has, since a batch of long texts holds over a gigabyte beside the model. Its
+queries, one text each, run beside them.
+
+On either kind of model, a batch embedded while serving a request takes its turn with
+the documents, one turn per batch of its own: a knowledge search's `narrow_spans`, the
+profile section's vectors for values with none yet, `memory.instructions_plan`'s
+close-match check, `tracker.similar` given an item with no stored vector, and the
+description `namespace.register_category` embeds. The lanes are per process, and each
+document embed in flight keeps one batch queued at a time, so before each batch of its
+own the request waits for the batches already queued in its process, one for each
+document embed in flight there: other requests' writes and request-time batches, and
+the background workers' only where they run in the serving process (Loom Lite,
+`LOOM_WORKERS_PROCESS=inline` or `LOOM_BACKGROUND_WORKERS=on`). The profile
+section and the close-match check fall back at their own timeouts; the others have
+none, so a page of hits waits that long once per batch of its sentence windows, and each
+of the other two requests waits it once.
+
+A call waiting its turn holds no thread of the loop's default executor. Each embedder
+loads its session once, however many callers wait for it and whichever of them a
+search's bound cancels meanwhile.
+
 `loom code backfill --embed` is the one caller that does not batch. Each of its
 processes embeds one text per inference, each inference on one thread, as many side by
 side as its share of the CPUs, and every file in flight feeds them
-([code index operations](../operations/code-index-operations.md#first-index)). A server
-process keeps one session whose inference holds every thread the process has.
+([code index operations](../operations/code-index-operations.md#first-index)). A model
+with a token budget declines those streams and keeps one inference at a time, on the
+process's share of the CPUs, and a backfill that names no worker count starts no worker
+for it. A server process keeps one session whose inference holds every thread the
+process has.
 
 ### Protocol and paths
 
 The `Embedder` protocol is `model_name`, `dim`, `max_input_tokens`, `count_tokens(text)`,
-`async embed(text)` and `async embed_many(texts)`.
+`async embed(text)` and `async embed_many(texts)`. The local embedder also has
+`async fit_search(text)`, the cut a search applies to its query before `embed`, to the
+query lane where the pin sets one (`fit_search_query` in `server/embedding/bound.py`,
+[selection](#selection)).
 
-| Path                 | Sends                      | Used by                                                                  |
-| -------------------- | -------------------------- | ------------------------------------------------------------------------ |
-| `embed` (query)      | Whitespace-normalised text | Search. Cached.                                                          |
-| `embed_many` (write) | Raw text                   | Every stored vector: `memory.set`, extraction, ingest, recovery workers. |
+| Path                 | Sends                                                      | Used by                                                                                                                                       |
+| -------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `embed` (query)      | Whitespace-normalised text, after the model's query prefix | Search, and the two stored query vectors: `code_answers` and `query_nodes`. Cached.                                                           |
+| `embed_many` (write) | Raw text                                                   | Every other stored vector: `memory.set`, extraction, ingest, code summaries, namespace categories, tracker items, recovery workers, rebuilds. |
+
+- **Query and document vectors.** An asymmetric model embeds a query and a document
+  differently, and a search compares a query's vector with stored documents' vectors. A
+  local pin names the query prefix its model card gives (`PinnedModel.query_prefix`):
+  `qwen3-0.6b` an instruction ending `Query:`, `arctic-m-v2` `query: `; the other local
+  models have none, and every model's documents are sent raw. `embed` cuts the query
+  with the prefix counted, normalises its whitespace, and sends it after the prefix, so
+  a newline in the prefix stays; the cache key does not name the prefix, since a pin's
+  prefix never changes. Bedrock sends the same split as
+  Cohere's `search_query` and `search_document` input types. A rebuild re-embeds each
+  table with its purpose: `code_answers` and `query_nodes` as queries, every other table
+  as documents. `tests/unit/test_embed_purpose_census.py` fails on a function under
+  `server/`, outside `server/embedding/`, that calls a method named `embed` and is not
+  listed with its reason. It lists functions, not calls, so another call inside a listed
+  function passes; a call through another name, or inside an embedder, is not checked.
 
 - **Cache** (`server/embedding/_cache.py`). A query is served from the per-process LRU
   (`LOOM_EMBEDDING_CACHE_SIZE`, `LOOM_EMBEDDING_CACHE_TTL_S`), then an in-flight call for
@@ -117,8 +202,8 @@ The `Embedder` protocol is `model_name`, `dim`, `max_input_tokens`, `count_token
   Batch entries use a separate key over the raw text, so the paths never serve each
   other. A cache failure falls through to the provider. The local embedder reads it too:
   an inference holds every ONNX thread the process has, so the sections of one
-  `context.pack` and the legs of one search, which embed the same query at the same
-  moment, run one. Its entries are keyed by the model's alias and pinned revision. With
+  `context.pack` and the legs of one search that embed the same query at the same
+  moment run one. Its entries are keyed by the model's alias and pinned revision. With
   `LOOM_EMBEDDING_CACHE_SHARED` on, a first-seen query costs it one read of
   `loom.embedding_cache` before the inference and one insert after it.
 - **Batches.** An OpenAI request carries up to 2,000 inputs and 300,000 tokens, counted
@@ -128,27 +213,32 @@ The `Embedder` protocol is `model_name`, `dim`, `max_input_tokens`, `count_token
   `server/embedding/prefix.py`) and `ctx[<variant>]:<model>` (the served model over
   rewritten text, `server/embedding/alias.py`) are built only when listed in
   `LOOM_CODE_SEARCH_VECTOR_MODELS`. A secondary embedder never falls back to the fake; a
-  missing key raises.
+  missing key raises. A prefix keeps its model's quality only at a width the model was
+  trained for: 32 to 1024 for `local:qwen3-0.6b`, 256 for `local:arctic-m-v2`, none for
+  `local:bge-small`, `local:bge-base` and `local:minilm`.
 
 ### Input limits
 
 Every embedder counts an input's tokens its own way (`count_tokens`) and states the most
 one input may hold (`max_input_tokens`). Nothing past the limit is cut silently:
 
-| Embedder   | Counts with                                        | Limit                                                                                                   |
-| ---------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| local      | the model's own tokenizer, special tokens counted  | pinned per model (`PinnedModel.max_input_tokens`): 512 for `bge-small` and `bge-base`, 256 for `minilm` |
-| openai     | cl100k (tiktoken), else about 4 characters a token | 8191, the stated limit: cl100k is the model's own tokenizer                                             |
-| gemini     | the same                                           | 0.8 of the stated 2048                                                                                  |
-| bedrock    | the same                                           | 0.8 of the stated 128,000                                                                               |
-| compatible | the same                                           | 0.8 of `LOOM_EMBEDDING_MAX_INPUT_TOKENS`; none when it is 0                                             |
-| fake       | the same                                           | 8191                                                                                                    |
+| Embedder   | Counts with                                                                  | Limit                                                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| local      | the model's own tokenizer, special tokens counted; a query counts its prefix | pinned per model (`PinnedModel.max_input_tokens`): 512 for `bge-small`, `bge-base` and `arctic-m-v2`, 256 for `minilm`, 2048 for `qwen3-0.6b` |
+| openai     | cl100k (tiktoken), else about 4 characters a token                           | 8191, the stated limit: cl100k is the model's own tokenizer                                                                                   |
+| gemini     | the same                                                                     | 0.8 of the stated 2048                                                                                                                        |
+| bedrock    | the same                                                                     | 0.8 of the stated 128,000                                                                                                                     |
+| compatible | the same                                                                     | 0.8 of `LOOM_EMBEDDING_MAX_INPUT_TOKENS`; none when it is 0                                                                                   |
+| fake       | the same                                                                     | 8191                                                                                                                                          |
 
 The 0.8 is a class constant (`COUNT_SHARE`): a provider whose tokenizer is not cl100k can
 count more tokens than Loom does for the same text, and every reader of the limit keeps
 that margin. The image build checks each local pin against the model's tokenizer files
-(`python -m server.embedding.local_models fetch`); the limit is known without the files,
-which only a count reads.
+(`python -m server.embedding.local_models fetch`) and fails on a pin above the limit the
+files state; a pin may sit below it. `qwen3-0.6b`'s files state 32,768, and its pin is
+2048: attention memory grows with the square of the input, about 0.9 GB of activations
+for one 2048-token text on a CPU and about 11 GB for one of 8192. The limit is known without
+the files, which only a count reads.
 
 - **Refused.** `embed_many` refuses an input past the limit with `EmbedderInputTooLarge`
   before any call, never cutting it. A provider's answer to a request of one input whose
@@ -161,11 +251,18 @@ which only a count reads.
 - **Cut.** A query, a memory, a code chunk, a tracker item, a conversation excerpt and a
   knowledge-gap head are cut to the limit before they are sent: the longest head that
   holds the mark `…[truncated for embedding]` within the limit by the embedder's own
-  count (`server/core/token_counter.py`, `fit_text`). The sentence window a search
-  narrows a hit to, cut from a stored chunk that another embedder or window setting
-  sized, takes the same cut. A document window is sized in the embedder's tokens, its
-  context included, so it fits and is never cut ([chunking](chunking.md)). A cut counts
-  its text many times, so a batch is cut on a worker thread, off the event loop
+  count (`server/core/token_counter.py`, `fit_text`). A search cuts its query to a local
+  pin's `query_lane_tokens` where the pin sets one ([selection](#selection)), and a
+  rebuild cuts the query text a search stored (`query_nodes`) the same way; any other
+  query, a cached `code.ask` question included, is cut to the limit. A node stores only
+  the query as typed, not the dates, HyDE passage or respelling its search may have
+  embedded with it, so the rebuild gives such a node the bare query's vector. The sentence
+  window a search narrows a hit to, cut from a stored chunk that another embedder or
+  window setting sized, takes the same cut. A document window is sized in the embedder's
+  tokens, its context included, so it fits and is never cut ([chunking](chunking.md)). A
+  rebuild for another embedder cuts each stored text as its write path does, a document
+  chunk on the `span` path, since the window was sized for the old one. A cut counts its
+  text many times, so a batch is cut on a worker thread, off the event loop
   (`documents.fit_inputs`). Only what is embedded is cut; the stored text keeps its whole
   content. Each cut counts `loom.embed.inputs_cut{path}`, `path` naming who sent it
   (`query`, `memory`, `code`, `tracker`, `conversation`, `span`).

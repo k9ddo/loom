@@ -38,12 +38,18 @@ def _sha(text: str) -> str:
 
 class _Embedder:
     model_name = "fake-embed"
+    dim = 3
 
     def __init__(self) -> None:
-        self.texts: list[str] = []
+        self.texts: list[str] = []  # documents: what a register stores
+        self.queries: list[str] = []  # what a search embeds
+
+    async def embed_many(self, texts: list[str]) -> list[list[float]]:
+        self.texts.extend(texts)
+        return [[0.1, 0.2, 0.3] for _ in texts]
 
     async def embed(self, text: str) -> list[float]:
-        self.texts.append(text)
+        self.queries.append(text)
         return [0.1, 0.2, 0.3]
 
 
@@ -152,7 +158,7 @@ def ch(monkeypatch: pytest.MonkeyPatch, embedder: _Embedder, leased: list[str]) 
     return fake
 
 
-def test_a_registration_outranks_an_imported_row(ch: _CH) -> None:
+def test_a_registration_outranks_an_imported_row(ch: _CH, embedder: _Embedder) -> None:
     imported_version = _CLOCK + _HOUR
     ch.stored.append(_stored(version=imported_version))
     out = _register()
@@ -160,6 +166,8 @@ def test_a_registration_outranks_an_imported_row(ch: _CH) -> None:
     assert row["version"] > imported_version, "the later write must win under FINAL"
     assert row["embedding_dim"] == 3 and row["embedding_model"] == "fake-embed"
     assert out.written is True and out.embedded is True
+    # Stored and searched with a query's vector: a document, never a query.
+    assert embedder.texts == ["billing"] and embedder.queries == []
 
 
 def test_absent_refuses_a_registered_name_and_echoes_no_stored_text(ch: _CH) -> None:
@@ -335,11 +343,11 @@ def test_a_guarded_register_lands_over_a_head_stamped_ahead_of_the_clock(
 def test_a_category_registered_during_the_embedding_is_refused_under_the_lease(
     ch: _CH, embedder: _Embedder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def _embed_while_another_registers(text: str) -> list[float]:
+    async def _embed_while_another_registers(texts: list[str]) -> list[list[float]]:
         ch.stored.append(_stored("theirs"))
-        return [0.1, 0.2, 0.3]
+        return [[0.1, 0.2, 0.3]]
 
-    monkeypatch.setattr(embedder, "embed", _embed_while_another_registers)
+    monkeypatch.setattr(embedder, "embed_many", _embed_while_another_registers)
     with pytest.raises(PreconditionFailedError):
         _register(description="mine", if_match_sha256="absent")
     assert ch.inserted == [] and len(ch.live_reads) == 2
@@ -410,17 +418,17 @@ def test_two_guarded_registers_of_one_name_write_once(
             async with lock:
                 yield True
 
-        async def _embed(text: str) -> list[float]:
+        async def _embed(texts: list[str]) -> list[list[float]]:
             # Each caller's first read has found no category; the second caller stays
             # here until the first has left the lease.
             await both_read.wait()
             task = asyncio.current_task()
             if task is not None and task.get_name() == second:
                 await first_left.wait()
-            return [0.1, 0.2, 0.3]
+            return [[0.1, 0.2, 0.3]]
 
         monkeypatch.setattr(catalog.leases, "holding", _exclusive)
-        monkeypatch.setattr(embedder, "embed", _embed)
+        monkeypatch.setattr(embedder, "embed_many", _embed)
 
         async def _call(who: str) -> Any:
             body = NamespaceRegisterCategoryInput(

@@ -927,6 +927,7 @@ lemma = [
 ]
 local-embedder = [
     { name = "fastembed" },
+    { name = "onnxruntime" },
     { name = "tokenizers" },
 ]
 scip = [
@@ -976,6 +977,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'transcriber'", specifier = ">=2.5,<3" },
     { name = "onnx-asr", marker = "extra == 'transcriber'", specifier = ">=0.13,<0.14" },
+    { name = "onnxruntime", marker = "extra == 'local-embedder'", specifier = ">=1.23" },
     { name = "onnxruntime", marker = "extra == 'transcriber'", specifier = "==1.30.0" },
     { name = "opentelemetry-api", specifier = ">=1.45.2" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.27" },

@@ -176,11 +176,13 @@ async def _goal_similarities(
     """Cosine of the goal against each candidate's key axis. A failure to
     read vectors or embed the goal degrades to single-axis matching rather
     than failing the match."""
+    from server.embedding.bound import fit_search_query
     from server.embedding.embedder import get_embedder
     from server.memory.domain.procedure_evidence import cosine
 
     try:
-        goal_vec = await get_embedder().embed(goal)
+        embedder = get_embedder()
+        goal_vec = await embedder.embed(await fit_search_query(embedder, goal))
         key_vecs = await _load_key_embeddings(org, keys_by_ns)
     except Exception as err:  # the match runs on the situation axis alone
         degradations.partial("procedure.match", "goal_axis_dropped", err)

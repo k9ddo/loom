@@ -159,10 +159,27 @@ Everything is a setting, from the environment, `loom.env` in the data directory
 (`~/.loom/lite/loom.env`) or the dashboard; Ask AI's provider, model and local model
 server change while it runs, under Admin → Settings. To change
 the embedder, choose it under Settings → Models & keys: `local:bge-base` (768
-dimensions) or `local:minilm` on your machine, or a hosted model such as
-`text-embedding-3-large` with its key. Loom rebuilds the stored vectors, and requests
-wait until the rebuild finishes. `LOOM_EMBEDDING_MODEL` chooses the embedder of a new
-data directory, and `LOOM_LLM_MODEL` the LLM.
+dimensions) or `local:minilm` on your machine, the multilingual `local:arctic-m-v2` (768
+dimensions, a 1.23 GB download, 1.6 to 2 GB of memory, and about 2.9 GB on Arm at 4
+threads while it embeds a batch of 16 long texts, one batch at a time) or
+`local:qwen3-0.6b` (1024 dimensions, a 1.12 GB download, about 1.7 GB of memory and up
+to 0.9 GB more while it embeds), or a hosted model such as `text-embedding-3-large` with
+its key.
+Loom rebuilds the stored vectors, and requests wait until the rebuild finishes.
+`LOOM_EMBEDDING_MODEL` chooses the embedder of a new data directory, and
+`LOOM_LLM_MODEL` the LLM.
+
+To embed with a model Ollama serves, use the OpenAI-compatible provider: after
+`ollama pull qwen3-embedding:0.6b`, set `LOOM_EMBEDDING_PROVIDER=compatible`,
+`LOOM_EMBEDDING_BASE_URL=http://localhost:11434/v1`,
+`LOOM_EMBEDDING_MODEL=qwen3-embedding:0.6b`, `LOOM_EMBEDDING_DIM=1024`,
+`LOOM_EMBEDDING_MAX_INPUT_TOKENS=4096` (Ollama's default context below 24 GiB of GPU
+memory, unless `OLLAMA_CONTEXT_LENGTH` sets another; Ollama cuts a longer input with no
+error) and `LOOM_EMBEDDING_API_KEY=ollama`: Ollama ignores the key; the compatible
+provider needs one set. It sends a query with no instruction, where the
+[model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) asks for one and reports
+retrieval about 1% to 5% lower without it. Its vectors differ from `local:qwen3-0.6b`'s,
+which embeds a query after the instruction, so moving between the two is a rebuild.
 
 Ask AI, the dashboard's chat, runs `qwen3:8b` on [Ollama](https://ollama.com) on your
 machine, free: install Ollama and run `ollama pull qwen3:8b` (a 5.2 GB download, about

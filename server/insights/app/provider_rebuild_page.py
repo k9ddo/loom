@@ -4,8 +4,7 @@ from collections.abc import Mapping
 from uuid import UUID
 
 from server.core.repo_base import _CHClient
-from server.embedding.embedder import Embedder
-from server.insights.app.provider_rebuild_batch import rebuild_batch
+from server.insights.app.provider_rebuild_batch import RebuildTarget, rebuild_batch
 from server.insights.app.provider_rebuild_runner import BatchCheckpoint
 from server.insights.app.provider_tracker_text import reconcile_tracker_page
 from server.insights.domain.provider_rebuild_manifest import RebuildManifest
@@ -24,7 +23,7 @@ async def rebuild_snapshot_page(
     snapshot_uuid: UUID,
     target_uuid: UUID,
     embedding_fingerprint: str,
-    embedder: Embedder,
+    embedder: RebuildTarget,
     *,
     after: int,
     source_texts: Mapping[int, str] | None = None,

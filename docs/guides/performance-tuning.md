@@ -155,12 +155,13 @@ holds the bound back from its `lead` budget (1 s, scaled by the multiplier and o
 
 ### Embedder choice
 
-| Embedder (`LOOM_EMBEDDING_MODEL`)                            | Trade                                                                                           |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| `text-embedding-3-large`, `gemini-embedding-001`             | Loom's 3072-wide default; quality and cost must still be measured on your data.                 |
-| `text-embedding-3-small`                                     | Narrower 1536-vector option; changing width requires re-embedding.                              |
-| `local`, `local:bge-small`, `local:bge-base`, `local:minilm` | CPU embedding in-process, no provider call or key; trades quality for latency and cost.         |
-| `fake-ngram-3072`                                            | Character n-grams at the standard width for tests and wiring only; recall numbers mean nothing. |
+| Embedder (`LOOM_EMBEDDING_MODEL`)                            | Trade                                                                                                                                                      |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text-embedding-3-large`, `gemini-embedding-001`             | Loom's 3072-wide default; quality and cost must still be measured on your data.                                                                            |
+| `text-embedding-3-small`                                     | Narrower 1536-vector option; changing width requires re-embedding.                                                                                         |
+| `local`, `local:bge-small`, `local:bge-base`, `local:minilm` | CPU embedding in-process, no provider call or key; trades quality for latency and cost.                                                                    |
+| `local:arctic-m-v2`, `local:qwen3-0.6b`                      | Multilingual CPU embedding; over 1 GB of memory per server process and slower on long texts ([sizes](../operations/deployment.md#local-embedding-models)). |
+| `fake-ngram-3072`                                            | Character n-grams at the standard width for tests and wiring only; recall numbers mean nothing.                                                            |
 
 Changing the embedder changes the vector space: set `LOOM_EMBEDDING_DIM` to match, run
 `loom reembed`, and with adaptive thresholds on let the boot probe recalibrate. Run

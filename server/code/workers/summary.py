@@ -239,11 +239,15 @@ async def _card_row(
     summary_model: str,
     content_hash: str,
 ) -> dict[str, Any]:
+    from server.code.app.index.embed_text import clip_for_embedding
     from server.code.store.index import CodeRepo
 
     vec: list[float] = []
     try:
-        vec = await embedder.embed(summary)
+        # A stored card is a document, cut and embedded as the recovery worker and a
+        # rebuild re-embed it, so its vector is the same text's.
+        (text,) = await clip_for_embedding([summary], embedder)
+        (vec,) = await embedder.embed_many([text])
     except customer.HOLDS:
         pass  # a stub: the recovery worker embeds it once the org is back on
     except Exception as e:  # noqa: BLE001 — recovery worker fills stubs

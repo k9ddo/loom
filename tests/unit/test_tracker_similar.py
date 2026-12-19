@@ -679,8 +679,11 @@ async def test_similar_legs_can_be_armed_one_at_a_time_and_incidents_need_restri
     class _Emb:
         model_name, dim = "fake-ngram-8", 8
 
+        async def embed_many(self, texts):  # the item's text, as the pass stores it
+            return [[0.5] * 8 for _ in texts]
+
         async def embed(self, text):
-            return [0.5] * 8
+            raise AssertionError("an item is embedded as a document")
 
     class _NoCursor:
         async def get(self, org, ns, kind):
@@ -904,7 +907,7 @@ async def test_a_held_vector_leg_answers_the_refusal_not_a_degraded_answer(
     class _Refusing:
         model_name, dim = "fake-ngram-8", 8
 
-        async def embed(self, text):
+        async def embed_many(self, texts):
             raise error
 
     class _NoCursor:
@@ -951,3 +954,39 @@ async def test_a_held_linked_tracker_answers_the_refusal_not_the_primarys_alone(
     monkeypatch.setattr(tsim, "_similar_one", one)
     with pytest.raises(type(error)):
         await tsim.handle_tracker_similar(TrackerSimilarInput(org=ORG, namespace=NS, text="crash"))
+
+
+@pytest.mark.asyncio
+async def test_an_item_is_embedded_as_a_document_and_free_text_as_a_query(monkeypatch) -> None:
+    """An item with no stored row compares with the stored rows as its own row would, so
+    it is embedded as the pass stores one; free text is a search's query."""
+    from types import SimpleNamespace
+
+    calls: list[tuple[str, str]] = []
+
+    class _Emb:
+        model_name, dim = "fake-ngram-8", 8
+
+        async def embed_many(self, texts):
+            calls.extend(("document", t) for t in texts)
+            return [[0.5] * 8 for _ in texts]
+
+        async def embed(self, text):
+            calls.append(("query", text))
+            return [0.25] * 8
+
+    class _Repo:
+        async def stored_vector(self, org, ns, kind, number):
+            return None
+
+    monkeypatch.setattr("server.embedding.embedder.get_embedder", lambda: _Emb())
+    monkeypatch.setattr(settings, "tracker_embed_body_chars", 100)
+    item = {"kind": "issue", "body": "the body"}
+    by_item = SimpleNamespace(org=ORG, namespace=NS, text="")
+    vector, dim = await tsim._vector_query(
+        _Repo(), by_item, SimpleNamespace(number=7, title="A title"), item
+    )
+    by_text = SimpleNamespace(org=ORG, namespace=NS, text="crash on attach")
+    query, _ = await tsim._vector_query(_Repo(), by_text, SimpleNamespace(number=0, title=""), None)
+    assert (vector, dim, query) == ([0.5] * 8, 8, [0.25] * 8)
+    assert calls == [("document", "A title\nthe body"), ("query", "\ncrash on attach")]

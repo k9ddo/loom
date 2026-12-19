@@ -589,6 +589,7 @@ async def _describe(args: argparse.Namespace) -> int:
     Parallel across chunks (semaphore-bounded); resumable — described
     chunks are skipped by context_source."""
     from server.code.app.index.describe import _card_for, _describe_chunk
+    from server.code.app.index.embed_text import clip_for_embedding
     from server.code.domain.extract.chunker import Chunk
     from server.code.domain.extract.context_text import build_context_text, with_description
     from server.code.domain.extract.lang_reference import unembedded_by_design
@@ -674,7 +675,9 @@ async def _describe(args: argparse.Namespace) -> int:
             )
         )
         try:
-            vec = await embedder.embed(ctx)
+            # As ingest embeds a chunk's context text: a document, cut as code is.
+            (clipped,) = await clip_for_embedding([ctx], embedder)
+            (vec,) = await embedder.embed_many([clipped])
         except Exception as e:  # noqa: BLE001 — one chunk's embed failure skips that chunk
             print(f"  ! embed failed for {path}#{chunk.scope}: {e}", file=sys.stderr)
             return False

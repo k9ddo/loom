@@ -366,6 +366,7 @@ async def handle_namespace_register_category(
     category before the embedding, so a refusal embeds nothing, and again under the
     claim, which never spans an embedding call. A call without it reads no category."""
     from server.embedding import get_embedder
+    from server.embedding.documents import document_vector
 
     ch = get_client()
 
@@ -389,7 +390,8 @@ async def handle_namespace_register_category(
     embedding: list[float] = []
     embedded = False
     try:
-        embedding = await embedder.embed(text)
+        # Stored, and searched with a query's vector: a document.
+        embedding = await document_vector(embedder, text, path="memory")
         embedded = True
     except Exception:  # noqa: BLE001 — embed failure registers the category unembedded
         pass
@@ -465,10 +467,11 @@ async def handle_namespace_search_categories(
     input: NamespaceSearchCategoriesInput,
 ) -> NamespaceSearchCategoriesOutput:
     from server.embedding import get_embedder
+    from server.embedding.bound import fit_search_query
 
     embedder = get_embedder()
     try:
-        q_vec = await embedder.embed(input.query)
+        q_vec = await embedder.embed(await fit_search_query(embedder, input.query))
     except Exception:  # noqa: BLE001 — embed failure answers no categories
         return NamespaceSearchCategoriesOutput(results=[])
 

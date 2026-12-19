@@ -25,6 +25,7 @@ import functools
 import logging
 import math
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -171,15 +172,21 @@ def test_a_label_over_the_served_model_cannot_be_the_served_model(
 
 
 def test_local_specs_name_an_alias() -> None:
+    from server.embedding.local_models import PINNED
+
     assert local_mod._alias("local") == "bge-small"
     assert local_mod._alias("local:") == "bge-small"
-    for alias in ("bge-small", "bge-base", "minilm"):
+    assert local_mod.pinned("local") is PINNED["bge-small"]
+    for alias in ("bge-small", "bge-base", "minilm", "qwen3-0.6b", "arctic-m-v2"):
         assert local_mod._alias(f"local:{alias}") == alias
+        assert local_mod.pinned(f"local:{alias}") is PINNED[alias]
 
 
 def test_an_unknown_alias_or_a_non_local_spec_raises() -> None:
     with pytest.raises(ValueError, match="unknown local embedding model alias"):
         local_mod._alias("local:gigantic-model")
+    with pytest.raises(ValueError, match="unknown local embedding model alias"):
+        local_mod.pinned("local:gigantic-model")
     with pytest.raises(ValueError, match="not a local model spec"):
         local_mod._alias("text-embedding-3-small")
 
@@ -195,8 +202,11 @@ class _StubTextEmbedding:
     instantiated_with: list[str] = []
     loaded_from: list[str] = []
     cached_in: list[str] = []
+    loaded_threads: list[int | None] = []
     calls: list[list[str]] = []
     batch_sizes: list[int] = []
+    # ("registered", alias) and ("loaded", model) in the order they happen
+    events: list[tuple[str, str]] = []
 
     def __init__(
         self,
@@ -205,9 +215,11 @@ class _StubTextEmbedding:
         cache_dir: str,
         threads: int | None = None,
     ) -> None:
+        type(self).events.append(("loaded", model_name))
         type(self).instantiated_with.append(model_name)
         type(self).loaded_from.append(specific_model_path)
         type(self).cached_in.append(cache_dir)
+        type(self).loaded_threads.append(threads)
         self.model_name, self.threads = model_name, threads
 
     def embed(self, texts, *, batch_size):
@@ -254,11 +266,18 @@ def _stub_fastembed(monkeypatch: pytest.MonkeyPatch, tmp_path):
     _StubTextEmbedding.instantiated_with = []
     _StubTextEmbedding.loaded_from = []
     _StubTextEmbedding.cached_in = []
+    _StubTextEmbedding.loaded_threads = []
     _StubTextEmbedding.calls = []
     _StubTextEmbedding.batch_sizes = []
+    _StubTextEmbedding.events = []
     _StubTokenizer.loaded = []
     _StubTokenizer.switched_off = []
     monkeypatch.setattr(local_models, "model_dir", lambda alias: tmp_path / alias)
+    monkeypatch.setattr(
+        local_models,
+        "register",
+        lambda alias: _StubTextEmbedding.events.append(("registered", alias)),
+    )
     monkeypatch.setattr(local_models, "tokenizer_dir", lambda alias: tmp_path / alias)
     import types
 
@@ -281,7 +300,7 @@ async def test_local_embed_returns_unit_norm_vector_offline(
     e = local_mod.LocalEmbedder(spec="local:bge-small")
     assert e.dim == 384
     assert e.model_name == "local:bge-small"
-    assert e.hf_model_id == "BAAI/bge-small-en-v1.5"
+    assert e.fastembed_name == "BAAI/bge-small-en-v1.5"
 
     vec = await e.embed("how do I configure the embedder")
     assert len(vec) == 384
@@ -348,6 +367,8 @@ def test_the_limit_is_the_pin_and_reads_no_file(_stub_fastembed) -> None:
     e = local_mod.LocalEmbedder(spec="local:bge-small")
     assert e.max_input_tokens == local_models.PINNED["bge-small"].max_input_tokens == 512
     assert local_mod.LocalEmbedder(spec="local:minilm").max_input_tokens == 256
+    assert local_mod.LocalEmbedder(spec="local:qwen3-0.6b").max_input_tokens == 2048
+    assert local_mod.LocalEmbedder(spec="local:arctic-m-v2").max_input_tokens == 512
     assert _StubTokenizer.loaded == []
 
 
@@ -435,6 +456,74 @@ async def test_factory_returns_local_when_selected(
     assert got2.model_name == "local"
 
 
+async def test_a_configuration_change_that_keeps_the_local_model_keeps_its_session(
+    monkeypatch: pytest.MonkeyPatch, _stub_fastembed
+) -> None:
+    """A Models & keys save sets the new settings, then resets the served embedder in every
+    process, a new LLM or a rotated key included. Kept, the same local model serves on the
+    session it loaded, through a second save and the check that comes before it, where a
+    new embedder would load a second copy beside the one requests in flight hold. Another
+    model, another spec of it, another provider, or a reset that keeps nothing drops it."""
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_model", "local:minilm")
+    served = emb.get_embedder()
+    await served.embed("ping")
+    emb.reset(keep_local=True)
+    assert emb.built_embedder() is served  # the next save's check embeds on it
+    emb.reset(keep_local=True)  # that save, with no embed between
+    assert emb.get_embedder() is served
+    await served.embed("pong")
+    assert len(_StubTextEmbedding.instantiated_with) == 1
+
+    monkeypatch.setattr(settings, "embedding_model", "local:bge-small")
+    emb.reset(keep_local=True)
+    assert emb.built_embedder() is None  # the old session is released at once
+    other = emb.get_embedder()
+    assert other is not served and other.model_name == "local:bge-small"
+    monkeypatch.setattr(settings, "embedding_model", "local")
+    emb.reset(keep_local=True)
+    default = emb.get_embedder()
+    assert default is not other and default.model_name == "local"
+    emb.reset()
+    assert emb.get_embedder() is not default
+    monkeypatch.setattr(settings, "embedding_provider", "compatible")
+    monkeypatch.setattr(settings, "embedding_model", "local")
+    emb.reset(keep_local=True)  # an endpoint's model id is not the local model
+    assert emb.built_embedder() is None
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_model", "fake-ngram-1024")
+    emb.reset(keep_local=True)
+    assert type(emb.get_embedder()).__name__ == "FakeNGramEmbedder"
+    emb.reset(keep_local=True)  # a fake is not kept
+    assert emb.built_embedder() is None
+
+
+def test_an_embedder_serves_every_spec_of_its_model_and_no_other(_stub_fastembed) -> None:
+    """A Models & keys check reuses the served embedder by it: `local` and its default
+    alias are one model, another alias is not, and an unknown alias is no model."""
+    from server.settings.catalog import DEFAULT_LOCAL_EMBEDDING_MODEL, LOCAL_EMBEDDING_MODELS
+
+    e = local_mod.LocalEmbedder(spec="local")
+    assert e.serves(f"local:{DEFAULT_LOCAL_EMBEDDING_MODEL}")
+    assert e.serves("local")
+    other = next(a for a in LOCAL_EMBEDDING_MODELS if a != DEFAULT_LOCAL_EMBEDDING_MODEL)
+    assert not e.serves(f"local:{other}")
+    with pytest.raises(ValueError, match="unknown local embedding model alias"):
+        e.serves("local:nope")
+    assert _StubTextEmbedding.instantiated_with == []  # no model loaded
+
+
+def test_the_built_embedder_is_the_served_one_and_none_before_it_is_built() -> None:
+    """A Models & keys check reads it without building an embedder of its own."""
+    emb.reset()
+    assert emb.built_embedder() is None
+    served = emb.get_embedder()  # the fake model the fixture configures
+    assert type(served).__name__ == "FakeNGramEmbedder"
+    assert emb.built_embedder() is served
+    emb.reset()
+    assert emb.built_embedder() is None
+
+
 def test_local_provider_missing_package_raises_clear_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -508,11 +597,18 @@ def test_onnx_threads_stay_within_the_cpu_quota(
 
 
 @pytest.mark.asyncio
+# arctic's serial batches are a server process's: in a bulk process its texts run on the
+# streams too, which `code_backfill_workers.sized` counts a stream's memory for.
+@pytest.mark.parametrize("spec", ["local", "local:arctic-m-v2"])
 async def test_a_bulk_process_embeds_one_text_per_inference_on_its_share_of_the_cpus(
-    _stub_fastembed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    _stub_fastembed,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    spec: str,
 ) -> None:
-    """`one_thread_streams`: a one-thread session, every text its own inference whatever
-    the batch size setting, as many side by side as the process's share of the CPUs."""
+    """`share_cpus`, for a model with no token budget: a one-thread session, every text
+    its own inference whatever the batch size setting, as many side by side as the
+    process's share of the CPUs."""
     import array
     import threading
 
@@ -538,18 +634,18 @@ async def test_a_bulk_process_embeds_one_text_per_inference_on_its_share_of_the_
     monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _Gated)
     monkeypatch.setattr(web_workers, "cpu_limit", lambda: 8)
     monkeypatch.setattr(settings, "local_embedding_batch_size", 16)
-    e = local_mod.LocalEmbedder(spec="local")
+    e = local_mod.LocalEmbedder(spec=spec)
     with caplog.at_level(logging.INFO, logger=local_mod.__name__):
-        e.one_thread_streams(2)
+        e.share_cpus(2)
     assert caplog.messages == [
-        "local embedder local embeds on one-thread streams (streams=4, processes=2)"
+        f"local embedder {spec} embeds on one-thread streams (streams=4, processes=2)"
     ]
     texts = ["x" * n for n in range(1, 13)]
     out = await e.embed_many([*texts[:6], "  ", *texts[6:]])
     assert sorted(_Gated.calls) == sorted([t] for t in texts), "one inference per text"
     assert set(_Gated.batch_sizes) == {1}
     assert running["peak"] == 4 and running["threads"] == 1
-    assert out.pop(6) == [0.0] * 384, "a blank text is a zero vector in its slot"
+    assert out.pop(6) == [0.0] * e.dim, "a blank text is a zero vector in its slot"
     assert [round(v[0] / v[1]) for v in out] == list(range(1, 13)), "in input order"
 
 
@@ -561,8 +657,8 @@ def test_a_process_s_streams_stay_within_its_cpus(
     monkeypatch.setattr(web_workers, "cpu_limit", lambda: 2)
     e = local_mod.LocalEmbedder(spec="local")
     with caplog.at_level(logging.INFO, logger=local_mod.__name__):
-        e.one_thread_streams(1)
-        e.one_thread_streams(4)  # more processes than CPUs: one stream each
+        e.share_cpus(1)
+        e.share_cpus(4)  # more processes than CPUs: one stream each
     assert [m.split("(")[1] for m in caplog.messages] == [
         "streams=2, processes=1)",
         "streams=1, processes=4)",
@@ -573,6 +669,8 @@ def test_a_process_s_streams_stay_within_its_cpus(
     ("env", "dim"),
     [
         ({"LOOM_EMBEDDING_MODEL": "local:bge-base"}, 768),
+        ({"LOOM_EMBEDDING_MODEL": "local:qwen3-0.6b"}, 1024),
+        ({"LOOM_EMBEDDING_MODEL": "local:arctic-m-v2"}, 768),
         ({"LOOM_EMBEDDING_MODEL": "local"}, 384),
         ({"LOOM_EMBEDDING_MODEL": "x", "LOOM_EMBEDDING_PROVIDER": "local"}, 384),
         ({"LOOM_EMBEDDING_MODEL": "local:bge-base", "LOOM_EMBEDDING_DIM": "512"}, 512),
@@ -595,3 +693,870 @@ def test_an_unset_width_is_the_local_models_own(
     s = Settings(_env_file=None)
     assert s.embedding_dim == dim
     assert ("embedding_dim" in s.env_fields_set()) is ("LOOM_EMBEDDING_DIM" in env)
+
+
+# ---- query prefixes ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("alias", ["bge-small", "bge-base", "minilm"])
+@pytest.mark.asyncio
+async def test_the_existing_aliases_embed_their_text_with_no_prefix(
+    _stub_fastembed, alias: str
+) -> None:
+    """Their vector spaces and query-cache keys stay what they were: no prefix, no
+    registration, no token budget, batches side by side; and a backfill counts one GiB for
+    each worker."""
+    from server.embedding import local_models
+
+    pin = local_models.PINNED[alias]
+    assert (
+        pin.query_prefix,
+        pin.listing,
+        pin.max_batch_tokens,
+        pin.query_lane_tokens,
+        pin.footprint,
+        pin.serial_batches,
+    ) == ("", None, None, None, None, False)
+    e = local_mod.LocalEmbedder(spec=f"local:{alias}")
+    assert e._cache_model == f"local:{alias}@{pin.revision}"
+    await e.embed("a  b")
+    await e.embed_many(["a  b"])
+    await e._embed_query_raw("a  b")
+    assert _StubTextEmbedding.calls == [["a b"], ["a  b"], ["a b"]]
+
+
+_QWEN3_QUERY = (
+    "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
+)
+
+
+@pytest.mark.parametrize(
+    ("alias", "prefix"), [("qwen3-0.6b", _QWEN3_QUERY), ("arctic-m-v2", "query: ")]
+)
+@pytest.mark.asyncio
+async def test_a_query_carries_the_pinned_prefix_and_a_document_does_not(
+    _stub_fastembed, alias: str, prefix: str
+) -> None:
+    """The prefix goes on after the query is normalised, so its newline stays; a document
+    is sent as it is, as the model's card prescribes."""
+    e = local_mod.LocalEmbedder(spec=f"local:{alias}")
+    await e.embed("what   is\nloom")
+    await e.embed_many(["Loom  stores\nmemories."])
+    assert _StubTextEmbedding.calls == [[prefix + "what is loom"], ["Loom  stores\nmemories."]]
+
+
+@pytest.mark.asyncio
+async def test_a_model_fastembed_does_not_list_is_registered_before_it_loads(
+    _stub_fastembed,
+) -> None:
+    e = local_mod.LocalEmbedder(spec="local:arctic-m-v2")
+    assert _StubTextEmbedding.events == []  # building it registers nothing
+    await e.embed_many(["one", "two"])
+    await e.embed("three")
+    assert _StubTextEmbedding.events == [
+        ("registered", "arctic-m-v2"),
+        ("loaded", "loom/arctic-m-v2"),
+    ]
+
+
+def _toy(monkeypatch: pytest.MonkeyPatch, **pin: object) -> local_mod.LocalEmbedder:
+    """A LocalEmbedder of a toy alias pinned with `pin`, 384 dimensions wide."""
+    from server.embedding import local_models
+    from server.settings.catalog import LOCAL_EMBEDDING_MODELS
+
+    fields: dict[str, object] = {"revision": "r1", "files": {}, "max_input_tokens": 512}
+    monkeypatch.setitem(local_models.PINNED, "toy", local_models.PinnedModel(**{**fields, **pin}))
+    monkeypatch.setitem(LOCAL_EMBEDDING_MODELS, "toy", ("org/toy", 384))
+    return local_mod.LocalEmbedder(spec="local:toy")
+
+
+@pytest.mark.asyncio
+async def test_a_query_is_cut_with_its_prefix_counted(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.core.token_counter import TRUNCATION_MARK
+    from tests.unit.embedder_tokens import count_embed_inputs
+
+    counted = count_embed_inputs(monkeypatch)
+    e = _toy(monkeypatch, query_prefix="Instruct: find\nQuery: ")
+    await e.embed(_words(598))
+    ((sent,),) = _StubTextEmbedding.calls
+    assert sent.startswith("Instruct: find\nQuery: w0 w1")
+    assert sent.endswith(TRUNCATION_MARK.strip()) and e.count_tokens(sent) <= 512
+    assert counted["cut"] == [{"path": "query"}]
+    assert e.count_tokens(_words(510)) == 512  # a document's count is its own text's
+
+
+@pytest.mark.asyncio
+async def test_the_raw_paths_never_use_the_query_cache(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rebuild and the connection check embed with them: one keeps each vector's
+    purpose, and neither reads nor fills a serving cache."""
+
+    async def no_cache(*args: object, **kwargs: object) -> object:
+        raise AssertionError("the query cache must not be used")
+
+    monkeypatch.setattr(local_mod, "cached_embed", no_cache)
+    e = _toy(monkeypatch, query_prefix="q: ")
+    await e._embed_query_raw("a  b")
+    await e._embed_document_raw("a  b")
+    assert _StubTextEmbedding.calls == [["q: a b"], ["a  b"]]
+
+
+# ---- the token budget of one inference ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tokens", "budget", "size", "batches"),
+    [
+        ({0: 18, 1: 4, 2: 10, 3: 4, 4: 4, 5: 10, 6: 4}, 20, 16, [[1, 3, 4, 6], [2, 5], [0]]),
+        ({0: 18, 1: 4, 2: 10, 3: 4, 4: 4, 5: 10, 6: 4}, 20, 2, [[1, 3], [4, 6], [2, 5], [0]]),
+        ({0: 30, 1: 5}, 20, 16, [[1], [0]]),  # a text past the budget is its own batch
+        ({}, 20, 16, []),
+    ],
+)
+def test_a_batch_holds_at_most_its_budget_of_padded_tokens(
+    tokens: dict[int, int], budget: int, size: int, batches: list[list[int]]
+) -> None:
+    got = local_mod.within_budget(tokens, budget, size)
+    assert got == batches
+    for batch in got:
+        assert len(batch) <= size
+        assert len(batch) == 1 or len(batch) * max(tokens[i] for i in batch) <= budget
+
+
+@pytest.mark.asyncio
+async def test_a_budgeted_model_splits_a_batch_and_answers_in_input_order(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import array
+
+    class _Lengths(_StubTextEmbedding):
+        def embed(self, texts, *, batch_size):
+            type(self).calls.append(list(texts))
+            type(self).batch_sizes.append(batch_size)
+            return [array.array("f", [float(len(t.split())), 1.0]) for t in texts]
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _Lengths)
+    monkeypatch.setattr(settings, "local_embedding_batch_size", 16)
+    e = _toy(monkeypatch, max_input_tokens=20, max_batch_tokens=20)
+    # 16, 2, 8, 2, 2, 8 and 2 words: 18, 4, 10, 4, 4, 10 and 4 tokens with the special ones
+    texts = [_words(n) for n in (16, 2, 8, 2, 2, 8, 2)]
+    out = await e.embed_many([*texts[:3], "  ", *texts[3:]])
+    assert [len(call) for call in _Lengths.calls] == [4, 2, 1]
+    assert _Lengths.batch_sizes == [4, 2, 1]
+    assert max(len(c) * max(e.count_tokens(t) for t in c) for c in _Lengths.calls) <= 20
+    assert out.pop(3) == [0.0] * 384, "a blank text is a zero vector in its slot"
+    assert [round(v[0] / v[1]) for v in out] == [16, 2, 8, 2, 2, 8, 2], "in input order"
+
+
+def _count_sent(
+    monkeypatch: pytest.MonkeyPatch, alias: str, lane: local_mod.Lane = "batches"
+) -> list[object]:
+    """One entry per work item sent to the alias's executor of `lane`, as it is sent."""
+    executor = local_mod._inference_executor(alias, lane)
+    sent: list[object] = []
+    submit = executor.submit
+
+    def counted(fn: Callable[..., object], /, *args: object, **kwargs: object) -> object:
+        sent.append(fn)
+        return submit(fn, *args, **kwargs)
+
+    monkeypatch.setattr(executor, "submit", counted)
+    return sent
+
+
+async def _until(predicate: Callable[[], bool], what: str) -> None:
+    """Polls `predicate` on the event loop for up to 30 s, so the wait holds no thread of
+    any executor."""
+    for _ in range(6000):
+        if predicate():
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError(f"timed out waiting until {what}")
+
+
+@pytest.mark.asyncio
+async def test_a_budgeted_model_runs_one_inference_at_a_time_in_the_process(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whichever embedder of the alias, request or event loop sends it: two embedders, as
+    the served one and a rebuild's hold, never infer side by side."""
+    import array
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+    guard, running = threading.Lock(), {"now": 0, "peak": 0}
+
+    class _Held(_StubTextEmbedding):
+        def embed(self, texts, *, batch_size):
+            with guard:
+                running["now"] += 1
+                running["peak"] = max(running["peak"], running["now"])
+            entered.set()
+            release.wait(timeout=30)
+            with guard:
+                running["now"] -= 1
+            return [array.array("f", [1.0, 0.0]) for _ in texts]
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _Held)
+    first = _toy(monkeypatch, max_batch_tokens=512)
+    second = local_mod.LocalEmbedder(spec="local:toy")
+    sent = _count_sent(monkeypatch, "toy")
+    await first._ensure_loaded()
+    await second._ensure_loaded()
+    one = asyncio.create_task(first.embed_many(["a"]))
+    tasks = [one]
+    try:
+        await asyncio.to_thread(entered.wait, 30)
+        other = asyncio.create_task(asyncio.to_thread(asyncio.run, second.embed_many(["b"])))
+        tasks.append(other)
+        await _until(
+            lambda: len(sent) == 2, "the second inference is queued on the alias's executor"
+        )
+        assert running["now"] == 1, "the second inference waits for the first"
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+    assert running["peak"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_budgeted_model_declines_streams_and_keeps_to_its_share_of_the_cpus(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each stream would hold a long text's activations: the model keeps one session,
+    whose threads are the process's share of the CPUs when `processes` embed side by
+    side (`loom code backfill --workers`), not every CPU each, and says why."""
+    from server.core import web_workers
+
+    monkeypatch.setattr(web_workers, "cpu_limit", lambda: 8)
+    monkeypatch.setattr(settings, "web_workers", 1)
+    e = _toy(monkeypatch, max_batch_tokens=2048)
+    await e.embed_many(["loaded before"])  # on every thread the process has
+    # A logger level an earlier test left at INFO captures the load lines too.
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=local_mod.__name__):
+        e.share_cpus(3)
+    said = caplog.messages
+    await e.embed_many(["a", "b"])
+    assert e._streams is None
+    assert _StubTextEmbedding.loaded_threads == [8, 2], "opened again on its share"
+    assert said == [
+        "local embedder local:toy keeps one inference at a time (threads=2, processes=3): "
+        "its activations hold up to 2048 tokens, and a stream would hold that many"
+    ]
+
+
+def test_a_waiting_budgeted_inference_holds_no_thread_of_the_default_executor(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A call waits its turn on the model's own executor: with one held there, other
+    calls queued behind it leave `asyncio.to_thread` work of the loop free to run."""
+    import array
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    entered, release = threading.Event(), threading.Event()
+
+    class _Held(_StubTextEmbedding):
+        def embed(self, texts, *, batch_size):
+            entered.set()
+            release.wait(timeout=30)
+            return [array.array("f", [1.0, 0.0]) for _ in texts]
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _Held)
+    e = _toy(monkeypatch, max_batch_tokens=512)
+    sent = _count_sent(monkeypatch, "toy")
+
+    async def main() -> str:
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(2))
+        await e._ensure_loaded()
+        held = [asyncio.create_task(e.embed_many([text])) for text in ("a", "b", "c", "d")]
+        await _until(entered.is_set, "the first inference runs")
+        await _until(lambda: len(sent) == 4, "the other three are queued on the model's executor")
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(lambda: "free"), 5)
+        finally:
+            release.set()
+            await asyncio.gather(*held)
+
+    assert asyncio.run(main()) == "free"
+
+
+@pytest.mark.asyncio
+async def test_a_search_answers_within_its_bound_beside_a_held_document(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A document batch holds the budgeted model's lane, as a long text does for seconds
+    on a CPU. A search's query runs on the query lane beside it and answers within
+    `memory_search_embed_bound_s` on its first attempt; a longer one is cut to
+    `query_lane_tokens` first and does the same, so at most one budget and one short
+    query's activations are held at once. The same long query from another caller is cut
+    to the input limit and takes its turn with the documents."""
+    import array
+    import threading
+
+    from server.embedding.bound import bounded_embed
+
+    entered, release = threading.Event(), threading.Event()
+
+    class _HeldDocuments(_StubTextEmbedding):
+        def embed(self, texts, *, batch_size):
+            type(self).calls.append(list(texts))
+            if not texts[0].startswith("q: "):
+                entered.set()
+                release.wait(timeout=30)
+            return [array.array("f", [1.0, 0.0]) for _ in texts]
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _HeldDocuments)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 2.5)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 0)
+    e = _toy(monkeypatch, query_prefix="q: ", max_batch_tokens=512, query_lane_tokens=16)
+    batches, queries = _count_sent(monkeypatch, "toy"), _count_sent(monkeypatch, "toy", "queries")
+    document = asyncio.create_task(e.embed_many([_words(300)]))
+    try:
+        await asyncio.to_thread(entered.wait, 30)
+        vector = await bounded_embed(e, "where is the  config")  # 7 tokens, prefix counted
+        assert vector == [1.0, 0.0]
+        assert (len(batches), len(queries)) == (1, 1)
+        assert await bounded_embed(e, _words(40)) == [1.0, 0.0]  # 43 tokens, cut to 16
+        assert (len(batches), len(queries)) == (1, 2)
+        other = asyncio.create_task(e.embed(_words(40)))
+        await _until(lambda: len(batches) == 2, "the other caller's query is queued")
+        assert not document.done() and not other.done()
+    finally:
+        release.set()
+        await document
+    assert await other == [1.0, 0.0]
+    assert _HeldDocuments.calls[1] == ["q: where is the config"]
+    assert e.count_tokens(_HeldDocuments.calls[2][0]) == 16
+    assert _HeldDocuments.calls[3] == ["q: " + _words(40)]
+
+
+@pytest.mark.asyncio
+async def test_a_search_query_reaches_its_lane_without_a_default_executor_thread(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_fit` counts a query on the event loop once the tokenizer is loaded, so its count
+    for the query lane is made there too: a default executor whose threads are all busy
+    cannot hold a search back before its lane. A document batch and a rebuild's query are
+    counted off the loop."""
+    e = _toy(monkeypatch, query_prefix="q: ", max_batch_tokens=512, query_lane_tokens=16)
+    queries = _count_sent(monkeypatch, "toy", "queries")
+    await e.embed("warm up")  # loads the tokenizer and the session
+    hops: list[object] = []
+    to_thread = asyncio.to_thread
+
+    async def recorded(fn, /, *args, **kwargs):
+        hops.append(fn)
+        return await to_thread(fn, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", recorded)
+    await e.embed("where is the config")
+    assert hops == [] and len(queries) == 2
+    await e.embed_many([_words(20)])
+    await e._embed_query_raw("where is the config")
+    assert len(hops) == 4  # the size check and the count, then the cut and the count
+
+
+@pytest.mark.asyncio
+async def test_a_long_search_query_is_cut_to_the_query_lane_and_runs_on_it(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Qwen3's search query of 500 tokens holds 96 with its instruction once cut, so it
+    runs on the query lane and searches by its head, never behind a document; a search
+    and a rebuild of a search's stored query vector cut it alike."""
+    from server.core.token_counter import TRUNCATION_MARK
+    from server.embedding.bound import bounded_embed
+    from tests.unit.embedder_tokens import count_embed_inputs
+
+    counted = count_embed_inputs(monkeypatch)
+    e = local_mod.LocalEmbedder(spec="local:qwen3-0.6b")
+    assert (e.query_lane_tokens, e.max_input_tokens) == (96, 2048)
+    batches = _count_sent(monkeypatch, "qwen3-0.6b")
+    queries = _count_sent(monkeypatch, "qwen3-0.6b", "queries")
+    query = _words(498)
+    assert e.count_tokens(query) == 500
+    await bounded_embed(e, query)
+    await e._embed_search_raw(query)
+    (searched,), (raw,) = _StubTextEmbedding.calls
+    assert searched == raw
+    assert searched.startswith(_QWEN3_QUERY + "w0 w1")
+    assert searched.endswith(TRUNCATION_MARK.strip())
+    assert e.count_tokens(searched) == 96
+    assert (len(batches), len(queries)) == (0, 2)
+    assert counted["cut"] == [{"path": "query"}] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_long_query_of_another_caller_keeps_the_input_limit_and_the_documents_turn(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`code.ask`, the duplicate check and extraction embed a query no search bound waits
+    on: Qwen3 cuts it to its input limit, not to the query lane, and runs it with the
+    documents; one within the lane still runs beside them. A rebuild of a cached answer's
+    question (`_embed_query_raw`) embeds it alike."""
+    from server.core.token_counter import TRUNCATION_MARK
+    from tests.unit.embedder_tokens import count_embed_inputs
+
+    counted = count_embed_inputs(monkeypatch)
+    e = local_mod.LocalEmbedder(spec="local:qwen3-0.6b")
+    batches = _count_sent(monkeypatch, "qwen3-0.6b")
+    queries = _count_sent(monkeypatch, "qwen3-0.6b", "queries")
+    await e.embed(_words(498))
+    await e._embed_query_raw(_words(498))
+    await e.embed(_words(2100))
+    await e.embed("where is the config")
+    whole, raw, cut, short = (call for (call,) in _StubTextEmbedding.calls)
+    assert whole == raw == _QWEN3_QUERY + _words(498)
+    assert cut.startswith(_QWEN3_QUERY + "w0 w1") and cut.endswith(TRUNCATION_MARK.strip())
+    assert 2000 < e.count_tokens(cut) <= 2048
+    assert short == _QWEN3_QUERY + "where is the config"
+    assert (len(batches), len(queries)) == (3, 1)
+    assert counted["cut"] == [{"path": "query"}]
+
+
+async def _conversation_leg(
+    monkeypatch: pytest.MonkeyPatch, embedder: local_mod.LocalEmbedder, query: str
+) -> object:
+    """The meaning leg of `conversation.search` and of loom_search's conversations section:
+    the vector it reads the turns by."""
+    from types import SimpleNamespace
+
+    from server.knowledge.app import session_search
+
+    read_by: list[list[float]] = []
+
+    async def vector_search(read: object) -> list[object]:
+        read_by.append(read.query_vec)  # type: ignore[attr-defined]
+        return []
+
+    monkeypatch.setattr(session_search, "get_embedder", lambda: embedder)
+    monkeypatch.setattr(session_search, "vector_search", vector_search)
+    unset = ("scope", "thread_id", "exclude_thread", "role", "run_id", "user_id", "since", "until")
+    q = SimpleNamespace(
+        query=query, org="o", agent="*", mine=False, saved_only=False, **dict.fromkeys(unset)
+    )
+    await session_search._meaning(q, None, ["ns"], 5, None)  # type: ignore[arg-type]
+    (vector,) = read_by
+    return vector
+
+
+async def _profile_leg(
+    monkeypatch: pytest.MonkeyPatch, embedder: local_mod.LocalEmbedder, query: str
+) -> object:
+    """loom_search's profile section: the vector it scores the stored sections by."""
+    from server.memory.app import profile_search
+
+    class _Vectors:
+        params: dict[str, object] = {}
+
+        async def query_all(self, sql: str, params: dict[str, object]) -> list[object]:
+            self.params = params
+            return []
+
+    ch = _Vectors()
+    await profile_search._similarities(ch, "o", [], query, embedder=embedder)
+    return ch.params["qv"]
+
+
+async def _procedure_goal(
+    monkeypatch: pytest.MonkeyPatch, embedder: local_mod.LocalEmbedder, query: str
+) -> object:
+    """`procedure.match`'s goal axis: the goal's cosine with a key vector."""
+    from server.memory.app import procedure
+
+    async def key_vectors(org: str, keys: dict[str, list[str]]) -> dict[object, list[float]]:
+        return {("ns", "k"): [1.0, 0.0]}
+
+    monkeypatch.setattr(emb, "get_embedder", lambda: embedder)
+    monkeypatch.setattr(procedure, "_load_key_embeddings", key_vectors)
+    return await procedure._goal_similarities("o", query, {"ns": ["k"]})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("leg", "answer"),
+    [
+        (_conversation_leg, [1.0, 0.0]),
+        (_profile_leg, [1.0, 0.0]),
+        (_procedure_goal, {("ns", "k"): 1.0}),
+    ],
+    ids=["conversations", "profile", "procedure goal"],
+)
+async def test_every_leg_of_a_search_runs_its_long_query_on_the_query_lane(
+    _stub_fastembed,
+    monkeypatch: pytest.MonkeyPatch,
+    leg: Callable[..., Awaitable[object]],
+    answer: object,
+) -> None:
+    """A Qwen3 document batch holds the documents' thread. A search's query of 108 words
+    (123 tokens with the instruction), embedded by a leg outside the memory leg's bound,
+    is cut to the query lane as the memory leg cuts it, so it runs beside the batch and
+    the leg answers: the whole text would take its turn behind the batch."""
+    import array
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+
+    class _HeldDocuments(_StubTextEmbedding):
+        def embed(self, texts, *, batch_size):
+            type(self).calls.append(list(texts))
+            if not texts[0].startswith(_QWEN3_QUERY):
+                entered.set()
+                release.wait(timeout=30)
+            return [array.array("f", [1.0, 0.0]) for _ in texts]
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _HeldDocuments)
+    e = local_mod.LocalEmbedder(spec="local:qwen3-0.6b")
+    batches = _count_sent(monkeypatch, "qwen3-0.6b")
+    queries = _count_sent(monkeypatch, "qwen3-0.6b", "queries")
+    document = asyncio.create_task(e.embed_many([_words(300)]))
+    try:
+        await asyncio.to_thread(entered.wait, 30)
+        assert await asyncio.wait_for(leg(monkeypatch, e, _words(108)), 5) == answer
+        assert (len(batches), len(queries)) == (1, 1)
+        assert not document.done()
+    finally:
+        release.set()
+        await document
+    (sent,) = _HeldDocuments.calls[1]
+    assert sent.startswith(_QWEN3_QUERY + "w0 w1") and e.count_tokens(sent) == 96
+
+
+@pytest.mark.asyncio
+async def test_the_legs_of_one_search_embed_its_long_query_once(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """loom_search's memory, conversations and profile sections embed its query at the same
+    moment. Each cuts a long one to the query lane, so all three wait on one cache key and
+    Qwen3 runs one inference."""
+    from server.embedding import _cache as query_cache
+    from server.embedding.bound import bounded_embed
+    from server.observability import genai
+
+    monkeypatch.setattr(settings, "embedding_cache_shared", False)
+    query_cache._cache.clear()
+    genai.set_identity(org="acme", namespace="ns", operation="search.query")
+    e = local_mod.LocalEmbedder(spec="local:qwen3-0.6b")
+    query = _words(108)
+    try:
+        memory, conversation, profile = await asyncio.gather(
+            bounded_embed(e, query),
+            _conversation_leg(monkeypatch, e, query),
+            _profile_leg(monkeypatch, e, query),
+        )
+    finally:
+        genai._identity.set(None)
+        query_cache._cache.clear()
+    assert memory == conversation == profile
+    ((sent,),) = _StubTextEmbedding.calls
+    assert e.count_tokens(sent) == 96
+
+
+@pytest.mark.asyncio
+async def test_the_conversation_leg_cuts_a_query_past_the_excerpt_limit_from_all_of_it(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cut probes from the whole text's length, so a head cut from the query's first
+    2048 characters can differ from the memory leg's, and Qwen3 would embed both. The
+    conversation leg cuts the whole query, as the other legs do."""
+    from server.embedding import bound
+    from server.knowledge.app import session_search
+    from server.knowledge.domain.conversations import EMBEDDED_EXCERPT_CHARS
+
+    cut: list[str] = []
+
+    async def fit_search_query(embedder: object, text: str) -> str:
+        cut.append(text)
+        return await bound.fit_search_query(embedder, text)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(session_search, "fit_search_query", fit_search_query)
+    e = local_mod.LocalEmbedder(spec="local:qwen3-0.6b")
+    query = _words(600)
+    assert len(query) > EMBEDDED_EXCERPT_CHARS
+    await _conversation_leg(monkeypatch, e, query)
+    assert cut == [query]
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_cuts_each_query_table_as_its_writer_cuts_it(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rebuild to Qwen3 cuts each stored query text as its writer cut it: a query node's
+    to the query lane, as a search cuts its query, and a cached `code.ask` answer's
+    question to the input limit, as `embed` cuts it. A node keeps only the query as typed,
+    not the dates or HyDE passage a search may have embedded with it."""
+    from server.insights.app import provider_rebuild_batch
+    from server.insights.app.provider_rebuild_target import rebuild_target
+
+    target = rebuild_target(("local", "local:qwen3-0.6b", 1024, "", False), None)
+    e = local_mod.LocalEmbedder(spec="local:qwen3-0.6b")
+    batches = _count_sent(monkeypatch, "qwen3-0.6b")
+    queries = _count_sent(monkeypatch, "qwen3-0.6b", "queries")
+    query = _words(498)
+    await provider_rebuild_batch._embedded("query_nodes", target, [query])
+    await provider_rebuild_batch._embedded("code_answers", target, [query])
+    (node,), (answer,) = _StubTextEmbedding.calls
+    assert e.count_tokens(node) == 96
+    assert answer == _QWEN3_QUERY + query
+    assert (len(batches), len(queries)) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_query_is_cut_by_the_text_the_model_sees(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cut counts the whitespace-normalised query after the instruction, the text the
+    model is sent: with a tokenizer that counts each space, a search's query of double
+    spaces cut by its raw text would keep fewer words than the lane holds."""
+    import re
+    import types
+
+    from server.embedding.bound import bounded_embed
+
+    monkeypatch.setattr(
+        _StubTokenizer,
+        "encode",
+        lambda self, text: types.SimpleNamespace(ids=re.findall(r"\S+|\s", text)),
+    )
+    e = local_mod.LocalEmbedder(spec="local:qwen3-0.6b")
+    queries = _count_sent(monkeypatch, "qwen3-0.6b", "queries")
+    await bounded_embed(e, "  ".join(f"w{i}" for i in range(200)))
+    ((sent,),) = _StubTextEmbedding.calls
+    # A word and its space are two tokens here, so the cut can stop one short.
+    assert e.query_lane_tokens - 1 <= e.count_tokens(sent) <= e.query_lane_tokens
+    assert len(queries) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_search_query_of_a_model_with_no_query_lane_keeps_the_input_limit(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A budgeted model with no lane sends a search's 500-token query whole, with the
+    documents."""
+    from server.embedding.bound import bounded_embed
+
+    assert local_mod.LocalEmbedder(spec="local:arctic-m-v2").query_lane_tokens is None
+    e = _toy(monkeypatch, query_prefix="q: ", max_batch_tokens=512)
+    assert e.query_lane_tokens is None
+    batches = _count_sent(monkeypatch, "toy")
+    query = _words(498)
+    await bounded_embed(e, query)
+    assert _StubTextEmbedding.calls == [["q: " + query]]
+    assert len(batches) == 1
+
+
+# ---- a large model's batches ---------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_large_models_batches_run_one_at_a_time_in_the_process(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each arctic batch of long texts holds its activations beside the loaded model, so its
+    pin sets `serial_batches`: two calls, from the served embedder and a rebuild's, never
+    embed side by side, and a long call's batches each take a turn of their own."""
+    import array
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+    guard, running = threading.Lock(), {"now": 0, "peak": 0}
+
+    class _Held(_StubTextEmbedding):
+        def embed(self, texts, *, batch_size):
+            with guard:
+                running["now"] += 1
+                running["peak"] = max(running["peak"], running["now"])
+            entered.set()
+            release.wait(timeout=30)
+            with guard:
+                running["now"] -= 1
+            return [array.array("f", [1.0, 0.0]) for _ in texts]
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _Held)
+    monkeypatch.setattr(settings, "local_embedding_batch_size", 2)
+    first = local_mod.LocalEmbedder(spec="local:arctic-m-v2")
+    second = local_mod.LocalEmbedder(spec="local:arctic-m-v2")
+    sent = _count_sent(monkeypatch, "arctic-m-v2")
+    await first._ensure_loaded()
+    await second._ensure_loaded()
+    one = asyncio.create_task(first.embed_many(["a", "b", "c"]))
+    tasks = [one]
+    try:
+        await asyncio.to_thread(entered.wait, 30)
+        other = asyncio.create_task(asyncio.to_thread(asyncio.run, second.embed_many(["d"])))
+        tasks.append(other)
+        await _until(lambda: len(sent) == 2, "the second call's batch is queued on the lane")
+        assert running["now"] == 1, "the second batch waits for the first"
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+    assert len(await one) == 3 and len(await other) == 1
+    assert running["peak"] == 1
+    assert len(sent) == 3, "one turn for each batch of two texts"
+
+
+@pytest.mark.asyncio
+async def test_a_large_models_query_answers_while_a_batch_is_held(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An arctic query, one text, runs beside a held batch, not behind it, and a search's
+    answers within its bound."""
+    import array
+    import threading
+
+    from server.embedding.bound import bounded_embed
+
+    entered, release = threading.Event(), threading.Event()
+
+    class _HeldDocuments(_StubTextEmbedding):
+        def embed(self, texts, *, batch_size):
+            if not texts[0].startswith("query: "):
+                entered.set()
+                release.wait(timeout=30)
+            return [array.array("f", [1.0, 0.0]) for _ in texts]
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _HeldDocuments)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 2.5)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 0)
+    e = local_mod.LocalEmbedder(spec="local:arctic-m-v2")
+    sent = _count_sent(monkeypatch, "arctic-m-v2")
+    batch = asyncio.create_task(e.embed_many([_words(300)]))
+    try:
+        await asyncio.to_thread(entered.wait, 30)
+        assert await bounded_embed(e, "where is the config") == [1.0, 0.0]
+        assert await asyncio.wait_for(e.embed(_words(300)), 5) == [1.0, 0.0]
+        assert len(sent) == 1 and not batch.done()
+    finally:
+        release.set()
+        await batch
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alias", ["bge-small", "bge-base", "minilm", "toy"])
+async def test_a_small_models_batches_keep_running_side_by_side(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch, alias: str
+) -> None:
+    """No pin of theirs sets serial batches or a token budget: a second call's batch runs
+    while the first's is held, as many at once as their callers send. A footprint alone
+    (the toy's) sizes a backfill's workers and leaves the batches side by side."""
+    import array
+    import threading
+
+    from server.embedding.local_models import Footprint
+
+    if alias == "toy":
+        _toy(monkeypatch, footprint=Footprint(loaded=2_000_000_000, stream=85_000_000))
+    entered, release = threading.Event(), threading.Event()
+    guard, running = threading.Lock(), {"now": 0, "peak": 0}
+
+    class _Held(_StubTextEmbedding):
+        def embed(self, texts, *, batch_size):
+            with guard:
+                running["now"] += 1
+                running["peak"] = max(running["peak"], running["now"])
+            entered.set()
+            release.wait(timeout=30)
+            with guard:
+                running["now"] -= 1
+            return [array.array("f", [1.0, 0.0]) for _ in texts]
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _Held)
+    first = local_mod.LocalEmbedder(spec=f"local:{alias}")
+    second = local_mod.LocalEmbedder(spec=f"local:{alias}")
+    await first._ensure_loaded()
+    await second._ensure_loaded()
+    one = asyncio.create_task(first.embed_many(["a"]))
+    other: asyncio.Task[list[list[float]]] | None = None
+    try:
+        await asyncio.to_thread(entered.wait, 30)
+        other = asyncio.create_task(second.embed_many(["b"]))
+        await _until(lambda: running["now"] == 2, "the second batch runs beside the first")
+    finally:
+        release.set()
+        await one
+        if other is not None:
+            await other
+    assert running["peak"] == 2
+
+
+@pytest.mark.asyncio
+async def test_waiters_cancelled_during_a_load_leave_one_load_for_the_next_caller(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A search's bound cancels a call waiting for the session to load, and its retry is
+    cancelled too; the load runs on, and the next caller waits for the same one instead of
+    loading a second copy of the model beside it."""
+    import threading
+
+    from server.core.errors import EmbedTimeoutError
+    from server.embedding.bound import bounded_embed
+
+    started, release = threading.Event(), threading.Event()
+    starts: list[str] = []
+
+    class _SlowLoad(_StubTextEmbedding):
+        def __init__(
+            self,
+            model_name: str,
+            specific_model_path: str,
+            cache_dir: str,
+            threads: int | None = None,
+        ):
+            starts.append(model_name)
+            started.set()
+            release.wait(timeout=30)
+            super().__init__(model_name, specific_model_path, cache_dir, threads)
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _SlowLoad)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.05)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
+    e = _toy(monkeypatch, max_batch_tokens=512)
+    try:
+        with pytest.raises(EmbedTimeoutError):
+            await bounded_embed(e, "a search")
+        # The load can be submitted on the last try, just before the bound gives up.
+        assert await asyncio.to_thread(started.wait, 30)
+        others = [asyncio.create_task(e.embed_many([f"text {i}"])) for i in range(3)]
+        await asyncio.sleep(0.05)
+        for other in others:
+            other.cancel()
+        await asyncio.gather(*others, return_exceptions=True)
+        assert all(other.cancelled() for other in others)
+        last = asyncio.create_task(e.embed_many(["after"]))
+        await asyncio.sleep(0.05)
+        assert not last.done()
+    finally:
+        release.set()
+    assert len(await last) == 1
+    assert await e.embed("a search")
+    assert starts == ["org/toy"], "one load, whichever callers were cancelled"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_load_raises_in_its_caller_and_the_next_call_loads_again(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FailsOnce(_StubTextEmbedding):
+        failures = [OSError("the model file is unreadable")]
+
+        def __init__(
+            self,
+            model_name: str,
+            specific_model_path: str,
+            cache_dir: str,
+            threads: int | None = None,
+        ):
+            if type(self).failures:
+                raise type(self).failures.pop()
+            super().__init__(model_name, specific_model_path, cache_dir, threads)
+
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _FailsOnce)
+    e = _toy(monkeypatch)
+    with pytest.raises(OSError, match="unreadable"):
+        await e.embed_many(["a"])
+    assert len(await e.embed_many(["a"])) == 1
+    assert _FailsOnce.instantiated_with == ["org/toy"]

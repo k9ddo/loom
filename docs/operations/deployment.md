@@ -945,6 +945,8 @@ conflicts and writes `memory.ask` answers. Both default to fakes that need no ne
 | `local` / `local:bge-small`       | 384                          | the `local-embedder` extra (fastembed, CPU); see below |
 | `local:bge-base`                  | 768                          | same                                                   |
 | `local:minilm`                    | 384                          | same                                                   |
+| `local:arctic-m-v2`               | 768                          | same; [larger](#local-embedding-models)                |
+| `local:qwen3-0.6b`                | 1024                         | same; [larger](#local-embedding-models)                |
 | `text-embedding-3-small`          | 1536                         | `OPENAI_API_KEY`                                       |
 | `text-embedding-3-large`          | 3072                         | `OPENAI_API_KEY`                                       |
 | `gemini-embedding-001`            | 3072                         | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`)                 |
@@ -964,8 +966,9 @@ conflicts and writes `memory.ask` answers. Both default to fakes that need no ne
   network embeds. The image keeps them in `/app/models`, outside `/app/var`, which the
   Helm chart mounts its cache volume over. The stack's `env.example` embeds with it. A
   file that does not match its pin is refused.
-- **Another local alias.** `local:bge-base` and `local:minilm` are fetched at their pinned
-  revision into `LOOM_LOCAL_EMBEDDING_MODEL_DIR` on the first embed, which needs network.
+- **Another local alias.** `local:bge-base`, `local:minilm`, `local:arctic-m-v2` and
+  `local:qwen3-0.6b` are fetched at their pinned revision into
+  `LOOM_LOCAL_EMBEDDING_MODEL_DIR` on the first embed, which needs network.
   In the image that directory is in the container's own layer, so a recreated container
   fetches again. Under the chart, set `LOOM_LOCAL_EMBEDDING_MODEL_DIR: /app/var/models` in
   `env`: the image sets the variable, so a `settingsFile` key does not apply. Each new pod
@@ -1045,6 +1048,101 @@ conflicts and writes `memory.ask` answers. Both default to fakes that need no ne
 - **Changing defaults.** Run `make bench-quick` before changing the model or embedder
   ([benchmarks](../benchmarks/running.md)). A new embedder is a new vector space: run
   `loom reembed` afterwards ([maintenance](./maintenance.md#re-embed-and-re-extract)).
+
+### Local embedding models
+
+`local:arctic-m-v2` and `local:qwen3-0.6b` are multilingual and an order of magnitude
+larger than `bge-small`. Each server process that embeds loads its own copy, so size the
+container by its process count (`LOOM_WEB_WORKERS`; the image's default starts one per
+CPU and at most one per GiB of memory, which is too many for these models).
+
+| Alias               | Download | Memory per process                                        | Input limit | One text, 4 threads (Arm CPU)                         |
+| ------------------- | -------- | --------------------------------------------------------- | ----------- | ----------------------------------------------------- |
+| `local:arctic-m-v2` | 1.23 GB  | about 1.6 GB (2 GB on x86), 1.26 GB of it the model       | 512 tokens  | under 0.4 s for 64 tokens, about 1 s for 510          |
+| `local:qwen3-0.6b`  | 1.12 GB  | about 1.7 GB, and up to about 0.9 GB more while it embeds | 2048 tokens | about 0.5 s for 63 tokens, 3 s for 511, 27 s for 2048 |
+
+The times were measured on a shared Arm server and are upper bounds; x86 is not
+measured. On a CPU, a long text costs far more than a short one: attention memory and
+time grow with the square of the input.
+
+- **Prefetch.** The first check of either model downloads over a gigabyte. Fetch the
+  files ahead, checked against their pins, with
+  `python -m server.embedding.local_models fetch <alias>` in the server's environment,
+  into the same `LOOM_LOCAL_EMBEDDING_MODEL_DIR` the server reads.
+- **Batches.** `local:arctic-m-v2` pads a batch to its longest text: a batch of 16 texts
+  of 510 tokens (the default `LOOM_LOCAL_EMBEDDING_BATCH_SIZE`, and code chunks come near
+  that length) peaks at about 2.9 GB in a 4-thread process on Arm (3.4 GB at 32 threads)
+  and took 11 s. A process embeds one such batch at a time, on every thread it has, so
+  that is its peak whichever requests and workers send batches, plus about 0.1 GB for
+  each query embedded beside it: a query, one text, does not wait for the batch, and a
+  rebuild embeds up to eight stored queries at once. The next batch waits its turn. A
+  lower batch size lowers the peak. `local:qwen3-0.6b`
+  [splits each batch](../architecture/llm-architecture.md#selection) so it holds at most
+  2048 padded tokens and runs one inference at a time in a process, so its activations
+  stay within about one 2048-token text's, the 0.9 GB above, and a search's short query
+  adds little beside them (below). On either model, a batch embedded while serving a
+  request takes its turn too, one turn per batch of its own: before each, it waits for
+  the batches already queued in its process, one for each document embed in flight
+  there (other requests' writes and request-time batches, and the background workers'
+  only where they run in the serving process: Loom Lite, `LOOM_WORKERS_PROCESS=inline`
+  or `LOOM_BACKGROUND_WORKERS=on`). The vectors
+  `loom_search`'s profile section makes for values that have none yet and
+  `memory.instructions_plan`'s close-match check fall back at their own timeouts. A
+  knowledge search with `narrow_spans` has none, so a page of hits waits that long once
+  per batch of its sentence windows, and nor do `tracker.similar` given an item with no
+  stored vector or `namespace.register_category`, which each wait it once.
+- **Searches beside a long text.** A long text holds `local:qwen3-0.6b`'s one inference
+  for seconds (3 s for 511 tokens and 27 s for 2048 in the table above), longer than the
+  2.5 s a search gives each try at its query's vector (`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`).
+  So a search cuts its query to 96 tokens, its instruction (20 tokens) included, which
+  leaves about 60 English words, and runs it on a second thread beside that inference,
+  sharing the process's threads with it: a search does not wait behind a document that
+  any request of the process sends. The query adds under 0.05 GB to the 0.9 GB above.
+- **A query's time beside a long text.** Beside a 2048-token text at 4 threads, a query
+  of 30 tokens took 0.6 to 1.1 s and one of 96 tokens 1.0 to 1.5 s (2.0 s at 2 threads,
+  and 2.1 s at 1 thread with a core to itself, as long as with no text beside it), where
+  one of 255 tokens took up to 3.4 s.
+- **What the cut leaves out.** A longer query searches by its head, without the dates a
+  search appends to a query that names some. So does a search with HyDE on
+  (`hyde: true`, the `quality` recipe, some searches of a `deep` budget), which embeds its
+  query, a hypothetical answer of up to 128 tokens and then those dates.
+- **Searches at once.** At 1 thread a query takes most of the 2.5 s and queries take
+  turns on their thread, so a second query at the same moment, a slower host, or cores
+  the other processes hold may need a higher `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`. One
+  search can itself make several: `memory.search` embeds its query with the dates it
+  names, a respelled identifier or a HyDE passage where other legs embed it bare, and
+  embeds its sub-queries and the entities it boosts. At any thread count a process runs
+  these queries one at a time on that thread, whichever search sends them, and a try's
+  wait for it counts in the try's bound, so searches that arrive together on one process
+  queue there: to serve several at once, run more processes on more CPUs
+  (`LOOM_WEB_WORKERS` divides the container's CPUs between its processes) or more
+  replicas.
+- **Legs that cut a search's query.** Every leg that embeds a search's query cuts it the
+  same way, inside that bound or not: `memory.search` and `knowledge.search`, the memory,
+  knowledge, conversations and profile sections of `loom_search`, `context.pack` and
+  `memory.stack`, `conversation.search`, `memory.ask`, `procedure.match`'s goal and
+  `namespace.search_categories`. They share one vector where `memory.search` embeds the
+  bare query.
+- **Queries up to the input limit.** Other callers embed a query up to the input limit:
+  `code.ask`'s question, `code.search`'s query (an issue body it searches by its first
+  512 words) and hypothetical passage, the duplicate check's draft (which `loom_search`'s
+  tracker section builds from a query shaped like a defect report), a bisect's report and
+  extraction's context. Within 96 tokens it runs on the second thread; a longer one takes
+  its turn with the documents and may wait behind them, so a tracker section can reach
+  its deadline while the process ingests.
+- **Memory under the chart.** The chart's default `resources.limits.memory` is 4Gi with
+  2 CPUs, so the image starts 2 processes, and the pod that leads the workers runs them
+  in a third, a child process that loads its own copy of the model. Neither model fits:
+  two `local:arctic-m-v2` processes, one at the batch peak above, need about 4.5 GB on
+  Arm, and more on x86. Give the limit about 2.5 GiB for each process with
+  `local:qwen3-0.6b` and about 3 GiB for each with `local:arctic-m-v2`, more on x86 or
+  at more threads. `webWorkers: "1"` lowers the count to one process, two in the pod
+  that leads the workers.
+- **Rebuilds.** A rebuild to a local model loads the target model beside the one being
+  served, in whichever process runs each of its steps (one step at a time in the
+  deployment), so leave room for both in one process. A Models & keys save that keeps
+  the local embedder (a new LLM, a rotated key) keeps each process's loaded model, and
+  the check before each such save embeds on it, so it needs no room for a second copy.
 
 ### Models per job
 

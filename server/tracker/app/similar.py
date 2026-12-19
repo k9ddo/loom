@@ -523,9 +523,12 @@ async def _vector_query(
     item: dict[str, Any] | None,
 ) -> tuple[list[float] | None, int]:
     """The query vector: the item's own stored row when the table has one
-    (a point read, no embedding call), else the query text embedded once
-    over the recipe the pass writes (`embed_text`) through loom's embedder
-    and the shared query-embedding cache; (None, 0) when there is no text."""
+    (a point read, no embedding call); else, for an item, its text embedded as
+    the pass would store it (`embed_text`, a document), so it compares with the
+    stored rows as the row itself would; else the free text embedded once as a
+    query, through loom's embedder and the shared query-embedding cache;
+    (None, 0) when there is no text."""
+    from server.embedding.documents import document_vector
     from server.embedding.embedder import get_embedder
     from server.tracker.app.embed_index import embed_text
 
@@ -543,7 +546,10 @@ async def _vector_query(
     # An item's text is the tracker's, which a code namespace's binding makes another
     # namespace than the request's; a pasted text is the caller's own.
     with endpoint_posture.carrying([(input.org, input.namespace)] if item is not None else []):
-        vector = await get_embedder().embed(text)
+        if item is not None:
+            vector = await document_vector(get_embedder(), text, path="tracker")
+        else:
+            vector = await get_embedder().embed(text)
     return vector, len(vector)
 
 

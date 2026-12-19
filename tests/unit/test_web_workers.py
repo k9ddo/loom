@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 from pathlib import Path
@@ -136,6 +137,18 @@ def test_free_memory_counts_what_the_host_has_left(tmp_path: Path) -> None:
     assert default_workers(cpus=6, proc_cgroup="0::/\n", meminfo=meminfo, root=tmp_path) == 6
     args = {"cpus": 6, "proc_cgroup": "0::/\n", "meminfo": meminfo, "root": tmp_path}
     assert default_workers(**args, free=True) == 3
+
+
+def test_free_memory_is_the_least_of_what_the_host_and_its_cgroups_have_left(
+    tmp_path: Path,
+) -> None:
+    meminfo = BIG_MEM + f"MemAvailable:   {3 * GB // 1024} kB\n"
+    args = {"proc_cgroup": "0::/\n", "meminfo": meminfo, "root": tmp_path}
+    assert web_workers.free_memory(**args) == 3 * GB
+    _w(tmp_path, "/", "memory.max", str(6 * GB))
+    _w(tmp_path, "/", "memory.current", str(5 * GB))
+    assert web_workers.free_memory(**args) == GB  # the cgroup's limit less its usage
+    assert web_workers.free_memory(proc_cgroup="", meminfo="", root=tmp_path) == math.inf
 
 
 def test_free_memory_that_cannot_be_read_counts_one(tmp_path: Path) -> None:

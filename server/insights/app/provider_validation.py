@@ -22,6 +22,7 @@ from server.core.vectors import codes_state
 from server.embedding._provider import MalformedEmbedding
 from server.embedding.bedrock import BedrockEmbedder
 from server.embedding.compatible import CompatibleEmbedder
+from server.embedding.embedder import built_embedder
 from server.embedding.gemini import GeminiEmbedder
 from server.embedding.local import LocalEmbedder
 from server.embedding.openai import OpenAIEmbedder
@@ -85,8 +86,15 @@ async def _probe_embedding(
     send_dimensions: bool = False,
 ) -> None:
     if provider == "local":
-        # In-process, nothing is sent; uncached, as the hosted ones are.
-        embed = LocalEmbedder(spec=model)._embed_one
+        # A short query on the served embedder when it is this model: no second session,
+        # and within a query lane, so no wait behind its queued documents.
+        served = built_embedder()
+        local = (
+            served
+            if isinstance(served, LocalEmbedder) and served.serves(model)
+            else LocalEmbedder(spec=model)
+        )
+        embed = local._embed_query_raw
     elif provider == "bedrock":
         embed = BedrockEmbedder(model=model, dim=dimensions)._embed_one_raw
     elif provider == "compatible":

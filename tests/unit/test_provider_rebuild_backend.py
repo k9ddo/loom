@@ -349,7 +349,7 @@ async def test_a_raw_identity_hold_survives_a_worker_change_and_recovers(setup, 
         return count
 
     effects["verify_reembedded_target"].side_effect = verify
-    backend.target = RebuildEmbedder("target", 2, fetch, FakeNGramEmbedder(dim=2))
+    backend.target = RebuildEmbedder("target", 2, fetch, fetch, FakeNGramEmbedder(dim=2))
     held = await runner.run_rebuild_step(current, backend)
     progress = json.loads(held["progress"])
     assert held["state"] == "rebuilding" and held["error_code"] == ""
@@ -366,7 +366,7 @@ async def test_a_raw_identity_hold_survives_a_worker_change_and_recovers(setup, 
     fresh = storage.ClickHouseRebuildBackend(
         manifest.job_id,
         manifest.embedding_fingerprint,
-        RebuildEmbedder("target", 2, fetch, FakeNGramEmbedder(dim=2)),
+        RebuildEmbedder("target", 2, fetch, fetch, FakeNGramEmbedder(dim=2)),
         prefix_dimensions=(),
         barrier=barrier,
     )

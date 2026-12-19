@@ -324,12 +324,14 @@ async def test_a_local_model_is_checked_in_process_without_a_key(
 ) -> None:
     raw = AsyncMock(return_value=[0.5] * 768)
     cached = AsyncMock(side_effect=AssertionError("must not use cached path"))
+    document = AsyncMock(side_effect=AssertionError("a check is a query, not a document"))
 
     class Local:  # the real one needs the local-embedder extra
         def __init__(self, spec: str) -> None:
             assert spec == "local:bge-base"
 
-        _embed_one = raw
+        _embed_query_raw = raw
+        _embed_document_raw = document
         embed = cached
 
     monkeypatch.setattr(validation, "LocalEmbedder", Local)
@@ -341,6 +343,37 @@ async def test_a_local_model_is_checked_in_process_without_a_key(
     assert result.ready, result.checks
     raw.assert_awaited_once()
     cached.assert_not_called()
+    document.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("checked", "built"),
+    [("local:qwen3-0.6b", 0), ("local:bge-base", 1)],
+    ids=["the-served-model", "another-model"],
+)
+@pytest.mark.asyncio
+async def test_a_check_of_the_served_local_model_embeds_with_it(
+    monkeypatch: pytest.MonkeyPatch, checked: str, built: int
+) -> None:
+    """A check of the model this process serves loads no second session of it."""
+    made: list[str] = []
+
+    class Local:  # the real one needs the local-embedder extra
+        def __init__(self, spec: str) -> None:
+            made.append(spec)
+            self._embed_query_raw = AsyncMock(return_value=[0.5] * 1024)
+
+        def serves(self, spec: str) -> bool:
+            return spec == "local:qwen3-0.6b"
+
+    served = Local.__new__(Local)
+    served._embed_query_raw = AsyncMock(return_value=[0.5] * 1024)
+    monkeypatch.setattr(validation, "LocalEmbedder", Local)
+    monkeypatch.setattr(validation, "built_embedder", lambda: served)
+    result = await validation._check("embedding", "local", checked, "", 1024)
+    assert (result.ready, result.code) == (True, "ready"), result
+    assert made == [checked] * built
+    assert served._embed_query_raw.await_count == 1 - built
 
 
 @pytest.mark.asyncio
@@ -348,7 +381,12 @@ async def test_a_local_model_without_its_package_says_which(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     missing = ImportError("LOOM_EMBEDDING_MODEL=local* requires the `fastembed` package.")
-    monkeypatch.setattr(validation, "LocalEmbedder", Mock(side_effect=missing))
+
+    class Local:  # a class, as the served embedder's type check needs
+        def __init__(self, spec: str) -> None:
+            raise missing
+
+    monkeypatch.setattr(validation, "LocalEmbedder", Local)
     result = await validation._check("embedding", "local", "local", "", 384)
     assert (result.code, result.detail) == ("unsupported_provider", validation.LOCAL_EXTRA_MISSING)
 
@@ -373,7 +411,7 @@ async def test_a_slow_local_check_has_no_deadline(monkeypatch: pytest.MonkeyPatc
         def __init__(self, spec: str) -> None:
             pass
 
-        _embed_one = staticmethod(slow)
+        _embed_query_raw = staticmethod(slow)
 
     class Hosted:
         def __init__(self, **_: object) -> None:

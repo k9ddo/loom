@@ -113,8 +113,11 @@ class DescriptionProviderGuardTest(unittest.IsolatedAsyncioTestCase):
         for provider in ("fake", "primary"):
             with self.subTest(provider=provider):
                 client = _client(provider)
+                # A description is embedded as a document, through `embed_many`.
                 embedder = SimpleNamespace(
-                    model_name="constant-model", embed=AsyncMock(return_value=[0.0])
+                    model_name="constant-model",
+                    embed=AsyncMock(return_value=[0.0]),
+                    embed_many=AsyncMock(return_value=[[0.0]]),
                 )
                 repo = SimpleNamespace(
                     top_summaries=AsyncMock(return_value=[{"scope_path": "sample.py"}]),
@@ -144,6 +147,7 @@ class DescriptionProviderGuardTest(unittest.IsolatedAsyncioTestCase):
                 ):
                     self.assertEqual(await code_maintenance._describe(args), 0)
                 embedder.embed.assert_not_awaited()
+                embedder.embed_many.assert_not_awaited()
                 repo.insert_rows.assert_not_awaited()
                 if provider == "fake":
                     client.complete.assert_not_awaited()

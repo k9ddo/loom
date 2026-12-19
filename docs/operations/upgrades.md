@@ -774,7 +774,20 @@ Upgrading to the first release after 1.4 does not roll: it is
    embedder, a local LLM or an embedding-only configuration in Settings › Models & keys
    if the previous build cannot read that choice. A process of that
    build refuses to start on one, and one already running stops applying model changes
-   (rule 177).
+   (rule 177). The same holds for `local:arctic-m-v2` and `local:qwen3-0.6b`, saved or
+   set with `LOOM_EMBEDDING_MODEL`, which a build before them does not list (rule 579).
+   Under native Bedrock, the code summary cards, code descriptions and namespace
+   categories that a build before these aliases embedded through `embed` (the summary
+   worker, `loom code describe`, category registration) keep Cohere's `search_query`
+   vectors beside the `search_document` vectors a build with them writes, until each row
+   is written again. Search still compares them: both requests name the same model and
+   width, so both kinds are in one space, compared at a slightly different similarity
+   (rule 579). To re-embed them as documents, save the same model in Admin › Models
+   under another ID that names it, at the same width: with or without the `bedrock:`
+   routing prefix, or as its inference profile. The saved model is the embedding's
+   identity, so that save queues a rebuild, which re-embeds every stored vector through
+   Bedrock. A save of the same settings queues none, and `loom reembed` rewrites only
+   rows of another model.
 9. A deployment with `LOOM_CODE_ASK_MEMORY_NAMESPACE` set, now or at any time before,
    that moves from a build whose cached `code.ask` answers do not name the memory they
    quoted (one before `086_code_answer_memory_scope.sql`) to one that does, a roll
@@ -1828,7 +1841,11 @@ environment already names the saved local model and its width (the standalone st
 `LOOM_EMBEDDING_MODEL=local`), the reset rebuilds nothing; otherwise it queues a rebuild
 to the environment's embedder, and the rollback waits for it to finish. The reset drops
 the keys saved with the configuration, so the environment's LLM keys apply. Until it
-commits, a process of the previous build refuses to start (rule 177). A rollback to a
+commits, a process of the previous build refuses to start (rule 177). The same holds
+before rolling back to a build that does not list `local:arctic-m-v2` or
+`local:qwen3-0.6b` while one is saved, and where `LOOM_EMBEDDING_MODEL` names one, change
+it to a model the previous build lists and rebuild first: that build refuses every embed
+with an alias it does not know (rule 579). A rollback to a
 build that does not know a curator's drafted answers is not supported while a
 `curator_draft` row is in `loom.learnings_queue`: set `curator_mode` to `off` in every
 namespace and delete those rows first

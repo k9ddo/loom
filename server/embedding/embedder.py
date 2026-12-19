@@ -158,12 +158,38 @@ def _served(name: str) -> Embedder:
     return _build(name, provider)
 
 
-def reset() -> None:
-    """Test hook: drop cached embedders so settings changes take effect."""
+def reset(*, keep_local: bool = False) -> None:
+    """Drop cached embedders so settings changes take effect. With `keep_local`, called
+    once the new settings are set, a served local embedder stays served where they still
+    name its provider and its model label: a configuration save that keeps it (a new LLM,
+    a rotated key) then loads no second copy of the model beside the one requests in
+    flight hold, the next save's check embeds on it (`built_embedder`), and no search
+    waits for a load."""
     global _cached, _probed_dim
-    _cached = None
+    if not (keep_local and _still_named(_cached)):
+        _cached = None
     _probed_dim = None
     _secondary.clear()
+
+
+def _still_named(served: Embedder | None) -> bool:
+    """Whether the settings name `served` as their embedder: a local one, under the local
+    provider and with the model label its rows are stored under."""
+    from server.embedding.local import LocalEmbedder
+
+    if not isinstance(served, LocalEmbedder):
+        return False
+    try:
+        if provider_for(settings.embedding_model) != "local":
+            return False
+        return served.model_name == served_model_label(settings.embedding_model)
+    except ValueError:  # no provider serves these settings: building their embedder raises
+        return False
+
+
+def built_embedder() -> Embedder | None:
+    """The served embedder when this process has built it; builds nothing."""
+    return _cached
 
 
 # A code.search request may name a second vector model

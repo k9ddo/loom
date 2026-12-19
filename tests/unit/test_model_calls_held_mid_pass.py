@@ -211,7 +211,8 @@ def test_no_card_task_outlives_a_held_file(error, paths, queued) -> None:
 def test_a_summary_card_whose_embed_is_held_is_a_stub_with_no_warning(error, caplog) -> None:
     from server.code.workers import summary as w
 
-    embedder = SimpleNamespace(embed=_raise(error), model_name="m", dim=3)
+    # A card is stored as a document: the hold comes from its document embed.
+    embedder = SimpleNamespace(embed_many=_raise(error), model_name="m", dim=3)
     live = {"org": "acme", "namespace": "code-a", "scope_type": "file", "scope_path": "a.py"}
     row = asyncio.run(w._card_row(embedder, live, "what a.py does", "llm", "h"))
     assert row["summary"] == "what a.py does" and not row.get("embedding")
