@@ -281,6 +281,11 @@ def test_the_local_embedder_without_fastembed_is_a_warn_where_the_boot_may_start
 def test_a_compatible_embedder_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its endpoint is the operator's: LOOM_EMBEDDING_API_KEY is sent when set, and an
     endpoint that needs one answers 401 for itself."""
+    from server.settings import settings
+
+    # The provider resolves from the process's settings (`provider_for`), not from `s`:
+    # without this the name infers no provider and no key check runs at all.
+    monkeypatch.setattr(settings, "embedding_provider", "compatible")
     s = _settings(
         monkeypatch,
         LOOM_EMBEDDING_PROVIDER="compatible",

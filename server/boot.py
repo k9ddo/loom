@@ -1983,21 +1983,27 @@ def embedder_refusal() -> Exception | None:
     serves, which is left to its build, raising on each use. `loom doctor` reads it too."""
     from server.embedding.embedder import (
         LOCAL_EXTRA_FIX,
-        key_refusal,
-        local_extra_lacking,
-        local_extra_missing,
+        EmbedderKeyMissing,
+        KeysMissing,
+        LocalExtraMissing,
+        cannot_embed,
+        local_extra_missing_reason,
         provider_for,
+        served_model_label,
     )
 
     model = settings.embedding_model
     try:
-        refused = key_refusal(model)
+        label = served_model_label(model)
+        provider = provider_for(label)
     except ValueError:
         return None
-    if refused is not None:
-        return refused
-    if local_extra_missing(provider_for(model)):
-        return EmbedderRefused(f"{local_extra_lacking(model)}. {LOCAL_EXTRA_FIX}")
+    reason = cannot_embed(provider)
+    if isinstance(reason, KeysMissing):
+        # What building the served model raises, naming its stored label.
+        return EmbedderKeyMissing(label, provider)
+    if isinstance(reason, LocalExtraMissing):
+        return EmbedderRefused(f"{local_extra_missing_reason(model)}. {LOCAL_EXTRA_FIX}")
     return None
 
 

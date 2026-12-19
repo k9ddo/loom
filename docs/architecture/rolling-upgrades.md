@@ -13023,7 +13023,10 @@ in ClickHouse as before.
      serve, N-1 writes `fake-ngram-<dim>` rows and N writes under the endpoint's model
      label, and a search on either build matches only the rows of its own label, so the
      two spaces are never mixed; the same steps after the rollout rebuild the fake rows
-     they cover.
+     they cover. A `local` model without the `fastembed` package stops N the same way
+     until the local-embedder extra is installed, while N-1 boots without the package,
+     fails each call that embeds, writes no `fake-ngram-<dim>` rows and shows
+     `fake_embedding: false` on `/v1/health`.
      N calls that endpoint where N-1 never did: at a host that is not loopback, a
      restricted namespace's embedding calls on N are refused (503
      `MODEL_ENDPOINT_INSECURE` for a request, a held batch for a job) until

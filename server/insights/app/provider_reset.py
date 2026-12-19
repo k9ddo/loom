@@ -11,9 +11,10 @@ from server.core.model_work_gate import get_model_work_gate
 from server.core.provider_keys import environment_provider_key
 from server.embedding.embedder import (
     LOCAL_EXTRA_FIX,
-    local_extra_lacking,
-    local_extra_missing,
-    missing_keys,
+    KeysMissing,
+    LocalExtraMissing,
+    cannot_embed,
+    local_extra_missing_reason,
 )
 from server.insights.api.models_provider_setup import ProviderResetInput, ProviderSaveResult
 from server.insights.app.provider_activation import _open_active, rebuild_required
@@ -104,15 +105,17 @@ def environment_embedder_refusal() -> str:
     consequence = (
         "after a reset nothing would embed, and the server and workers would refuse to start"
     )
-    if missing := missing_keys(provider, environment_provider_key):
+    reason = cannot_embed(provider, environment_provider_key)
+    if isinstance(reason, KeysMissing):
         return (
-            f"The environment's embedder, {model}, needs {' or '.join(missing)}, which this "
-            f"server's environment does not set: {consequence}. Set it in the environment "
-            "of every server and workers process first, or keep the saved configuration."
+            f"The environment's embedder, {model}, needs {' or '.join(reason.keys)}, which "
+            f"this server's environment does not set: {consequence}. Set it in the "
+            "environment of every server and workers process first, or keep the saved "
+            "configuration."
         )
-    if local_extra_missing(provider):
+    if isinstance(reason, LocalExtraMissing):
         return (
-            f"{local_extra_lacking(model)}: {consequence}. {LOCAL_EXTRA_FIX} Or keep the "
-            "saved configuration."
+            f"{local_extra_missing_reason(model)}: {consequence}. {LOCAL_EXTRA_FIX} Or keep "
+            "the saved configuration."
         )
     return ""

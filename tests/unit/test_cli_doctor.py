@@ -689,6 +689,37 @@ def test_the_doctor_prints_each_session_search_gap_with_its_fix(
     assert all(f"{command}" in parts["detail"] for command in SESSION_BUILD_COMMANDS)
 
 
+@pytest.mark.parametrize(
+    "served", [True, False, None], ids=["no-saved-configuration", "saved-serves", "not-read"]
+)
+def test_the_doctor_claims_no_embedder_only_where_the_environments_embedder_serves(
+    monkeypatch: pytest.MonkeyPatch, served: bool | None
+) -> None:
+    """Fails when the doctor's session line says the server has no embedder while a saved
+    configuration serves instead of the environment's (or may), where the embedder
+    problem is a warn saying so, or when its fix sends the operator anywhere but that
+    problem's line."""
+    from server.cli import doctor
+    from server.embedding import embedder
+    from server.insights.app.ops import EMBEDDER_GAP_REPAIR
+    from server.knowledge.domain.session_refs import GAP_NO_EMBEDDER
+
+    _session_search_reads(monkeypatch, _SessionPartsCH())
+    monkeypatch.setattr(embedder, "no_semantic_embedder", lambda: True)
+    monkeypatch.setattr(doctor, "_doctor_models_served", lambda: served)
+
+    [(name, grade, detail)] = doctor._doctor_session_search_checks()
+    if served:
+        assert (name, grade, detail) == (
+            "session_search",
+            doctor.WARN,
+            f"{GAP_NO_EMBEDDER} Fix: {EMBEDDER_GAP_REPAIR}",
+        )
+        assert "embedder_key_missing" in detail and "local_embedder_extra_missing" in detail
+    else:
+        assert (name, grade) == ("session_search", doctor.PASS)
+
+
 def test_session_search_with_no_gap_is_one_pass_line_and_an_unread_one_a_warn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

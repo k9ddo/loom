@@ -67,17 +67,16 @@ so the first install takes a few minutes. The startup probe allows 15 minutes
 
 The embedding settings go through `embedding.*`, and the root secret and its previous
 value through `secrets.jwtSecret` and `secrets.jwtSecretPrevious`; the chart guards these
-(below). The default embedder, `text-embedding-3-large`, needs `OPENAI_API_KEY`. A new
-install sets it in `secrets.extra` or chooses another embedder: without it the pods refuse
-to start and log the key, and no dashboard runs to save one in. An existing release can
-also hold the key in Settings → Models & keys
-([upgrades](./upgrades.md#embedding-key-at-boot)). The root secret can instead live in
-the `secrets.existingSecret` Secret, whose
+(below). The root secret can instead live in the `secrets.existingSecret` Secret, whose
 contents the chart cannot check. The chart refuses all of them in `env`, `extraEnv`,
-`settingsFile` and `secrets.extra`, and an `envFrom` source must not carry them either. The
-deployment probe port goes through `cellProbe.port` below. Every other
-setting goes in `env` (plain values) or `secrets.extra` (keys), named as in
-the [configuration reference](../reference/configuration.md), except the
+`settingsFile` and `secrets.extra`, and an `envFrom` source must not carry them either.
+The default embedder, `text-embedding-3-large`, needs `OPENAI_API_KEY`. A new install
+sets it in `secrets.extra` or chooses another embedder: without it the pods refuse to
+start and log the key, and no dashboard runs to save one in. Settings → Models & keys can
+also hold it for an existing release ([upgrades](./upgrades.md#embedding-key-at-boot)).
+The deployment probe port goes through `cellProbe.port` below. Every other setting goes
+in `env` (plain values) or `secrets.extra` (keys), named as in the
+[configuration reference](../reference/configuration.md), except the
 [compiler-tier switches](#compiler-tiers), which go in `env`, `extraEnv` or
 `settingsFile`. `settingsFile` takes the same settings as the YAML settings file holds
 them, lowercase and typed:

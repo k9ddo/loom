@@ -391,9 +391,13 @@ Settings → Models & keys serves. It warns when one serves, as the server then 
 the saved embedder and key, and when the doctor cannot read the saved configurations. A
 `local` model without the `fastembed` package (a server installed without its
 `local-embedder` extra) refuses to boot the same way, and the doctor grades its
-`problem:local_embedder_extra_missing` line as it grades the key. The package is the
-environment's, so a saved configuration that serves a `local` model refuses too, and the
-doctor cannot see which embedder a saved configuration names.
+`problem:local_embedder_extra_missing` line as it grades the key. The running deployment
+does not show this case: an older build boots without the package, fails each call that
+embeds, and its `/v1/health` shows `fake_embedding: false`. Check the environment the
+processes run in instead: `python -c "import fastembed"` in the new image, or the new
+build's `loom doctor` there. The package is the environment's, so a saved configuration
+that serves a `local` model refuses too, and the doctor cannot see which embedder a
+saved configuration names.
 
 Without the key, the new pods stop at boot, with the key named in their log:
 

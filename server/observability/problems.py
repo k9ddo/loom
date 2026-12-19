@@ -292,9 +292,9 @@ def _local_embedder_extra_missing(model: str, state: HealthState) -> Problem:
     """The boot refuses the local embedder without its package as it refuses a missing
     key (`boot.embedder_refusal`), so it is graded the same (`_why_boot_may_start`), with the
     fix the refusal prints."""
-    from server.embedding.embedder import LOCAL_EXTRA_FIX, local_extra_lacking
+    from server.embedding.embedder import LOCAL_EXTRA_FIX, local_extra_missing_reason
 
-    lacks = local_extra_lacking(model)
+    lacks = local_extra_missing_reason(model)
     if not (saved := _why_boot_may_start(state)):
         return Problem(
             "local_embedder_extra_missing",
@@ -334,16 +334,17 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
             )
         )
     else:
-        from server.embedding.embedder import local_extra_missing, missing_keys
+        from server.embedding.embedder import KeysMissing, LocalExtraMissing, cannot_embed
 
         # The embedder's own rule, over this state's saved keys and environment.
         def key(name: str) -> bool:
             env = any(state.env.get(k) for k in _embedder_key_envs(name))
             return state.saved_keys.get(name, env)
 
-        if keys := missing_keys(provider, key):
-            out.append(_embedder_key_missing(model, keys, state))
-        if local_extra_missing(provider):
+        reason = cannot_embed(provider, key)
+        if isinstance(reason, KeysMissing):
+            out.append(_embedder_key_missing(model, reason.keys, state))
+        if isinstance(reason, LocalExtraMissing):
             out.append(_local_embedder_extra_missing(model, state))
     if state.probed_dim is not None and state.probed_dim != int(settings.embedding_dim):
         out.append(

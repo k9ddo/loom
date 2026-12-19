@@ -947,7 +947,8 @@ class _Planner:
                 _gap(
                     "close-match check",
                     "the server has no embedder",
-                    "the Loom operator sets LOOM_EMBEDDING_MODEL to catch reworded rules",
+                    "the Loom operator fixes the embedder problem `loom doctor` names, to "
+                    "catch reworded rules",
                 )
             )
             return None

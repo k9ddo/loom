@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 from server.core.embedding_space import inferred_provider
@@ -118,35 +119,54 @@ def embedder_is_fake() -> bool:
 
 def no_semantic_embedder() -> bool:
     """True when nothing embeds by meaning for the configured model: the fake serves it
-    (`embedder_is_fake`), its provider needs a key this process lacks (building it raises
-    `EmbedderKeyMissing`), or it is the local embedder without `fastembed` (building it
-    raises ImportError). Capability checks read it. False for a model name no provider
-    serves: building its embedder fails with its own error."""
+    (`embedder_is_fake`), or it cannot embed in this process (`cannot_embed`). Capability
+    checks read it. False for a model name no provider serves: building its embedder fails
+    with its own error."""
     try:
         provider = provider_for(settings.embedding_model)
     except ValueError:
         return False
-    return provider == "fake" or bool(missing_keys(provider)) or local_extra_missing(provider)
+    return provider == "fake" or cannot_embed(provider) is not None
 
 
 def missing_keys(provider: str, key: Callable[[str], object] | None = None) -> tuple[str, ...]:
     """The key variables `provider` reads when it needs a key and `key` finds none,
     with no keyless gateway in front of an OpenAI call; () when nothing is missing.
     `key` is the saved-then-environment lookup (`provider_key`) unless a caller names
-    another: `/v1/health` passes its state's key presence, so the rule lives here once."""
+    another: `/v1/health` passes its state's key presence (through `cannot_embed`), so the
+    rule lives here once."""
     keys = KEY_ENVS.get(provider, ())
     if not keys or (key or provider_key)(provider):
         return ()
     return () if provider == "openai" and gateway.keyless() else keys
 
 
-def key_refusal(name: str) -> EmbedderKeyMissing | None:
-    """What building the configured model `name` raises when the provider serving it needs
-    a key this process lacks; None when nothing is missing. The boot check reads it, and
-    `loom doctor` through it. ValueError for a name no provider serves."""
-    label = served_model_label(name)
-    provider = provider_for(label)
-    return EmbedderKeyMissing(label, provider) if missing_keys(provider) else None
+@dataclass(frozen=True)
+class KeysMissing:
+    """The provider reads one of `keys` (`missing_keys`), and none is set."""
+
+    keys: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LocalExtraMissing:
+    """The local embedder, in an environment without the `fastembed` package of the
+    local-embedder extra it runs on."""
+
+
+def cannot_embed(
+    provider: str, key: Callable[[str], object] | None = None
+) -> KeysMissing | LocalExtraMissing | None:
+    """Why an embedder from `provider` cannot embed in this process, as building it would
+    raise (`EmbedderKeyMissing`, or ImportError for the local one); None when it can.
+    `key` as for `missing_keys`. The boot refusal, `no_semantic_embedder`, the health
+    problems and the reset refusal each format their own message from it, so the four
+    cannot disagree on what refuses."""
+    if keys := missing_keys(provider, key):
+        return KeysMissing(keys)
+    if provider == "local" and importlib.util.find_spec("fastembed") is None:
+        return LocalExtraMissing()
+    return None
 
 
 # How to give the local embedder its package, or replace it: the boot refusal, the
@@ -158,19 +178,13 @@ LOCAL_EXTRA_FIX = (
 )
 
 
-def local_extra_lacking(model: str) -> str:
-    """What is missing when `local_extra_missing` is true for `model`, in the words the
-    boot refusal, the problem and the reset refusal share."""
+def local_extra_missing_reason(model: str) -> str:
+    """The `LocalExtraMissing` reason for `model`, in the words the boot refusal, the
+    problem and the reset refusal share."""
     return (
         f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed package, "
         "which this environment lacks"
     )
-
-
-def local_extra_missing(provider: str) -> bool:
-    """True when `provider` is the local embedder and this environment lacks the
-    `fastembed` package of the local-embedder extra, which it runs on."""
-    return provider == "local" and importlib.util.find_spec("fastembed") is None
 
 
 def get_embedder() -> Embedder:
