@@ -75,11 +75,14 @@ way. Where no saved configuration is committed, or a reset to the environment's 
 server makes that check on the environment's embedder before it enrolls as a provider
 participant (`boot.require_environment_embedder`): a boot refused once enrolled cannot
 certify its retirement, and its participant row would block every later reconfiguration's
-drain. `boot.require_embedder` is skipped while the gateway check refuses the saved
-configuration (`model_configuration_refused`): its keys are not installed and model work
-is held, so nothing embeds, and the process starts for the dashboard that saves a
-replacement. A reset of a saved configuration to the environment's is refused with 409
-while the environment's embedder lacks its key in that server's environment.
+drain. It reads the configurations where the migration fence does, and `loom doctor`
+does the same (`boot.held_configurations`): under the Postgres authority, ClickHouse's
+rows until the upgrade's one-time copy into Postgres has passed. `boot.require_embedder`
+is skipped while the gateway check refuses the saved configuration
+(`model_configuration_refused`): its keys are not installed and model work is held, so
+nothing embeds, and the process starts for the dashboard that saves a replacement. A
+reset of a saved configuration to the environment's is refused with 409 while the
+environment's embedder lacks its key in that server's environment.
 
 | Provider     | Module                           | Model names                                                                | Needs                                                                                                                               | Notes                                                                                                                    |
 | ------------ | -------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

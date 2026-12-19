@@ -305,6 +305,62 @@ async def test_an_environment_embedder_that_can_embed_reads_nothing(
     assert reads == []
 
 
+def _postgres_holding(
+    monkeypatch: pytest.MonkeyPatch, *, copied: bool, postgres: list[dict[str, Any]]
+) -> list[str]:
+    """The Postgres authority, with `postgres` in its table and ClickHouse's frozen copy
+    holding a committed saved configuration; the upgrade's copy has passed when `copied`.
+    The list names each store read, and whether it was read in order."""
+    from server.core import mode_steps, pg
+    from server.core.ch import sequential_reads_active
+    from server.insights.store import provider_configuration
+
+    reads: list[str] = []
+
+    async def open_steps(steps: list[str]) -> list[str]:
+        return [] if copied else list(steps)
+
+    async def clickhouse_configurations(_ch: Any) -> list[dict[str, Any]]:
+        reads.append(f"clickhouse:{sequential_reads_active()}")
+        return [_ACTIVE]
+
+    async def configurations(*, ch: Any = None) -> list[dict[str, Any]]:
+        reads.append("postgres")
+        return postgres
+
+    monkeypatch.setattr(pg, "enabled", lambda: True)
+    monkeypatch.setattr(mode_steps, "open_steps", open_steps)
+    monkeypatch.setattr(
+        provider_configuration, "clickhouse_configurations", clickhouse_configurations
+    )
+    monkeypatch.setattr(provider_configuration, "configurations", configurations)
+    return reads
+
+
+@pytest.mark.asyncio
+async def test_under_postgres_before_the_copy_the_clickhouse_rows_decide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Until the upgrade's copy has passed, Postgres holds no configuration: a read there
+    would refuse a boot whose saved configuration supplies the key."""
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    reads = _postgres_holding(monkeypatch, copied=False, postgres=[])
+    await boot.require_environment_embedder(object())
+    assert reads == ["clickhouse:True"]
+
+
+@pytest.mark.asyncio
+async def test_under_postgres_once_copied_the_postgres_rows_decide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reset written after the copy is in Postgres alone; ClickHouse's row is stale."""
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    reads = _postgres_holding(monkeypatch, copied=True, postgres=[_RESET, _ACTIVE])
+    with pytest.raises(embedder.EmbedderKeyMissing):
+        await boot.require_environment_embedder(object())
+    assert reads == ["postgres"]
+
+
 @pytest.fixture
 def boot_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The server's lifespan run to its ClickHouse connect, with the checks before it that

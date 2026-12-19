@@ -973,17 +973,20 @@ def _doctor_models_served() -> bool | None:
     """Whether the environment's model settings, which the doctor grades, are the ones the
     deployment serves: True when no configuration saved in Settings → Models & keys is
     committed (none saved, a reset to the environment's, or no table yet before the
-    migrations), False when one is, None when ClickHouse cannot be read within 5 s. The
-    envelope is not opened: whether a saved configuration serves is enough to grade a key
-    the environment lacks. Read only when the environment's embedder lacks its key, the
-    one line the answer grades; True without a read otherwise."""
+    migrations), False when one is, None when the rows cannot be read within 5 s. They are
+    read where the boot reads them (`boot.held_configurations`): under the Postgres
+    authority, from Postgres once the upgrade's copy has passed, after the deployment
+    check. The envelope is not opened: whether a saved configuration serves is enough to
+    grade a key the environment lacks. Read only when the environment's embedder lacks its
+    key, the one line the answer grades; True without a read otherwise."""
     import asyncio
 
+    from server.boot import held_configurations
+    from server.core import pg
     from server.core.ch import BEFORE_MIGRATIONS_CODES, get_client
     from server.core.ch_errors import error_code
     from server.embedding.embedder import key_refusal
     from server.insights.domain.provider_setup import environment_serves
-    from server.insights.store.provider_configuration import configurations
     from server.settings import settings
 
     try:
@@ -998,9 +1001,12 @@ def _doctor_models_served() -> bool | None:
         client = get_client()
         try:
             await connect_declared(
-                client, org_free=reads("loom doctor reads the saved model configuration")
+                client,
+                org_free=reads("loom doctor reads the saved model configuration"),
+                check_authority=pg.enabled(),
             )
-            return environment_serves(await configurations(ch=client))
+            rows, _ = await held_configurations(client)
+            return environment_serves(rows)
         finally:
             first = sys.exception()
             try:

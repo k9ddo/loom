@@ -1244,24 +1244,35 @@ async def _provider_configuration_exists(ch: Any) -> bool:
     return bool(exists["n"] == 1)
 
 
+async def held_configurations(ch: Any) -> tuple[list[dict[str, Any]], bool]:
+    """The model provider configurations, newest first, from the store that holds them
+    now, and whether that is ClickHouse under the Postgres authority: until
+    `COPY_PROVIDERS` has passed, the Postgres table holds none of them, so a saved or
+    pending configuration would read as absent there."""
+    from server.core import mode_steps, pg
+    from server.core.ch import sequential_reads
+    from server.insights.store import provider_configuration
+
+    uncopied = pg.enabled() and bool(await mode_steps.open_steps([COPY_PROVIDERS]))
+    # In order: a replica that has not seen a committed or pending row would answer as if
+    # there were none.
+    with sequential_reads():
+        if uncopied:
+            return await provider_configuration.clickhouse_configurations(ch), True
+        return await provider_configuration.configurations(ch=ch), False
+
+
 async def _admit(ch: Any, *, discard_failed: bool) -> dict[str, Any] | None:
     """Refuse the files while a model change is pending; with `discard_failed`, return one
     that failed before publication for the caller to discard. Under Postgres, until
     `COPY_PROVIDERS` has passed, admit on the ClickHouse rows and copy them only once
     admitted."""
-    from server.core import mode_steps, pg
-    from server.core.ch import query_tag, sequential_reads
+    from server.core import mode_steps
+    from server.core.ch import query_tag
     from server.erasure.domain.scopes import Unfinished
     from server.insights.domain.provider_setup import pending_configuration
-    from server.insights.store import provider_configuration
 
-    uncopied = pg.enabled() and bool(await mode_steps.open_steps([COPY_PROVIDERS]))
-    # In order: a replica that has not seen the pending row would let the DDL through.
-    with sequential_reads():
-        if uncopied:
-            rows = await provider_configuration.clickhouse_configurations(ch)
-        else:
-            rows = await provider_configuration.configurations(ch=ch)
+    rows, uncopied = await held_configurations(ch)
     pending = pending_configuration(rows)
     if pending is not None and not (discard_failed and _before_publication(pending)):
         raise RuntimeError(
@@ -1983,23 +1994,22 @@ async def require_environment_embedder(ch: Any) -> None:
     """`require_embedder` before this process enrolls as a provider participant, where no
     saved model configuration can change its answer: the environment's embedder cannot
     embed, and no configuration saved in Settings → Models & keys is committed, or a reset
-    to the environment's is (no table yet, before the first migrations, counts as none).
-    A boot refused once enrolled leaves its participant row running, as a failed boot
-    cannot certify its retirement, and that row blocks every later reconfiguration's
-    drain. Where a saved configuration is committed, or the rows cannot be read here,
-    `require_embedder` decides once that configuration loads. Reads nothing when the
-    environment's embedder can embed."""
+    to the environment's is (no table yet, before the first migrations, counts as none),
+    in the store that holds the rows now (`held_configurations`: under the Postgres
+    authority, ClickHouse's until the upgrade's copy has passed). A boot refused once
+    enrolled leaves its participant row running, as a failed boot cannot certify its
+    retirement, and that row blocks every later reconfiguration's drain. Where a saved
+    configuration is committed, or the rows cannot be read here, `require_embedder`
+    decides once that configuration loads. Reads nothing when the environment's embedder
+    can embed."""
     if (refused := _embedder_refusal()) is None:
         return
-    from server.core.ch import BEFORE_MIGRATIONS_CODES, sequential_reads
+    from server.core.ch import BEFORE_MIGRATIONS_CODES
     from server.core.ch_errors import error_code
     from server.insights.domain.provider_setup import environment_serves
-    from server.insights.store.provider_configuration import configurations
 
     try:
-        # In order: a replica that has not seen a committed save would refuse for it.
-        with sequential_reads():
-            rows = await configurations(ch=ch)
+        rows, _ = await held_configurations(ch)
     except Exception as e:  # noqa: BLE001 — unread rows leave the refusal to require_embedder
         if error_code(e) not in BEFORE_MIGRATIONS_CODES:
             return

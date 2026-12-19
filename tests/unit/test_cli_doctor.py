@@ -296,6 +296,47 @@ def test_the_doctor_reads_the_saved_configuration_once_and_only_for_a_missing_ke
     assert len(client.sql) == 1
 
 
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize(
+    ("copied", "served", "read"),
+    [(False, False, "clickhouse"), (True, True, "postgres")],
+    ids=["before-the-copy", "copied"],
+)
+def test_under_postgres_the_doctor_reads_where_the_boot_reads(
+    monkeypatch: pytest.MonkeyPatch, copied: bool, served: bool, read: str
+) -> None:
+    """ClickHouse's rows until the upgrade's copy has passed, Postgres's after it, and the
+    deployment is checked before either: here ClickHouse holds a saved configuration and
+    Postgres none, so the grade follows the store read."""
+    from server.cli import doctor
+    from server.core import mode_steps, pg, pg_profile
+    from server.insights.store import pg_provider_configuration
+
+    client = _ConfigurationCH([{"state": "active"}])
+    _keyless_environment(monkeypatch, client)
+    checked: list[Any] = []
+
+    async def check_configured(ch: Any) -> None:
+        checked.append(ch)
+
+    async def open_steps(steps: list[str]) -> list[str]:
+        return [] if copied else list(steps)
+
+    async def postgres_rows() -> list[dict[str, Any]]:
+        client.sql.append("postgres")
+        return []
+
+    monkeypatch.setattr(pg, "enabled", lambda: True)
+    monkeypatch.setattr(pg_profile, "check_configured", check_configured)
+    monkeypatch.setattr(mode_steps, "open_steps", open_steps)
+    monkeypatch.setattr(pg_provider_configuration, "rows", postgres_rows)
+
+    assert doctor._doctor_models_served() is served
+    assert checked == [client]
+    assert [s if s == "postgres" else "clickhouse" for s in client.sql] == [read]
+    assert not client.connected
+
+
 def test_doctor_reports_jwt_secret_status(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
