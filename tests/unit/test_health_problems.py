@@ -197,23 +197,39 @@ def test_keyed_embedder_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("served", "saved"),
+    ("served", "opened", "saved"),
     [
-        (False, "the configuration saved in Settings → Models & keys serves instead"),
-        (None, "whether a configuration saved in Settings → Models & keys serves instead"),
+        (
+            False,
+            True,
+            "the configuration saved in Settings → Models & keys serves gemini-embedding-001 "
+            "instead",
+        ),
+        (
+            False,
+            False,
+            "the configuration saved in Settings → Models & keys serves instead, which this "
+            "environment's LOOM_JWT_SECRET does not open, so whether its embedder embeds is "
+            "not checked",
+        ),
+        (None, False, "whether a configuration saved in Settings → Models & keys serves instead"),
     ],
-    ids=["saved-configuration-serves", "not-read"],
+    ids=["saved-configuration-embeds", "saved-configuration-unopened", "not-read"],
 )
 def test_a_missing_environment_key_is_a_warn_where_a_saved_configuration_serves_or_may(
-    monkeypatch: pytest.MonkeyPatch, served: bool | None, saved: str
+    monkeypatch: pytest.MonkeyPatch, served: bool | None, opened: bool, saved: str
 ) -> None:
-    """The doctor grades the environment's settings: with a saved configuration active
-    (or unread), the server boots on the saved embedder and key, so the environment's
-    missing key is a warn, never an error that fails the doctor's exit code."""
+    """The doctor grades the environment's settings: where a saved configuration serves
+    an embedder that embeds here, the server boots on it, and where the doctor cannot open
+    it or read which serves, it cannot tell, so the environment's missing key is a warn
+    that says which, never an error that fails the doctor's exit code."""
+    from server.embedding.embedder import SavedEmbedder
+
     s = _settings(
         monkeypatch, LOOM_EMBEDDING_MODEL="text-embedding-3-large", LOOM_LLM_PROVIDER="fake"
     )
-    problems = collect_problems(s, HealthState(env={}, models_served=served))
+    embeds = SavedEmbedder("gemini-embedding-001", None) if opened else None
+    problems = collect_problems(s, HealthState(env={}, models_served=served, saved_embedder=embeds))
     p = _by_code(problems, "embedder_key_missing")
     assert p.severity == "warn"
     assert "needs OPENAI_API_KEY, which the environment does not set" in p.message
@@ -222,6 +238,72 @@ def test_a_missing_environment_key_is_a_warn_where_a_saved_configuration_serves_
     assert p.fix.startswith("Set OPENAI_API_KEY") and "LOOM_EMBEDDING_MODEL=local" in p.fix
     assert "Models & keys" not in p.fix  # the saved configuration already serves
     assert derive_status(True, problems) == "ok"
+
+
+@pytest.mark.parametrize(
+    ("environment", "saved", "lines"),
+    [
+        (
+            "text-embedding-3-large",
+            ("text-embedding-3-large", "keys"),
+            {"embedder_key_missing": "error"},
+        ),
+        ("local", ("text-embedding-3-large", "keys"), {"embedder_key_missing": "error"}),
+        (
+            "fake-ngram-1024",
+            ("gemini-embedding-001", "keys"),
+            {"embedder_key_missing": "error", "fake_embedder": "warn"},
+        ),
+        (
+            "text-embedding-3-large",
+            ("local:bge-base", "package"),
+            {"local_embedder_extra_missing": "error", "embedder_key_missing": "warn"},
+        ),
+    ],
+    ids=["same-embedder", "environment-embeds", "environment-fake", "saved-local"],
+)
+def test_a_saved_embedder_that_cannot_embed_is_an_error_beside_the_environments(
+    monkeypatch: pytest.MonkeyPatch,
+    fastembed_installed: Callable[[bool], None],
+    environment: str,
+    saved: tuple[str, str],
+    lines: dict[str, str],
+) -> None:
+    """Fails when the doctor passes a saved configuration whose embedder lacks its key or
+    the fastembed package: a process loads it and refuses to start, whatever the
+    environment names. That error names the saved configuration and is the only line of
+    its code; the environment's own problem of another code stays a warn."""
+    from server.embedding.embedder import KeysMissing, LocalExtraMissing, SavedEmbedder
+
+    s = _settings(monkeypatch, LOOM_EMBEDDING_MODEL=environment, LOOM_LLM_PROVIDER="fake")
+    fastembed_installed(environment == "local")
+    model, lacks = saved
+    reason = (
+        KeysMissing(("GEMINI_API_KEY", "GOOGLE_API_KEY"))
+        if model.startswith("gemini")
+        else KeysMissing(("OPENAI_API_KEY",))
+        if lacks == "keys"
+        else LocalExtraMissing()
+    )
+    state = HealthState(env={}, models_served=False, saved_embedder=SavedEmbedder(model, reason))
+    problems = collect_problems(s, state)
+    found = {
+        p.code: p.severity
+        for p in problems
+        if p.code in ("embedder_key_missing", "local_embedder_extra_missing", "fake_embedder")
+    }
+    assert found == lines
+    assert len([p for p in problems if p.code in lines]) == len(lines)
+    [error] = [p for p in problems if p.severity == "error" and p.code in lines]
+    assert error.message.startswith(
+        f"The configuration saved in Settings → Models & keys serves {model}, which "
+    )
+    assert error.message.endswith(
+        "a server or workers process refuses to start once it loads that configuration, "
+        "and a running one embeds nothing."
+    )
+    assert "Settings → Models & keys" in error.fix
+    assert derive_status(True, problems) == "degraded"
 
 
 def test_a_missing_key_while_the_saved_configuration_is_refused_is_a_warn(
@@ -491,6 +573,37 @@ def test_the_key_a_problem_names_is_the_one_the_provider_reads(
         "ANTHROPIC_KEY_NEXT's quota"
         in _by_code(problems, "provider_failing:anthropic:messages").fix
     )
+
+
+@pytest.mark.parametrize(
+    ("env", "saved_keys", "behind"),
+    [
+        ({"LOOM_EMBEDDING_API_KEY": "k"}, {}, "LOOM_EMBEDDING_API_KEY's quota"),
+        ({}, {"compatible": True}, "LOOM_EMBEDDING_API_KEY's quota"),
+        ({}, {}, "the key and quota behind compatible:embeddings"),
+        ({"LOOM_EMBEDDING_API_KEY": "k"}, {"compatible": False}, "the key and quota behind"),
+    ],
+    ids=["environment-key", "saved-key", "keyless", "saved-empty-key"],
+)
+def test_a_failing_compatible_endpoint_names_its_optional_key_where_one_is_set(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], saved_keys: dict[str, bool], behind: str
+) -> None:
+    """`compatible` embeds without a key, so a missing one is no problem; a failing call
+    names the key it sent, saved or in the environment, and an endpoint called without
+    one is named itself."""
+    s = _settings(
+        monkeypatch,
+        LOOM_EMBEDDING_MODEL="my-embedder",
+        LOOM_EMBEDDING_PROVIDER="compatible",
+        LOOM_EMBEDDING_BASE_URL="https://embed.example.com/v1",
+        LOOM_LLM_PROVIDER="fake",
+    )
+    status = {"providers": {"compatible:embeddings": {"failing": True, "last_error": "429"}}}
+    problems = collect_problems(
+        s, HealthState(provider_status=status, env=env, saved_keys=saved_keys)
+    )
+    assert "embedder_key_missing" not in _codes(problems)
+    assert behind in _by_code(problems, "provider_failing:compatible:embeddings").fix
 
 
 def test_dev_jwt_secret_with_auth_on_is_a_warn(monkeypatch: pytest.MonkeyPatch) -> None:

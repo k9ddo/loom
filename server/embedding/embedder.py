@@ -13,7 +13,7 @@ from typing import Protocol
 
 from server.core.embedding_space import inferred_provider
 from server.core.errors import ProviderRefusedError
-from server.core.provider_keys import provider_key
+from server.core.provider_keys import KEY_NAMES, provider_key
 from server.core.token_counter import TokenCounter
 from server.embedding.alias import PREFIX as ALIAS_PREFIX
 from server.llm import customer, gateway
@@ -90,6 +90,9 @@ KEY_ENVS: dict[str, tuple[str, ...]] = {
     "openai": ("OPENAI_API_KEY",),
     "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
 }
+# The key a provider sends when it is set, though it embeds without one: `/v1/health`
+# names it in the fix of a failing call to that provider.
+OPTIONAL_KEY_ENVS: dict[str, tuple[str, ...]] = {"compatible": KEY_NAMES["compatible"]}
 
 
 class EmbedderKeyMissing(ProviderRefusedError):
@@ -170,6 +173,42 @@ def cannot_embed(
         return KeysMissing(keys)
     if provider == "local" and importlib.util.find_spec("fastembed") is None:
         return LocalExtraMissing()
+    return None
+
+
+@dataclass(frozen=True)
+class SavedEmbedder:
+    """The embedder a committed configuration saved in Settings → Models & keys serves, as
+    `loom doctor` reads it from the configuration's envelope, and why it cannot embed in
+    the doctor's environment (`cannot_embed`, over the keys that configuration holds and
+    then the environment's, as a loaded configuration's keys are used); None when it can."""
+
+    model: str
+    cannot_embed: KeysMissing | LocalExtraMissing | None
+
+
+def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
+    """Why the saved configuration's embedder cannot embed, as the code of the problem that
+    names it, the cause and that problem's fix; None when it can. The problem and the
+    session-search gap it leaves (`ops.session_search_checks`) both print them."""
+    serves = f"the configuration saved in Settings → Models & keys serves {saved.model}"
+    reason = saved.cannot_embed
+    if isinstance(reason, KeysMissing):
+        return (
+            "embedder_key_missing",
+            f"{serves}, which needs {' or '.join(reason.keys)}, and neither that "
+            "configuration nor the environment holds one",
+            f"Save {reason.keys[0]} in Settings → Models & keys while a server runs, or set "
+            "it in the environment of every server and workers process.",
+        )
+    if isinstance(reason, LocalExtraMissing):
+        return (
+            "local_embedder_extra_missing",
+            f"{serves}, which runs on the local embedder's fastembed package, which this "
+            "environment lacks",
+            "Install the server with its local-embedder extra (in a checkout: make install), "
+            "or choose another embedder in Settings → Models & keys while a server runs.",
+        )
     return None
 
 

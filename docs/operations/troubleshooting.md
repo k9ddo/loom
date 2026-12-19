@@ -224,12 +224,15 @@ lists the checks that prove a call reached the intended provider.
 - **Cause:** the embedder the process serves, from the environment or from the
   configuration saved in Settings → Models & keys, needs a key the process has in
   neither. No other embedder stands in for it.
-- **Check:** `loom doctor` with the deployment's settings shows
-  `problem:embedder_key_missing` for the environment's embedder: FAIL when no
-  configuration saved in Settings → Models & keys is active (none saved, or a deployment
-  no server has booted yet), WARN when one is (the server serves its embedder and key
-  instead) or when the doctor cannot read the saved configurations. With a saved
-  configuration, the server's own log line says which embedder it loaded.
+- **Check:** `loom doctor` with the deployment's settings, `LOOM_JWT_SECRET` included,
+  shows `problem:embedder_key_missing`. It is a FAIL for the environment's embedder when
+  no configuration saved in Settings → Models & keys is active (none saved, or a
+  deployment no server has booted yet), and a FAIL naming the saved configuration when
+  one is active and neither it nor the environment holds the key its embedder needs. It
+  is a WARN when the saved embedder has its key and only the environment's lacks one, when
+  that secret does not open the saved configuration, or when the doctor cannot read the
+  saved configurations. With a saved configuration, the server's own log line says which
+  embedder it loaded.
 - **Fix:** set the key in the environment of every server and workers process, or save
   it in Settings → Models & keys on a server that still runs, then restart. Or choose an
   embedder that needs no key (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own
@@ -247,8 +250,11 @@ embedder's fastembed package, which this environment lacks`.
 - **Cause:** a server run from source without the `local-embedder` extra. The image
   carries it.
 - **Check:** `loom doctor` with the same settings shows
-  `problem:local_embedder_extra_missing`: FAIL when no configuration saved in Settings →
-  Models & keys is active, WARN when one is or when the doctor cannot read which.
+  `problem:local_embedder_extra_missing`: FAIL when the embedder that serves is a `local`
+  model, the environment's where no configuration saved in Settings → Models & keys is
+  active and the saved configuration's where one is. WARN when only the environment names
+  a `local` model while a saved configuration serves another embedder, when the doctor's
+  `LOOM_JWT_SECRET` does not open that configuration, or when it cannot read which serves.
 - **Fix:** `make install` (or `pip install -e ".[dev,local-embedder]"`, or
   `uv sync --extra local-embedder` with your other extras), then start the server again.
 

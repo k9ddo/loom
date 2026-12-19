@@ -8,6 +8,7 @@ import functools
 import json
 import sys
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from server import __version__
@@ -16,6 +17,7 @@ from server.core.ch_names import database, qualify, quote
 
 if TYPE_CHECKING:
     from server.core.object_store import ReplicaRule
+    from server.embedding.embedder import SavedEmbedder
 
 
 def _version() -> str:
@@ -685,21 +687,23 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
     """The `session_search` lines `ops.health` reports, each with its fix: one WARN per
     gap in past-session search (the extraction worker off, no search by meaning, old parts
     without the text indexes, which `scripts/ops/materialize_partitions.py` builds), or
-    one PASS line when there is none. The environment's fake embedder, or one that cannot
-    embed, is a gap only where those settings serve (`_doctor_models_served` True). Where
-    a saved configuration serves instead the fake and a missing key are none and a
-    missing fastembed package is a WARN marked not checked, as is each where the doctor
-    cannot read which serves, beside the embedder's `problem:` line."""
+    one PASS line when there is none. No search by meaning is graded on the embedder that
+    serves (`_doctor_models_served`): the environment's, or the saved configuration's
+    where that serves and opens. A WARN marked not checked where the saved configuration
+    does not open, or where the doctor cannot read which serves and the environment's
+    embedder does not embed by meaning, beside the embedder's `problem:` line."""
     import asyncio
 
     from server.core.ch import get_client
     from server.insights.app.ops import session_search_checks
 
-    async def read(served: bool | None) -> list[Any]:
+    async def read(served: _Served) -> list[Any]:
         client = get_client()
         try:
             await connect_declared(client, org_free=reads("loom doctor reads session search"))
-            return await session_search_checks(client, models_served=served)
+            return await session_search_checks(
+                client, models_served=served.models_served, saved_embedder=served.saved_embedder
+            )
         finally:
             first = sys.exception()
             try:
@@ -973,30 +977,64 @@ def _doctor_egress() -> tuple[tuple[Any, ...], bool]:
         return (), False
 
 
+@dataclass(frozen=True)
+class _Served:
+    """Which model configuration serves, as the doctor grades it: whether the environment's
+    settings do (`HealthState.models_served`); where a saved configuration serves instead
+    (False), its embedder, None where this environment's LOOM_JWT_SECRET does not open it;
+    and why the gateway check refuses the saved configuration ('' when it does not)."""
+
+    models_served: bool | None
+    saved_embedder: SavedEmbedder | None = None
+    refused: str = ""
+
+
 @functools.cache  # `--json` builds the problem list twice; read once
-def _doctor_models_served() -> bool | None:
-    """Whether the environment's model settings, which the doctor grades, are the ones the
-    deployment serves (`boot.environment_models_served`). True without a read when the
-    environment's embedder embeds by meaning: neither the fake nor one the boot refuses
-    (`boot.embedder_refusal`), as nothing then depends on it. Otherwise what
-    `_doctor_saved_configuration_served` reads: a saved configuration replaces the fake
-    as it replaces an embedder without its key."""
-    from server.boot import embedder_refusal
-    from server.embedding.embedder import embedder_is_fake
+def _doctor_models_served() -> _Served:
+    """Which configuration serves, from the committed row of what
+    `_doctor_saved_configurations` reads, as the server picks it at boot
+    (`provider_runtime.load_active_configuration`): the environment's settings with none
+    saved or a reset to them, else the saved configuration, whose envelope is opened in
+    memory with this environment's LOOM_JWT_SECRET, as the server opens it, to read its
+    embedder and which keys it holds; no key's value leaves this function. Read whatever
+    the environment's embedder is, as the saved one replaces it. Where the gateway check
+    refuses the saved configuration the server keeps the environment's settings, holds
+    model work and starts without the embedder check, so they are graded as served."""
+    from server.core.provider_keys import environment_provider_key
+    from server.embedding.embedder import SavedEmbedder, cannot_embed
+    from server.insights.app.provider_credentials import open_configuration
+    from server.insights.app.provider_runtime import gateway_refusal
+    from server.insights.domain.provider_setup import committed_configuration
 
-    if embedder_refusal() is None and not embedder_is_fake():
-        return True
-    return _doctor_saved_configuration_served()
+    rows = _doctor_saved_configurations()
+    if rows is None:
+        return _Served(None)
+    active = committed_configuration(rows)
+    if active is None or active["state"] == "environment":
+        return _Served(True)
+    try:
+        setup = open_configuration(str(active["envelope"]), warn=False)
+    except ValueError:
+        return _Served(False)
+    if refusal := gateway_refusal(setup):
+        return _Served(True, refused=refusal)
+    # A loaded configuration's keys come first, an empty one too; the environment's after.
+    held: dict[str, bool] = {p: bool(key.get_secret_value()) for p, key in setup.keys.items()}
+    reason = cannot_embed(
+        setup.embedding.provider,
+        lambda provider: held.get(provider, bool(environment_provider_key(provider))),
+    )
+    return _Served(False, SavedEmbedder(setup.embedding.model, reason))
 
 
-def _doctor_saved_configuration_served() -> bool | None:
-    """False when a configuration saved in Settings → Models & keys is committed, so it
-    serves instead of the environment's settings. True when none is, including before the
-    migrations or the first boot. None when the rows cannot be read within 5 s. Which
-    store holds them: docs/architecture/llm-architecture.md#selection."""
+def _doctor_saved_configurations() -> list[dict[str, Any]] | None:
+    """The model provider configurations, newest first, as the boot reads them
+    (`boot.held_configuration_rows`): an empty list before the migrations or the first
+    boot; None when they cannot be read within 5 s. Which store holds them:
+    docs/architecture/llm-architecture.md#selection."""
     import asyncio
 
-    from server.boot import environment_models_served
+    from server.boot import held_configuration_rows
     from server.core import pg, pg_profile
     from server.core.ch import BEFORE_MIGRATIONS_CODES, get_client
     from server.core.ch_errors import error_code
@@ -1005,7 +1043,7 @@ def _doctor_saved_configuration_served() -> bool | None:
     if not settings.ch_host:
         return None
 
-    async def read() -> bool | None:
+    async def read() -> list[dict[str, Any]] | None:
         client = get_client()
         try:
             await connect_declared(
@@ -1014,9 +1052,9 @@ def _doctor_saved_configuration_served() -> bool | None:
             if pg.enabled():
                 # No boot has recorded it (`loom migrate` ran, nothing booted): none saved.
                 if await pg_profile.recorded_authority(client) is None:
-                    return True
+                    return []
                 await pg_profile.check_configured(client)
-            return await environment_models_served(client)
+            return await held_configuration_rows(client)
         finally:
             first = sys.exception()
             try:
@@ -1030,7 +1068,7 @@ def _doctor_saved_configuration_served() -> bool | None:
     except Exception as e:  # noqa: BLE001 — a doctor line must never crash the doctor
         # The connection or the authority record: no database or table yet, so the first
         # boot migrates and finds nothing saved; anything else, or the 5 s bound, unknown.
-        return True if error_code(e) in BEFORE_MIGRATIONS_CODES else None
+        return [] if error_code(e) in BEFORE_MIGRATIONS_CODES else None
 
 
 def _doctor_problems() -> list[Any]:
@@ -1052,6 +1090,7 @@ def _doctor_problems() -> list[Any]:
 
         tiers = _doctor_tier_failures()  # first: it adopts the runtime overrides
         status, detail = _doctor_reader_probe(settings)
+        served = _doctor_models_served()
         egress_refusals, egress_pending = _doctor_egress()
         # Probed on every host: the probe's warning, printed above the checks, is where a
         # refused add sends the operator. A problem only where a repository job is owed.
@@ -1073,8 +1112,10 @@ def _doctor_problems() -> list[Any]:
                 egress_names="hosts",
                 egress_pending=egress_pending,
                 # The settings and keys graded are the environment's; a saved
-                # configuration, when one serves, supplies the server's own.
-                models_served=_doctor_models_served(),
+                # configuration, when one serves, is graded by what it holds.
+                models_served=served.models_served,
+                saved_embedder=served.saved_embedder,
+                refused_configuration=served.refused,
             ),
         )
         if status == "not_probed" and detail:

@@ -347,6 +347,54 @@ def test_an_embedding_command_without_the_embedders_key_prints_one_line_and_exit
     assert "LOOM_EMBEDDING_MODEL=local" in line
 
 
+def test_loom_reembed_without_the_embedders_key_prints_one_line_and_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The real `loom reembed`, from the CLI's entry, builds its embedder once connected
+    and the saved model configuration loaded: without the key it exits 2 with the refusal,
+    before any row is read. ClickHouse, the configuration load and the admission check
+    are stubbed, so no store and no network are reached."""
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    from server.cli import _ch
+    from server.cli import app as cli_app
+    from server.embedding import embedder
+    from server.insights.app import provider_command
+    from server.memory.app import reembed
+
+    @asynccontextmanager
+    async def loaded() -> AsyncIterator[None]:
+        yield
+
+    async def nothing(*_: object, **__: object) -> None:
+        return None
+
+    async def read(*_: object, **__: object) -> int:
+        raise AssertionError("no row is read without an embedder")
+
+    monkeypatch.setattr(cli_app, "_load_dotenv_like_the_container", lambda: None)
+    monkeypatch.setattr("server.core.ch.get_client", lambda: object())
+    monkeypatch.setattr(_ch, "connect_verified", nothing)
+    monkeypatch.setattr(_ch, "check_acceptance", nothing)
+    monkeypatch.setattr(_ch, "disconnect", nothing)
+    monkeypatch.setattr(provider_command, "model_command", loaded)
+    monkeypatch.setattr(reembed, "reembed_all", read)
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    embedder.reset()
+
+    assert cli_app.main(["reembed", "--org", "acme"]) == 2
+    captured = capsys.readouterr()
+    (line,) = captured.err.strip().splitlines()
+    assert line.startswith(
+        "✗ LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set."
+    )
+    assert "target embedder" not in captured.out
+
+
 def _unfinished(*_: object, **_declared: object) -> int:
     from server.core.retirement import UNFINISHED
 

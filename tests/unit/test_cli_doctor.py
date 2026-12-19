@@ -130,96 +130,135 @@ def test_the_sandbox_is_a_doctor_problem_only_where_a_repository_job_is_owed(
     assert names == listed
 
 
-@pytest.mark.parametrize(
-    ("served", "grade"),
-    [(True, "FAIL"), (False, "WARN"), (None, "WARN")],
-    ids=["no-saved-configuration", "a-saved-configuration-serves", "not-read"],
+_SERVED_KINDS = pytest.mark.parametrize(
+    "kind",
+    ["environment", "saved-embeds", "saved-cannot-embed", "saved-unopened", "unread"],
 )
-def test_the_environments_missing_embedder_key_fails_the_doctor_only_where_it_is_served(
-    monkeypatch: pytest.MonkeyPatch, served: bool | None, grade: str
+
+
+def _served_as(kind: str, model: str, reason: Any) -> Any:
+    """What `_doctor_models_served` answers for `kind`: the environment's settings serve,
+    a saved configuration serves an embedder (`model`) that embeds here or cannot
+    (`reason`), one serves whose envelope this environment's secret does not open, or
+    which serves could not be read."""
+    from server.cli.doctor import _Served
+    from server.embedding.embedder import SavedEmbedder
+
+    return {
+        "environment": _Served(True),
+        "saved-embeds": _Served(False, SavedEmbedder(model, None)),
+        "saved-cannot-embed": _Served(False, SavedEmbedder(model, reason)),
+        "saved-unopened": _Served(False),
+        "unread": _Served(None),
+    }[kind]
+
+
+# Where a process refuses to start, so the doctor's exit code fails.
+_REFUSES = ("environment", "saved-cannot-embed")
+
+
+@_SERVED_KINDS
+def test_the_doctor_fails_a_missing_embedder_key_where_the_embedder_that_serves_lacks_it(
+    monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    """The doctor grades the environment's embedder and keys. Where no saved
-    configuration serves, the server refuses to start without the key, so the line
-    fails and the doctor's exit code with it; where one serves (or the doctor cannot
-    tell), the server boots on the saved embedder and key, so the line warns."""
+    """Fails when the doctor passes a deployment whose server refuses to start for the
+    key. Without a saved configuration the environment's embedder serves; with one, its
+    embedder serves with the keys saved with it and then the environment's, so the line
+    fails where neither holds the key, naming the saved configuration. It warns where the
+    saved embedder embeds (a reset to the environment's would be refused), where the
+    envelope does not open with this environment's secret, and where the doctor cannot
+    read which serves."""
     from server.cli import doctor
+    from server.embedding.embedder import KeysMissing
     from server.settings import settings
 
-    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    model = "text-embedding-3-large"
+    monkeypatch.setattr(settings, "embedding_model", model)
     monkeypatch.setattr(settings, "embedding_provider", "")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+    served = _served_as(kind, model, KeysMissing(("OPENAI_API_KEY",)))
     monkeypatch.setattr(doctor, "_doctor_models_served", lambda: served)
 
-    lines = {name: g for name, g, _ in doctor._problem_checks(doctor._doctor_problems())}
+    lines = doctor._problem_checks(doctor._doctor_problems())
 
-    assert lines["problem:embedder_key_missing"] == getattr(doctor, grade)
+    [(grade, detail)] = [(g, d) for n, g, d in lines if n == "problem:embedder_key_missing"]
+    assert grade == (doctor.FAIL if kind in _REFUSES else doctor.WARN)
+    named = "The configuration saved in Settings → Models & keys serves text-embedding-3-large"
+    assert detail.startswith(named) == (kind == "saved-cannot-embed")
+    if kind == "saved-unopened":
+        assert "LOOM_JWT_SECRET does not open" in detail and "not checked" in detail
 
 
-@pytest.mark.parametrize(
-    ("served", "grade"),
-    [(True, "FAIL"), (False, "WARN"), (None, "WARN")],
-    ids=["no-saved-configuration", "a-saved-configuration-serves", "not-read"],
-)
-def test_the_environments_local_embedder_without_fastembed_fails_the_doctor_where_it_is_served(
-    monkeypatch: pytest.MonkeyPatch,
-    fastembed_installed: Callable[[bool], None],
-    served: bool | None,
-    grade: str,
+@_SERVED_KINDS
+def test_the_doctor_fails_a_local_embedder_without_fastembed_where_it_serves(
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None], kind: str
 ) -> None:
     """The boot refuses the local embedder without fastembed as it refuses a missing key,
-    so the doctor predicts it the same way, with the install step the refusal prints."""
+    whether the environment or a saved configuration names it, so the doctor grades it
+    the same way, with the install step the boot refusal prints for the environment's."""
     from server import boot
     from server.cli import doctor
+    from server.embedding.embedder import LocalExtraMissing
     from server.settings import settings
 
     monkeypatch.setattr(settings, "embedding_model", "local")
     monkeypatch.setattr(settings, "embedding_provider", "")
     fastembed_installed(False)
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+    served = _served_as(kind, "local:bge-base", LocalExtraMissing())
     monkeypatch.setattr(doctor, "_doctor_models_served", lambda: served)
 
-    lines = {name: (g, d) for name, g, d in doctor._problem_checks(doctor._doctor_problems())}
+    lines = doctor._problem_checks(doctor._doctor_problems())
 
-    found, detail = lines["problem:local_embedder_extra_missing"]
-    assert found == getattr(doctor, grade)
-    refused = boot.embedder_refusal()
-    assert isinstance(refused, boot.EmbedderRefused)
-    install = str(refused).split("which this environment lacks. ", 1)[1]
-    assert detail.endswith(f"Fix: {install}")
+    [(grade, detail)] = [(g, d) for n, g, d in lines if n == "problem:local_embedder_extra_missing"]
+    assert grade == (doctor.FAIL if kind in _REFUSES else doctor.WARN)
+    if kind == "saved-cannot-embed":
+        assert detail.startswith(
+            "The configuration saved in Settings → Models & keys serves local:bge-base, "
+            "which runs on the local embedder's fastembed package"
+        )
+    else:
+        refused = boot.embedder_refusal()
+        assert isinstance(refused, boot.EmbedderRefused)
+        install = str(refused).split("which this environment lacks. ", 1)[1]
+        assert detail.endswith(f"Fix: {install}")
 
     fastembed_installed(True)
     names = [name for name, _, _ in doctor._problem_checks(doctor._doctor_problems())]
-    assert "problem:local_embedder_extra_missing" not in names
+    assert ("problem:local_embedder_extra_missing" in names) == (kind == "saved-cannot-embed")
 
 
-@pytest.mark.parametrize(
-    ("served", "grade"),
-    [(True, "FAIL"), (False, "WARN"), (None, "WARN")],
-    ids=["no-saved-configuration", "a-saved-configuration-serves", "not-read"],
-)
+@_SERVED_KINDS
 def test_the_environments_fake_embedder_fails_the_doctor_only_where_it_is_served(
-    monkeypatch: pytest.MonkeyPatch, served: bool | None, grade: str
+    monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """Fails when the doctor fails a deployment that serves a real embedder saved in
     Settings → Models & keys because its environment names the fake: no saved
     configuration names the fake, so the fake serves only without one, as for a missing
-    key. With LOOM_REQUIRE_REAL_PROVIDERS=true the served fake fails the exit code."""
+    key. With LOOM_REQUIRE_REAL_PROVIDERS=true the served fake fails the exit code. A
+    saved embedder without its key fails it on its own line."""
     from server.cli import doctor
+    from server.embedding.embedder import KeysMissing
     from server.settings import settings
 
     monkeypatch.setattr(settings, "embedding_model", "fake-ngram-384")
     monkeypatch.setattr(settings, "embedding_provider", "")
     monkeypatch.setattr(settings, "require_real_providers", True)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+    served = _served_as(kind, "text-embedding-3-large", KeysMissing(("OPENAI_API_KEY",)))
     monkeypatch.setattr(doctor, "_doctor_models_served", lambda: served)
 
     lines = {name: (g, d) for name, g, d in doctor._problem_checks(doctor._doctor_problems())}
 
     found, detail = lines["problem:fake_embedder"]
-    assert found == getattr(doctor, grade)
-    assert ("serves instead" in detail or "could not be read" in detail) == (served is not True)
+    assert found == (doctor.FAIL if kind == "environment" else doctor.WARN)
+    assert ("serves" in detail or "could not be read" in detail) == (kind != "environment")
+    key = lines.get("problem:embedder_key_missing")
+    assert (key[0] if key else None) == (doctor.FAIL if kind == "saved-cannot-embed" else None)
 
 
 class _ConfigurationCH:
@@ -263,10 +302,38 @@ class _ConfigurationCH:
 
 
 _POSTGRES_RECORD = {"authority": "postgres", "epoch": 1, "deployment_id": "d1"}
+_SIGNING_SECRET = "test-signing-secret-at-least-32-chars"
+
+
+def _saved_row(
+    monkeypatch: pytest.MonkeyPatch,
+    state: str = "active",
+    *,
+    embedding: dict[str, Any] | None = None,
+    keys: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """A configuration row whose envelope is sealed under this test's LOOM_JWT_SECRET, as a
+    dashboard save seals it: the embedder (`text-embedding-3-large` unless `embedding`
+    names another) and the keys given with it, an OpenAI key unless `keys` says
+    otherwise."""
+    from server.insights.api.models_provider_setup import ProviderSetupInput
+    from server.insights.app.provider_credentials import seal_configuration
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "jwt_secret", _SIGNING_SECRET)
+    monkeypatch.setattr(settings, "jwt_secret_previous", "")
+    setup = ProviderSetupInput.model_validate(
+        {
+            "llm": {"provider": "anthropic", "model": "claude-test"},
+            "embedding": embedding or {"provider": "openai", "model": "text-embedding-3-large"},
+            "keys": {"openai": "sk-test-not-real"} if keys is None else keys,
+        }
+    )
+    return {"state": state, "envelope": seal_configuration(setup, {})}
 
 
 def _keyless_environment(monkeypatch: pytest.MonkeyPatch, client: _ConfigurationCH) -> None:
-    """The environment's embedder lacks its key, so the doctor reads `client`."""
+    """The environment's embedder lacks its key, and the doctor reads `client`."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
@@ -292,15 +359,149 @@ def test_the_doctor_reads_whether_a_saved_model_configuration_serves(
     monkeypatch: pytest.MonkeyPatch, states: list[str], served: bool
 ) -> None:
     """The committed row decides, as at boot: a pending change serves nothing yet, and a
-    reset is committed as the environment's."""
+    reset is committed as the environment's. A saved one is opened for its embedder."""
     from server.cli import doctor
+    from server.embedding.embedder import SavedEmbedder
 
-    client = _ConfigurationCH([{"state": state} for state in states])
+    client = _ConfigurationCH([_saved_row(monkeypatch, state) for state in states])
     _keyless_environment(monkeypatch, client)
 
-    assert doctor._doctor_models_served() is served
+    answer = doctor._doctor_models_served()
+    assert answer.models_served is served
+    assert answer.saved_embedder == (
+        None if served else SavedEmbedder("text-embedding-3-large", None)
+    )
     assert any("loom.provider_configuration" in sql for sql in client.sql)
     assert not client.connected
+
+
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize(
+    ("keys", "environment", "verdict"),
+    [
+        ({"openai": "sk-test-not-real"}, "", "embeds"),
+        ({}, "sk-env-not-real", "embeds"),
+        ({}, "", "lacks-the-key"),
+        ({"openai": ""}, "sk-env-not-real", "lacks-the-key"),
+    ],
+    ids=["saved-with-the-key", "key-in-the-environment", "neither", "saved-empty-key"],
+)
+def test_the_doctor_opens_the_saved_configuration_for_the_key_its_embedder_needs(
+    monkeypatch: pytest.MonkeyPatch, keys: dict[str, str], environment: str, verdict: str
+) -> None:
+    """Fails when the doctor passes a saved configuration that does not hold its
+    embedder's key: a dashboard save seals only the keys given in the form or saved
+    before, and a loaded configuration uses its own keys, an empty one too, then the
+    environment's. Where neither holds it the server loads that configuration and refuses
+    to start, so the line fails and the session line is the gap; whatever the
+    environment's embedder is, since the saved one replaces it."""
+    from server.cli import doctor
+    from server.embedding.embedder import KeysMissing, SavedEmbedder
+
+    client = _ConfigurationCH([_saved_row(monkeypatch, keys=keys)])
+    _keyless_environment(monkeypatch, client)
+    if environment:
+        monkeypatch.setenv("OPENAI_API_KEY", environment)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+
+    reason = KeysMissing(("OPENAI_API_KEY",)) if verdict == "lacks-the-key" else None
+    assert doctor._doctor_models_served() == doctor._Served(
+        False, SavedEmbedder("text-embedding-3-large", reason)
+    )
+    lines = doctor._problem_checks(doctor._doctor_problems())
+    found = [(g, d) for n, g, d in lines if n == "problem:embedder_key_missing"]
+    if verdict == "lacks-the-key":
+        [(grade, detail)] = found
+        assert grade == doctor.FAIL
+        assert "neither that configuration nor the environment holds one" in detail
+        assert "sk-" not in detail
+    elif environment:
+        assert found == []  # the environment's embedder has its key too
+    else:
+        assert [g for g, _ in found] == [doctor.WARN]  # a reset to it would be refused
+    assert len(client.sql) == 1
+
+
+@pytest.mark.doctor_models_read
+def test_the_doctor_does_not_check_a_saved_configuration_its_secret_does_not_open(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A server opens the envelope with LOOM_JWT_SECRET (or LOOM_JWT_SECRET_PREVIOUS) and
+    refuses to start where neither opens it; the doctor run with another secret cannot
+    tell whether it holds the key, so the line warns that it is not checked, and the
+    session line says so, with how to check it. No log line: the line says it."""
+    from server.cli import doctor
+    from server.insights.app.ops import UNOPENED_GAP
+    from server.settings import settings
+
+    client = _ConfigurationCH([_saved_row(monkeypatch, keys={})])
+    _keyless_environment(monkeypatch, client)
+    monkeypatch.setattr(settings, "jwt_secret", "another-signing-secret-of-32-chars")
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+
+    assert doctor._doctor_models_served() == doctor._Served(False)
+    lines = {n: (g, d) for n, g, d in doctor._problem_checks(doctor._doctor_problems())}
+    grade, detail = lines["problem:embedder_key_missing"]
+    assert grade == doctor.WARN
+    assert "LOOM_JWT_SECRET does not open, so whether its embedder embeds is not checked" in detail
+    assert not [r for r in caplog.records if "no longer decrypts" in r.getMessage()]
+    _session_search_reads(monkeypatch, _SessionPartsCH())
+    assert doctor._doctor_session_search_checks() == [
+        ("session_search", doctor.WARN, f"{UNOPENED_GAP[0]} Fix: {UNOPENED_GAP[1]}")
+    ]
+
+
+@pytest.mark.doctor_models_read
+@pytest.mark.parametrize("installed", [False, True], ids=["without-fastembed", "with-fastembed"])
+def test_the_doctor_grades_a_saved_local_embedder_by_this_environments_fastembed(
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None], installed: bool
+) -> None:
+    """The package is the environment's: a saved configuration that serves a local model
+    refuses to start without it, as the environment's local model does."""
+    from server.cli import doctor
+    from server.embedding.embedder import LocalExtraMissing, SavedEmbedder
+
+    local = {"provider": "local", "model": "local:bge-base"}
+    client = _ConfigurationCH([_saved_row(monkeypatch, embedding=local, keys={})])
+    _keyless_environment(monkeypatch, client)
+    fastembed_installed(installed)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+
+    reason = None if installed else LocalExtraMissing()
+    assert doctor._doctor_models_served() == doctor._Served(
+        False, SavedEmbedder("local:bge-base", reason)
+    )
+    lines = {n: g for n, g, _ in doctor._problem_checks(doctor._doctor_problems())}
+    assert lines.get("problem:local_embedder_extra_missing") == (None if installed else doctor.FAIL)
+    assert lines["problem:embedder_key_missing"] == doctor.WARN  # the environment's
+    assert not client.connected
+
+
+@pytest.mark.doctor_models_read
+def test_a_saved_configuration_the_gateway_refuses_is_graded_as_the_server_holds_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The server does not apply a saved configuration the gateway check refuses: it keeps
+    the environment's settings, holds model work and starts without the embedder check.
+    The doctor grades it so: `model_configuration_refused` fails, and the saved
+    embedder's missing key does not, as no boot refuses it."""
+    from server.cli import doctor
+    from server.settings import settings
+
+    client = _ConfigurationCH([_saved_row(monkeypatch, keys={})])
+    _keyless_environment(monkeypatch, client)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+    monkeypatch.setattr(
+        type(settings), "gateway_refusal", lambda self, values: "the embedder is off the gateway"
+    )
+
+    assert doctor._doctor_models_served() == doctor._Served(
+        True, refused="the embedder is off the gateway"
+    )
+    lines = {n: (g, d) for n, g, d in doctor._problem_checks(doctor._doctor_problems())}
+    assert lines["problem:model_configuration_refused"][0] == doctor.FAIL
+    grade, detail = lines["problem:embedder_key_missing"]
+    assert grade == doctor.WARN and "(model_configuration_refused)" in detail
 
 
 @pytest.mark.doctor_models_read
@@ -334,19 +535,19 @@ def test_before_the_migrations_nothing_is_saved_so_the_missing_key_fails_the_doc
     _keyless_environment(monkeypatch, client)
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
 
-    assert doctor._doctor_models_served() is True
+    assert doctor._doctor_models_served() == doctor._Served(True)
     lines = {name: g for name, g, _ in doctor._problem_checks(doctor._doctor_problems())}
     assert lines["problem:embedder_key_missing"] == doctor.FAIL
     assert not client.connected
 
 
 @pytest.mark.parametrize(
-    ("model", "key", "served"),
+    ("model", "key"),
     [
-        ("fake-ngram-384", "", None),
-        ("text-embedding-3-large", "", None),
-        ("local", "", None),
-        ("text-embedding-3-large", "sk-test-not-real", True),
+        ("fake-ngram-384", ""),
+        ("text-embedding-3-large", ""),
+        ("local", ""),
+        ("text-embedding-3-large", "sk-test-not-real"),
     ],
     ids=["fake", "no-key", "no-fastembed", "embeds"],
 )
@@ -355,13 +556,10 @@ def test_unmarked_tests_stub_only_the_saved_configuration_read(
     fastembed_installed: Callable[[bool], None],
     model: str,
     key: str,
-    served: bool | None,
 ) -> None:
     """Without `doctor_models_read`, `_doctor_models_served` runs as in production and only
-    the read it asks for answers "not read": an embedder that embeds by meaning answers
-    True without it. Fails when production's guard changes, as this test reads it
-    through the real function, or when the stub is gone: the real read would take a
-    client."""
+    the read it asks for answers "not read", whatever the environment's embedder is.
+    Fails when the stub is gone: the real read would take a client."""
     from server.cli import doctor
     from server.settings import settings
 
@@ -375,8 +573,8 @@ def test_unmarked_tests_stub_only_the_saved_configuration_read(
     fastembed_installed(False)
 
     assert hasattr(doctor._doctor_models_served, "cache_clear")  # the real, cached function
-    assert doctor._doctor_saved_configuration_served() is None
-    assert doctor._doctor_models_served() is served
+    assert doctor._doctor_saved_configurations() is None
+    assert doctor._doctor_models_served() == doctor._Served(None)
     assert taken == []
 
 
@@ -392,72 +590,28 @@ def test_the_doctor_cannot_tell_whether_a_saved_configuration_serves_without_cli
     _keyless_environment(monkeypatch, client)
     monkeypatch.setattr(settings, "ch_host", ch_host)
 
-    assert doctor._doctor_models_served() is None
+    assert doctor._doctor_models_served() == doctor._Served(None)
     assert client.sql == []
 
 
 @pytest.mark.doctor_models_read
-def test_the_doctor_reads_the_saved_configuration_once_and_only_for_a_missing_key(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("model", ["text-embedding-3-large", "fake-ngram-384", "local"])
+def test_the_doctor_reads_the_saved_configurations_once_whatever_the_environments_embedder(
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None], model: str
 ) -> None:
-    """`--json` builds the problem list twice, and only the missing-key line reads the
-    answer: an embedder with its key costs no read."""
+    """`--json` builds the problem list twice, and the saved embedder replaces the
+    environment's whatever that is, one that embeds included: a saved configuration
+    without its key refuses the boot there too."""
     from server.cli import doctor
+    from server.settings import settings
 
-    client = _ConfigurationCH([{"state": "active"}])
+    client = _ConfigurationCH([_saved_row(monkeypatch)])
     _keyless_environment(monkeypatch, client)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
-    assert doctor._doctor_models_served() is True
-    assert client.sql == []
+    monkeypatch.setattr(settings, "embedding_model", model)
+    fastembed_installed(True)
 
-    monkeypatch.delenv("OPENAI_API_KEY")
-    doctor._doctor_models_served.cache_clear()
-    assert [doctor._doctor_models_served() for _ in range(2)] == [False, False]
-    assert len(client.sql) == 1
-
-
-@pytest.mark.doctor_models_read
-@pytest.mark.parametrize(
-    ("installed", "served", "reads"),
-    [(False, False, 1), (True, True, 0)],
-    ids=["without-fastembed", "with-fastembed"],
-)
-def test_the_doctor_reads_the_saved_configuration_for_a_local_embedder_without_fastembed(
-    monkeypatch: pytest.MonkeyPatch,
-    fastembed_installed: Callable[[bool], None],
-    installed: bool,
-    served: bool,
-    reads: int,
-) -> None:
-    """The boot refuses the environment's local embedder without fastembed only where no
-    saved configuration serves, so the doctor reads which, as for a missing key."""
-    from server.cli import doctor
-    from server.settings import settings
-
-    client = _ConfigurationCH([{"state": "active"}])
-    _keyless_environment(monkeypatch, client)
-    monkeypatch.setattr(settings, "embedding_model", "local")
-    fastembed_installed(installed)
-
-    assert doctor._doctor_models_served() is served
-    assert len(client.sql) == reads
-    assert not client.connected
-
-
-@pytest.mark.doctor_models_read
-def test_the_doctor_reads_the_saved_configuration_for_the_fake_embedder(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A committed saved configuration replaces an environment fake as it replaces an
-    embedder without its key: the doctor reads which serves, once."""
-    from server.cli import doctor
-    from server.settings import settings
-
-    client = _ConfigurationCH([{"state": "active"}])
-    _keyless_environment(monkeypatch, client)
-    monkeypatch.setattr(settings, "embedding_model", "fake-ngram-384")
-
-    assert [doctor._doctor_models_served() for _ in range(2)] == [False, False]
+    assert [doctor._doctor_models_served().models_served for _ in range(2)] == [False, False]
     assert len(client.sql) == 1
     assert not client.connected
 
@@ -478,7 +632,7 @@ def test_under_postgres_the_doctor_reads_where_the_boot_reads(
     from server.core import mode_steps, pg, pg_profile
     from server.insights.store import pg_provider_configuration
 
-    client = _ConfigurationCH([{"state": "active"}], authority=_POSTGRES_RECORD)
+    client = _ConfigurationCH([_saved_row(monkeypatch)], authority=_POSTGRES_RECORD)
     _keyless_environment(monkeypatch, client)
     checked: list[Any] = []
 
@@ -497,7 +651,7 @@ def test_under_postgres_the_doctor_reads_where_the_boot_reads(
     monkeypatch.setattr(mode_steps, "open_steps", open_steps)
     monkeypatch.setattr(pg_provider_configuration, "rows", postgres_rows)
 
-    assert doctor._doctor_models_served() is served
+    assert doctor._doctor_models_served().models_served is served
     assert checked == [client]
     assert [s if s == "postgres" else "clickhouse" for s in client.sql] == [read]
     assert not client.connected
@@ -525,7 +679,7 @@ def test_under_postgres_a_clickhouse_no_server_booted_fails_the_missing_key(
     from server.cli import doctor
     from server.core import mode_steps, pg, pg_profile
 
-    client = _ConfigurationCH([{"state": "active"}], authority=authority)
+    client = _ConfigurationCH([_saved_row(monkeypatch)], authority=authority)
     _keyless_environment(monkeypatch, client)
     checked: list[Any] = []
 
@@ -540,7 +694,7 @@ def test_under_postgres_a_clickhouse_no_server_booted_fails_the_missing_key(
     monkeypatch.setattr(pg_profile, "check_configured", check_configured)
     monkeypatch.setattr(mode_steps, "open_steps", open_steps)
 
-    assert doctor._doctor_models_served() is True
+    assert doctor._doctor_models_served() == doctor._Served(True)
     assert checked == []
     assert client.sql == []
     assert not client.connected
@@ -565,11 +719,11 @@ def test_under_postgres_an_authority_record_the_doctor_cannot_use_is_not_read_as
     from server.cli import doctor
     from server.core import pg
 
-    client = _ConfigurationCH([{"state": "active"}], authority=authority)
+    client = _ConfigurationCH([_saved_row(monkeypatch)], authority=authority)
     _keyless_environment(monkeypatch, client)
     monkeypatch.setattr(pg, "enabled", lambda: True)
 
-    assert doctor._doctor_models_served() is None
+    assert doctor._doctor_models_served() == doctor._Served(None)
     assert client.sql == []
     assert not client.connected
 
@@ -778,24 +932,46 @@ def test_the_doctor_prints_each_session_search_gap_with_its_fix(
 _BY_MEANING = "session search reads recorded and kept turns by words and by meaning"
 
 
+def _configurations(monkeypatch: pytest.MonkeyPatch, kind: str) -> list[dict[str, Any]] | None:
+    """What the doctor's read of the saved configurations answers for `kind`: none saved;
+    a saved OpenAI embedder with its key, or without it; one sealed under another
+    LOOM_JWT_SECRET than this environment's; or not read."""
+    from server.settings import settings
+
+    if kind == "unread":
+        return None
+    if kind == "none":
+        return []
+    rows = [_saved_row(monkeypatch, keys={} if kind == "lacks-the-key" else None)]
+    if kind == "unopened":
+        monkeypatch.setattr(settings, "jwt_secret", "another-signing-secret-of-32-chars")
+    return rows
+
+
 @pytest.mark.parametrize(
-    ("model", "served", "problem", "grade", "session"),
+    ("model", "configuration", "problem", "grade", "session"),
     [
-        ("fake-ngram-384", True, "fake_embedder", "WARN", "gap"),
-        ("fake-ngram-384", False, "fake_embedder", "WARN", "by-meaning"),
-        ("fake-ngram-384", None, "fake_embedder", "WARN", "not-checked"),
-        ("text-embedding-3-large", True, "embedder_key_missing", "FAIL", "gap"),
-        ("local", True, "local_embedder_extra_missing", "FAIL", "gap"),
-        ("text-embedding-3-large", False, "embedder_key_missing", "WARN", "by-meaning"),
-        ("text-embedding-3-large", None, "embedder_key_missing", "WARN", "not-checked"),
+        ("fake-ngram-384", "none", "fake_embedder", "WARN", "gap"),
+        ("fake-ngram-384", "holds-the-key", "fake_embedder", "WARN", "by-meaning"),
+        ("fake-ngram-384", "lacks-the-key", "embedder_key_missing", "FAIL", "saved-gap"),
+        ("fake-ngram-384", "unread", "fake_embedder", "WARN", "not-checked"),
+        ("text-embedding-3-large", "none", "embedder_key_missing", "FAIL", "gap"),
+        ("local", "none", "local_embedder_extra_missing", "FAIL", "gap"),
+        ("text-embedding-3-large", "holds-the-key", "embedder_key_missing", "WARN", "by-meaning"),
+        ("text-embedding-3-large", "lacks-the-key", "embedder_key_missing", "FAIL", "saved-gap"),
+        ("text-embedding-3-large", "unopened", "embedder_key_missing", "WARN", "unopened"),
+        ("text-embedding-3-large", "unread", "embedder_key_missing", "WARN", "not-checked"),
     ],
     ids=[
         "fake-served",
         "fake-saved",
+        "fake-saved-without-its-key",
         "fake-unread",
         "no-key-served",
         "no-fastembed-served",
         "no-key-saved",
+        "no-key-saved-without-its-key",
+        "no-key-saved-unopened",
         "no-key-unread",
     ],
 )
@@ -803,17 +979,19 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
     monkeypatch: pytest.MonkeyPatch,
     fastembed_installed: Callable[[bool], None],
     model: str,
-    served: bool | None,
+    configuration: str,
     problem: str,
     grade: str,
     session: str,
 ) -> None:
     """Fails when the doctor's session line says "by meaning" beside an embedder problem
-    for the same cause, when a gap gives a fix other than its problem line's, or when the
-    fake's line is a gap where a saved configuration serves instead. `served` is what the
-    saved-configuration read answers."""
+    for the same cause, when a gap gives a fix other than its problem line's, when the
+    fake's line is a gap where a saved configuration serves instead, or when a saved
+    configuration that holds no key for its embedder passes. `configuration` is what the
+    read of the saved configurations answers."""
     from server.cli import doctor
     from server.embedding import embedder
+    from server.insights.app.ops import UNOPENED_GAP
     from server.settings import settings
 
     is_fake = embedder.embedder_is_fake  # the real one, which the reads replace
@@ -827,13 +1005,14 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
     monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
     fastembed_installed(False)
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
-    asked: list[bool | None] = []
+    rows = _configurations(monkeypatch, configuration)
+    asked: list[bool] = []
 
-    def read() -> bool | None:
-        asked.append(served)
-        return served
+    def read() -> list[dict[str, Any]] | None:
+        asked.append(True)
+        return rows
 
-    monkeypatch.setattr(doctor, "_doctor_saved_configuration_served", read)
+    monkeypatch.setattr(doctor, "_doctor_saved_configurations", read)
 
     lines = doctor._doctor_session_search_checks()
     problems = {n: (g, d) for n, g, d in doctor._problem_checks(doctor._doctor_problems())}
@@ -849,16 +1028,19 @@ def test_the_doctors_session_line_for_the_embedder_follows_which_configuration_s
             "not checked: session search by meaning — which model configuration serves "
             f"could not be read Fix: see the problem:{problem} line",
         ),
+        "unopened": (doctor.WARN, f"{UNOPENED_GAP[0]} Fix: {UNOPENED_GAP[1]}"),
     }
-    if session == "gap":
+    if session in ("gap", "saved-gap"):
         [(name, line_grade, line)] = lines
         assert (name, line_grade) == ("session_search", doctor.WARN)
         assert line.startswith("unavailable: session search by meaning — ")
         assert line.endswith(f" Fix: {fix}")
         assert "sets LOOM_EMBEDDING_MODEL" not in line
+        saved = "the configuration saved in Settings → Models & keys serves text-embedding-3-large"
+        assert (saved in line) == (session == "saved-gap")
     else:
         assert lines == [("session_search", *expected[session])]
-    if problem == "fake_embedder" and served is True:
+    if problem == "fake_embedder" and configuration == "none":
         assert fix == embedder.FAKE_EMBEDDER_FIX
 
 

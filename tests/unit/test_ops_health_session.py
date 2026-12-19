@@ -34,6 +34,9 @@ class _CH:
         return [{"explain": json.dumps(plan)}]
 
 
+_BY_MEANING = "session search reads recorded and kept turns by words and by meaning"
+
+
 def _fake_gap(model: str) -> str:
     """The fake's line: `ops.health` reads the settings, so it names the cause, where a
     client that sees only `fake_embedding` cannot (`GAP_NO_EMBEDDER`)."""
@@ -151,29 +154,50 @@ def test_ops_health_reports_an_embedder_that_cannot_embed_with_its_problems_fix(
 
 
 @_CANNOT_EMBED
-async def test_where_another_configuration_serves_an_embedder_that_cannot_embed_is_no_gap(
+async def test_where_a_saved_configuration_serves_its_embedder_decides_the_gap(
     cannot_embed: Callable[[str], str], model: str, cause: str
 ) -> None:
-    """`loom doctor` grades the environment's settings: where a committed saved
-    configuration serves instead (`models_served` False) a missing key is no gap, as that
-    configuration carries its own keys, and a missing fastembed package is a warn that
-    says it is not checked, as that configuration may serve a local model too; where which
-    serves could not be read (None) search by meaning is not checked either. A warn names
-    the problem line, never an ok "by meaning"."""
+    """`loom doctor` grades the environment's settings; where a committed saved
+    configuration serves instead (`models_served` False), the line follows that
+    configuration's embedder as the doctor read it, whatever the environment's: no gap
+    where it embeds, the gap with its cause and its problem's fix where it lacks its key or
+    the fastembed package, and a warn that says search by meaning is not checked where
+    the envelope does not open. Where which serves could not be read (None) it is not
+    checked either, naming the problem line, never an ok "by meaning"."""
+    from server.embedding.embedder import KeysMissing, LocalExtraMissing, SavedEmbedder
+
     code = cannot_embed(model)
-    [served] = await ops_mod.session_search_checks(_CH(), models_served=False)
-    if code == "embedder_key_missing":
-        assert (served.status, served.detail) == (
-            "ok",
-            "session search reads recorded and kept turns by words and by meaning",
+    embeds = SavedEmbedder("text-embedding-3-large", None)
+    [ok] = await ops_mod.session_search_checks(_CH(), models_served=False, saved_embedder=embeds)
+    assert (ok.status, ok.detail) == ("ok", _BY_MEANING)
+    for saved, saved_code, saved_cause in (
+        (
+            SavedEmbedder("text-embedding-3-large", KeysMissing(("OPENAI_API_KEY",))),
+            "embedder_key_missing",
+            "the configuration saved in Settings → Models & keys serves text-embedding-3-large, "
+            "which needs OPENAI_API_KEY, and neither that configuration nor the environment "
+            "holds one",
+        ),
+        (
+            SavedEmbedder("local:bge-base", LocalExtraMissing()),
+            "local_embedder_extra_missing",
+            "the configuration saved in Settings → Models & keys serves local:bge-base, which "
+            "runs on the local embedder's fastembed package, which this environment lacks",
+        ),
+    ):
+        [gap] = await ops_mod.session_search_checks(
+            _CH(), models_served=False, saved_embedder=saved
         )
-    else:
-        assert (served.status, served.detail) == (
+        state = HealthState(env={}, saved_keys={}, models_served=False, saved_embedder=saved)
+        [problem] = [p for p in collect_problems(settings, state) if p.code == saved_code]
+        assert problem.severity == "error"
+        assert (gap.status, gap.detail) == (
             "warn",
-            "not checked: session search by meaning — the saved model configuration serves, "
-            "and whether it runs a local model is not read",
+            f"unavailable: session search by meaning — {saved_cause}",
         )
-        assert served.repair == f"see the problem:{code} line"
+        assert gap.repair == problem.fix
+    [unopened] = await ops_mod.session_search_checks(_CH(), models_served=False)
+    assert (unopened.status, unopened.detail, unopened.repair) == ("warn", *ops_mod.UNOPENED_GAP)
     [unread] = await ops_mod.session_search_checks(_CH(), models_served=None)
     assert (unread.name, unread.status) == ("session_search", "warn")
     assert unread.detail == (
@@ -186,21 +210,24 @@ async def test_where_another_configuration_serves_an_embedder_that_cannot_embed_
 async def test_the_fake_embedders_gap_follows_which_configuration_serves(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fails when an environment fake is a gap where a committed saved configuration
-    serves instead: no saved configuration names the fake, so search reads by meaning
-    there. Where the environment's settings serve (True) it is the gap with the fake's
-    fix; where which serves could not be read (None), search by meaning is not checked."""
+    """Fails when an environment fake is a gap where a committed saved configuration whose
+    embedder embeds serves instead: no saved configuration names the fake, so search
+    reads by meaning there. Where the environment's settings serve (True) it is the gap
+    with the fake's fix; where the saved envelope does not open, or which serves could not
+    be read (None), search by meaning is not checked."""
+    from server.embedding.embedder import SavedEmbedder
+
     monkeypatch.setattr(settings, "extraction_queue_enabled", True)
     monkeypatch.setattr(settings, "embedding_model", "fake-ngram-384")
     monkeypatch.setattr(settings, "embedding_provider", "")
     [served] = await ops_mod.session_search_checks(_CH(), models_served=True)
     assert (served.status, served.detail) == ("warn", _fake_gap("fake-ngram-384"))
     assert served.repair == embedder.FAKE_EMBEDDER_FIX
-    [saved] = await ops_mod.session_search_checks(_CH(), models_served=False)
-    assert (saved.status, saved.detail) == (
-        "ok",
-        "session search reads recorded and kept turns by words and by meaning",
-    )
+    embeds = SavedEmbedder("text-embedding-3-large", None)
+    [saved] = await ops_mod.session_search_checks(_CH(), models_served=False, saved_embedder=embeds)
+    assert (saved.status, saved.detail) == ("ok", _BY_MEANING)
+    [unopened] = await ops_mod.session_search_checks(_CH(), models_served=False)
+    assert (unopened.status, unopened.detail, unopened.repair) == ("warn", *ops_mod.UNOPENED_GAP)
     [unread] = await ops_mod.session_search_checks(_CH(), models_served=None)
     assert (unread.status, unread.detail) == (
         "warn",

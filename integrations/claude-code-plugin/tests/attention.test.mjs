@@ -384,7 +384,7 @@ test("the ended item's weekly marker says when it was last shown", (t) => {
   assert.equal(run({ items, now: NOW + HOUR }).section, "", "weekly");
 });
 
-test("gap weekly: one unavailable line naming the operator's setting, none for a fake LLM", (t) => {
+test("gap weekly: one unavailable line naming the operator's fix, none for a fake LLM", (t) => {
   const extraction = serverGaps({ extraction_queue_enabled: false, fake_embedding: true });
   assert.equal(extraction.length, 1);
   assert.equal(

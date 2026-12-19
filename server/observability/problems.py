@@ -26,6 +26,7 @@ from server.core.provider_keys import saved_key_presence
 from server.core.vectors import code_tables
 
 if TYPE_CHECKING:
+    from server.embedding.embedder import SavedEmbedder
     from server.observability.egress import EgressRefusal
 
 Severity = Literal["info", "warn", "error"]
@@ -190,6 +191,10 @@ class HealthState:
     # environment's: True when no configuration saved in Settings → Models & keys is
     # active, False when one is, None when it could not read which.
     models_served: bool | None = True
+    # Where a saved configuration serves (`models_served` False), its embedder as the
+    # doctor read it from the envelope; None in a server, and where the doctor's
+    # LOOM_JWT_SECRET does not open the envelope.
+    saved_embedder: SavedEmbedder | None = None
 
 
 def _keyless() -> bool:
@@ -213,11 +218,20 @@ def _llm_key_env(provider: str) -> str | None:
     return KEY_ENV_BY_PROVIDER.get(provider)
 
 
-def _key_env_for_health_name(name: str) -> str | None:
+def _key_env_for_health_name(name: str, state: HealthState) -> str | None:
     """The key behind a provider_health entry (`<provider>:<kind>`, e.g.
-    openai:embeddings, anthropic:messages); None for a name no key backs."""
+    openai:embeddings, anthropic:messages); None for a name no key backs. A provider that
+    embeds without a key (`OPTIONAL_KEY_ENVS`) is backed by its key only where one is set,
+    saved or in the environment."""
+    from server.embedding.embedder import OPTIONAL_KEY_ENVS
+
     provider = name.split(":", 1)[0]
-    return _llm_key_env(provider) or next(iter(_embedder_key_envs(provider)), None)
+    if found := _llm_key_env(provider) or next(iter(_embedder_key_envs(provider)), None):
+        return found
+    optional = OPTIONAL_KEY_ENVS.get(provider, ())
+    if state.saved_keys.get(provider, any(state.env.get(k) for k in optional)):
+        return next(iter(optional), None)
+    return None
 
 
 def _embedder_provider(settings: Any) -> str:
@@ -257,10 +271,20 @@ def _why_boot_may_start(state: HealthState) -> str:
 def _saved_serves(state: HealthState) -> str:
     """'' where the graded settings are the ones served (`models_served` True). Otherwise
     why a configuration saved in Settings → Models & keys replaces them: it serves
-    (False), or may (None), as the doctor grades the environment's settings and the
-    server boots on the saved ones."""
+    (False), naming its embedder where the doctor opened it, or may (None), as the doctor
+    grades the environment's settings and the server boots on the saved ones. Whether the
+    saved embedder embeds is graded on its own line (`_saved_embedder_problem`)."""
     if state.models_served is False:
-        return "the configuration saved in Settings → Models & keys serves instead"
+        if state.saved_embedder is None:
+            return (
+                "the configuration saved in Settings → Models & keys serves instead, which "
+                "this environment's LOOM_JWT_SECRET does not open, so whether its embedder "
+                "embeds is not checked"
+            )
+        return (
+            "the configuration saved in Settings → Models & keys serves "
+            f"{state.saved_embedder.model} instead"
+        )
     if state.models_served is None:
         return (
             "whether a configuration saved in Settings → Models & keys serves instead "
@@ -349,10 +373,32 @@ def _fake_embedder(model: str, settings: Any, state: HealthState) -> Problem:
     )
 
 
+def _saved_embedder_problem(state: HealthState) -> Problem | None:
+    """The doctor's problem for the embedder of the saved configuration that serves, where
+    it opened that configuration and the embedder cannot embed: a process loads that
+    configuration and then refuses to start (`boot.require_embedder`), so it is an error
+    whatever the environment's embedder is."""
+    from server.embedding.embedder import saved_embedder_gap
+
+    if state.saved_embedder is None or not (gap := saved_embedder_gap(state.saved_embedder)):
+        return None
+    code, cause, fix = gap
+    return Problem(
+        code,
+        "error",
+        f"{cause[:1].upper()}{cause[1:]}: a server or workers process refuses to start once "
+        "it loads that configuration, and a running one embeds nothing.",
+        fix,
+    )
+
+
 def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
     out: list[Problem] = []
     model = str(settings.embedding_model)
     provider = _embedder_provider(settings)
+    saved = _saved_embedder_problem(state)
+    if saved is not None:
+        out.append(saved)
     if provider == "fake":
         out.append(_fake_embedder(model, settings, state))
     else:
@@ -364,10 +410,15 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
             return state.saved_keys.get(name, env)
 
         reason = cannot_embed(provider, key)
+        own = None
         if isinstance(reason, KeysMissing):
-            out.append(_embedder_key_missing(model, reason.keys, state))
+            own = _embedder_key_missing(model, reason.keys, state)
         if isinstance(reason, LocalExtraMissing):
-            out.append(_local_embedder_extra_missing(model, state))
+            own = _local_embedder_extra_missing(model, state)
+        # Beside the saved embedder's error of the same code, which decides the boot, the
+        # environment's warn would be a second line under that code.
+        if own is not None and (saved is None or own.code != saved.code):
+            out.append(own)
     if state.probed_dim is not None and state.probed_dim != int(settings.embedding_dim):
         out.append(
             Problem(
@@ -478,7 +529,7 @@ def _runtime_problems(state: HealthState) -> list[Problem]:
                 "model availability and project quota"
             )
         else:
-            key_env = _key_env_for_health_name(name)
+            key_env = _key_env_for_health_name(name, state)
             behind = f"{key_env}'s quota" if key_env else f"the key and quota behind {name}"
             fix = f"Check {behind} and the provider's status page"
         out.append(

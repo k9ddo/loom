@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from server.core.errors import caller_text
 from server.core.paths import SCHEMA_SQL
@@ -32,6 +32,9 @@ from server.insights.app.incidents import org_whole_read
 from server.insights.store import ops as ops_store
 from server.knowledge.domain.session_refs import GAP_EXTRACTION_OFF
 from server.memory.app.projection_failures import ABANDONED_SEP, TEXT_REASON
+
+if TYPE_CHECKING:
+    from server.embedding.embedder import SavedEmbedder
 
 log = logging.getLogger(__name__)
 
@@ -472,31 +475,42 @@ SESSION_BUILD_COMMANDS = (
 )
 
 
-def _meaning_gap(models_served: bool | None) -> tuple[str, str] | None:
-    """The detail and repair of the `session_search` line for no search by meaning
-    (`_no_meaning`), whose repair is the fix of the problem that names the cause; None
-    when the embedder embeds by meaning. Where a committed saved configuration serves
-    instead (`models_served` False), the fake and a missing key are no gap, as that
-    configuration names a real embedder and carries its own keys, checked when saved; a
-    missing fastembed package is not checked, as it may serve a local model too. Where
-    which configuration serves could not be read (None), search by meaning is not
-    checked."""
+# Where the saved configuration serves and does not open: what the session line says.
+UNOPENED_GAP = (
+    "not checked: session search by meaning — the configuration saved in Settings → Models "
+    "& keys serves, and this environment's LOOM_JWT_SECRET does not open it",
+    "run loom doctor with the LOOM_JWT_SECRET that configuration was saved under, which a "
+    "server needs to start too",
+)
+
+
+def _meaning_gap(models_served: bool | None, saved: SavedEmbedder | None) -> tuple[str, str] | None:
+    """The detail and repair of the `session_search` line for no search by meaning, whose
+    repair is the fix of the problem that names the cause, or how to check what is not
+    checked; None when the served embedder embeds by meaning. The settings read here serve
+    (`models_served` True): their embedder (`_no_meaning`). A committed saved
+    configuration serves instead (False): its embedder as `loom doctor` read it
+    (`saved`), or, where its envelope does not open, search by meaning is not checked.
+    Which serves could not be read (None): where the settings read here do not embed by
+    meaning, it is not checked."""
+    from server.embedding.embedder import saved_embedder_gap
+
+    if models_served is False:
+        if saved is None:
+            return UNOPENED_GAP
+        if (gap := saved_embedder_gap(saved)) is None:
+            return None
+        _, cause, fix = gap
+        return f"unavailable: session search by meaning — {cause}", fix
     found = _no_meaning()
     if found is None:
         return None
     code, cause, fix = found
     if models_served is True:
         return f"unavailable: session search by meaning — {cause}", fix
-    if models_served is None:
-        why_unchecked = "which model configuration serves could not be read"
-    elif code == "local_embedder_extra_missing":
-        why_unchecked = (
-            "the saved model configuration serves, and whether it runs a local model is not read"
-        )
-    else:
-        return None
     return (
-        f"not checked: session search by meaning — {why_unchecked}",
+        "not checked: session search by meaning — which model configuration serves could "
+        "not be read",
         f"see the problem:{code} line",
     )
 
@@ -537,7 +551,7 @@ def _no_meaning() -> tuple[str, str, str] | None:
 
 
 async def session_search_checks(
-    ch: Any, *, models_served: bool | None = True
+    ch: Any, *, models_served: bool | None = True, saved_embedder: SavedEmbedder | None = None
 ) -> list[OpsHealthCheck]:
     """The gaps in past-session search, a `warn` check named `session_search` each: the
     extraction worker is off (it writes the turns a client sends with `defer`, the only
@@ -550,13 +564,17 @@ async def session_search_checks(
     fix of `embedder_key_missing` or `local_embedder_extra_missing`. A running server can
     serve one that cannot embed, as only the boot refuses it: a replica applies a
     refreshed saved configuration, or a reset another replica accepted, with no such
-    check, and every embed then answers PROVIDER_REFUSED. Each line names the cause, as
-    the settings read here are known; a client that sees only `/v1/health`'s
-    `fake_embedding` prints `GAP_NO_EMBEDDER` instead.
+    check. Each call that builds the embedder then fails: without the key it raises
+    `EmbedderKeyMissing`, which a request answers as PROVIDER_REFUSED (503), and without
+    the package the local embedder's ImportError, which a request answers as
+    INTERNAL_ERROR (500). Each line names the cause, as the settings read here are known;
+    a client that sees only `/v1/health`'s `fake_embedding` prints `GAP_NO_EMBEDDER`
+    instead.
 
     `models_served` says whether the settings read here are the ones the deployment
-    serves, as a server's are. `loom doctor` grades the environment's and passes
-    `_doctor_models_served()`, which `_meaning_gap` reads."""
+    serves, as a server's are. `loom doctor` grades the environment's and passes what
+    `_doctor_models_served()` read, with the saved configuration's embedder
+    (`saved_embedder`) where that serves instead; `_meaning_gap` reads both."""
     from server.settings import settings
 
     def gap(detail: str, repair: str, **data: Any) -> OpsHealthCheck:
@@ -567,7 +585,7 @@ async def session_search_checks(
     checks = []
     if not settings.extraction_queue_enabled:
         checks.append(gap(GAP_EXTRACTION_OFF, "set LOOM_EXTRACTION_QUEUE_ENABLED=true"))
-    if meaning := _meaning_gap(models_served):
+    if meaning := _meaning_gap(models_served, saved_embedder):
         checks.append(gap(*meaning))
     try:
         lacking = {

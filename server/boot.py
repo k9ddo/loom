@@ -1262,22 +1262,30 @@ async def held_configurations(ch: Any) -> tuple[list[dict[str, Any]], bool]:
         return await provider_configuration.configurations(ch=ch), False
 
 
-async def environment_models_served(ch: Any) -> bool | None:
-    """Whether the environment's model settings and keys are the ones served, read from
-    `held_configurations`: True when no configuration saved in Settings → Models & keys
-    is committed, or a reset to the environment's is, and when there is no table or
-    database yet, as before the first migrations nothing is saved; False when a saved
-    one is committed; None when the rows cannot be read. The boot's early embedder check
-    and `loom doctor` both read it."""
+async def held_configuration_rows(ch: Any) -> list[dict[str, Any]] | None:
+    """The rows of `held_configurations`; an empty list when there is no table or database
+    yet, as before the first migrations nothing is saved; None when they cannot be read.
+    The boot's early embedder check (`environment_models_served`) and `loom doctor` both
+    read them."""
     from server.core.ch import BEFORE_MIGRATIONS_CODES
     from server.core.ch_errors import error_code
-    from server.insights.domain.provider_setup import environment_serves
 
     try:
         rows, _ = await held_configurations(ch)
     except Exception as e:  # noqa: BLE001 — an unread store answers None, for the caller to grade
-        return True if error_code(e) in BEFORE_MIGRATIONS_CODES else None
-    return environment_serves(rows)
+        return [] if error_code(e) in BEFORE_MIGRATIONS_CODES else None
+    return rows
+
+
+async def environment_models_served(ch: Any) -> bool | None:
+    """Whether the environment's model settings and keys are the ones served, read from
+    `held_configuration_rows`: True when no configuration saved in Settings → Models &
+    keys is committed, or a reset to the environment's is, and before the first
+    migrations; False when a saved one is committed; None when the rows cannot be read."""
+    from server.insights.domain.provider_setup import environment_serves
+
+    rows = await held_configuration_rows(ch)
+    return None if rows is None else environment_serves(rows)
 
 
 async def _admit(ch: Any, *, discard_failed: bool) -> dict[str, Any] | None:

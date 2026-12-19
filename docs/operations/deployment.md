@@ -1046,8 +1046,11 @@ keep the fake LLM.
   key and stop. With no configuration saved in Settings → Models & keys, or a reset to
   the environment's, they stop right after connecting to ClickHouse, before they enroll
   as provider participants; otherwise once the saved configuration loads. `loom doctor`
-  reports `embedder_key_missing`: an error when no saved configuration serves, a warn
-  while one serves or when the doctor cannot read which. An LLM without its key falls
+  reports `embedder_key_missing`: an error when the embedder that serves lacks its key,
+  the environment's or the saved configuration's, which the doctor opens with its
+  `LOOM_JWT_SECRET`; a warn when only the environment's embedder lacks one while a saved
+  configuration serves, or when the doctor cannot open that configuration or read which
+  serves. An LLM without its key falls
   back to the fake client and reports `llm_key_missing`, a warn that
   `LOOM_REQUIRE_REAL_PROVIDERS=true` makes an error (`/v1/health` then reads
   `status: degraded`). A `compatible` embedding endpoint takes `LOOM_EMBEDDING_API_KEY`

@@ -22,13 +22,14 @@ def seal_configuration(setup: ProviderSetupInput, existing_keys: Mapping[str, st
     return seal(_PURPOSE, json.dumps(payload, separators=(",", ":")))
 
 
-def open_configuration(envelope: str) -> ProviderSetupInput:
+def open_configuration(envelope: str, *, warn: bool = True) -> ProviderSetupInput:
     """Fail closed when a secret was rotated or the envelope is corrupt.
 
     Never fall back to fake providers or silently apply the environment after a
     saved configuration becomes unreadable. The operator must re-enter the keys.
+    `warn=False` leaves the log line to a caller that reports the failure itself.
     """
-    plain = unseal(_PURPOSE, envelope)
+    plain = unseal(_PURPOSE, envelope, warn=warn)
     if not plain:
         raise ValueError("provider_configuration_unreadable")
     try:
