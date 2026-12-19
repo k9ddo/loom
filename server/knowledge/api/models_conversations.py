@@ -818,7 +818,8 @@ class ConversationCompactOutput(BaseModel):
     summary_msg_id: str = ""
     # Prompt tokens the summarizer LLM call used; 0 when no call was made.
     tokens_in: int = 0
-    # Completion tokens of the summary; 0 when no call was made.
+    # Completion tokens the summarizer LLM call was billed, hidden reasoning and a
+    # re-sent request included; 0 when no call was made.
     tokens_out: int = 0
     # Why compacted=False: nothing-to-compact, below-min-to-compact, already-compacted,
     # summarizer-empty, embed-failed (retry once the embedder answers),

@@ -7,7 +7,9 @@ its hidden reasoning needs from the provider's answers; there is no model list h
 A chat-completions reply is read the way `LocalLLMClient` reads it, so a leading
 `<think>` block is not the text. The HTTP call itself is the harness's: its
 client (so tests can inject a transport) and its retry policy (this sends one
-request per learned shape and raises on an HTTP error).
+request per learned shape and raises on an HTTP error). An error raised after a billed
+reply carries that reply's usage (`spent_usage`), so a harness that retries the call or
+gives up on it still counts the reply.
 
 A model named `claude*` goes to the Anthropic Messages API (ANTHROPIC_API_KEY);
 every other name to an OpenAI-compatible endpoint (OPENAI_API_KEY,
@@ -18,7 +20,7 @@ every other name to an OpenAI-compatible endpoint (OPENAI_API_KEY,
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Final
 
 import httpx
 
@@ -28,6 +30,8 @@ from server.llm import traits
 from server.llm.chat_completions import ChatCompletions
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+# The attribute of an error `achat` raises after a billed reply: that reply's usage.
+_SPENT: Final = "achat_spent_usage"
 
 
 def is_claude(model: str) -> bool:
@@ -37,6 +41,14 @@ def is_claude(model: str) -> bool:
 def openai_chat_url() -> str:
     base = os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1"
     return base.rstrip("/") + "/chat/completions"
+
+
+def spent_usage(error: BaseException) -> dict[str, int] | None:
+    """The usage of the replies an `achat` call was billed for before `error` ended it
+    (a reply starved by reasoning whose re-send failed); None when it was billed for
+    none."""
+    usage = getattr(error, _SPENT, None)
+    return usage if isinstance(usage, dict) else None
 
 
 async def achat(
@@ -54,7 +66,8 @@ async def achat(
     counting both requests when a reply starved by reasoning is re-sent with room.
     `json_object` asks an OpenAI-compatible model for a JSON object; the Messages API
     has no such switch, so a Claude model is asked by the prompt alone.
-    An HTTP error the model's traits do not explain raises `httpx.HTTPStatusError`."""
+    An HTTP error the model's traits do not explain raises `httpx.HTTPStatusError`; an
+    error raised after a billed reply carries that reply's usage (`spent_usage`)."""
     # Each branch reads a reply once: its text, usage, reasoning tokens and whether
     # reasoning starved it.
     if is_claude(model):
@@ -122,13 +135,19 @@ async def achat(
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     r.raise_for_status()
     text, usage, spent, starved = read(r.json())
-    traits.note_hidden(model, spent)
-    field = cap_field(payload)
-    if starved and field:
-        payload[field] = traits.starved_cap(model, int(payload[field]), spent)
-        r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-        r.raise_for_status()
-        text, more, spent, _starved = read(r.json())
+    try:
         traits.note_hidden(model, spent)
-        usage = {k: usage[k] + more[k] for k in usage}
+        field = cap_field(payload)
+        if starved and field:
+            payload[field] = traits.starved_cap(model, int(payload[field]), spent)
+            r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
+            r.raise_for_status()
+            text, more, spent, _starved = read(r.json())
+            usage = {k: usage[k] + more[k] for k in usage}
+            traits.note_hidden(model, spent)
+    except Exception as e:
+        # Re-raised: the reply read above was billed, and the caller that retries the
+        # call or gives up on it counts that reply's usage.
+        setattr(e, _SPENT, usage)
+        raise
     return text.strip(), usage

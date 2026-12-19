@@ -362,27 +362,37 @@ def test_a_capped_reply_with_only_reasoning_is_sent_once_more_with_room(
     ]
 
 
-def test_a_re_sent_reply_counts_both_requests(monkeypatch) -> None:
-    from server.observability import cost_accumulator
+class _Span:
+    """The usage a call records on its generation span."""
 
-    class Span:
-        def __init__(self) -> None:
-            self.usage: dict = {}
+    def __init__(self) -> None:
+        self.usage: dict = {}
 
-        def record_usage(self, tokens_in: int, tokens_out: int, **kw) -> None:
-            self.usage = {"tokens_in": tokens_in, "tokens_out": tokens_out, **kw}
+    def record_usage(self, tokens_in: int, tokens_out: int, **kw) -> None:
+        self.usage = {"tokens_in": tokens_in, "tokens_out": tokens_out, **kw}
 
-        def record_content(self, **_kw) -> None:
-            pass
+    def record_content(self, **_kw) -> None:
+        pass
 
-        def note_attempt(self) -> None:
-            pass
+    def note_attempt(self) -> None:
+        pass
 
-    span = Span()
+
+def _spanned(monkeypatch) -> _Span:
+    span = _Span()
 
     @contextlib.contextmanager
     def generation_span(**_kw):
         yield span
+
+    monkeypatch.setattr("server.observability.genai.generation_span", generation_span)
+    return span
+
+
+def test_a_re_sent_reply_counts_both_requests(monkeypatch) -> None:
+    from server.observability import cost_accumulator
+
+    span = _spanned(monkeypatch)
 
     def usage(prompt: int, completion: int, cached: int, reasoning: int) -> dict:
         return {
@@ -392,7 +402,6 @@ def test_a_re_sent_reply_counts_both_requests(monkeypatch) -> None:
             "completion_tokens_details": {"reasoning_tokens": reasoning},
         }
 
-    monkeypatch.setattr("server.observability.genai.generation_span", generation_span)
     starved = _Resp(200, _content("", "length", usage(40, 100, 30, 100)))
     answer = _Resp(200, _content("ok", "stop", usage(40, 7, 30, 5)))
     with cost_accumulator.isolated_op() as acc:
@@ -438,6 +447,36 @@ def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(monkeypatch, f
     assert len(sent) == 3 and sent[1]["max_tokens"] == sent[2]["max_tokens"]
     assert (result.text, result.tokens_in, result.tokens_out) == ("ok", 80, 107)
     assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 80, 107)
+
+
+def test_a_starved_reply_whose_re_send_is_refused_is_still_booked(monkeypatch) -> None:
+    """The call raises the refusal, and the starved reply it was billed for is one ledger
+    entry and the span's usage."""
+    from server.observability import cost_accumulator
+
+    span = _spanned(monkeypatch)
+    starved = _Resp(200, _content("", "length", _usage(40, 100, 100)))
+    refused = _Resp(400, {"error": {"message": "bad request"}})
+    with cost_accumulator.isolated_op() as acc, pytest.raises(httpx.HTTPStatusError):
+        _complete_results("a-thinking-model", monkeypatch, [starved, refused])
+    assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (1, 40, 100)
+    assert (span.usage["tokens_in"], span.usage["tokens_out"]) == (40, 100)
+    assert span.usage["cost_usd"] == acc.cost_usd
+
+
+@pytest.mark.usefixtures("no_retry_wait")
+def test_a_starved_reply_whose_re_send_runs_out_of_retries_is_booked_once(monkeypatch) -> None:
+    from server.core.errors import ProviderUnavailableError
+    from server.observability import cost_accumulator
+
+    starved = _Resp(200, _content("", "length", _usage(40, 100, 100)))
+    down = httpx.Response(503, request=httpx.Request("POST", "http://localhost/chat/completions"))
+    replies = [starved, *[down] * 8]
+    with cost_accumulator.isolated_op() as acc, pytest.raises(ProviderUnavailableError):
+        _complete_results("a-thinking-model", monkeypatch, replies)
+    # The re-send was retried, and every retry failed.
+    assert len(replies) < 7
+    assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (1, 40, 100)
 
 
 def test_a_re_sent_reply_sets_the_reserve_by_its_own_reasoning(monkeypatch) -> None:
@@ -560,6 +599,26 @@ def test_a_re_sent_judge_verdict_sets_the_reserve_by_its_own_reasoning(
 ) -> None:
     _achat(model, [httpx.Response(200, json=starved), httpx.Response(200, json=answer)])
     assert traits.traits(model).reserve == 2 * 3000
+
+
+@pytest.mark.parametrize(
+    ("model", "starved"),
+    [
+        ("a-thinking-judge", _content("", "length", {"prompt_tokens": 40, "completion_tokens": 8})),
+        ("claude-thinking-judge", _THINKING_STARVED),
+    ],
+    ids=["chat-completions", "messages"],
+)
+def test_a_judge_error_carries_the_usage_billed_before_it(model: str, starved: dict) -> None:
+    from bench.judges import spent_usage
+
+    limited = httpx.Response(429, json={"error": {"message": "slow down"}})
+    with pytest.raises(httpx.HTTPStatusError) as after_starved:
+        _achat(model, [httpx.Response(200, json=starved), limited])
+    assert spent_usage(after_starved.value) == {"prompt_tokens": 40, "completion_tokens": 8}
+    with pytest.raises(httpx.HTTPStatusError) as first:
+        _achat(model, [limited])
+    assert spent_usage(first.value) is None
 
 
 def test_a_judge_verdict_after_a_reasoning_block_is_read_without_it() -> None:

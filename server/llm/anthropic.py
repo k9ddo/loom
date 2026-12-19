@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, ClassVar, Final, Literal, NamedTuple
@@ -145,6 +145,47 @@ def _usage(data: dict[str, Any], asked_one_hour: bool) -> _Usage:
         cache_write_5m=cache_write_5m,
         cache_write_1h=cache_write_1h,
     )
+
+
+def _summed(sent: Sequence[_Usage]) -> _Usage:
+    """The tokens of every request a call sent."""
+    return _Usage(*map(sum, zip(*sent, strict=True)))
+
+
+def _book(gen: Any, provider: str, model: str, sent: Sequence[_Usage]) -> None:
+    """The cost of each request the call sent to the ledger, and their summed usage and
+    cost to its span. Fail-quiet, so attribution never breaks the completion or replaces
+    its error."""
+    if not sent:
+        return
+    try:
+        from server.observability.cost_accumulator import is_priced, named_price, report_llm
+
+        price = named_price(provider, model)
+        # One entry per request, since a long-context rate applies to one request's
+        # prompt.
+        cost = 0.0
+        for u in sent:
+            cost += report_llm(
+                price,
+                u.uncached_in,
+                u.tokens_out,
+                cache_read=u.cache_read,
+                cache_write_5m=u.cache_write_5m,
+                cache_write_1h=u.cache_write_1h,
+            )
+        total = _summed(sent)
+        gen.record_usage(
+            total.tokens_in,
+            total.tokens_out,
+            priced=is_priced(price),
+            cached_input_tokens=min(total.cache_read, total.tokens_in),
+            cache_write_5m_tokens=total.cache_write_5m,
+            cache_write_1h_tokens=total.cache_write_1h,
+            cost_usd=cost,
+        )
+    except Exception:  # noqa: BLE001 — cost attribution must not fail the call
+        pass
 
 
 def _thinking_starved(data: dict[str, Any]) -> bool:
@@ -293,9 +334,10 @@ class AnthropicLLMClient:
         # customer is the caller's to fix, not a provider failure.
         who = await customer.require()
         client = _http_client()
-        # Each reply read, with whether its request asked for 1-hour cache writes. Outside
-        # the retries: a reply read before a retried failure was billed too.
-        billed: list[tuple[dict[str, Any], bool]] = []
+        # Each reply's usage, and the last reply read. Outside the retries: a reply read
+        # before a retried failure was billed too.
+        billed: list[_Usage] = []
+        data: dict[str, Any] = {}
         system, schema, json_mode = _json_request(system, response_format)
         payload = _payload(self.model, system, user, max_tokens, temperature, schema)
         from server.observability.genai import generation_span
@@ -306,45 +348,50 @@ class AnthropicLLMClient:
         # caller paid; timing a single attempt would under-report it.
 
         with generation_span(provider=self.provider, model=self.model) as _gen:
-            # Retries exhausted or non-retryable: health reports a
-            # configured-but-failing provider. Cancellation is not recorded.
-            with (
-                unavailable_after_retries(self.provider, self.model),
-                recording("anthropic:messages"),
-            ):
-                root = settings.anthropic_base_url.rstrip("/")
-                key = await gateway.bearer(self._api_key, root)  # an outage is the provider's
-                async for attempt in retrying(self.provider):
-                    with attempt:
-                        _gen.note_attempt()
-                        r = await _post(client, self.model, key, payload, who)
-                        for _ in range(traits.MAX_NEGOTIATION):
-                            # A refused field: re-send without it.
-                            refused = _refusal(self.model, r, payload)
-                            if refused is None:
-                                break
-                            if refused == _SCHEMA_REJECTED:
-                                schema = None  # the directive still names it
-                            payload = _payload(
-                                self.model, system, user, max_tokens, temperature, schema
-                            )
+            try:
+                # Retries exhausted or non-retryable: health reports a
+                # configured-but-failing provider. Cancellation is not recorded.
+                with (
+                    unavailable_after_retries(self.provider, self.model),
+                    recording("anthropic:messages"),
+                ):
+                    root = settings.anthropic_base_url.rstrip("/")
+                    key = await gateway.bearer(self._api_key, root)  # an outage is the provider's
+                    async for attempt in retrying(self.provider):
+                        with attempt:
+                            _gen.note_attempt()
                             r = await _post(client, self.model, key, payload, who)
-                        _raise_for_status(r, "anthropic:messages")
-                        data = r.json()
-                        billed.append((data, _asked_one_hour(payload)))
-                        hidden = _thinking_tokens(data)
-                        traits.note_hidden(self.model, hidden)
-                        if _thinking_starved(data):
-                            # Thinking used the whole cap: once more with room.
-                            payload["max_tokens"] = traits.starved_cap(
-                                self.model, int(payload["max_tokens"]), hidden
-                            )
-                            r = await _post(client, self.model, key, payload, who)
+                            for _ in range(traits.MAX_NEGOTIATION):
+                                # A refused field: re-send without it.
+                                refused = _refusal(self.model, r, payload)
+                                if refused is None:
+                                    break
+                                if refused == _SCHEMA_REJECTED:
+                                    schema = None  # the directive still names it
+                                payload = _payload(
+                                    self.model, system, user, max_tokens, temperature, schema
+                                )
+                                r = await _post(client, self.model, key, payload, who)
                             _raise_for_status(r, "anthropic:messages")
                             data = r.json()
-                            billed.append((data, _asked_one_hour(payload)))
-                            traits.note_hidden(self.model, _thinking_tokens(data))
-            data = billed[-1][0]  # the answer
+                            billed.append(_usage(data, _asked_one_hour(payload)))
+                            hidden = _thinking_tokens(data)
+                            traits.note_hidden(self.model, hidden)
+                            if _thinking_starved(data):
+                                # Thinking used the whole cap: once more with room.
+                                payload["max_tokens"] = traits.starved_cap(
+                                    self.model, int(payload["max_tokens"]), hidden
+                                )
+                                r = await _post(client, self.model, key, payload, who)
+                                _raise_for_status(r, "anthropic:messages")
+                                data = r.json()
+                                billed.append(_usage(data, _asked_one_hour(payload)))
+                                traits.note_hidden(self.model, _thinking_tokens(data))
+            except BaseException:
+                # A call that fails or is cancelled after a billed reply (a starved reply
+                # whose re-send was refused or ran out of retries) still spent it.
+                _book(_gen, self.provider, self.model, billed)
+                raise
             text = "".join(
                 str(block.get("text", ""))
                 for block in (data.get("content") or [])
@@ -357,38 +404,10 @@ class AnthropicLLMClient:
             # prompt_cache_hit_ratio gauge see the same shape the OpenAI client
             # reports (total prompt, cached subset); the DOLLARS are computed from
             # the split, at the cache rates of `cost_accumulator.turn_cost_usd`.
-            sent = [_usage(reply, one_hour) for reply, one_hour in billed]
-            total = _Usage(*map(sum, zip(*sent, strict=True)))
-            # Attribute cost to the active op; fail-quiet so it never breaks completion.
+            total = _summed(billed)
+            # Attribute cost to the active op.
+            _book(_gen, self.provider, self.model, billed)
             try:
-                from server.observability.cost_accumulator import (
-                    is_priced,
-                    named_price,
-                    report_llm,
-                )
-
-                price = named_price(self.provider, self.model)
-                # One entry per request, since a long-context rate applies to one
-                # request's prompt.
-                cost = 0.0
-                for u in sent:
-                    cost += report_llm(
-                        price,
-                        u.uncached_in,
-                        u.tokens_out,
-                        cache_read=u.cache_read,
-                        cache_write_5m=u.cache_write_5m,
-                        cache_write_1h=u.cache_write_1h,
-                    )
-                _gen.record_usage(
-                    total.tokens_in,
-                    total.tokens_out,
-                    priced=is_priced(price),
-                    cached_input_tokens=min(total.cache_read, total.tokens_in),
-                    cache_write_5m_tokens=total.cache_write_5m,
-                    cache_write_1h_tokens=total.cache_write_1h,
-                    cost_usd=cost,
-                )
                 # Bounded prompt + completion, and the prompt-version link. Here
                 # rather than at the call sites because this is the only place
                 # that holds the system prompt, the user prompt AND the model's

@@ -66,7 +66,7 @@ from typing import Any
 
 import httpx
 
-from bench.judges import achat, is_claude
+from bench.judges import achat, is_claude, spent_usage
 
 try:
     from bench._gate import (
@@ -1101,18 +1101,29 @@ async def _chat(
 ) -> str:
     # bench/judges.py shapes the request for the provider and model family
     # (reasoning models get output headroom and no temperature).
-    reply, u = await achat(
-        client,
-        model,
-        prompt,
-        max_tokens=max_tokens,
-        system=system,
-        api_key="" if is_claude(model) else api_key,
-    )
-    usage["tin"] += u["prompt_tokens"]
-    usage["tout"] += u["completion_tokens"]
-    usage["calls"] += 1
+    try:
+        reply, u = await achat(
+            client,
+            model,
+            prompt,
+            max_tokens=max_tokens,
+            system=system,
+            api_key="" if is_claude(model) else api_key,
+        )
+    except Exception as e:
+        # Re-raised: a reply billed before the failure counts before the caller gives up.
+        _count(usage, spent_usage(e))
+        raise
+    _count(usage, u)
     return reply
+
+
+def _count(usage: dict[str, int], used: dict[str, int] | None) -> None:
+    """One call's tokens into the caller's `usage`."""
+    if used is not None:
+        usage["tin"] += used["prompt_tokens"]
+        usage["tout"] += used["completion_tokens"]
+        usage["calls"] += 1
 
 
 async def judge_label(

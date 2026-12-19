@@ -83,7 +83,7 @@ from bench._gate import (
     measurement_fields,
     printed_lines,
 )
-from bench.judges import achat, is_claude
+from bench.judges import achat, is_claude, spent_usage
 from bench.raw_sessions import (
     DEFAULT_MARGIN_PP,
     JUDGE_USD,
@@ -445,6 +445,14 @@ def _record_usage(sink: dict | None, payload: dict) -> None:
     sink["tin"] = sink.get("tin", 0) + int(u.get("prompt_tokens") or 0)
     sink["tout"] = sink.get("tout", 0) + int(u.get("completion_tokens") or 0)
     sink["calls"] = sink.get("calls", 0) + 1
+
+
+def _record_spent(sink: dict[str, Any] | None, error: BaseException) -> None:
+    """The usage of the replies a failed `achat` was billed for (`spent_usage`) into
+    `sink`, so a retried or abandoned call still counts them."""
+    spent = spent_usage(error)
+    if spent is not None:
+        _record_usage(sink, {"usage": spent})
 
 
 # question_id -> namespace from --reuse-csv (an earlier run's CSV with --keep-namespaces).
@@ -935,6 +943,7 @@ async def _llm_synthesize_answer(
         ).strip()
         return stripped or text
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+        _record_spent(usage_sink, e)
         return f"(synthesis error: {e})"
 
 
@@ -1133,10 +1142,12 @@ async def _llm_judge(
             label = "CORRECT" if "yes" in reply.lower() else "WRONG"
             return label, reply
         except httpx.HTTPStatusError as e:
+            _record_spent(usage_sink, e)
             last = f"{e.response.status_code} {e}"
             if e.response.status_code != 429 and e.response.status_code < 500:
                 break
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+            _record_spent(usage_sink, e)
             last = f"{type(e).__name__}: {e}"
         await asyncio.sleep(2**attempt)
     return None, f"judge error: {last}"

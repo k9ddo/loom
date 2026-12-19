@@ -80,7 +80,7 @@ from bench.bench_namespaces import (
     register_bench_namespace,
     remember_bench_namespace,
 )
-from bench.judges import achat, is_claude
+from bench.judges import achat, is_claude, spent_usage
 
 # The agent study's question type; BEAM's own `Question` below is the probing question.
 from bench.raw_sessions import (
@@ -534,12 +534,25 @@ async def _chat(
 ) -> str:
     """One user-turn completion through `achat`: a claude-* model on the Messages API,
     any other on the OpenAI-compatible endpoint."""
-    text, used = await achat(client, model, prompt, max_tokens=max_tokens, json_object=json_mode)
-    if usage is not None:
+    try:
+        text, used = await achat(
+            client, model, prompt, max_tokens=max_tokens, json_object=json_mode
+        )
+    except Exception as e:
+        # Re-raised: a reply billed before the failure counts before the caller retries
+        # the call or gives up on it.
+        _count(usage, spent_usage(e))
+        raise
+    _count(usage, used)
+    return text
+
+
+def _count(usage: dict[str, int] | None, used: dict[str, int] | None) -> None:
+    """One call's tokens into the caller's `usage`."""
+    if usage is not None and used is not None:
         usage["tin"] += used["prompt_tokens"]
         usage["tout"] += used["completion_tokens"]
         usage["calls"] += 1
-    return text
 
 
 async def _judge_chat(

@@ -723,6 +723,47 @@ async def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(
     assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 100, 73)
 
 
+_MESSAGES = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+
+
+@pytest.mark.asyncio
+async def test_a_starved_reply_whose_re_send_is_refused_is_still_booked(
+    monkeypatch: pytest.MonkeyPatch, keyed
+) -> None:
+    """The call raises the refusal, and the starved reply it was billed for is one ledger
+    entry and the span's usage and cost."""
+    model = "claude-haiku-5-5"
+    refused = httpx.Response(400, json={"error": {"message": "bad request"}}, request=_MESSAGES)
+    stub = _Replies([_Response(_thought("", 10, stop="max_tokens")), refused])
+    monkeypatch.setattr(anthropic_mod, "_http_client", lambda: stub)
+    span = _spanned(monkeypatch, model)
+
+    with cost_accumulator.isolated_op() as acc, pytest.raises(httpx.HTTPStatusError):
+        await AnthropicLLMClient(model=model).complete("", "q", max_tokens=10)
+
+    assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (1, 50, 10)
+    assert acc.cost_usd > 0
+    assert span.attrs["gen_ai.usage.input_tokens"] == 50
+    assert span.attrs["gen_ai.usage.cost"] == pytest.approx(acc.cost_usd)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_retry_wait")
+async def test_a_starved_reply_whose_re_send_runs_out_of_retries_is_booked_once(
+    monkeypatch: pytest.MonkeyPatch, keyed
+) -> None:
+    overloaded = httpx.Response(529, request=_MESSAGES)
+    stub = _Replies([_Response(_thought("", 10, stop="max_tokens")), *[overloaded] * 8])
+    monkeypatch.setattr(anthropic_mod, "_http_client", lambda: stub)
+
+    with cost_accumulator.isolated_op() as acc, pytest.raises(ProviderUnavailableError):
+        await AnthropicLLMClient(model="claude-thinker").complete("", "q", max_tokens=10)
+
+    # The re-send was retried, and every retry failed.
+    assert len(stub.calls) > 2
+    assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (1, 50, 10)
+
+
 @pytest.mark.asyncio
 async def test_a_re_sent_reply_sets_the_reserve_by_its_own_thinking(
     monkeypatch: pytest.MonkeyPatch, keyed

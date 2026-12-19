@@ -290,10 +290,12 @@ async def _post(
     return r
 
 
-def _report(gen: Any, model: str, call: Call, *replies: Reply) -> None:
+def _book(gen: Any, model: str, *replies: Reply) -> None:
     """The cost of each request the call sent to the ledger, and their summed usage and
-    cost and the answer's bounded content to its span. Fail-quiet, so attribution never
-    breaks the completion."""
+    cost to its span. Fail-quiet, so attribution never breaks the completion or replaces
+    its error."""
+    if not replies:
+        return
     try:
         from server.observability.cost_accumulator import is_priced, report_llm
 
@@ -313,11 +315,20 @@ def _report(gen: Any, model: str, call: Call, *replies: Reply) -> None:
             cached_input_tokens=reply.cached_in,
             cost_usd=cost,
         )
+    except Exception:  # noqa: BLE001 — cost attribution must not fail the call
+        pass
+
+
+def _report(gen: Any, model: str, call: Call, *replies: Reply) -> None:
+    """Each request the call sent booked (`_book`), and the answer's bounded content to
+    its span. Fail-quiet, so attribution never breaks the completion."""
+    _book(gen, model, *replies)
+    try:
         # Bounded prompt + completion, and the prompt-version link. Here
         # rather than at the call sites because this is the only place
         # that holds the system prompt, the user prompt AND the model's
         # reply together — and it covers every caller by construction.
-        gen.record_content(system=call.system, user=call.user, output=reply.text)
+        gen.record_content(system=call.system, user=call.user, output=replies[-1].text)
     except Exception:  # noqa: BLE001 — content capture must not fail the call
         pass
 
@@ -387,15 +398,22 @@ class OpenAILLMClient:
         from server.observability.genai import generation_span
         from server.observability.provider_health import recording
 
+        billed: list[Reply] = []
         # Span covers the WHOLE retry loop, so its duration is the latency the
         # caller paid; timing a single attempt would under-report it.
         with generation_span(provider=self.provider, model=self.model) as gen:
-            # A failure after the retries (or a non-retryable one, or an
-            # unreadable answer) marks the provider failing for /v1/health.
-            with unavailable_after_retries(self.provider, self.model), recording(self._source):
-                replies = await self._send(call, who, gen)
-            _report(gen, self._price_model, call, *replies)
-        reply = spent(replies)
+            try:
+                # A failure after the retries (or a non-retryable one, or an
+                # unreadable answer) marks the provider failing for /v1/health.
+                with unavailable_after_retries(self.provider, self.model), recording(self._source):
+                    await self._send(call, who, gen, billed)
+            except BaseException:
+                # A call that fails or is cancelled after a billed reply (a starved reply
+                # whose re-send was refused or ran out of retries) still spent it.
+                _book(gen, self._price_model, *billed)
+                raise
+            _report(gen, self._price_model, call, *billed)
+        reply = spent(billed)
         return LLMResult(
             text=reply.text,
             tokens_in=reply.tokens_in,
@@ -406,10 +424,13 @@ class OpenAILLMClient:
             stop_reason=reply.stop_reason,
         )
 
-    async def _send(self, call: Call, who: customer.Customer, gen: Any) -> tuple[Reply, ...]:
-        """Every reply the call read, across its retries, the answer last. Within an
-        attempt, a 400 that teaches the model's traits re-sends the call without what it
-        refused, and a reply that reasoning starved is re-sent once with room."""
+    async def _send(
+        self, call: Call, who: customer.Customer, gen: Any, billed: list[Reply]
+    ) -> None:
+        """Appends every reply the call reads to `billed`, across its retries, the answer
+        last. Within an attempt, a 400 that teaches the model's traits re-sends the call
+        without what it refused, and a reply that reasoning starved is re-sent once with
+        room."""
         client = _http_client()
         wire, model = self._wire, self.model
         url = f"{self._root().rstrip('/')}{wire.path}"
@@ -419,8 +440,8 @@ class OpenAILLMClient:
             **customer.headers(who),
         }
         payload = wire.payload(model, call)
-        # Outside the retries: a reply read before a retried failure was billed too.
-        billed: list[Reply] = []
+        # `billed` lives outside the retries: a reply read before a retried failure was
+        # billed too.
         async for attempt in retrying(self.provider):
             with attempt:
                 gen.note_attempt()
@@ -443,7 +464,7 @@ class OpenAILLMClient:
                     r = await _post(client, url, headers, payload)
                     billed.append(self._read(url, r))
                     traits.note_hidden(model, billed[-1].hidden)
-                return tuple(billed)
+                return
         raise RuntimeError("LLM retry loop exited without result")
 
     def _read(self, url: str, r: httpx.Response) -> Reply:

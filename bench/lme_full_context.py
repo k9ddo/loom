@@ -24,7 +24,7 @@ from typing import Any
 
 import httpx
 
-from bench.judges import achat, is_claude
+from bench.judges import achat, is_claude, spent_usage
 from bench.longmemeval import _OFFICIAL_ANSWER_TEMPLATE, _llm_judge
 
 
@@ -74,7 +74,8 @@ async def one(
                 api_key="" if is_claude(reader) else key,
             )
         except httpx.HTTPError as e:
-            answer, usage = f"(reader error: {e})", {}
+            # A reply billed before the failure still counts.
+            answer, usage = f"(reader error: {e})", spent_usage(e) or {}
         label, _ = await _llm_judge(
             client,
             item["question"],
