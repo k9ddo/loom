@@ -167,13 +167,12 @@ def starved_cap(model: str, cap: int, sent: int, hidden: int, *, reasoned: bool)
     re-send would repeat the request. A starved reply says only that reasoning needs
     more than it got; the ceiling bounds the re-send (billing is for tokens used),
     and the re-sent reply's own count sets the reserve.
-    A reply that reports no reasoning count (a server that leaves its reasoning in
-    the reply's text) is taken to have spent `sent`, as a starved 400 is, so the
-    model's next call carries room, but only when it showed reasoning (`reasoned`);
-    one cut with nothing to show, such as a run of whitespace, teaches nothing."""
-    if hidden:
-        note_hidden(model, hidden)
-    elif reasoned:
+    The caller has noted the cut reply's count (`note_hidden`). A reply that reports
+    no reasoning count (a server that leaves its reasoning in the reply's text) is
+    taken to have spent `sent`, as a starved 400 is, so the model's next call carries
+    room, but only when it showed reasoning (`reasoned`); one cut with nothing to
+    show, such as a run of whitespace, teaches nothing."""
+    if not hidden and reasoned:
         note_hidden(model, max(sent, STARVED_FLOOR))
     t = traits(model)
     want = cap + max(_reserve_max(), t.reserve)

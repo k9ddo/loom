@@ -273,8 +273,10 @@ class VertexLLMClient:
                 cap = traits.output_cap(self.model, call.max_tokens)
                 reply = await self._send(call, cap, response_options, deadline)
                 if reply.starved and reply.hidden:
+                    # Only a reply that reports its reasoning count is re-sent: this
+                    # reader does not detect reasoning a reply shows.
                     room = traits.starved_cap(
-                        self.model, call.max_tokens, cap, reply.hidden, reasoned=reply.reasoned
+                        self.model, call.max_tokens, cap, reply.hidden, reasoned=False
                     )
                     if room is not None:
                         # Each send books its own ledger entry; the result counts both.
