@@ -317,7 +317,7 @@ What one namespace holds and who appears in it, with what was not counted.
 | `scope` | `InventoryScope` | The boundary every count was read under. |
 | `sections` | `list[InventorySection]` | One per plane, in a fixed order: memories, records, documents, runs, integrations. |
 | `populations` | `list[InventoryPopulation]` | Members, then the agents, authors and subjects observed on live memory rows. |
-| `capabilities` | `list[InventoryCapability]` | Whether a real model and a real embedder serve this process (an LLM without its key is served by the fake; an embedder without its key serves nothing). |
+| `capabilities` | `list[InventoryCapability]` | Whether a real model and a real embedder serve this process (an LLM without its key is served by the fake; an embedder without its key, or the local one without fastembed, serves nothing). |
 | `computed_at` | `datetime` | When the reads started. |
 
 ## `namespace.join`

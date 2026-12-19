@@ -93,15 +93,15 @@ def _health_provider_fields(
     """The provider block of `/v1/health` plus the shared problem list and the
     `status` derived from it.
 
-    `fake_embedding` says no semantic embedder serves (a fake model, or a provider
-    whose key is missing, so nothing embeds); `fake_llm` says the LLM is the fake
-    client (configured, or an LLM whose key is missing). `providers_degraded` also
-    folds in the observed outcome of real calls (the `provider_health` breaker),
-    because a total embedding outage leaves both false. `problems` is the same
-    list `loom doctor` prints and the dashboard banner renders, each entry with a
-    fix; `status` is `degraded` when ClickHouse is down or any entry outside
-    `NOT_DEPLOYMENT_FAULTS` is an error — a configured fake is a warn unless
-    LOOM_REQUIRE_REAL_PROVIDERS.
+    `fake_embedding` says no semantic embedder serves (a fake model, a provider whose
+    key is missing, or the local embedder without `fastembed`, so nothing embeds);
+    `fake_llm` says the LLM is the fake client (configured, or an LLM whose key is
+    missing). `providers_degraded` also folds in the observed outcome of real calls
+    (the `provider_health` breaker), because a total embedding outage leaves both
+    false. `problems` is the same list `loom doctor` prints and the dashboard banner
+    renders, each entry with a fix; `status` is `degraded` when ClickHouse is down or
+    any entry outside `NOT_DEPLOYMENT_FAULTS` is an error — a configured fake is a warn
+    unless LOOM_REQUIRE_REAL_PROVIDERS.
     """
     from server.assistant.app.service import assistant_state
     from server.auth import attempts, keyring, revocation
@@ -261,7 +261,10 @@ def _calibration_block(fake_embedding: bool) -> dict[str, object]:
             "ready": calibration_ready(),
             "status": "calibration unavailable; using scalar settings",
             "likely_cause": (
-                "fake embedder" if fake_embedding else "probe error — check boot logs"
+                # `fake_embedding` is also true for a missing key or package (`problems` names it).
+                "no embedder that embeds by meaning"
+                if fake_embedding
+                else "probe error — check boot logs"
             ),
         }
     return {

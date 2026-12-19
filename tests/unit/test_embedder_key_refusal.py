@@ -7,8 +7,8 @@ before it enrolls as a provider participant, so a refused boot leaves no row beh
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import logging
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,8 +20,6 @@ from server.embedding import embedder
 from server.settings import settings
 from tests.unit.lifespan_calls import lifespan_calls
 
-_REAL_FIND_SPEC = importlib.util.find_spec
-
 
 @pytest.fixture(autouse=True)
 def _no_keys(monkeypatch: pytest.MonkeyPatch):
@@ -32,15 +30,6 @@ def _no_keys(monkeypatch: pytest.MonkeyPatch):
     yield
     install_provider_keys({})
     embedder.reset()
-
-
-def _fastembed(monkeypatch: pytest.MonkeyPatch, *, installed: bool) -> None:
-    def find_spec(name: str, *args: Any) -> Any:
-        if name == "fastembed":
-            return SimpleNamespace(name=name) if installed else None
-        return _REAL_FIND_SPEC(name, *args)
-
-    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
 
 
 @pytest.mark.parametrize(
@@ -128,9 +117,11 @@ def test_an_embedder_that_needs_no_key_starts(
     boot.require_embedder()
 
 
-def test_the_local_embedder_with_fastembed_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_local_embedder_with_fastembed_starts(
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None]
+) -> None:
     monkeypatch.setattr(settings, "embedding_model", "local")
-    _fastembed(monkeypatch, installed=True)
+    fastembed_installed(True)
     boot.require_embedder()
 
 
@@ -141,12 +132,13 @@ def test_the_local_embedder_with_fastembed_starts(monkeypatch: pytest.MonkeyPatc
 def test_the_local_embedder_without_fastembed_refuses_naming_the_extra(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    fastembed_installed: Callable[[bool], None],
     provider: str,
     model: str,
 ) -> None:
     monkeypatch.setattr(settings, "embedding_provider", provider)
     monkeypatch.setattr(settings, "embedding_model", model)
-    _fastembed(monkeypatch, installed=False)
+    fastembed_installed(False)
     with caplog.at_level(logging.ERROR, logger="server.boot"):
         with pytest.raises(boot.EmbedderRefused, match="local-embedder extra"):
             boot.require_embedder()
@@ -264,10 +256,10 @@ async def test_the_environment_embedder_refuses_where_nothing_saved_serves(
 
 @pytest.mark.asyncio
 async def test_the_environment_local_embedder_without_fastembed_refuses_before_it_enrolls(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None]
 ) -> None:
     monkeypatch.setattr(settings, "embedding_model", "local")
-    _fastembed(monkeypatch, installed=False)
+    fastembed_installed(False)
     _saved(monkeypatch, [])
     with pytest.raises(boot.EmbedderRefused, match="local-embedder extra"):
         await boot.require_environment_embedder(object())

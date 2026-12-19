@@ -118,14 +118,15 @@ def embedder_is_fake() -> bool:
 
 def no_semantic_embedder() -> bool:
     """True when nothing embeds by meaning for the configured model: the fake serves it
-    (`embedder_is_fake`), or its provider needs a key this process lacks (building it
-    raises `EmbedderKeyMissing`, so nothing embeds). Capability checks read it. False for a
-    model name no provider serves: building its embedder fails with its own error."""
+    (`embedder_is_fake`), its provider needs a key this process lacks (building it raises
+    `EmbedderKeyMissing`), or it is the local embedder without `fastembed` (building it
+    raises ImportError). Capability checks read it. False for a model name no provider
+    serves: building its embedder fails with its own error."""
     try:
         provider = provider_for(settings.embedding_model)
     except ValueError:
         return False
-    return provider == "fake" or bool(missing_keys(provider))
+    return provider == "fake" or bool(missing_keys(provider)) or local_extra_missing(provider)
 
 
 def missing_keys(provider: str, key: Callable[[str], object] | None = None) -> tuple[str, ...]:
@@ -148,13 +149,22 @@ def key_refusal(name: str) -> EmbedderKeyMissing | None:
     return EmbedderKeyMissing(label, provider) if missing_keys(provider) else None
 
 
-# How to give the local embedder its package, or replace it: the boot refusal and the
-# `local_embedder_extra_missing` problem both print it.
+# How to give the local embedder its package, or replace it: the boot refusal, the
+# `local_embedder_extra_missing` problem and the reset refusal all print it.
 LOCAL_EXTRA_FIX = (
     "Install the server with its local-embedder extra (in a checkout: make install), or "
     "choose another embedder: a hosted model with its key, or "
     "LOOM_EMBEDDING_MODEL=fake-ngram-<dim> for tests."
 )
+
+
+def local_extra_lacking(model: str) -> str:
+    """What is missing when `local_extra_missing` is true for `model`, in the words the
+    boot refusal, the problem and the reset refusal share."""
+    return (
+        f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed package, "
+        "which this environment lacks"
+    )
 
 
 def local_extra_missing(provider: str) -> bool:

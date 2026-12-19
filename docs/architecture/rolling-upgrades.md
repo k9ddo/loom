@@ -13032,8 +13032,9 @@ in ClickHouse as before.
      A keyless `compatible` configuration saved in Settings → Models & keys on N is
      applied by N-1 the same way, so it waits for the rollout to end. N refuses with 409
      a reset of a saved configuration to the environment's while the environment's
-     embedder lacks its key on the serving process; N-1 applies it. A rollback to N-1
-     serves the fake again for a missing key and writes nothing N cannot read.
+     embedder lacks its key, or is a `local` model without `fastembed`, on the serving
+     process; N-1 applies it. A rollback to N-1 serves the fake again for a missing key and
+     writes nothing N cannot read.
      `tests/unit/test_embedder_key_refusal.py`, `tests/unit/test_provider_reset.py` and
      `tests/unit/test_health_problems.py` check N's side; the mixed-version gate, which
      runs `fake-ngram-1024`, does not check this rule.

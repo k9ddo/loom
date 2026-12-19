@@ -83,7 +83,7 @@ while the gateway check refuses the saved configuration (`model_configuration_re
 its keys are not installed and model work is held, so nothing embeds, and the process
 starts for the dashboard that saves a replacement. A reset of a saved configuration to the
 environment's is refused with 409 while the environment's embedder lacks its key in that
-server's environment.
+server's environment, or is a `local` model and that server lacks `fastembed`.
 
 | Provider     | Module                           | Model names                                                                | Needs                                                                                                                               | Notes                                                                                                                    |
 | ------------ | -------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

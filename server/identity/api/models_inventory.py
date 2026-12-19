@@ -101,7 +101,8 @@ class NamespaceInventoryOutput(BaseModel):
     # Members, then the agents, authors and subjects observed on live memory rows.
     populations: list[InventoryPopulation]
     # Whether a real model and a real embedder serve this process (an LLM without its key
-    # is served by the fake; an embedder without its key serves nothing).
+    # is served by the fake; an embedder without its key, or the local one without
+    # fastembed, serves nothing).
     capabilities: list[InventoryCapability]
     # When the reads started.
     computed_at: datetime

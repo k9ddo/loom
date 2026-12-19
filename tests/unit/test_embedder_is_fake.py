@@ -1,10 +1,12 @@
 """`embedder_is_fake` says whether the fake n-gram embedder serves (a fake model or
-provider), and `no_semantic_embedder` whether nothing embeds by meaning: the fake serves, or
+provider), and `no_semantic_embedder` whether nothing embeds by meaning: the fake serves,
 the model's provider lacks its key (building it raises `EmbedderKeyMissing`, and no fake
-stands in, so the fake's checks, the benchmarks' among them, do not pass it)."""
+stands in, so the fake's checks, the benchmarks' among them, do not pass it), or the local
+embedder lacks `fastembed`."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
@@ -85,6 +87,27 @@ def test_the_first_call_after_the_key_is_installed_builds_the_embedder(
     finally:
         install_provider_keys({})
         embedder.reset()
+
+
+@pytest.mark.parametrize(("installed", "nothing_embeds"), [(False, True), (True, False)])
+@pytest.mark.parametrize(
+    ("model", "provider"), [("local", ""), ("text-embedding-3-small", "local")]
+)
+def test_the_local_embedder_embeds_only_with_fastembed(
+    monkeypatch: pytest.MonkeyPatch,
+    fastembed_installed: Callable[[bool], None],
+    installed: bool,
+    nothing_embeds: bool,
+    model: str,
+    provider: str,
+) -> None:
+    """Without the package building the local embedder raises ImportError, so nothing
+    embeds, as for a missing key; the fake does not serve it either."""
+    monkeypatch.setattr(settings, "embedding_model", model)
+    monkeypatch.setattr(settings, "embedding_provider", provider)
+    fastembed_installed(installed)
+    assert embedder.no_semantic_embedder() is nothing_embeds
+    assert embedder.embedder_is_fake() is False
 
 
 def test_openai_behind_a_keyless_gateway_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:

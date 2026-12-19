@@ -292,12 +292,9 @@ def _local_embedder_extra_missing(model: str, state: HealthState) -> Problem:
     """The boot refuses the local embedder without its package as it refuses a missing
     key (`boot.embedder_refusal`), so it is graded the same (`_why_boot_may_start`), with the
     fix the refusal prints."""
-    from server.embedding.embedder import LOCAL_EXTRA_FIX
+    from server.embedding.embedder import LOCAL_EXTRA_FIX, local_extra_lacking
 
-    lacks = (
-        f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed package, "
-        "which this environment lacks"
-    )
+    lacks = local_extra_lacking(model)
     if not (saved := _why_boot_may_start(state)):
         return Problem(
             "local_embedder_extra_missing",
@@ -310,7 +307,8 @@ def _local_embedder_extra_missing(model: str, state: HealthState) -> Problem:
         "local_embedder_extra_missing",
         "warn",
         f"{lacks}, and {saved}. A server or workers process still refuses to start without "
-        "a saved configuration, or with one that serves a local model too.",
+        "a saved configuration, or with one that serves a local model too, and a reset to "
+        "the environment's settings is refused.",
         LOCAL_EXTRA_FIX,
     )
 

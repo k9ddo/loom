@@ -12,12 +12,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import importlib.util
 import inspect
 import json
 import re
 import time
-from types import SimpleNamespace
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -68,25 +67,12 @@ def _by_code(problems: list[Problem], code: str) -> Problem:
     return next(p for p in problems if p.code == code)
 
 
-_REAL_FIND_SPEC = importlib.util.find_spec
-
-
-def _fastembed(monkeypatch: pytest.MonkeyPatch, *, installed: bool) -> None:
-    """Whether the local embedder's `fastembed` package is importable, whatever this host
-    has installed."""
-
-    def find_spec(name: str, *args: Any) -> Any:
-        if name == "fastembed":
-            return SimpleNamespace(name=name) if installed else None
-        return _REAL_FIND_SPEC(name, *args)
-
-    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-
-
 # --- collect_problems: each condition -> code / severity / fix -------------
 
 
-def test_stock_dev_stack_has_one_warn_and_no_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stock_dev_stack_has_one_warn_and_no_error(
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None]
+) -> None:
     """The stock .env (local embedder + fake LLM) must stay `status: ok`: the fake LLM
     is a warn whose fix names the env var, and the local embedder needs no key, only the
     local-embedder extra `make install` installs."""
@@ -96,7 +82,7 @@ def test_stock_dev_stack_has_one_warn_and_no_error(monkeypatch: pytest.MonkeyPat
         LOOM_EMBEDDING_DIM="384",
         LOOM_LLM_PROVIDER="fake",
     )
-    _fastembed(monkeypatch, installed=True)
+    fastembed_installed(True)
     problems = collect_problems(s, HealthState(env={}))
     assert _codes(problems) == ["fake_llm"]
     assert _by_code(problems, "fake_llm").severity == "warn"
@@ -235,7 +221,7 @@ def test_a_missing_embedder_key_is_an_error_whatever_require_real_says(
 
 @pytest.mark.parametrize("model", ["local", "local:bge-base"])
 def test_the_local_embedder_without_fastembed_is_an_error_with_the_boot_refusals_fix(
-    monkeypatch: pytest.MonkeyPatch, model: str
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None], model: str
 ) -> None:
     """The boot refuses the local embedder without the fastembed package
     (`boot.embedder_refusal`), so where the graded settings are the ones served the problem
@@ -243,7 +229,7 @@ def test_the_local_embedder_without_fastembed_is_an_error_with_the_boot_refusals
     s = _settings(
         monkeypatch, LOOM_EMBEDDING_MODEL=model, LOOM_EMBEDDING_DIM="384", LOOM_LLM_PROVIDER="fake"
     )
-    _fastembed(monkeypatch, installed=False)
+    fastembed_installed(False)
     problems = collect_problems(s, HealthState(env={}))
     p = _by_code(problems, "local_embedder_extra_missing")
     assert p.severity == "error"
@@ -255,7 +241,7 @@ def test_the_local_embedder_without_fastembed_is_an_error_with_the_boot_refusals
     monkeypatch.setattr(boot.settings, "embedding_provider", "")
     refused = boot.embedder_refusal()
     assert isinstance(refused, boot.EmbedderRefused) and str(refused).endswith(p.fix)
-    _fastembed(monkeypatch, installed=True)
+    fastembed_installed(True)
     assert "local_embedder_extra_missing" not in _codes(collect_problems(s, HealthState(env={})))
 
 
@@ -269,7 +255,10 @@ def test_the_local_embedder_without_fastembed_is_an_error_with_the_boot_refusals
     ids=["saved-configuration-serves", "not-read", "saved-configuration-refused"],
 )
 def test_the_local_embedder_without_fastembed_is_a_warn_where_the_boot_may_start(
-    monkeypatch: pytest.MonkeyPatch, state: dict[str, Any], saved: str
+    monkeypatch: pytest.MonkeyPatch,
+    fastembed_installed: Callable[[bool], None],
+    state: dict[str, Any],
+    saved: str,
 ) -> None:
     """Graded as a missing key: a saved configuration that serves (or may) replaces the
     environment's embedder, and a refused one holds model work without the check."""
@@ -279,13 +268,14 @@ def test_the_local_embedder_without_fastembed_is_a_warn_where_the_boot_may_start
         LOOM_EMBEDDING_DIM="384",
         LOOM_LLM_PROVIDER="fake",
     )
-    _fastembed(monkeypatch, installed=False)
+    fastembed_installed(False)
     p = _by_code(collect_problems(s, HealthState(env={}, **state)), "local_embedder_extra_missing")
     assert p.severity == "warn"
     assert saved in p.message
     assert "refuses to start without a saved configuration, or with one that serves a local" in (
         p.message
     )
+    assert "a reset to the environment's settings is refused" in p.message
 
 
 def test_a_compatible_embedder_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -836,7 +826,7 @@ def test_health_likely_cause_depends_on_the_embedder_only(
 
     monkeypatch.setattr(embedder_calibration, "get_calibration", lambda: None)
     body = health_client.get("/v1/health").json()
-    assert body["adaptive_thresholds"]["likely_cause"] == "fake embedder"
+    assert body["adaptive_thresholds"]["likely_cause"] == "no embedder that embeds by meaning"
 
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-small")
     # The embedder's key is set (without it nothing embeds).
@@ -862,6 +852,22 @@ def test_a_keyed_embedder_without_its_key_is_degraded_with_no_semantic_embedder(
     assert body["status"] == "degraded"
     missing = next(p for p in body["problems"] if p["code"] == "embedder_key_missing")
     assert missing["severity"] == "error"
+
+
+def test_a_local_embedder_without_fastembed_is_degraded_with_no_semantic_embedder(
+    health_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    fastembed_installed: Callable[[bool], None],
+) -> None:
+    """Building it raises ImportError, so nothing embeds, as for a missing key."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_model", "local")
+    fastembed_installed(False)
+    body = health_client.get("/v1/health").json()
+    assert body["fake_embedding"] is True and body["providers_degraded"] is True
+    lacking = next(p for p in body["problems"] if p["code"] == "local_embedder_extra_missing")
+    assert lacking["severity"] == "error"
 
 
 def test_health_lists_out_of_date_gaps_as_counts_at_info(

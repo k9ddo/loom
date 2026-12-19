@@ -956,7 +956,8 @@ curl -sS "$LOOM_BASE_URL/v1/health" | jq '{status, fake_llm, fake_embedding, pro
 
 The HTTP status checks ClickHouse availability; it does not prove model access.
 `fake_llm` exposes a configured fake LLM or an LLM's missing-key fallback;
-`fake_embedding` a fake embedder, or an embedder whose key is missing, so nothing embeds.
+`fake_embedding` a fake embedder, an embedder whose key is missing, or a local one without
+`fastembed`, so nothing embeds.
 They can both be false while a real provider fails: inspect `providers_degraded`, each
 provider's `failing` and `last_error`, and the fixes in `problems`.
 

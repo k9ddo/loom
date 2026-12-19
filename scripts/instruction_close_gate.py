@@ -34,7 +34,7 @@ GATE = 0.8
 
 async def main(threshold: float) -> int:
     if no_semantic_embedder():
-        print("the server has no embedder; set LOOM_EMBEDDING_MODEL")
+        print("no embedder that embeds by meaning here; `loom doctor` names the cause and fix")
         return 2
     rows = json.loads(FIXTURE.read_text())
     rows = [r for r in rows if r["kind"] in ("paraphrase", "contradiction")]

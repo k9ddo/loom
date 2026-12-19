@@ -1,6 +1,7 @@
 """Environment reset is a versioned transition, not deletion of configuration rows."""
 
 import json
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -8,6 +9,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from server.embedding.embedder import LOCAL_EXTRA_FIX
 from server.insights.api.models_provider_setup import ProviderResetInput, ProviderSetupInput
 from server.insights.app import provider_reset as reset
 
@@ -172,6 +174,29 @@ async def test_a_saved_key_does_not_let_a_reset_through(dependencies, monkeypatc
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "embedding",
+    [("local", "local", 384, "", False), ("local", "text-embedding-test", 384, "", False)],
+    ids=["local-model", "local-provider"],
+)
+async def test_reset_refuses_an_environment_local_embedder_without_fastembed(
+    dependencies, monkeypatch, fastembed_installed: Callable[[bool], None], embedding
+):
+    """The saved embedder serves, so this process booted without fastembed: after a reset
+    the local embedder would build nothing and the next boot would refuse it, so the reset
+    is refused, before anything is written or applied, with the install step."""
+    monkeypatch.setattr(reset, "environment_embedding", lambda: embedding)
+    fastembed_installed(False)
+    with pytest.raises(HTTPException) as error:
+        await reset.reset_configuration(ProviderResetInput(expected_version="123"))
+    assert error.value.status_code == 409
+    assert f"(LOOM_EMBEDDING_MODEL={embedding[1]}) runs on the fastembed" in error.value.detail
+    assert LOCAL_EXTRA_FIX in error.value.detail
+    reset.write_configuration.assert_not_awaited()
+    reset.apply_environment_configuration.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "embedding",
     [
         ("local", "local", 384, "", False),
         ("compatible", "nomic-embed-text", 768, "http://127.0.0.1:11435/v1", False),
@@ -180,11 +205,12 @@ async def test_a_saved_key_does_not_let_a_reset_through(dependencies, monkeypatc
     ids=["local", "compatible", "openai-behind-a-keyless-gateway"],
 )
 async def test_reset_to_an_embedder_that_needs_no_key_here_goes_through(
-    dependencies, monkeypatch, embedding
+    dependencies, monkeypatch, fastembed_installed: Callable[[bool], None], embedding
 ):
-    """No key in the environment: `local` needs none, `compatible` leaves it to its
-    endpoint with no gateway in front, and an OpenAI model needs none behind a keyless
-    gateway."""
+    """No key in the environment: `local` needs none (only `fastembed`), `compatible`
+    leaves it to its endpoint with no gateway in front, and an OpenAI model needs none
+    behind a keyless gateway."""
+    fastembed_installed(True)
     monkeypatch.setattr(reset, "environment_embedding", lambda: embedding)
     monkeypatch.setattr(reset, "current_embedding", lambda: embedding)
     monkeypatch.delenv("OPENAI_API_KEY")

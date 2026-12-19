@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -156,29 +157,16 @@ def test_the_environments_missing_embedder_key_fails_the_doctor_only_where_it_is
     assert lines["problem:embedder_key_missing"] == getattr(doctor, grade)
 
 
-def _fastembed(monkeypatch: pytest.MonkeyPatch, *, installed: bool) -> None:
-    """Whether the local embedder's `fastembed` package is importable, whatever this host
-    has installed."""
-    import importlib.util
-    from types import SimpleNamespace
-
-    real = importlib.util.find_spec
-
-    def find_spec(name: str, *args: Any) -> Any:
-        if name == "fastembed":
-            return SimpleNamespace(name=name) if installed else None
-        return real(name, *args)
-
-    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-
-
 @pytest.mark.parametrize(
     ("served", "grade"),
     [(True, "FAIL"), (False, "WARN"), (None, "WARN")],
     ids=["no-saved-configuration", "a-saved-configuration-serves", "not-read"],
 )
 def test_the_environments_local_embedder_without_fastembed_fails_the_doctor_where_it_is_served(
-    monkeypatch: pytest.MonkeyPatch, served: bool | None, grade: str
+    monkeypatch: pytest.MonkeyPatch,
+    fastembed_installed: Callable[[bool], None],
+    served: bool | None,
+    grade: str,
 ) -> None:
     """The boot refuses the local embedder without fastembed as it refuses a missing key,
     so the doctor predicts it the same way, with the install step the refusal prints."""
@@ -188,7 +176,7 @@ def test_the_environments_local_embedder_without_fastembed_fails_the_doctor_wher
 
     monkeypatch.setattr(settings, "embedding_model", "local")
     monkeypatch.setattr(settings, "embedding_provider", "")
-    _fastembed(monkeypatch, installed=False)
+    fastembed_installed(False)
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
     monkeypatch.setattr(doctor, "_doctor_models_served", lambda: served)
 
@@ -201,7 +189,7 @@ def test_the_environments_local_embedder_without_fastembed_fails_the_doctor_wher
     install = str(refused).split("which this environment lacks. ", 1)[1]
     assert detail.endswith(f"Fix: {install}")
 
-    _fastembed(monkeypatch, installed=True)
+    fastembed_installed(True)
     names = [name for name, _, _ in doctor._problem_checks(doctor._doctor_problems())]
     assert "problem:local_embedder_extra_missing" not in names
 
@@ -367,7 +355,11 @@ def test_the_doctor_reads_the_saved_configuration_once_and_only_for_a_missing_ke
     ids=["without-fastembed", "with-fastembed"],
 )
 def test_the_doctor_reads_the_saved_configuration_for_a_local_embedder_without_fastembed(
-    monkeypatch: pytest.MonkeyPatch, installed: bool, served: bool, reads: int
+    monkeypatch: pytest.MonkeyPatch,
+    fastembed_installed: Callable[[bool], None],
+    installed: bool,
+    served: bool,
+    reads: int,
 ) -> None:
     """The boot refuses the environment's local embedder without fastembed only where no
     saved configuration serves, so the doctor reads which, as for a missing key."""
@@ -377,7 +369,7 @@ def test_the_doctor_reads_the_saved_configuration_for_a_local_embedder_without_f
     client = _ConfigurationCH([{"state": "active"}])
     _keyless_environment(monkeypatch, client)
     monkeypatch.setattr(settings, "embedding_model", "local")
-    _fastembed(monkeypatch, installed=installed)
+    fastembed_installed(installed)
 
     assert doctor._doctor_models_served() is served
     assert len(client.sql) == reads
