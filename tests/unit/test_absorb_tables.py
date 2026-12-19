@@ -861,7 +861,7 @@ _TOKENS = cc.Sealed({"github_token_enc": "code-repo-token"})
 
 
 def test_a_pass_with_the_source_s_secret_copies_again_the_units_one_without_it_left_unsealed(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A pass without the source's root secret writes a sealed column empty; the tally
     leaves rewritten columns out, so a later pass with the secret finds the unit unchanged
@@ -881,11 +881,16 @@ def test_a_pass_with_the_source_s_secret_copies_again_the_units_one_without_it_l
     assert got["copied"] == []
     assert got["unsealed"] == []  # nothing recorded again: both read as their records
     # Once the Postgres copy committed, the orgs are served here and no unit is copied
-    # over: the pass refuses, naming the table.
-    with pytest.raises(move_ch.MoveRefused, match="code_repos: an earlier pass copied it without"):
-        _absorb_units(
-            monkeypatch, True, units, table_name="code_repos", sealed=_TOKENS, reseal=secret
-        )
+    # over: the unit keeps how it was copied, and the pass goes on, naming the table, so a
+    # rerun with the secret after a later failure resumes too.
+    capsys.readouterr()
+    got = _absorb_units(
+        monkeypatch, True, units, table_name="code_repos", sealed=_TOKENS, reseal=secret
+    )
+    assert got["copied"] == got["dropped"] == got["recorded"] == []
+    said = capsys.readouterr().out
+    assert "code_repos: an earlier pass copied unsealed without the source's root secret" in said
+    assert "set those credentials again here" in said
 
 
 def test_a_unit_kept_by_a_pass_without_the_secret_keeps_the_mark_of_its_copy(
@@ -926,6 +931,26 @@ def test_a_unit_whose_source_only_merged_or_expired_rows_stands_after_the_commit
     # merged one reads as recorded and stands.
     got = _absorb_units(monkeypatch, False, units)
     assert got["copied"] == got["dropped"] == ["dropped-by-ttl", "expired"]
+
+
+def test_an_appended_unit_whose_orgs_rows_all_expired_stands_after_the_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A TTL that drops whole parts takes the orgs' rows of a day while the stopped source's
+    views still append their org '' marks there: the orgs hold no rows of the partition, its
+    mark rose, and the unit stands as one with a row left does."""
+    units = {"20261201": _U((0, 0), mark=9, record="was", was_mark=5, was_tally=(3, 7), held=False)}
+    got = _absorb_units(
+        monkeypatch,
+        True,
+        units,
+        table_name="agent_spend_hourly",
+        appended=frozenset({"agent_spend_hourly"}),
+    )
+    assert got == {"copied": [], "attached": [], "recorded": ["20261201"], "dropped": []}
+    # In a table no view appends to, a mark past the record is a write of the source's.
+    with pytest.raises(cc.Diverged, match="20261201"):
+        _absorb_units(monkeypatch, True, units, table_name="agent_spend_hourly")
 
 
 def test_a_unit_whose_source_took_other_orgs_rows_and_merged_stands_after_the_commit(

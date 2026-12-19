@@ -297,12 +297,9 @@ class Diverged(move_ch.MoveRefused):
     are served here: no run copies over either side, so a rerun refuses alike."""
 
 
-def bot_filter(dst: Any, database: str, source_database: str, orgs: Sequence[str]) -> Filter:
-    """The source bots an absorb copies: those under a name no other org's bot holds here,
-    and none that wields platform_admin, which reaches every org. A name is judged by its
-    latest version there, as a read with FINAL keeps it, so an older version of a bot since
-    made an admin, or moved to another org, is not copied as a bot of the orgs either."""
-    held = [
+def held_bots(dst: Any, database: str, orgs: Sequence[str]) -> list[str]:
+    """The bot names other orgs than `orgs` hold in this deployment's ClickHouse."""
+    return [
         r[0]
         for r in dst.query(
             f"SELECT DISTINCT name FROM {move_ch.quoted(database)}.{BOTS} FINAL "
@@ -310,6 +307,14 @@ def bot_filter(dst: Any, database: str, source_database: str, orgs: Sequence[str
             parameters={"orgs": list(orgs)},
         ).result_rows
     ]
+
+
+def bot_filter(dst: Any, database: str, source_database: str, orgs: Sequence[str]) -> Filter:
+    """The source bots an absorb copies: those under a name no other org's bot holds here,
+    and none that wields platform_admin, which reaches every org. A name is judged by its
+    latest version there, as a read with FINAL keeps it, so an older version of a bot since
+    made an admin, or moved to another org, is not copied as a bot of the orgs either."""
+    held = held_bots(dst, database, orgs)
     theirs = f"{move_ch.quoted(source_database)}.{BOTS}"
     return (
         f"platform_admin = 0 AND name IN (SELECT name FROM {theirs} FINAL "
@@ -448,16 +453,22 @@ class _Unit:
         gone = {p: "" for p in done if p not in units and done[p].rows}
         todo: dict[str, str] = {}
         diverged: list[str] = []
+        left_out: set[str] = set()
         for pid, sets in {**units, **gone}.items():
             # A unit an earlier pass copied with its sealed values left out is copied again
             # by a pass with the source's root secret, whatever its tally (which leaves the
-            # rewritten columns out); one not copied again keeps how it was copied.
-            resealing = pid in done and _unsealed(done[pid].parts) and not _unsealed(sets)
-            if pid in done and _sealed_as(sets, "") == _sealed_as(done[pid].parts, ""):
-                if not resealing:
-                    continue
-            # Unread for a unit the source no longer holds or no run recorded.
-            now: tuple[int, int] | None = None
+            # rewritten columns out), until the Postgres copy commits: the orgs are served
+            # here from then on, so it keeps how it was copied, and the pass names its
+            # table. One not copied again keeps how it was copied.
+            unsealed = pid in done and _unsealed(done[pid].parts) and not _unsealed(sets)
+            if unsealed and self.a.committed and sets:
+                left_out.add(pid)
+            resealing = unsealed and not self.a.committed
+            if pid in done and _bare(sets) == _bare(done[pid].parts) and not resealing:
+                continue
+            # A unit the source no longer holds rows of the orgs in tallies none; unread for
+            # one no run recorded or one copied again.
+            now: tuple[int, int] | None = (0, 0) if pid in gone else None
             if pid in done and sets and not resealing:
                 # The orgs' rows read as recorded (`_kept`): the source's parts changed by a
                 # merge, or by rows of other orgs (the org '' marks its own refreshable views
@@ -471,13 +482,6 @@ class _Unit:
                     record(self.dst, self.a, self.table.name, pid, marked, now)
                     continue
             if self.a.committed:
-                if resealing and sets:
-                    raise move_ch.MoveRefused(
-                        f"{self.a.key(self.table.name)}: an earlier pass copied it without "
-                        "the source's root secret, leaving its sealed values out, and the "
-                        "Postgres copy has committed since, from when the orgs are served "
-                        "here, so no pass copies it again: set those credentials again here"
-                    )
                 verdict = self._after_commit(pid, sets, done, parts, now, held)
                 if verdict == "diverged":
                     diverged.append(pid)
@@ -485,6 +489,13 @@ class _Unit:
                     todo[pid] = sets
                 continue
             todo[pid] = sets
+        if left_out:
+            self.a.progress(
+                f"  ! {self.a.key(self.table.name)}: an earlier pass copied "
+                f"{', '.join(sorted(left_out)[:5])} without the source's root secret, leaving "
+                "its sealed values out, and the Postgres copy has committed since, so no pass "
+                "copies it again: set those credentials again here"
+            )
         if diverged:
             raise Diverged(
                 f"{self.a.key(self.table.name)}: the source's rows of these orgs in "
@@ -762,6 +773,12 @@ class _Unit:
 def _unsealed(recorded_parts: str) -> bool:
     """Whether a unit's record says its pass left its sealed values out (`UNSEALED`)."""
     return recorded_parts.split("/", 1)[0].endswith(UNSEALED)
+
+
+def _bare(recorded_parts: str) -> str:
+    """A unit's record without its `UNSEALED` mark."""
+    orgs, slash, rest = recorded_parts.partition("/")
+    return orgs.removesuffix(UNSEALED) + slash + rest
 
 
 def _sealed_as(sets: str, was: str) -> str:
