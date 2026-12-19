@@ -83,8 +83,9 @@ the live table lacks: a row written since at an older version, as an edge that
 `memory.move` carries to a new key keeps its `created_at`. It logs `ROLLED
 BACK:` once no such key is left. A rollback stopped after its exchange is
 finished by `--rollback --since <v> --yes`, which copies from that version
-again without exchanging. Run it before an erasure: an erasure of the live
-table does not reach the new-layout copy, and the copy brings its rows back.
+again without exchanging. Run it before an erasure: only an org deletion, and
+for a `code_*` table a namespace purge, reach the new-layout copy, so the copy
+brings back what any other erasure removed.
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
 long enough. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or `--abort-file`) stops
 the run between batches before the swap; the twin is left for inspection and
@@ -220,12 +221,6 @@ def newer_sql(live: str, copy: str, key: list[str], version: str) -> str:
     )
 
 
-def keys_in(key: list[str], keys: list[tuple[Any, ...]]) -> str:
-    """`key` IN the `keys` named as literals (`tr.key_literal`). Pure."""
-    lits = ", ".join("(" + ", ".join(tr.key_literal(v) for v in k) + ")" for k in keys)
-    return f"({', '.join(key)}) IN ({lits})"
-
-
 def copy_back(
     ch: Any,
     src: str,
@@ -240,7 +235,7 @@ def copy_back(
     rollback copies back reach every partition written since the swap, all the namespaces
     written to for an old layout partitioned by namespace, as `code_chunks` was."""
     cols = tr.insertable_columns(ch, dst)
-    wheres = [where]
+    batches = [(where, params)]
     if partition_key.strip() not in ("", "tuple()"):
         part = f"toString({partition_key})"
         found = ch.query(
@@ -248,14 +243,13 @@ def copy_back(
             parameters=params,
             settings=tr.CONSISTENT,
         ).result_rows
-        lits = [tr.sql_literal(r[0]) for r in found]
-        cap = MAX_PARTITIONS_PER_INSERT
-        wheres = [
-            f"({where}) AND {part} IN ({', '.join(lits[i : i + cap])})"
-            for i in range(0, len(lits), cap)
+        parts, cap = [str(r[0]) for r in found], MAX_PARTITIONS_PER_INSERT
+        batches = [
+            (f"({where}) AND has({{parts:Array(String)}}, {part})", {**(params or {}), "parts": p})
+            for p in (parts[i : i + cap] for i in range(0, len(parts), cap))
         ]
-    for w in wheres:
-        ch.command(tr.copy_sql(src, dst, cols, w), parameters=params, settings=tr.CONSISTENT)
+    for w, p in batches:
+        ch.command(tr.copy_sql(src, dst, cols, w), parameters=p, settings=tr.CONSISTENT)
 
 
 def disk_refusal(table_bytes: int, free_bytes: float | None) -> str:
@@ -749,9 +743,8 @@ class Rebuild:
         after the swap below the floor, as an edge that `memory.move` carries to a new key
         keeps its `created_at`. The keys come back first and each INSERT names them
         (`tr.REPAIR_BATCH`). How many keys."""
-        keys = [tuple(k) for k in self.q(newer_sql(self.t, self.pre, key, self.version_int))]
-        for i in range(0, len(keys), tr.REPAIR_BATCH):
-            where = keys_in(key, keys[i : i + tr.REPAIR_BATCH])
+        keys = self.q(newer_sql(self.t, self.pre, key, self.version_int))
+        for where in tr.keys_in(key, keys):
             copy_back(self.ch, self.pre, self.t, partition_key, where)
         return len(keys)
 

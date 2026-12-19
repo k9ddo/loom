@@ -4,6 +4,7 @@ with rows, and the operator tool reads the same target statement."""
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -417,3 +418,19 @@ def test_the_swap_flushes_the_async_queue_only_where_one_runs(
     tr.swap_in(ch, "t")
     assert ("SYSTEM FLUSH ASYNC INSERT QUEUE loom.t" in ch.commands) is flushed
     assert "EXCHANGE TABLES loom.t AND loom.t_rebuild" in ch.commands
+
+
+def test_a_key_list_is_split_by_count_and_by_bytes() -> None:
+    """At most `REPAIR_BATCH` keys and `REPAIR_BYTES` of literals to a condition, so each
+    statement stays inside ClickHouse's `max_query_size`; a key longer than that alone."""
+    many = tr.keys_in(["k"], [(i,) for i in range(tr.REPAIR_BATCH + 1)])
+    assert len(many) == 2 and many[1] == f"(k) IN (({tr.REPAIR_BATCH}))"
+    long = "x" * (tr.REPAIR_BYTES // 2 - 10)
+    split = tr.keys_in(["k"], [(long,)] * 3)
+    assert [c.count(long) for c in split] == [2, 1]
+    assert all(len(c) <= tr.REPAIR_BYTES + len("(k) IN ()") for c in split)
+    huge = "x" * (tr.REPAIR_BYTES + 1)
+    assert len(tr.keys_in(["k"], [(huge,), ("a",)])) == 2
+    assert tr.keys_in(["o", "id"], [("o", uuid.UUID(int=1))]) == [
+        "(o, id) IN (('o', toUUID('00000000-0000-0000-0000-000000000001')))"
+    ]

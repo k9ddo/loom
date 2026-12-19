@@ -720,10 +720,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    Read its log, then run `kubectl -n loom delete job <name>`. Until then `new_job` refuses
    that name.
 
-   The swap keeps the old table as `loom.<t>_pre_rebuild`, which step 5 drops. An erasure
-   does not reach `loom.operator_edges_pre_rebuild`, which holds link explanations and
-   evidence: drop that one with `--drop-pre-rebuild --yes` once the result is checked,
-   before an erasure runs
+   The swap keeps the old table as `loom.<t>_pre_rebuild`, which step 5 drops. A namespace
+   erasure does not reach `loom.operator_edges_pre_rebuild`, which holds link explanations
+   and evidence, and an org deletion's delete waits there on the copy's stopped merges:
+   drop that one with `--drop-pre-rebuild --yes` once the result is checked, before an
+   erasure runs
    ([rolling upgrades](../architecture/rolling-upgrades.md#the-rules), rule 481).
 
    A `--rollback` copies back the rows of the new layout at or above the old table's

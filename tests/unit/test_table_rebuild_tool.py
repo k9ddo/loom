@@ -106,7 +106,8 @@ def test_a_rollback_copies_back_to_a_layout_partitioned_by_namespace(tmp_path: P
     # The rows below the floor, under keys the live table lacks; the driver reads a UUID.
     keys = [(*k[:4], uuid.UUID(k[4])) for k in ch.query(newer).result_rows]
     assert len(keys) == 101
-    tool.copy_back(ch, src, dst, live.partition_key, tool.keys_in(key, keys))
+    for where in tr.keys_in(key, keys):
+        tool.copy_back(ch, src, dst, live.partition_key, where)
     assert ch.query(newer).result_rows == []
     assert ch.query(f"SELECT count() FROM loom.{dst}").result_rows == [(202,)]
 
@@ -743,13 +744,30 @@ def test_a_rollback_names_at_most_a_hundred_partitions_to_an_insert(capsys: Any)
     ch.partitions, ch.newer = 150, [("o", "n", "k")]
     assert _run(ch, "--rollback", "--yes") == tool.OK
     assert "ROLLED BACK: loom" in capsys.readouterr().out
+    _assert_split(ch, reads=3)  # two floor passes and the key's copy
+
+
+def _assert_split(ch: _CH, reads: int) -> None:
+    """Each copy back read the partitions under the old layout's key, `(org, namespace)`,
+    and bound 100, then 50, of the 150 to its INSERTs."""
     part = "toString((org, namespace))"
-    reads = [q for q in ch.queries if q.startswith(f"SELECT DISTINCT {part} FROM")]
-    copies = _copies_back(ch)
-    assert len(reads) == 3 and len(copies) == 6  # two floor passes and the key's copy
-    for c in copies:
-        named = c.split(f" AND {part} IN (", 1)[1]
-        assert named.count("'p") == (100 if "'p0'" in named else 50)
+    assert len([q for q in ch.queries if q.startswith(f"SELECT DISTINCT {part} FROM")]) == reads
+    at = [i for i, c in enumerate(ch.commands) if c in _copies_back(ch)]
+    assert len(at) == 2 * reads
+    assert all(f"AND has({{parts:Array(String)}}, {part})" in ch.commands[i] for i in at)
+    assert [len(ch.parameters[i]["parts"]) for i in at] == [100, 50] * reads
+
+
+def test_a_resumed_rollback_names_at_most_a_hundred_partitions_to_an_insert(
+    capsys: Any,
+) -> None:
+    """On a `--since` resume the old layout is the live table: its key splits the copy."""
+    old = tr.Layout(OLD.sorting_key, "(org, namespace)")
+    ch = _CH(code_test_facets=_table(old, 5), code_test_facets_pre_rebuild=_table(NEW, 3))
+    ch.partitions, ch.newer = 150, [("o", "n", "k")]
+    assert _run(ch, "--rollback", "--since", "3", "--yes") == tool.OK
+    assert "ROLLED BACK: loom" in capsys.readouterr().out
+    _assert_split(ch, reads=2)  # one floor pass and the key's copy
 
 
 def test_a_rollback_whose_copy_still_holds_a_newer_key_keeps_it(capsys: Any) -> None:

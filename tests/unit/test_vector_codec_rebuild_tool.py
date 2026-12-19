@@ -751,18 +751,18 @@ def test_a_repair_names_the_diverged_keys_as_literals() -> None:
     grants is refused."""
     import uuid
 
-    assert vcr.key_literal(uuid.UUID(int=1)) == "toUUID('00000000-0000-0000-0000-000000000001')"
-    assert vcr.key_literal("o'k") == "'o\\'k'" and vcr.key_literal(7) == "7"
+    assert tr.key_literal(uuid.UUID(int=1)) == "toUUID('00000000-0000-0000-0000-000000000001')"
+    assert tr.key_literal("o'k") == "'o\\'k'" and tr.key_literal(7) == "7"
     job = vcr.VectorRebuild(
         _CH(memory_chunks=_live()),
         vcr.parse(["--table", "memory_chunks", "--columns", "embedding"]),
     )
     assert job.codec == settings()  # read before `q` below answers only keys
     cmds: list[str] = []
-    job.q = lambda sql, **_: [("o", "n")] * (vcr.REPAIR_BATCH + 1)  # type: ignore[method-assign]
+    job.q = lambda sql, **_: [("o", "n")] * (tr.REPAIR_BATCH + 1)  # type: ignore[method-assign]
     job.cmd = lambda sql, **_: cmds.append(sql)  # type: ignore[method-assign]
     n = job.repair_into("SELECT *", "created_at", ["org", "namespace"])
-    assert n == vcr.REPAIR_BATCH + 1 and len(cmds) == 2
+    assert n == tr.REPAIR_BATCH + 1 and len(cmds) == 2
     assert all("IN (('o', 'n')" in c and "SELECT" not in c.split(" IN ", 1)[1] for c in cmds)
 
 

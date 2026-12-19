@@ -222,7 +222,7 @@ def live_layout(ch: Any, table: str) -> Layout | None:
 
 
 def sql_literal(v: Any) -> str:
-    """A version-column value as a ClickHouse literal for a WHERE. Pure."""
+    """A value as a ClickHouse literal for a WHERE. Pure."""
     if isinstance(v, _dt.datetime):
         return f"toDateTime('{v:%Y-%m-%d %H:%M:%S}')"
     if isinstance(v, str):  # repr() may pick double quotes, which ClickHouse reads as an identifier
@@ -241,6 +241,28 @@ def key_literal(v: Any) -> str:
 # INSERT runs the subquery on other replicas, which a user without cluster-wide grants is
 # refused, so the keys come back to the client first.
 REPAIR_BATCH = 500
+# Bytes of key literals per INSERT: ClickHouse parses at most `max_query_size` (256 KiB by
+# default) of a statement's text, which 500 keys with long paths can pass.
+REPAIR_BYTES = 128 * 1024
+
+
+def keys_in(key: list[str], keys: Iterable[Iterable[Any]]) -> list[str]:
+    """`(<key>) IN (...)` conditions naming `keys` as literals (`key_literal`), at most
+    `REPAIR_BATCH` keys and `REPAIR_BYTES` of literals to each. Pure."""
+    head = f"({', '.join(key)}) IN ("
+    out: list[str] = []
+    batch: list[str] = []
+    size = 0
+    for k in keys:
+        lit = "(" + ", ".join(key_literal(v) for v in k) + ")"
+        if batch and (len(batch) == REPAIR_BATCH or size + len(lit) > REPAIR_BYTES):
+            out.append(head + ", ".join(batch) + ")")
+            batch, size = [], 0
+        batch.append(lit)
+        size += len(lit) + 2
+    if batch:
+        out.append(head + ", ".join(batch) + ")")
+    return out
 
 
 def copy_sql(src: str, dst: str, cols: Iterable[str], where: str = "") -> str:
@@ -587,9 +609,9 @@ def guidance(
         )
     if live and pre is not None:
         # The post-swap delta copies bring the rows written to the old table in the seconds
-        # around the exchange: until they ran, dropping it would lose those. An erasure does
-        # not clear the old table (a `code_*` one's waits on its stopped merges), which a
-        # rollback brings back whole.
+        # around the exchange: until they ran, dropping it would lose those. An org deletion,
+        # and for a `code_*` table a namespace purge, reach the old table and wait on its
+        # stopped merges; no other erasure reaches it. A rollback brings it back whole.
         alone = f"rows written in the seconds around the exchange may be only in {pr}"
         erasure = f"An erasure does not clear {pr}: take this step before one runs"
         if settled is False:
@@ -616,9 +638,9 @@ def guidance(
         return "on the target layout; nothing to do"
     if pre:
         # The copies back bring the rows written to the new layout since the swap: until
-        # they ran, dropping the copy would lose those rows. An erasure of the live table
-        # reaches the copy only for a `code_*` table, so a copy back after one could bring
-        # its rows back.
+        # they ran, dropping the copy would lose those rows. Only an org deletion, and for a
+        # `code_*` table a namespace purge, reach the copy, so a copy back after any other
+        # erasure brings back what it removed.
         alone = f"rows written to the new layout since the swap may be only in {pr}"
         v = "<v>" if since is None else since
         resume = (

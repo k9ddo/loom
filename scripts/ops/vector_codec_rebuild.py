@@ -118,10 +118,9 @@ from server.core.schema.table_rebuild import (
     OK,
     POSTCONDITION,
     REFUSED,
-    REPAIR_BATCH,
     UNCONFIRMED,
     Aborted,
-    key_literal,
+    keys_in,
     log,
     sql_literal,
 )
@@ -1079,11 +1078,9 @@ class VectorRebuild:
             f"USING ({ident}) WHERE {newer}"
         )
         keys = self.q(diverged, join_use_nulls=0)
-        for i in range(0, len(keys), REPAIR_BATCH):
-            batch = keys[i : i + REPAIR_BATCH]
-            lits = ", ".join("(" + ", ".join(key_literal(v) for v in k) + ")" for k in batch)
+        for where in keys_in(key, keys):
             self.cmd(
-                f"INSERT INTO loom.{self.twin} {sel} FROM loom.{self.t} WHERE ({ident}) IN ({lits})",
+                f"INSERT INTO loom.{self.twin} {sel} FROM loom.{self.t} WHERE {where}",
                 **self.codec_on(),
                 max_execution_time=self.a.statement_timeout_s,
             )
