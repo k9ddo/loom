@@ -616,6 +616,33 @@ def bulk_verify(url: str, token: str, ch_port: int, bulk: dict[str, Any]) -> Non
     print(f"✓ bulk: {len(sample)} sampled memories of {n}, {have} agent events")
 
 
+# A service-level minute older than the 31 days a refold of the ledger reads: the SLI
+# roll-up holds it alone, so a move and an absorb carry it, once.
+SLI_HISTORY_OP = "gate.sli-history"
+
+
+def sli_history_seed(ch_port: int, org: str) -> None:
+    ch_sql(
+        ch_port,
+        "INSERT INTO loom_telemetry.sli_minute (minute, slo_class, operation, org, requests, "
+        "latency, ingested_hwm) SELECT toStartOfMinute(now() - toIntervalDay(200)), "
+        f"'interactive', '{SLI_HISTORY_OP}', '{org}', 7, "
+        "quantilesTDigestState(0.5, 0.95, 0.99)(toUInt32(number)), "
+        "now64(3) - toIntervalDay(200) FROM numbers(7)",
+    )
+
+
+def sli_history_verify(ch_port: int, org: str) -> None:
+    got = ch_sql(
+        ch_port,
+        "SELECT sum(requests) FROM loom_telemetry.sli_minute FINAL "
+        f"WHERE org = '{org}' AND operation = '{SLI_HISTORY_OP}'",
+    )
+    if got != "7":
+        raise GateFailed(f"{org}'s service-level minute from 200 days ago reads {got} requests, 7")
+    print(f"✓ {org}'s service-level minute from 200 days ago, once")
+
+
 # ---- the stages ---------------------------------------------------------------------------
 
 
@@ -670,6 +697,7 @@ def ladder(stores: Stores, work: Path, base: str, bulk_n: int) -> None:
         stage(f"{min(bulk_n, BULK_MEMORIES)} memories and {bulk_n} agent events")
         bulk = bulk_seed(a.url, token, ch_a, bulk_n)
     a.stop()
+    sli_history_seed(ch_a, ORG)
 
     stage("ClickHouse to another ClickHouse")
     ch_b = stores.clickhouse("b")
@@ -677,6 +705,7 @@ def ladder(stores: Stores, work: Path, base: str, bulk_n: int) -> None:
     took = move(a, a, "--to-clickhouse", f"http://loom@127.0.0.1:{ch_b}/loom", secrets=secrets)
     b = Deployment.clickhouse("b", work, ch_b)
     _check(b, exp, bulk, ch_b, took, token, shape="clickhouse", code=code)
+    sli_history_verify(ch_b, ORG)
     a.refuses()
 
     stage("Postgres beside the same ClickHouse (the switch)")
@@ -696,6 +725,7 @@ def ladder(stores: Stores, work: Path, base: str, bulk_n: int) -> None:
     )
     c = Deployment.clickhouse("c", work, ch_c, pg_2)
     _check(c, exp, bulk, ch_c, took, token, shape="clickhouse+postgres", code=code)
+    sli_history_verify(ch_c, ORG)
     b_pg.refuses()
 
 
@@ -814,7 +844,8 @@ def consolidate(stores: Stores, work: Path, base: str) -> None:
     whole, history and code index included."""
     stage("Two team deployments into a central one (loom instance absorb)")
     s3 = stores.s3()
-    central = Deployment.clickhouse("central", work, stores.clickhouse("central"))
+    central_ch = stores.clickhouse("central")
+    central = Deployment.clickhouse("central", work, central_ch)
     central.env["LOOM_JWT_SECRET"] = CENTRAL_SECRET
     central.env["LOOM_INSTANCE_TRANSFER_INTERVAL_SECONDS"] = "2"
     central.use_bucket(s3, "central", "loom/originals")
@@ -843,6 +874,7 @@ def consolidate(stores: Stores, work: Path, base: str) -> None:
         )
         codes[org] = seed_code(d, org, work, tree if on_base else ROOT)
         teams[org] = (d, ch, exp, secret)
+        sli_history_seed(ch, org)
     pw = {"LOOM_ABSORB_CH_PASSWORD": CH_PASSWORD}
     initech, initech_ch, initech_exp, initech_secret = teams["initech"]
     initech.stop()
@@ -878,6 +910,7 @@ def consolidate(stores: Stores, work: Path, base: str) -> None:
         "--out",
         str(hooli),
     )
+    sli_history_seed(initech_ch, "hooli")
     later = {"org": "globex", "namespace": "team", "agent": "agent-g", "memory_key": "after-live"}
     for org, (d, ch, _exp, secret) in teams.items():
         url = f"http://loom@127.0.0.1:{ch}/loom"
@@ -941,6 +974,8 @@ def consolidate(stores: Stores, work: Path, base: str) -> None:
         if "landed late" not in json.dumps(got):
             raise GateFailed(f"the write after the live pass did not land: {got}")
         print("✓ a write made after the live pass landed with the last pass")
+        for org in ("globex", "initech", "hooli"):
+            sli_history_verify(central_ch, org)
     finally:
         central.stop()
     for d, *_ in teams.values():
@@ -955,8 +990,9 @@ def consolidate_postgres(stores: Stores, work: Path, base: str) -> None:
     The central deployment serves the org at once, unrestarted, code index included."""
     stage(f"A team on ClickHouse and Postgres, from {base}, into a central one of that shape")
     s3 = stores.s3()
+    central_ch = stores.clickhouse("central-pg")
     central = Deployment.clickhouse(
-        "central-pg", work, stores.clickhouse("central-pg"), stores.postgres("central", PG_OLD)
+        "central-pg", work, central_ch, stores.postgres("central", PG_OLD)
     )
     central.env["LOOM_JWT_SECRET"] = CENTRAL_SECRET
     central.env["LOOM_INSTANCE_TRANSFER_INTERVAL_SECONDS"] = "2"
@@ -982,6 +1018,7 @@ def consolidate_postgres(stores: Stores, work: Path, base: str) -> None:
     # Postgres, its bytes a ClickHouse row the absorb's ClickHouse passes copy.
     _park(team.url, token, IN_CLICKHOUSE)
     team.stop()
+    sli_history_seed(ch, "umbrella")
     # By the central deployment's servers (`instance.absorb`), as the dashboard runs it; the
     # Postgres DSN carries its password, which the transfer keeps sealed.
     body = {
@@ -1043,6 +1080,7 @@ def consolidate_postgres(stores: Stores, work: Path, base: str) -> None:
         if "landed late" not in json.dumps(got):
             raise GateFailed(f"the write after the live pass did not land: {got}")
         print("✓ the unrestarted central deployment serves the absorbed org, history included")
+        sli_history_verify(central_ch, "umbrella")
     finally:
         central.stop()
     team.refuses()
