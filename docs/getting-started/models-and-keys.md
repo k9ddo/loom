@@ -275,12 +275,11 @@ memory, 4096 tokens below 24 GiB and more on a larger GPU, and `OLLAMA_CONTEXT_L
 `ollama serve` sets another. Ollama's `/v1/embeddings` cuts a longer input to fit with no
 error: its [embed API](https://docs.ollama.com/api/embed) truncates unless a request sets
 `truncate` to false, which that endpoint never does. Loom keeps its inputs within 0.8 of
-the limit. Without an API key Loom serves the fake embedder instead. The call is plain HTTP
-with no real key, so a namespace holding restricted content reaches a host other than
-`localhost` only when `LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` lists it, as in the
-[local LLM preset](#a-model-server-on-your-machine-no-api-key), which also covers
-reaching the host from a container. In the dashboard, choose **Other (OpenAI-compatible
-API)**.
+the limit. The call is plain HTTP with no real key, so a namespace holding restricted
+content reaches a host other than `localhost` only when
+`LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` lists it, as in the
+[local LLM preset](#a-model-server-on-your-machine-no-api-key), which also covers reaching
+the host from a container. In the dashboard, choose **Other (OpenAI-compatible API)**.
 
 Loom sends a query and a stored text to this endpoint as they are, with no instruction.
 The [model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) asks for one before a
