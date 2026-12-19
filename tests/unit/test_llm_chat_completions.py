@@ -342,78 +342,60 @@ def test_a_reply_cut_inside_its_reasoning_is_sent_once_more_with_room(monkeypatc
     assert sent[1]["max_tokens"] == 100 + settings.llm_hidden_reasoning_reserve_max
 
 
-def test_a_capped_judge_verdict_that_quotes_the_tag_is_not_starved() -> None:
+def _achat(model: str, replies: list[httpx.Response]) -> tuple[str, dict[str, int], list[dict]]:
+    """A bench judge's `achat` against `replies`, one per request: its text, its usage
+    and the requests it sent."""
     from bench.judges import achat
 
-    # Cut at the cap inside a value: the text is there, so no re-send.
-    verdict = '{"verdict": "no", "reason": "the answer stops at </think>'
     sent: list[dict] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
-        sent.append(json.loads(request.content))
-        return httpx.Response(200, json=_content(verdict, "length"))
-
-    async def run() -> tuple[str, dict[str, int]]:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            return await achat(client, "gpt-judge", "q", max_tokens=8, api_key="k")
-
-    assert asyncio.run(run())[0] == verdict
-    assert len(sent) == 1
-
-
-def test_a_judge_verdict_cut_inside_its_reasoning_is_sent_once_more_with_room() -> None:
-    from bench.judges import achat
-
-    replies = [
-        httpx.Response(200, json=_content("<think>weigh the answer against the", "length")),
-        httpx.Response(200, json=_content("yes")),
-    ]
-    sent: list[dict] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/chat/completions")
         sent.append(json.loads(request.content))
         return replies.pop(0)
 
     async def run() -> tuple[str, dict[str, int]]:
         async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            return await achat(client, "a-thinking-judge", "q", max_tokens=8, api_key="k")
+            return await achat(client, model, "q", max_tokens=8, api_key="k")
 
-    assert asyncio.run(run())[0] == "yes"
-    assert len(sent) == 2
-    cap = next(k for k in ("max_completion_tokens", "max_tokens") if k in sent[0])
-    assert sent[1][cap] > sent[0][cap] == 8
+    text, usage = asyncio.run(run())
+    return text, usage, sent
+
+
+def test_a_capped_judge_verdict_that_quotes_the_tag_is_not_starved() -> None:
+    # Cut at the cap inside a value: the text is there, so no re-send.
+    verdict = '{"verdict": "no", "reason": "the answer stops at </think>'
+    text, _usage, sent = _achat(
+        "gpt-judge", [httpx.Response(200, json=_content(verdict, "length"))]
+    )
+    assert text == verdict
+    assert len(sent) == 1
+
+
+def test_a_judge_verdict_cut_inside_its_reasoning_is_sent_once_more_with_room() -> None:
+    from server.settings import settings
+
+    cut = httpx.Response(200, json=_content("<think>weigh the answer against the", "length"))
+    text, _usage, sent = _achat(
+        "a-thinking-judge", [cut, httpx.Response(200, json=_content("yes"))]
+    )
+    assert text == "yes"
+    # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
+    assert [s["max_completion_tokens"] for s in sent] == [
+        8,
+        8 + settings.llm_hidden_reasoning_reserve_max,
+    ]
 
 
 def test_a_judge_verdict_after_a_reasoning_block_is_read_without_it() -> None:
-    from bench.judges import achat
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=_content("<think>weigh the answer</think>\n\nyes"))
-
-    async def run() -> tuple[str, dict[str, int]]:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            return await achat(client, "gpt-judge", "q", max_tokens=8, api_key="k")
-
-    assert asyncio.run(run()) == ("yes", {"prompt_tokens": 1, "completion_tokens": 1})
+    block = httpx.Response(200, json=_content("<think>weigh the answer</think>\n\nyes"))
+    text, usage, _sent = _achat("gpt-judge", [block])
+    assert (text, usage) == ("yes", {"prompt_tokens": 1, "completion_tokens": 1})
 
 
 def test_the_bench_judge_shapes_its_chat_request_with_this_wire() -> None:
-    from bench.judges import achat
-
-    sent: list[dict] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        sent.append(json.loads(request.content))
-        assert request.url.path.endswith("/chat/completions")
-        if len(sent) == 1:
-            return httpx.Response(400, json=_unsupported("temperature"))
-        return httpx.Response(200, json=_OK)
-
-    async def run() -> tuple[str, dict[str, int]]:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            return await achat(client, "gpt-judge", "q", max_tokens=8, api_key="k")
-
-    text, usage = asyncio.run(run())
+    refused = httpx.Response(400, json=_unsupported("temperature"))
+    text, usage, sent = _achat("gpt-judge", [refused, httpx.Response(200, json=_OK)])
     assert (text, usage) == ("ok", {"prompt_tokens": 1, "completion_tokens": 1})
     assert sent[0]["max_completion_tokens"] == 8 and sent[0]["temperature"] == 0.0
     assert "temperature" not in sent[1]

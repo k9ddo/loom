@@ -23,9 +23,9 @@ CAP_FIELD = "max_completion_tokens"
 
 
 def _answer(content: str) -> str:
-    """`content` after a reasoning block at its start: everything up to the first
-    `</think>` of a reply that opens with `<think>`, and nothing of one cut inside the
-    block. Any other reply is kept whole, since a `</think>` in it can quote the tag. The
+    """`content` without a reasoning block at its start: a reply that opens with `<think>`
+    loses everything up to the first `</think>`, and one cut inside the block reads as
+    empty. Any other reply is kept whole, since a `</think>` in it can quote the tag. The
     tags are literals so the judges that read replies here fingerprint them."""
     text = content.lstrip()
     if not text.startswith("<think>"):
