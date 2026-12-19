@@ -111,12 +111,12 @@ def test_the_span_prices_a_call_as_its_ledger_row_does() -> None:
     served model (here one the table prices) but costs what the ledger row does."""
     from types import SimpleNamespace
 
-    from server.llm.openai import _report
+    from server.llm.openai import Reply, _report
     from server.observability.cost_accumulator import LOCAL_MODEL_PRICE
 
     span = _FakeSpan()
     gen = genai._Generation(span, "gpt-4o-mini")
-    reply = SimpleNamespace(tokens_in=1000, tokens_out=500, cached_in=0, text="")
+    reply = Reply(text="", tokens_in=1000, tokens_out=500, cached_in=0, hidden=0, stop_reason="")
     _report(gen, LOCAL_MODEL_PRICE, SimpleNamespace(system="", user=""), reply)
     assert span.attrs["gen_ai.usage.cost"] == 0.0
 

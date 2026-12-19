@@ -12,8 +12,8 @@ report and the content capture.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar, Protocol
 
 import httpx
@@ -66,6 +66,18 @@ def is_starved(stop_reason: str, text: str) -> bool:
     """A reply that hit the cap with no visible text. A function rather than the property
     alone, so the judges that re-send such a reply can fingerprint it."""
     return stop_reason == "length" and not text.strip()
+
+
+def spent(replies: Sequence[Reply]) -> Reply:
+    """The last of a call's replies, its answer, counting the tokens of every request the
+    call sent: a starved reply and its re-send are both billed."""
+    return replace(
+        replies[-1],
+        tokens_in=sum(r.tokens_in for r in replies),
+        tokens_out=sum(r.tokens_out for r in replies),
+        cached_in=sum(r.cached_in for r in replies),
+        hidden=sum(r.hidden for r in replies),
+    )
 
 
 class Wire(Protocol):
@@ -278,17 +290,21 @@ async def _post(
     return r
 
 
-def _report(gen: Any, model: str, call: Call, reply: Reply) -> None:
-    """The call's cost to the ledger, and its usage and bounded content to its
-    span. Fail-quiet, so attribution never breaks the completion."""
+def _report(gen: Any, model: str, call: Call, *replies: Reply) -> None:
+    """The cost of each request the call sent to the ledger, and their summed usage and
+    the answer's bounded content to its span. Fail-quiet, so attribution never breaks
+    the completion."""
     try:
         from server.observability.cost_accumulator import is_priced, report_llm
 
-        # The prompt count includes the cached share, which bills at a discount,
-        # so the ledger takes the split.
-        report_llm(
-            model, reply.tokens_in - reply.cached_in, reply.tokens_out, cache_read=reply.cached_in
-        )
+        # One entry per request, since a long-context rate applies to one request's
+        # prompt. The prompt count includes the cached share, which bills at a
+        # discount, so the ledger takes the split.
+        for sent in replies:
+            report_llm(
+                model, sent.tokens_in - sent.cached_in, sent.tokens_out, cache_read=sent.cached_in
+            )
+        reply = spent(replies)
         gen.record_usage(
             reply.tokens_in,
             reply.tokens_out,
@@ -376,8 +392,9 @@ class OpenAILLMClient:
             # A failure after the retries (or a non-retryable one, or an
             # unreadable answer) marks the provider failing for /v1/health.
             with unavailable_after_retries(self.provider, self.model), recording(self._source):
-                reply = await self._send(call, who, gen)
-            _report(gen, self._price_model, call, reply)
+                replies = await self._send(call, who, gen)
+            _report(gen, self._price_model, call, *replies)
+        reply = spent(replies)
         return LLMResult(
             text=reply.text,
             tokens_in=reply.tokens_in,
@@ -388,10 +405,10 @@ class OpenAILLMClient:
             stop_reason=reply.stop_reason,
         )
 
-    async def _send(self, call: Call, who: customer.Customer, gen: Any) -> Reply:
-        """The reply after the retries. Within an attempt, a 400 that teaches the
-        model's traits re-sends the call without what it refused, and a reply
-        that reasoning starved is re-sent once with room."""
+    async def _send(self, call: Call, who: customer.Customer, gen: Any) -> tuple[Reply, ...]:
+        """The replies after the retries, the answer last. Within an attempt, a 400 that
+        teaches the model's traits re-sends the call without what it refused, and a
+        reply that reasoning starved is re-sent once with room, so both are returned."""
         client = _http_client()
         wire, model = self._wire, self.model
         url = f"{self._root().rstrip('/')}{wire.path}"
@@ -420,8 +437,8 @@ class OpenAILLMClient:
                         model, int(payload[cap_field]), reply.hidden
                     )
                     r = await _post(client, url, headers, payload)
-                    reply = self._read(url, r)
-                return reply
+                    return reply, self._read(url, r)
+                return (reply,)
         raise RuntimeError("LLM retry loop exited without result")
 
     def _read(self, url: str, r: httpx.Response) -> Reply:

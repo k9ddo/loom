@@ -5,8 +5,8 @@ judges (`bench/judges.py`) build their requests and read their replies with it. 
 `openai` provider speaks the Responses API (server/llm/openai.py); the call around
 either is shared there.
 
-A reply's text is the message content after any reasoning block the server left at its
-start (`_answer`); reasoning a server returns in its own field is never read.
+A reply's text is the message content after a leading `<think>` block (`_answer`);
+reasoning a server returns in its own field is never read.
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ CAP_FIELD = "max_completion_tokens"
 
 
 def _answer(content: str) -> str:
-    """`content` without a reasoning block at its start: a reply that opens with `<think>`
-    loses everything up to the first `</think>`, and one cut inside the block reads as
-    empty. Any other reply is kept whole, since a `</think>` in it can quote the tag. The
-    tags are literals so the judges that read replies here fingerprint them."""
+    """`content` without a leading `<think>` block: a reply that opens with `<think>` loses
+    everything up to the first `</think>`, and one cut inside the block reads as empty.
+    Any other reply is kept whole, since a `</think>` in it can quote the tag. The tags
+    are literals so the judges that read replies here fingerprint them."""
     text = content.lstrip()
     if not text.startswith("<think>"):
         return content

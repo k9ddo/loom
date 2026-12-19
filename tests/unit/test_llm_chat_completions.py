@@ -3,12 +3,13 @@ each model's request shape from its refusals, through the same call as the OpenA
 client: a refused field is dropped and never sent again, a refused effort settles on
 the lowest one the model lists, and reasoning tokens the model reports become room over
 the caller's cap. No model name decides any of it. A reply's text is what follows a
-leading reasoning block, for the client and for a bench judge's verdict alike, and a
+leading `<think>` block, for the client and for a bench judge's verdict alike, and a
 reply cut inside that block is sent once more with room."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 
 import httpx
@@ -17,6 +18,7 @@ import pytest
 from server.llm import openai as oa
 from server.llm import traits
 from server.llm.chat_completions import ChatCompletions
+from server.llm.client import LLMResult
 from server.llm.local import LocalLLMClient
 
 _OK = {
@@ -66,16 +68,16 @@ class _Resp:
 
 
 def _complete(model: str, monkeypatch, responses: list[_Resp], calls: int = 1) -> list[dict]:
-    sent, _texts = _complete_texts(model, monkeypatch, responses, calls)
+    sent, _results = _complete_results(model, monkeypatch, responses, calls)
     return sent
 
 
-def _complete_texts(
+def _complete_results(
     model: str, monkeypatch, responses: list[_Resp], calls: int = 1
-) -> tuple[list[dict], list[str]]:
-    """The requests `calls` completions sent, and each completion's text."""
+) -> tuple[list[dict], list[LLMResult]]:
+    """The requests `calls` completions sent, and each completion's result."""
     sent: list[dict] = []
-    texts: list[str] = []
+    results: list[LLMResult] = []
 
     class _Client:
         async def post(self, url, headers=None, json=None, **_kw):
@@ -87,8 +89,8 @@ def _complete_texts(
     monkeypatch.setattr(oa, "_raise_for_status", lambda r, _label: r.raise_for_status())
     client = LocalLLMClient(model)
     for _ in range(calls):
-        texts.append(asyncio.run(client.complete("s", "u", max_tokens=100)).text)
-    return sent, texts
+        results.append(asyncio.run(client.complete("s", "u", max_tokens=100)))
+    return sent, results
 
 
 def test_a_model_that_refuses_temperature_learns_it_once(monkeypatch) -> None:
@@ -284,10 +286,10 @@ def test_the_reply_reads_text_usage_and_stop_reason() -> None:
     assert (reply.cached_in, reply.hidden, reply.stop_reason) == (50, 4, "content_filter")
 
 
-def _content(text: str, finish: str = "stop") -> dict:
+def _content(text: str, finish: str = "stop", usage: dict | None = None) -> dict:
     return {
         "choices": [{"message": {"content": text}, "finish_reason": finish}],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        "usage": usage or {"prompt_tokens": 1, "completion_tokens": 1},
     }
 
 
@@ -319,6 +321,8 @@ def test_a_reasoning_block_left_in_the_content_is_not_the_answer(content: str, a
         # A thinking-only Qwen3 build: its chat template opens the block in the prompt,
         # so the reply holds the reasoning with no opening tag (as Ollama returned it).
         "We are given a query and three passages.\n</think>\n\n2,3,1",
+        # Another tag: the bench reader that asks for a <thinking> block strips it itself.
+        "<thinking>weigh the passages</thinking>\n\n2,3,1",
     ],
 )
 def test_a_reply_that_does_not_open_with_the_tag_is_kept_whole(content: str) -> None:
@@ -345,13 +349,59 @@ def test_a_capped_reply_with_only_reasoning_is_sent_once_more_with_room(
     from server.settings import settings
 
     cut = _Resp(200, _content(content, "length"))
-    sent, texts = _complete_texts("a-thinking-model", monkeypatch, [cut, _Resp(200, _OK)])
-    assert texts == ["ok"]
+    sent, results = _complete_results("a-thinking-model", monkeypatch, [cut, _Resp(200, _OK)])
+    assert [r.text for r in results] == ["ok"]
     # The re-send adds the whole reserve ceiling to the cap.
     assert [s["max_tokens"] for s in sent] == [
         100,
         100 + settings.llm_hidden_reasoning_reserve_max,
     ]
+
+
+def test_a_re_sent_reply_counts_both_requests(monkeypatch) -> None:
+    from server.observability import cost_accumulator
+
+    class Span:
+        def __init__(self) -> None:
+            self.usage: dict = {}
+
+        def record_usage(self, tokens_in: int, tokens_out: int, **kw) -> None:
+            self.usage = {"tokens_in": tokens_in, "tokens_out": tokens_out, **kw}
+
+        def record_content(self, **_kw) -> None:
+            pass
+
+        def note_attempt(self) -> None:
+            pass
+
+    span = Span()
+
+    @contextlib.contextmanager
+    def generation_span(**_kw):
+        yield span
+
+    def usage(prompt: int, completion: int, cached: int, reasoning: int) -> dict:
+        return {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "prompt_tokens_details": {"cached_tokens": cached},
+            "completion_tokens_details": {"reasoning_tokens": reasoning},
+        }
+
+    monkeypatch.setattr("server.observability.genai.generation_span", generation_span)
+    starved = _Resp(200, _content("", "length", usage(40, 100, 30, 100)))
+    answer = _Resp(200, _content("ok", "stop", usage(40, 7, 30, 5)))
+    with cost_accumulator.isolated_op() as acc:
+        sent, (result,) = _complete_results("a-thinking-model", monkeypatch, [starved, answer])
+    assert len(sent) == 2
+    # The answer's text and stop reason, both requests' tokens.
+    assert (result.text, result.stop_reason) == ("ok", "stop")
+    assert (result.tokens_in, result.tokens_out, result.cached_input_tokens) == (80, 107, 60)
+    # One ledger entry per request.
+    assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 80, 107)
+    assert acc.llm_cache_read_tokens == 60
+    assert (span.usage["tokens_in"], span.usage["tokens_out"]) == (80, 107)
+    assert span.usage["cached_input_tokens"] == 60
 
 
 def _achat(model: str, replies: list[httpx.Response]) -> tuple[str, dict[str, int], list[dict]]:
@@ -362,7 +412,7 @@ def _achat(model: str, replies: list[httpx.Response]) -> tuple[str, dict[str, in
     sent: list[dict] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/chat/completions")
+        assert request.url.path.endswith(("/chat/completions", "/v1/messages"))
         sent.append(json.loads(request.content))
         return replies.pop(0)
 
@@ -397,6 +447,46 @@ def test_a_judge_verdict_cut_inside_its_reasoning_is_sent_once_more_with_room() 
         8,
         8 + settings.llm_hidden_reasoning_reserve_max,
     ]
+
+
+_THINKING_STARVED = {
+    "content": [{"type": "thinking", "thinking": "weigh the answer"}],
+    "stop_reason": "max_tokens",
+    "usage": {
+        "input_tokens": 40,
+        "output_tokens": 8,
+        "output_tokens_details": {"thinking_tokens": 8},
+    },
+}
+_THINKING_ANSWER = {
+    "content": [{"type": "thinking", "thinking": "weigh"}, {"type": "text", "text": "yes"}],
+    "stop_reason": "end_turn",
+    "usage": {"input_tokens": 40, "output_tokens": 3},
+}
+
+
+@pytest.mark.parametrize(
+    ("model", "starved", "answer", "cap_field"),
+    [
+        (
+            "a-thinking-judge",
+            _content("", "length", {"prompt_tokens": 40, "completion_tokens": 8}),
+            _content("yes", "stop", {"prompt_tokens": 40, "completion_tokens": 3}),
+            "max_completion_tokens",
+        ),
+        ("claude-thinking-judge", _THINKING_STARVED, _THINKING_ANSWER, "max_tokens"),
+    ],
+    ids=["chat-completions", "messages"],
+)
+def test_a_re_sent_judge_verdict_counts_both_requests(
+    model: str, starved: dict, answer: dict, cap_field: str
+) -> None:
+    from server.settings import settings
+
+    replies = [httpx.Response(200, json=starved), httpx.Response(200, json=answer)]
+    text, usage, sent = _achat(model, replies)
+    assert (text, usage) == ("yes", {"prompt_tokens": 80, "completion_tokens": 11})
+    assert [s[cap_field] for s in sent] == [8, 8 + settings.llm_hidden_reasoning_reserve_max]
 
 
 def test_a_judge_verdict_after_a_reasoning_block_is_read_without_it() -> None:

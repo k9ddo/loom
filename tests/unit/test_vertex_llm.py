@@ -461,6 +461,8 @@ async def test_empty_token_limited_reply_counts_both_completions_before_returnin
     )
     assert second > first == 20
     assert result.text == "answer"
+    # The result counts both sends, as the ledger does.
+    assert (result.tokens_in, result.tokens_out, result.cached_input_tokens) == (120, 22, 40)
     assert usage.llm_calls == 2
     assert usage.llm_output_tokens == 22
 

@@ -20,7 +20,7 @@ from server.llm import customer, traits, vertex_auth
 from server.llm._retry import retrying
 from server.llm.client import LLMResult
 from server.llm.json_text import strip_code_fence
-from server.llm.openai import Call, Reply, _report
+from server.llm.openai import Call, Reply, _report, spent
 from server.observability import cost_accumulator
 from server.observability.genai import generation_span
 from server.observability.provider_health import recording
@@ -250,8 +250,9 @@ class VertexLLMClient:
                 cap = traits.output_cap(self.model, call.max_tokens)
                 reply = await self._send(call, cap, response_options, deadline)
                 if reply.starved and reply.hidden:
+                    # Each send books its own ledger entry; the result counts both.
                     cap = traits.starved_cap(self.model, call.max_tokens, reply.hidden)
-                    reply = await self._send(call, cap, response_options, deadline)
+                    reply = spent((reply, await self._send(call, cap, response_options, deadline)))
         return LLMResult(
             text=reply.text,
             tokens_in=reply.tokens_in,

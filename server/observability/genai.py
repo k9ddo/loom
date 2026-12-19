@@ -677,7 +677,10 @@ class _Generation:
         and the `cache_write_*` counts the share written to it (Anthropic
         only). The span's `gen_ai.usage.cost` prices the shares at the cache
         rates under the name the ledger row is booked under (`price_model`, else
-        the span's model) so it agrees with that row."""
+        the span's model) so it agrees with that row. A re-sent call's span counts
+        both requests' tokens at one prompt's rates, so where their summed prompt
+        passes a long-context threshold neither request passed, it reads higher
+        than the call's two ledger rows."""
         if self._span is None:
             return
         try:

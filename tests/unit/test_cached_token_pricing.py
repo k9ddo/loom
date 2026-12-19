@@ -483,6 +483,24 @@ async def test_openai_client_passes_the_cached_share_to_the_ledger(
     assert span["cached_input_tokens"] == 20000
 
 
+def test_each_request_of_a_re_sent_call_is_priced_on_its_own_prompt() -> None:
+    """A starved reply and its re-send are two requests: each 200,000-token prompt bills at
+    gpt-5.4's base rate, not the long-context rate their sum would cross, and the span
+    counts both."""
+    from server.llm import openai as openai_mod
+
+    starved = openai_mod.Reply("", 200_000, 1_000, 0, 1_000, "length")
+    answer = openai_mod.Reply("hi", 200_000, 2_000, 0, 500, "stop")
+    call = openai_mod.Call("sys", "user", 64, None, 0.0, "")
+    span: dict = {}
+    acc = cost.begin_op()
+    openai_mod._report(_Gen(span), "gpt-5.4", call, starved, answer)
+    base_in, base_out = cost.price_per_1k_tokens("gpt-5.4")
+    assert acc.llm_calls == 2
+    assert acc.cost_usd == pytest.approx(400 * base_in + 3 * base_out)
+    assert (span["tokens_in"], span["tokens_out"]) == (400_000, 3_000)
+
+
 @pytest.mark.parametrize(
     "model", ("claude-opus-4-8", "openai/gpt-6-luna", "anthropic/claude-haiku-5.5")
 )
