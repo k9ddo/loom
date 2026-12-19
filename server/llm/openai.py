@@ -12,8 +12,8 @@ report and the content capture.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, ClassVar, Protocol
 
 import httpx
@@ -73,18 +73,6 @@ def is_starved(stop_reason: str, text: str) -> bool:
     """A reply that hit the cap with no visible text. A function rather than the property
     alone, so the judges that re-send such a reply can fingerprint it."""
     return stop_reason == "length" and not text.strip()
-
-
-def spent(replies: Sequence[Reply]) -> Reply:
-    """The last of a call's replies, its answer, counting the tokens of every request the
-    call sent: a starved reply and its re-send are both billed."""
-    return replace(
-        replies[-1],
-        tokens_in=sum(r.tokens_in for r in replies),
-        tokens_out=sum(r.tokens_out for r in replies),
-        cached_in=sum(r.cached_in for r in replies),
-        hidden=sum(r.hidden for r in replies),
-    )
 
 
 class Wire(Protocol):

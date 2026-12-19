@@ -35,7 +35,7 @@ class Billed:
     """The usage of each request a call was billed for, and what the ledger booked."""
 
     # The price-table name the call reports under (`named_price`).
-    price: str
+    price_model: str
     sent: list[Usage] = field(default_factory=list)
     cost_usd: float = 0.0
 
@@ -49,7 +49,7 @@ class Billed:
             from server.observability.cost_accumulator import report_llm
 
             self.cost_usd += report_llm(
-                self.price,
+                self.price_model,
                 u.uncached_in,
                 u.tokens_out,
                 cache_read=u.cache_read,
@@ -75,7 +75,7 @@ class Billed:
             gen.record_usage(
                 total.tokens_in,
                 total.tokens_out,
-                priced=is_priced(self.price),
+                priced=is_priced(self.price_model),
                 cached_input_tokens=min(total.cache_read, total.tokens_in),
                 cache_write_5m_tokens=total.cache_write_5m,
                 cache_write_1h_tokens=total.cache_write_1h,

@@ -6,7 +6,8 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, ClassVar
 
 import httpx
@@ -20,7 +21,7 @@ from server.llm import customer, traits, vertex_auth
 from server.llm._retry import retrying
 from server.llm.client import LLMResult
 from server.llm.json_text import strip_code_fence
-from server.llm.openai import Call, Reply, _report, spent
+from server.llm.openai import Call, Reply, _report
 from server.observability import cost_accumulator
 from server.observability.genai import generation_span
 from server.observability.provider_health import recording
@@ -63,6 +64,18 @@ _SCHEMA_FIELDS = frozenset(
         "propertyOrdering",
     }
 )
+
+
+def spent(replies: Sequence[Reply]) -> Reply:
+    """The last of a call's replies, its answer, counting the tokens of every request the
+    call sent: a starved reply and its re-send are both billed."""
+    return replace(
+        replies[-1],
+        tokens_in=sum(r.tokens_in for r in replies),
+        tokens_out=sum(r.tokens_out for r in replies),
+        cached_in=sum(r.cached_in for r in replies),
+        hidden=sum(r.hidden for r in replies),
+    )
 
 
 def _check_schema(schema: object) -> None:

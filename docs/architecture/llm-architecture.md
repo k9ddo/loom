@@ -1003,7 +1003,7 @@ real providers. See [running benchmarks](../benchmarks/running.md).
 | Re-embed                  | `server/memory/app/reembed.py` (`reembed_all`)                                                                                |
 | Prompts                   | `server/memory/domain/extraction_prompts.py`, `server/memory/domain/search_prompts.py`                                        |
 | Prompt publishing         | `scripts/codegen/push_langfuse_prompts.py`                                                                                    |
-| Cost                      | `server/observability/cost_accumulator.py`, `server/observability/ledger.py`                                                  |
+| Cost                      | `server/llm/billing.py` (`Billed`), `server/observability/cost_accumulator.py`, `server/observability/ledger.py`              |
 | Provider problems         | `server/observability/problems.py`                                                                                            |
 
 ## Related
