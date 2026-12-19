@@ -1903,6 +1903,15 @@ class Report:
         self.left_out += copied.left_out
         self.replaced += copied.replaced
 
+    def not_copied(self) -> str:
+        """What the pass read and left out, for its report."""
+        skipped = ", ".join(f"{t} {n}" for t, n in self.skipped.items() if n) or "none"
+        return (
+            f"not copied: {self.left_out} deleted document heads an erasure reached; rows "
+            f"Postgres cannot store or may not index: {skipped}; orgs whose name Postgres "
+            f"cannot store, whose refusals are skipped: {self.unstorable_orgs}"
+        )
+
 
 # The default deadline of a pass's fingerprint reads (`--fingerprint-timeout`). One read
 # covers a whole partition: 20 million rows take about 6 s at 4 threads.

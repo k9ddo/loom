@@ -79,6 +79,57 @@ def test_retention_of_their_own_is_read_from_the_source_s_authority() -> None:
     ia._refuse_custom_retention(Rows([]), "loom", ["acme"], None)
 
 
+def _checked(side: Any = None) -> Any:
+    endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
+    return ia._Checked(
+        (object(), endpoint), (object(), endpoint), side, "d", ["acme"], ia._Telemetry("", "")
+    )
+
+
+def test_an_org_the_source_does_not_hold_refuses_before_the_landed_record_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typo would key a record no absorb of every org finds: `absorb` refuses it before it
+    reads this deployment's record of an earlier landing."""
+
+    def unheld(*args: Any) -> None:
+        raise ia.AbsorbRefused("unheld")
+
+    monkeypatch.setattr(ia, "_checked", lambda request, say: _checked())
+    monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
+    monkeypatch.setattr(ia, "_refuse_unheld", unheld)
+    monkeypatch.setattr(ia, "_move_row", lambda *args: pytest.fail("read the landed record"))
+    request = ia.Request(clickhouse="http://source:8123", orgs=["acmee"], dry_run=True)
+    with pytest.raises(ia.AbsorbRefused, match="unheld"):
+        ia.absorb(request, say=lambda line: None)
+
+
+@pytest.mark.parametrize("postgres", [False, True])
+def test_every_pass_refuses_a_person_the_source_revoked_outright(
+    monkeypatch: pytest.MonkeyPatch, postgres: bool
+) -> None:
+    """Each side's revocations are read from its authority: the two Postgres under the
+    Postgres authority, the two ClickHouse with ClickHouse alone."""
+    from server.cli import absorb_revocations
+
+    class Side:
+        def revocation_refusal(self, orgs: list[str]) -> str:
+            return "revoked on the source's Postgres"
+
+    def ch_refusal(*args: Any) -> str:
+        assert not postgres, "read the two Postgres"
+        return "revoked on the source's ClickHouse"
+
+    monkeypatch.setattr(ia, "_target_checks", lambda *args: None)
+    monkeypatch.setattr(ia, "_refuse_custom_retention", lambda *args: None)
+    monkeypatch.setattr(absorb_revocations, "ch_refusal", ch_refusal)
+    request = ia.Request(clickhouse="http://source:8123", dry_run=True)
+    checked = _checked(Side() if postgres else None)
+    store = "Postgres" if postgres else "ClickHouse"
+    with pytest.raises(ia.AbsorbRefused, match=f"revoked on the source's {store}"):
+        ia._preflight(request, checked, ["acme"], {}, False, lambda line: None)
+
+
 def test_a_rollback_deletes_the_absorbs_records_as_each_authority_stores_them() -> None:
     """The statements a rollback runs name the ledger's kind column and, under the Postgres
     authority, the job a transfer is, whose payload holds that column."""
@@ -127,7 +178,7 @@ def test_a_postgres_address_keeps_the_tls_parameters_a_managed_postgres_asks_for
         ("postgres://loom@h/loom?sslmode=require&sslkey=/k", "not sslkey"),
         ("postgres://loom@h/loom?sslmode=strict", "sslmode one of"),
         ("postgres://loom@h/loom?sslmode=require&sslmode=disable", "each parameter once"),
-        ("postgres://loom@h/loom#frag", "no query or fragment"),
+        ("postgres://loom@h/loom#frag", "with no fragment"),
     ],
 )
 def test_a_postgres_address_with_any_other_parameter_is_refused(given: str, why: str) -> None:

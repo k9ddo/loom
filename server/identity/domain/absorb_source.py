@@ -29,7 +29,7 @@ def _split(
     if parsed.scheme not in schemes or not parsed.hostname:
         raise BadAddress(f"a {shape}")
     if parsed.fragment or (parsed.query and not params):
-        raise BadAddress(f"a {shape}, with no query or fragment")
+        raise BadAddress(f"a {shape}, with no " + ("fragment" if params else "query or fragment"))
     if parsed.query:
         _check_params(parsed.query, shape, params)
     try:

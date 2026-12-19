@@ -144,10 +144,9 @@ def refusal(count: int, roots: Iterable[str], reloc: Relocation | None) -> str |
 
 
 def _beside(root: str) -> tuple[str, str]:
-    """A deployment's two roots, from either: its originals' and its offloads' beside it,
-    each of which an erasure deletes an org's objects under."""
-    base = root.removesuffix(OFFLOADS)
-    return base, base + OFFLOADS
+    """A deployment's two roots from its originals' root: that one and its offloads' beside
+    it, each of which an erasure deletes an org's objects under."""
+    return root, root + OFFLOADS
 
 
 def _overlap(a: str, b: str) -> bool:

@@ -6,7 +6,8 @@ Postgres holds the live state, ClickHouse the bulk, so the copy is one transacti
 deployment's Postgres: it copies each table's rows of the orgs, the tables a foreign key
 references first, checks each table by its row count and a sum of row hashes on both
 sides, copies again the originals the blob GC may have taken, and raises each sequence to
-the source's value, never lowering one, before it commits. Nothing of the orgs is visible
+the source's value, never lowering one, and copies the orgs' token revocations
+(`absorb_revocations`) before it commits. Nothing of the orgs is visible
 here until then, and once it is, the orgs' bots and accounts can act here. So nothing of
 the orgs is ever deleted here. The transaction also writes the absorb's row in
 `loom.absorb_copies`: the source's rows of the orgs in each carried table by count and
@@ -36,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from server.cli import absorb_objects, move_pg
+from server.cli import absorb_objects, absorb_revocations_pg, move_pg
 from server.cli.consolidate_ch import BOTS, CLEARED, Diverged
 from server.cli.move_ch import MoveRefused
 from server.cli.move_pg import PgTable
@@ -209,6 +210,7 @@ class PgAbsorbReport:
     partitions_added: int = 0
     sequences: int = 0
     objects: int = 0  # originals copied into this deployment's bucket
+    revocations: int = 0  # token revocations of the orgs (`absorb_revocations_pg.carry`)
     copied_before: bool = False  # an earlier run's copy, which the source still matches
 
     @property
@@ -662,6 +664,8 @@ async def absorb_postgres(
                 if relocation is not None:
                     await asyncio.to_thread(relocation.landed)
                 report.sequences = await _raise_sequences(src, dst)
+                # Last, as it holds the revocation counter until the commit.
+                report.revocations = await absorb_revocations_pg.carry(src, dst, orgs, bots)
         finally:
             await dst.execute(_PARTITION_UNLOCK)
     finally:

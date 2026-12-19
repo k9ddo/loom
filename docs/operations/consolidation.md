@@ -106,7 +106,7 @@ write of their grants.
 | One type on both          | both on ClickHouse, or both on ClickHouse and Postgres, whose Postgres the absorb reads with `--from-postgres`                                                                                                                                                                                                                                                                                                                                                                                      |
 | Orgs that are new here    | each team's org lands under its own name; to merge into an org that exists, or to rename one, use `loom instance merge`                                                                                                                                                                                                                                                                                                                                                                             |
 | No retention of their own | an org or namespace with its own retention is refused: this deployment's TTLs would apply its defaults until its reconcile ran                                                                                                                                                                                                                                                                                                                                                                      |
-| The team's root secret    | `--source-secret-file`: the credentials the team saved (repository tokens, source passwords) are sealed again here; a pass without it leaves them out, and a later pass with it, before the last, copies them again                                                                                                                                                                                                                                                                                 |
+| The team's root secret    | `--source-secret-file`: the credentials the team saved (repository tokens, source passwords) are sealed again here; a pass without it leaves them out, and a later pass with it copies them again, the last one included. Once the last pass's Postgres copy commits, the orgs are served here and nothing is copied again: its report names each table whose credentials to set again                                                                                                              |
 | A bucket for its objects  | an original or a context offload the team keeps as an object (`document_object_store: s3`) is copied, inside the store, into this deployment's bucket under its own prefix, before the row naming it lands: this deployment needs `document_s3_bucket`, credentials that read the team's bucket, and a prefix whose roots (the originals' and the offloads' beside them, `<prefix>-offloads`) neither hold nor sit under the team's, since an erasure deletes an org's objects by prefix under both |
 
 ```bash
@@ -139,8 +139,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   through those roll-ups. Read the source's `system.view_refreshes` for the failing
   refresh, let the views catch up, and run again. A run that stops resumes where it
   stopped; a run after the cutover copies nothing. Once no active org of the source is
-  left, the source records that it moved and refuses to start, from this release on: keep
-  its servers stopped rather than start an older image on its stores. Run
+  left, the source records that it moved and refuses to start; a build without
+  `loom deployment move` does not read that record, so keep its servers stopped rather
+  than start an older image on its stores. Run
   `loom deployment move --release-source` on it to undo that. The orgs' copied request
   rows read `ingested_at` 1970-01-01 here, in `sql_v1_agent_events` too: this deployment
   takes them at the epoch so that its own roll-ups do not count them a second time.
@@ -177,6 +178,12 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   own), then is absorbed. Source workers enrol here again, and their approvals are given
   again; a compiler-tier upload under way is uploaded again.
 
+- **Revocations.** The team's revocations of the orgs' end users, org admins and bots
+  land before their accounts do, so nobody the team revoked reaches the orgs here. A
+  person the team revoked outright, by name or by SCIM, names no org, and their
+  revocation spans the team's deployment: the absorb refuses until this deployment revokes
+  them too (`loom revoke-token --subject <subject>`, which revokes them in every org
+  here), or until the team's revocation lapses.
 - **What stays behind.** Tokens and sign-in sessions, which the source's keys signed:
   people sign in here again, and agents and bots take new tokens here. A bot whose name
   another org's bot holds here, or one that wields `platform_admin`, stays behind. Crawl

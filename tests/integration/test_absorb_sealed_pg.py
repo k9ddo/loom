@@ -4,7 +4,8 @@ and a push source's secret land sealed under this deployment's root, a source's 
 approval is cleared, the org's repositories are marked changed under this deployment's
 sequence, a machine identity whose name another org holds here stays behind, and the org's
 grants, groups with their members and collection tree land in this deployment's heads as
-the source held them, revoked, pending and deleted rows too; a value
+the source held them, revoked, pending and deleted rows too; the token revocations of the
+org and its bots land past this deployment's revocation counter; a value
 the source's root does not open refuses the copy and leaves nothing of it; a run that
 finds a copy an earlier run committed takes it while the source matches what the copy
 recorded, whatever this deployment wrote since, and refuses, deleting nothing on either
@@ -299,6 +300,95 @@ async def test_the_orgs_scim_tokens_land_revoked_ones_too(
     read = "SELECT org, token_hash, created_at, revoked_at FROM loom.org_scim_tokens"
     held = [tuple(r) for r in await _fetch(source, read + " WHERE org = $1 ORDER BY 2", ORG)]
     assert [tuple(r) for r in await _fetch(target, read + " ORDER BY 2")] == held
+
+
+async def test_the_orgs_revocations_land_past_this_deployments_revocation_counter(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The revocations that name the org or a bot it brings land in the copy's transaction,
+    each taking a seq past this deployment's counter, which its processes' delta reads
+    follow; another org's, a bot's whose name another org holds here and a lapsed one stay
+    behind, and a key revoked on both sides keeps both. A person the source revoked outright
+    refuses the absorb until this deployment revokes them too."""
+    import asyncpg
+
+    from server.cli import absorb_revocations_pg
+    from server.cli.consolidate_pg import held_bots
+
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    token = "0123456789abcdef0123456789abcdef"
+    insert = (
+        "INSERT INTO loom.revoked_tokens (kind, key, folded, issued_before, expires_at, "
+        "reason, version, seq) VALUES ($1, $2, lower($2), CASE WHEN $3 THEN now() END, "
+        "now() + $4 * interval '1 hour', $5, $6, $7)"
+    )
+    await _execute(
+        source,
+        *(
+            (insert, (kind, key, cut, hours, "", 2, n))
+            for n, (kind, key, cut, hours) in enumerate(
+                [
+                    ("subject_or_jti", f"{ORG}/user:u-1", False, 24),
+                    ("cutoff", f"{ORG}/user:u-2", True, 24),
+                    ("org_scim", f"{ORG}/bob@acme.example", False, 24),
+                    ("subject_or_jti", "sa:ci-bot", False, 1),
+                    ("subject_or_jti", token, False, 1),
+                    ("subject_or_jti", "other/user:u-1", False, 24),
+                    ("subject_or_jti", "sa:deploy-bot", False, 24),
+                    ("subject_or_jti", f"{ORG}/user:lapsed", False, -1),
+                ],
+                start=1,
+            )
+        ),
+    )
+    await _execute(
+        target,
+        ("INSERT INTO loom.revocation_seq (seq) VALUES (6)", ()),
+        (insert, ("subject_or_jti", "sa:ci-bot", True, 48, "rotated", 7, 5)),
+        (
+            "INSERT INTO loom.machine_identities (org, name, active) VALUES ('other', $1, true)",
+            ("deploy-bot",),
+        ),
+    )
+    person = (insert, ("scim", "ann@acme.example", False, 24, "", 1, 9))
+    await _execute(source, person)
+    src, dst = await asyncpg.connect(source), await asyncpg.connect(target)
+    try:
+        held = await held_bots(dst, [ORG])
+        why = await absorb_revocations_pg.refusal(src, dst, [ORG], held)
+        assert why is not None and "'ann@acme.example'" in why
+        await _execute(
+            target, (insert, ("subject_or_jti", "Ann@acme.example", False, 24, "", 1, 6))
+        )
+        assert await absorb_revocations_pg.refusal(src, dst, [ORG], held) is None
+    finally:
+        await src.close()
+        await dst.close()
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    report = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    assert report.revocations == 5
+    rows = await _fetch(
+        target,
+        "SELECT kind, key, issued_before IS NULL AS outright, reason, version, seq "
+        "FROM loom.revoked_tokens WHERE seq > 6 ORDER BY seq",
+    )
+    assert sorted((r["kind"], r["key"]) for r in rows) == sorted(
+        [
+            ("subject_or_jti", f"{ORG}/user:u-1"),
+            ("cutoff", f"{ORG}/user:u-2"),
+            ("org_scim", f"{ORG}/bob@acme.example"),
+            ("subject_or_jti", "sa:ci-bot"),
+            ("subject_or_jti", token),
+        ]
+    )
+    assert [r["seq"] for r in rows] == [7, 8, 9, 10, 11]
+    assert await _fetch(target, "SELECT seq FROM loom.revocation_seq") == [(11,)]
+    bot = next(r for r in rows if r["key"] == "sa:ci-bot")
+    assert (bot["outright"], bot["reason"], bot["version"]) == (True, "rotated", 8)
 
 
 async def test_a_value_the_source_root_does_not_open_refuses_the_copy(

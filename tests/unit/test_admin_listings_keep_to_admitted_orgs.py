@@ -431,7 +431,7 @@ async def test_the_statements_org_is_the_handlers_for_every_stored_key_form(
         )
     }
     assert in_statement == dict(named)
-    assert {key: revocation._key_org(key) for key, _ in _KEYS} == in_statement
+    assert {key: revocation.key_org(key) for key, _ in _KEYS} == in_statement
     by_handler = {
         (r["kind"], r["jti"]): r["org"]
         if r["kind"] == "org_admin"
@@ -602,7 +602,7 @@ def test_the_listing_reads_a_bot_from_a_subject_as_the_gate_does(
         **{prefix + subject: bot for subject, bot in _BOT_OF.items() for prefix in prefixes},
         _OA + "acme/sa:ci": "",
     }
-    assert {key: revocation._key_bot(key) for key in keys} == in_statement
+    assert {key: revocation.key_bot(key) for key in keys} == in_statement
 
 
 @needs_clickhouse

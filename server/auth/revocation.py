@@ -936,7 +936,7 @@ def _as_pattern(prefix: str) -> str:
 # else ''. It answers what `list_active` gives a row as `org` and what
 # `principals.org_of_end_user_revocation` gives its subject. An org admin removal's key
 # with no org to read, which no writer stores, answers NULL: it equals no org, so a
-# listing kept to a caller's orgs leaves the row out. `_key_org` reads it in Python.
+# listing kept to a caller's orgs leaves the row out. `key_org` reads it in Python.
 _NAMED_ORG = (
     "if(match(jti, {oa:String}), nullIf(extract(jti, {oa_re:String}), ''),"
     " extract(jti, {user_re:String}))"
@@ -956,7 +956,7 @@ _NAMED_ORG_PARAMS = {
 # (`authz.check_acted_for`). A row follows the org of the bot's registry row
 # (`loom.machine_identities`). An `sa:` subject the registry holds no row for is no bot's
 # and names no org: a person's own token is `sa:<name>-<6 hex>`, a name no bot may take.
-# `_key_bot` reads it in Python.
+# `key_bot` reads it in Python.
 _NAMED_BOT = "extract(lower(jti), {bot_re:String})"
 _NAMED_BOT_PARAMS = {
     "bot_re": f"^(?:{_as_pattern(CUTOFF_PREFIX)}|{_as_pattern(SCIM_PREFIX)})?sa:([^:]+)"
@@ -972,7 +972,7 @@ _REVOKER_PREFIXES = ("admin:", "process:", "human:")
 _REVOKER_BOT_PARAMS = {"by_re": f"^(?:{'|'.join(_REVOKER_PREFIXES)})?sa:([^:]+)"}
 
 
-def _key_org(key: str) -> str | None:
+def key_org(key: str) -> str | None:
     """`_NAMED_ORG` of a stored key, for the rows Postgres holds under its authority; an org
     SCIM token's revocation names its org as an org admin removal does."""
     for prefix, _kind in _ORG_KINDS:
@@ -989,7 +989,7 @@ def _bot_of(folded: str) -> str:
     return folded.removeprefix(SERVICE_ACCOUNT).partition(":")[0]
 
 
-def _key_bot(key: str) -> str:
+def key_bot(key: str) -> str:
     """`_NAMED_BOT` of a stored key."""
     return _bot_of(key.removeprefix(CUTOFF_PREFIX).removeprefix(SCIM_PREFIX).lower())
 
@@ -1037,12 +1037,12 @@ async def _pg_active(
 
 
 async def _of_orgs(rows: list[dict[str, Any]], orgs: Sequence[str]) -> list[dict[str, Any]]:
-    """`rows` without those that name an org not of `orgs` (`_key_org`) and those whose bot
+    """`rows` without those that name an org not of `orgs` (`key_org`) and those whose bot
     or revoker's bot the Postgres registry holds in an org not of `orgs`."""
     from server.auth import pg_machines
 
-    named = [r for r in rows if _key_org(str(r["jti"])) in ("", *orgs)]
-    pairs = [(_key_bot(str(r["jti"])), _revoker_bot(str(r["revoked_by"]))) for r in named]
+    named = [r for r in rows if key_org(str(r["jti"])) in ("", *orgs)]
+    pairs = [(key_bot(str(r["jti"])), _revoker_bot(str(r["revoked_by"]))) for r in named]
     held = await pg_machines.orgs_of(sorted({b for pair in pairs for b in pair} - {""}))
     return [
         r
@@ -1062,10 +1062,10 @@ async def named_orgs(subject: str | None = None, *, since: datetime | None = Non
         from server.auth import pg_machines
 
         rows = await _pg_active(subject, since, None)
-        bots = {_key_bot(str(r["jti"])) for r in rows}
+        bots = {key_bot(str(r["jti"])) for r in rows}
         bots |= {_revoker_bot(str(r["revoked_by"])) for r in rows}
         held = await pg_machines.orgs_of(sorted(bots - {""}))
-        named = {org for r in rows if (org := _key_org(str(r["jti"])))}
+        named = {org for r in rows if (org := key_org(str(r["jti"])))}
         return sorted(named | set(held.values()))
     where, params = _active_where(subject, since)
     rows = await get_client().query_all(

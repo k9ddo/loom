@@ -54,7 +54,8 @@ dashboard and the API ([absorb from the dashboard](consolidation.md#absorb-from-
   reads each store's migration ledger and refuses stores at another version, and it
   prepares the target with the same build. A deployment on an older release is
   [upgraded](upgrades.md) in place first, on the type it has: a ClickHouse deployment on
-  1.4 starts this release on its ClickHouse, then moves to ClickHouse and Postgres. A
+  the release line before upgrades on its ClickHouse, then moves to ClickHouse and
+  Postgres. A
   table rebuild that upgrade ran leaves its rollback copy, `loom.<table>_pre_rebuild`,
   on the source: the move copies the table and leaves the copy there.
 - **Stop every process of the source.** The move refuses while one serves (it reads
@@ -179,8 +180,8 @@ finds another epoch than its ClickHouse records and refuses to start.
 
 The source keeps its copy: nothing is deleted from it. It records the move and refuses to
 serve that copy from then on, naming the target, so two copies of one deployment never
-serve at once. Only this release and later read that record: keep the source's servers
-stopped rather than start an older image on its stores. To serve the source again (the
+serve at once. A build without `loom deployment move` does not read that record: keep the
+source's servers stopped rather than start an older image on its stores. To serve the source again (the
 target was thrown away, say):
 
 ```bash

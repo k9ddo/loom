@@ -255,11 +255,13 @@ async def switch(ch: Any, threads: int, *, apply: bool) -> int:
             flush=True,
         )
         if not report.deferred:
+            print(f"  {report.not_copied()}", flush=True)
             break
     else:
         raise Refused(
-            f"{report.deferred} scope(s) were left for another pass {_PASSES} times: their "
-            "server may hold rows an erasure removed; run the switch again"
+            f"{report.deferred} scopes or orgs' refusals were left for another pass "
+            f"{_PASSES} times: their server may hold rows an erasure removed; run the switch "
+            "again"
         )
     counts = await _switch_postgres(ch, deployment, epoch + 2)
     await _ch_write(ch, "postgres", epoch + 2, deployment)

@@ -402,10 +402,18 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
     sli, a = seen
     assert sli == ("sli", ("team_telemetry", "loom_telemetry"))
     assert a.after_copy == (frozenset(absorb_objects.CH_TABLES) if postgres else frozenset())
-    assert (a.commit is not None) == postgres
+    # Run before the identity tables: the Postgres copy, or with ClickHouse alone the copy
+    # of the orgs' token revocations.
+    assert a.commit is not None
     waits = "Postgres, the originals' rows, accounts" if postgres else "accounts"
     held = "bots, grants and sign-in links wait for the last run, with the source stopped"
     assert lines[-1] == f"  {waits}, {held}"
+    if not postgres:
+        from server.cli import absorb_revocations
+
+        monkeypatch.setattr(absorb_revocations, "carry_ch", lambda *args: 2)
+        a.commit()
+        assert lines[-1] == "  ✓ revoked_tokens: 2 revocation(s) of the orgs and their bots"
 
 
 @pytest.mark.parametrize("postgres", [False, True])

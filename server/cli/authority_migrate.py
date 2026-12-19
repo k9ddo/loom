@@ -169,12 +169,7 @@ async def _precopy(ch: Any, args: argparse.Namespace) -> int:
         f"sent in {report.seconds:.1f} s ({report.rate:.0f} rows/s copied), {report.added} "
         f"refusals new to Postgres; estimated size {estimate / 1e9:.2f} GB"
     )
-    skipped = ", ".join(f"{t} {n}" for t, n in report.skipped.items() if n) or "none"
-    print(
-        f"not copied: {report.left_out} deleted document heads an erasure reached; rows "
-        f"Postgres cannot store or may not index: {skipped}; orgs whose name Postgres "
-        f"cannot store, whose refusals are skipped: {report.unstorable_orgs}"
-    )
+    print(report.not_copied())
     print(
         f"copied with '-': {report.replaced} refusals read with text Postgres cannot store "
         "in a column no match reads, that column stored as '-' where new"

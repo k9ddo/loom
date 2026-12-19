@@ -289,8 +289,9 @@ instead of replacing:
   opened with it and sealed again under this one's (`secrets_at_rest.sealed_from`); the
   crawl approval names the source's scope and signing authority and is cleared. A pass
   without the source's secret leaves those values out, and its unit's record says so
-  (`UNSEALED`): a later pass with the secret copies the unit again, before the Postgres
-  copy commits, and refuses once it has, since the orgs are served here from then on. A bot is
+  (`UNSEALED`): a later pass with the secret copies the unit again until the Postgres copy
+  commits; from then on the orgs are served here, so the unit keeps how it was copied and
+  the pass names its table, whose credentials are set again here. A bot is
   keyed by name across the deployment, so one is copied only under a name no other org's
   bot holds here, and never one that wields platform_admin, which reaches every org, each
   judged by the version of it a read with `FINAL` keeps on the source: an older version of
@@ -455,6 +456,24 @@ instead of replacing:
   past the upgrade's copy and mirrors its namespaces a delivery behind. The Postgres copy
   carries the org's retention row (`org_retention`) with its other settings, and its own
   SCIM tokens (`org_scim_tokens`, hashes, revoked ones too) with its sign-in connection.
+- **Token revocations** (`server/cli/absorb_revocations.py`). `loom.revoked_tokens` has no
+  org column, so the absorb reads which org a key names as the source's own listing does
+  (an end user's `<org>/user:<id>` under its own key, an operator cutoff's or SCIM's, an
+  org admin removal, an org SCIM deactivation) and which bot, and copies the unexpired
+  rows of the orgs and of the bots it carries before the identity tables: in the last
+  pass's Postgres transaction under the Postgres authority, last, as each row takes the
+  next revocation seq that this deployment's delta reads follow; with ClickHouse alone,
+  just before the first identity table, in each last pass. A key this deployment revokes
+  already keeps both revocations: outright when either is, else the later cutoff, and the
+  later expiry. A cutoff that names neither ends tokens the source's keys signed, which do
+  not verify here, and an `sa:` subject of no bot it carries is a token the source minted
+  or another org's bot here, so both stay behind; a token id of Loom's form is copied, as
+  it revokes nothing else here and an org's own issuer may mint one. A subject revoked
+  outright that names no org (a person, by an operator or by SCIM, or another issuer's
+  token id) spans the source deployment: every pass refuses until this deployment revokes
+  it outright too, which revokes it in every org here, or until it lapses. A copy would
+  decide that for this deployment's other orgs, and leaving it behind would let the
+  person sign in here again.
 
 ## Tests
 

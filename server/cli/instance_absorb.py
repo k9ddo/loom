@@ -420,6 +420,7 @@ def _preflight(
     resuming = bool(done) or copied
     _target_checks(dst, target.database, orgs, resuming)
     _refuse_custom_retention(src, source.database, orgs, side)
+    _refuse_unrevoked(checked, orgs)
     found = {"ClickHouse": _bucket_objects(src, source.database, orgs)}
     if side is not None:
         found["Postgres"] = side.check(orgs, resuming)
@@ -433,6 +434,20 @@ def _preflight(
     sli = checked.telemetry.there
     _plan(src, source, orgs, request, resuming, say, sli=sli, postgres=side is not None)
     return side.plan(orgs, request.live, copied) if side is not None else {}
+
+
+def _refuse_unrevoked(checked: _Checked, orgs: list[str]) -> None:
+    """Refuse while the source revokes outright a subject that names no org and this
+    deployment does not (`absorb_revocations.refusal`), each side read from its authority."""
+    from server.cli import absorb_revocations as ar
+
+    (src, source), (dst, target), side = checked.there, checked.here, checked.pg_side
+    if side is not None:
+        why = side.revocation_refusal(orgs)
+    else:
+        why = ar.ch_refusal(src, source.database, dst, target.database, orgs)
+    if why:
+        raise AbsorbRefused(why)
 
 
 @dataclass
@@ -483,6 +498,8 @@ class _Landing:
             # Every last pass: a copy recorded already is checked against the source again.
             a.commit = lambda: side.copy(a, reseal)
             a.after_copy = frozenset(absorb_objects.CH_TABLES)
+        else:
+            a.commit = lambda: self._revocations(say)
         if not request.live:
             self._settle(say, stop)
         row = self._row(request, source, target)
@@ -510,6 +527,15 @@ class _Landing:
         _record_move(dst, target.database, landed, say)
         self.fence.write(landed, orgs)
         return Outcome(orgs, rows=report.rows, landed=True)
+
+    def _revocations(self, say: Say) -> None:
+        """With ClickHouse alone, copy the orgs' token revocations before the identity
+        tables land (`absorb_revocations.carry_ch`); each last pass copies them again."""
+        from server.cli import absorb_revocations as ar
+
+        (src, source), (dst, target) = self.there, self.here
+        n = ar.carry_ch(src, source.database, dst, target.database, self.orgs)
+        say(f"  ✓ revoked_tokens: {n:,} revocation(s) of the orgs and their bots")
 
     def _settle(self, say: Say, stop: Callable[[], bool]) -> None:
         """Wait, before a last pass copies, until the source's roll-ups fold what its
@@ -615,8 +641,6 @@ class _PgSide:
     say: Say = print
 
     def _run(self, work: Any) -> Any:
-        import asyncio
-
         from server.cli import move_pg
 
         async def go() -> Any:
@@ -633,17 +657,14 @@ class _PgSide:
         except OSError as e:
             raise AbsorbRefused(f"a Postgres could not be reached: {e}") from None
 
-    def orgs(self) -> list[str]:
-        """Every org the source's Postgres holds namespaces of."""
-        import asyncio
-
-        from server.cli import consolidate_pg as cp
+    def _on_source(self, work: Any) -> Any:
+        """`work` run on a connection to the source's Postgres alone."""
         from server.cli import move_pg
 
-        async def go() -> list[str]:
+        async def go() -> Any:
             conn = await move_pg.connect(str(self.dsn), password=self.password)
             try:
-                return await cp.source_orgs(conn)
+                return await work(conn)
             finally:
                 await conn.close()
 
@@ -651,31 +672,39 @@ class _PgSide:
             return asyncio.run(go())
         except OSError as e:
             raise AbsorbRefused(f"the source's Postgres could not be reached: {e}") from None
+
+    def orgs(self) -> list[str]:
+        """Every org the source's Postgres holds namespaces of."""
+        from server.cli import consolidate_pg as cp
+
+        got: list[str] = self._on_source(cp.source_orgs)
+        return got
 
     def own_retention(self, orgs: list[str]) -> list[str]:
         """The orgs and namespaces of `orgs` with retention of their own in the source's
         Postgres (`consolidate_pg.own_retention`)."""
-        import asyncio
-
         from server.cli import consolidate_pg as cp
-        from server.cli import move_pg
 
-        async def go() -> list[str]:
-            conn = await move_pg.connect(str(self.dsn), password=self.password)
-            try:
-                return await cp.own_retention(conn, orgs)
-            finally:
-                await conn.close()
+        async def work(conn: Any) -> list[str]:
+            return await cp.own_retention(conn, orgs)
 
-        try:
-            return asyncio.run(go())
-        except OSError as e:
-            raise AbsorbRefused(f"the source's Postgres could not be reached: {e}") from None
+        got: list[str] = self._on_source(work)
+        return got
+
+    def revocation_refusal(self, orgs: list[str]) -> str | None:
+        """`absorb_revocations.refusal` over the source's Postgres and this one."""
+        from server.cli import absorb_revocations_pg
+        from server.cli import consolidate_pg as cp
+
+        async def work(src: Any, here: Any) -> str | None:
+            held = await cp.held_bots(here, orgs)
+            return await absorb_revocations_pg.refusal(src, here, orgs, held)
+
+        why: str | None = self._run(work)
+        return why
 
     def copied(self, absorb_id: str) -> bool:
         """Whether the absorb's Postgres copy committed on this deployment's Postgres."""
-        import asyncio
-
         from server.cli import consolidate_pg as cp
         from server.cli import move_pg
 
@@ -693,8 +722,6 @@ class _PgSide:
 
     def drop_worker_state(self, orgs: list[str]) -> int:
         """Delete the vector state this deployment's workers wrote of `orgs`."""
-        import asyncio
-
         from server.cli import consolidate_pg as cp
         from server.cli import move_pg
 
@@ -764,8 +791,6 @@ class _PgSide:
         """The Postgres copy, which records itself in this deployment's Postgres in its own
         transaction (`loom.absorb_copies`); from then on no unit deletes a row of the orgs
         here (`Absorb.committed`)."""
-        import asyncio
-
         from server.cli import consolidate_pg as cp
         from server.cli.move_ch import MoveRefused
 
@@ -792,9 +817,10 @@ class _PgSide:
             )
             return
         a.progress(
-            f"  ✓ postgres: {report.rows:,} rows in one transaction, "
-            f"{report.partitions_added} journal partition(s) added, "
-            f"{report.objects:,} object(s) copied into this deployment's bucket"
+            f"  ✓ postgres: {report.rows:,} rows and {report.revocations:,} token "
+            f"revocation(s) in one transaction, {report.partitions_added} journal "
+            f"partition(s) added, {report.objects:,} object(s) copied into this deployment's "
+            "bucket"
         )
 
 
