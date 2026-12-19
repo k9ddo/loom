@@ -169,8 +169,10 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
 - **What stays behind.** Tokens and sign-in sessions, which the source's keys signed:
   people sign in here again, and agents and bots take new tokens here. A bot whose name
   another org's bot holds here, or one that wields `platform_admin`, stays behind. Crawl
-  approvals are cleared, so each crawled source is approved again. Caches, leases and the
-  source's own move records stay behind too.
+  approvals are cleared, so each crawled source is approved again. Caches, leases, the
+  source's own move records and its governance outbox stay behind too: the outbox's
+  records of removals serve restores of the source's own backups, so keep its stores for
+  as long as those backups.
 - **The audit trail.** Each copied audit row keeps its time and hash; this deployment's
   audit verifier reports the windows they land in as late inserts, not as tampering.
 

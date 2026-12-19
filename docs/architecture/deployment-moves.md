@@ -208,8 +208,11 @@ instead of replacing:
 
 - **Which tables.** Every table with an `org` column the live schema has, read from
   `system.columns`, as an org's erasure reads them, except `NOT_CARRIED`: the move's own
-  records, leases and claims of the source's processes, caches, request replays and
-  sign-in sessions. A KeeperMap table holds only leases and is skipped.
+  records, leases and claims of the source's processes, caches, request replays,
+  sign-in sessions and the governance outbox. The outbox's records of removals serve
+  restores of the source's own backups and are read in its commit order: a back-dated row
+  would land behind this deployment's reads, and a restore here holds none of the orgs'
+  rows from before the absorb. A KeeperMap table holds only leases and is skipped.
 - **Appending.** The orgs are new here (`held_orgs` refuses one this deployment holds),
   so their rows collide with none: ids are random, every content key starts with `org`,
   and accounts are rows of their org. Each source partition's rows of the orgs are read
@@ -320,7 +323,8 @@ instead of replacing:
   would land twice, and a security mirror the ClickHouse copy brings would stay behind its
   head; a records commit's unsent `record.publish` job refuses it too, while a finished
   one is carried); left behind (the source's sends, claims, enrolled workers, replays,
-  cache counters, sign-in state, upstream budgets and read-your-writes marks); or derived
+  cache counters, sign-in state, upstream budgets, read-your-writes marks and the
+  governance outbox, as in the ClickHouse copy); or derived
   (`task_counts`, and each org's mark in `code_repos_changes`, taken from this
   deployment's sequence so that every process reads the copied repositories). The copy
   needs the journal's hourly partitions for the rows' hours: its session holds the

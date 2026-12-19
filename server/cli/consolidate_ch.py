@@ -36,6 +36,10 @@ NOT_CARRIED: Mapping[str, str] = {
     "instance_transfers": "the source's own instance transfers",
     "instance_transfer_orgs": "the source's own instance transfers",
     "instance_transfer_parts": "the source's own instance transfers",
+    # Read in commit order by the source's own journal: a back-dated row landing here would
+    # sit behind this deployment's reads, and a restore here holds none of the orgs' rows
+    # from before the absorb for a record to take out again.
+    "governance_outbox": "the source's removal records, for restores of its own backups",
 }
 # Copied after the content tables, so nobody signs in to, or is granted, an org whose
 # content is still landing; in this order.
