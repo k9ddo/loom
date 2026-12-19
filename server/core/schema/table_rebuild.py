@@ -587,10 +587,11 @@ def guidance(
         )
     if live and pre is not None:
         # The post-swap delta copies bring the rows written to the old table in the seconds
-        # around the exchange: until they ran, dropping it would lose those. An erasure of
-        # the live table does not reach the old one, which a rollback brings back whole.
+        # around the exchange: until they ran, dropping it would lose those. An erasure does
+        # not clear the old table (a `code_*` one's waits on its stopped merges), which a
+        # rollback brings back whole.
         alone = f"rows written in the seconds around the exchange may be only in {pr}"
-        erasure = f"No erasure reaches {pr}: take this step before one runs"
+        erasure = f"An erasure does not clear {pr}: take this step before one runs"
         if settled is False:
             return (
                 f"swapped, then stopped before its post-swap delta copies: {alone}. "
@@ -616,7 +617,8 @@ def guidance(
     if pre:
         # The copies back bring the rows written to the new layout since the swap: until
         # they ran, dropping the copy would lose those rows. An erasure of the live table
-        # does not reach the copy, so a copy back after one would bring its rows back.
+        # reaches the copy only for a `code_*` table, so a copy back after one could bring
+        # its rows back.
         alone = f"rows written to the new layout since the swap may be only in {pr}"
         v = "<v>" if since is None else since
         resume = (

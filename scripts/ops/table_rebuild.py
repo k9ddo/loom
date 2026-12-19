@@ -110,6 +110,7 @@ from typing import Any
 if (_ROOT := str(Path(__file__).resolve().parents[2])) not in sys.path:  # run as a file
     sys.path.insert(0, _ROOT)
 
+from server.core.ch_writes import MAX_PARTITIONS_PER_INSERT
 from server.core.paths import MIGRATIONS_DIR
 from server.core.schema import table_rebuild as tr
 from server.core.schema.replicated_mergetree import (
@@ -207,14 +208,54 @@ def counts_agree(live: int, twin: int, written_since: int) -> bool:
 
 def newer_sql(live: str, copy: str, key: list[str], version: str) -> str:
     """The keys (`key`, the live table's sort key) whose rows `loom.<copy>` holds at a newer
-    `version` than `loom.<live>` holds for that key, or that `loom.<live>` lacks. Pure."""
+    `version` than `loom.<live>` holds for that key, or that `loom.<live>` lacks. One
+    aggregation over both tables, which spills to disk past 1 GiB. Pure."""
     ident = ", ".join(key)
     return (
-        f"SELECT DISTINCT {ident} FROM (SELECT {ident}, {version} AS v FROM loom.{copy}) AS c "
-        f"LEFT JOIN (SELECT {ident}, max({version}) AS newest, 1 AS present "
-        f"FROM loom.{live} GROUP BY {ident}) AS l USING ({ident}) "
-        "WHERE l.present = 0 OR c.v > l.newest SETTINGS join_use_nulls = 0"
+        f"SELECT {ident} FROM (SELECT {ident}, {version} AS v, 1 AS in_copy FROM loom.{copy} "
+        f"UNION ALL SELECT {ident}, {version} AS v, 0 AS in_copy FROM loom.{live}) "
+        f"GROUP BY {ident} HAVING countIf(in_copy = 0) = 0 "
+        "OR maxIf(v, in_copy = 1) > maxIf(v, in_copy = 0) "
+        "SETTINGS max_bytes_before_external_group_by = 1073741824"
     )
+
+
+def keys_in(key: list[str], keys: list[tuple[Any, ...]]) -> str:
+    """`key` IN the `keys` named as literals (`tr.key_literal`). Pure."""
+    lits = ", ".join("(" + ", ".join(tr.key_literal(v) for v in k) + ")" for k in keys)
+    return f"({', '.join(key)}) IN ({lits})"
+
+
+def copy_back(
+    ch: Any,
+    src: str,
+    dst: str,
+    partition_key: str,
+    where: str,
+    params: dict[str, Any] | None = None,
+) -> None:
+    """INSERT into `loom.<dst>` the rows of `loom.<src>` matching `where`, at most
+    `MAX_PARTITIONS_PER_INSERT` of `loom.<dst>`'s partitions (`partition_key`) to an INSERT:
+    ClickHouse refuses a block that spans more, a limit ClickHouse Cloud pins. The rows a
+    rollback copies back reach every partition written since the swap, all the namespaces
+    written to for an old layout partitioned by namespace, as `code_chunks` was."""
+    cols = tr.insertable_columns(ch, dst)
+    wheres = [where]
+    if partition_key.strip() not in ("", "tuple()"):
+        part = f"toString({partition_key})"
+        found = ch.query(
+            f"SELECT DISTINCT {part} FROM loom.{src} WHERE {where}",
+            parameters=params,
+            settings=tr.CONSISTENT,
+        ).result_rows
+        lits = [tr.sql_literal(r[0]) for r in found]
+        cap = MAX_PARTITIONS_PER_INSERT
+        wheres = [
+            f"({where}) AND {part} IN ({', '.join(lits[i : i + cap])})"
+            for i in range(0, len(lits), cap)
+        ]
+    for w in wheres:
+        ch.command(tr.copy_sql(src, dst, cols, w), parameters=params, settings=tr.CONSISTENT)
 
 
 def disk_refusal(table_bytes: int, free_bytes: float | None) -> str:
@@ -676,18 +717,17 @@ class Rebuild:
         # The rows at the last version too, which a version in seconds may still have been
         # taking at the exchange; a row copied twice is one the engine collapses.
         at = f"{self.version_int} >= {{v:UInt64}}"
-        sql = tr.copy_sql(self.pre, self.t, tr.insertable_columns(self.ch, self.t), at)
+        old = live if exchanged else kept  # the old layout, whichever name held it before
         # The second pass: writes in flight at the exchange, landed long since on a resume.
         for i in range(1 if exchanged else 2):
             if i:
                 time.sleep(self.a.settle_s)
             n = int(self.q(f"SELECT count() FROM loom.{self.pre} WHERE {at}", v=since)[0][0])
-            self.ch.command(sql, parameters={"v": since}, settings=tr.CONSISTENT)
+            copy_back(self.ch, self.pre, self.t, old.partition_key, at, {"v": since})
             self.rows_copied += n
             log("rows copied back:", n)
-        # The live table's key: the old layout's, whichever name held it before.
-        key = tr.key_columns((live if exchanged else kept).sorting_key)
-        log("keys the copy held newer, copied back:", self.copy_newer(key))
+        key = tr.key_columns(old.sorting_key)
+        log("keys the copy held newer, copied back:", self.copy_newer(key, old.partition_key))
         if left := self.q(newer_sql(self.t, self.pre, key, self.version_int)):
             log(
                 f"POSTCONDITION FAILED: loom.{self.pre} still holds {len(left)} key(s) at a newer "
@@ -703,21 +743,16 @@ class Rebuild:
         )
         return OK
 
-    def copy_newer(self, key: list[str]) -> int:
+    def copy_newer(self, key: list[str], partition_key: str) -> int:
         """Copy into the live table, the old layout again, the rows of each old key the
         new-layout copy holds at a newer version, or the live table lacks: a row written
         after the swap below the floor, as an edge that `memory.move` carries to a new key
         keeps its `created_at`. The keys come back first and each INSERT names them
         (`tr.REPAIR_BATCH`). How many keys."""
-        keys = self.q(newer_sql(self.t, self.pre, key, self.version_int))
-        ident, cols = ", ".join(key), tr.insertable_columns(self.ch, self.t)
+        keys = [tuple(k) for k in self.q(newer_sql(self.t, self.pre, key, self.version_int))]
         for i in range(0, len(keys), tr.REPAIR_BATCH):
-            batch = keys[i : i + tr.REPAIR_BATCH]
-            lits = ", ".join("(" + ", ".join(tr.key_literal(v) for v in k) + ")" for k in batch)
-            self.ch.command(
-                tr.copy_sql(self.pre, self.t, cols, f"({ident}) IN ({lits})"),
-                settings=tr.CONSISTENT,
-            )
+            where = keys_in(key, keys[i : i + tr.REPAIR_BATCH])
+            copy_back(self.ch, self.pre, self.t, partition_key, where)
         return len(keys)
 
     def drop_pre(self) -> int:

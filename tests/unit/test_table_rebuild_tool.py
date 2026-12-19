@@ -8,7 +8,9 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import signal
+import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -17,7 +19,7 @@ import pytest
 from scripts.ops import table_rebuild as tool
 from server.core.paths import REPO_ROOT
 from server.core.schema import table_rebuild as tr
-from tests.unit.clickhouse_local import CLICKHOUSE, run
+from tests.unit.clickhouse_local import CLICKHOUSE, ddl, run
 
 
 def test_batches_cover_a_part_in_offset_ranges() -> None:
@@ -32,7 +34,6 @@ def test_the_delta_is_every_part_not_copied_yet() -> None:
     assert tool.new_parts(now, {"all_1_1_0", "all_2_2_0"}) == {"all_1_3_1": 9, "all_4_4_0": 1}
 
 
-@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
 def test_the_rollback_reads_the_keys_its_copy_holds_newer() -> None:
     """After the floor copy, a row written after the swap below the floor is in the copy
@@ -56,6 +57,61 @@ def test_the_rollback_reads_the_keys_its_copy_holds_newer() -> None:
     assert sorted(r["k"] for r in run(setup, sql)) == ["b", "m", "z"]
 
 
+class _Local:
+    """The reads and statements `copy_back` sends, over clickhouse-local kept under `path`,
+    in the database `loom`, which the tool's client connects to."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Result:
+        found = run(["USE loom"], sql, parameters, path=self.path)
+        return _Result([tuple(r.values()) for r in found])
+
+    def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
+        run(["USE loom", stmt], "SELECT 1", parameters, path=self.path)
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_a_rollback_copies_back_to_a_layout_partitioned_by_namespace(tmp_path: Path) -> None:
+    """Before migration 165 `code_chunks` is partitioned by org and namespace, and ClickHouse
+    refuses an INSERT block that spans more than 100 partitions: the copies back of the
+    floor and of the keys the copy holds newer, a UUID among them, split by the live
+    table's partitions, and bring all 101 namespaces back."""
+    # The new layout, the rollback's copy after the exchange; the vector codec, which takes
+    # no empty vector, is not what this reads.
+    new = re.sub(r" CODEC\(Quantized\([^)]*\)\)", "", ddl("code_chunks"))
+    key = ["org", "namespace", "embedding_model", "path", "chunk_id"]
+    order = f"ORDER BY ({', '.join(key)})"
+    old = new.replace(order, f"PARTITION BY (org, namespace)\n{order}")
+    copy = new.replace("loom.code_chunks\n", "loom.code_chunks_pre_rebuild\n", 1)
+    assert old != new and copy != new
+    cols, version = [*key, "version"], "toUInt64(`version`)"
+
+    def rows(v: int) -> str:
+        return (
+            f"INSERT INTO loom.code_chunks_pre_rebuild ({', '.join(cols)}) SELECT 'o', "
+            f"concat('n', toString(number)), 'm', 'p', generateUUIDv4(), {v} FROM numbers(101)"
+        )
+
+    ch, src, dst = _Local(tmp_path), "code_chunks_pre_rebuild", "code_chunks"
+    run([old, copy, rows(10), rows(3)], "SELECT 1", path=tmp_path)
+    at = f"{version} >= {{v:UInt64}}"
+    with pytest.raises(AssertionError, match="TOO_MANY_PARTS"):  # as one INSERT
+        ch.command(tr.copy_sql(src, dst, cols, at), {"v": 5})
+    live = tr.live_layout(ch, dst)
+    assert live is not None and live.partition_key == "(org, namespace)"
+    tool.copy_back(ch, src, dst, live.partition_key, at, {"v": 5})
+    newer = tool.newer_sql(dst, src, key, version)
+    # The rows below the floor, under keys the live table lacks; the driver reads a UUID.
+    keys = [(*k[:4], uuid.UUID(k[4])) for k in ch.query(newer).result_rows]
+    assert len(keys) == 101
+    tool.copy_back(ch, src, dst, live.partition_key, tool.keys_in(key, keys))
+    assert ch.query(newer).result_rows == []
+    assert ch.query(f"SELECT count() FROM loom.{dst}").result_rows == [(202,)]
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
 def test_the_parts_come_in_insert_order() -> None:
     # As text a part of block 10 sorts before one of block 2; the copy reads by block number.
     setup = [
@@ -130,6 +186,7 @@ class _CH:
         # copies them unless `newer_stays`.
         self.newer: list[tuple[Any, ...]] = []
         self.newer_stays = False
+        self.partitions = 1  # of a partitioned table, that a copy back's rows reach
         self.fail_create = False
         self.mutation_count = 0
         self.uuids = iter(f"u{i}" for i in range(100))
@@ -138,7 +195,9 @@ class _CH:
         self.queries.append(sql)
         p = parameters or {}
         name = str(p.get("t", ""))
-        if "AS newest" in sql:
+        if "SELECT DISTINCT toString(" in sql:
+            return _Result([(f"p{i}",) for i in range(self.partitions)])
+        if "in_copy" in sql:  # the keys the copy holds newer
             return _Result(list(self.newer))
         if "name = '_migrations'" in sql:
             ledger = self.t.get("_migrations")
@@ -547,7 +606,7 @@ def _rollback_first(step: str) -> None:
     drop of the new-layout copy, then a new run."""
     assert "before its post-swap delta copies" in step
     order = [step.index(f"{flags}`") for flags in ("--rollback --yes", "--drop-pre-rebuild --yes")]
-    assert order == sorted(order) and " --yes` copies again. No erasure reaches" in step
+    assert order == sorted(order) and " --yes` copies again. An erasure does not clear" in step
 
 
 def test_a_signal_held_over_the_exchange_names_the_rollback_first(capsys: Any) -> None:
@@ -676,6 +735,23 @@ def test_a_rollback_copies_back_the_keys_its_copy_holds_newer(capsys: Any) -> No
     assert by_key[1].endswith(named + f"(('o', 'n', 'k{tr.REPAIR_BATCH - 1}'))")
 
 
+def test_a_rollback_names_at_most_a_hundred_partitions_to_an_insert(capsys: Any) -> None:
+    """The old layout partitioned: each copy back reads the partitions its rows reach under
+    the old layout's key and names at most 100 of them to an INSERT."""
+    old = tr.Layout(OLD.sorting_key, "(org, namespace)")
+    ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(old, 3))
+    ch.partitions, ch.newer = 150, [("o", "n", "k")]
+    assert _run(ch, "--rollback", "--yes") == tool.OK
+    assert "ROLLED BACK: loom" in capsys.readouterr().out
+    part = "toString((org, namespace))"
+    reads = [q for q in ch.queries if q.startswith(f"SELECT DISTINCT {part} FROM")]
+    copies = _copies_back(ch)
+    assert len(reads) == 3 and len(copies) == 6  # two floor passes and the key's copy
+    for c in copies:
+        named = c.split(f" AND {part} IN (", 1)[1]
+        assert named.count("'p") == (100 if "'p0'" in named else 50)
+
+
 def test_a_rollback_whose_copy_still_holds_a_newer_key_keeps_it(capsys: Any) -> None:
     ch = _CH(**_rolled_back_tables())
     ch.newer, ch.newer_stays = [("o", "n", "x")], True
@@ -792,7 +868,7 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     for settled in (True, False, None):
         swapped = tr.guidance("t", "run", True, None, False, settled=settled)
         assert swapped.endswith(
-            "No erasure reaches loom.t_pre_rebuild: take this step before one runs"
+            "An erasure does not clear loom.t_pre_rebuild: take this step before one runs"
         )
     assert "`run --restart --yes`" in g(False, True, None)
     assert "`run --restart --yes`" in g(False, False, None)
