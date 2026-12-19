@@ -451,6 +451,9 @@ def _move(args: argparse.Namespace) -> int:
         _check_targets(tgt, target, steps)
     if not args.allow_live:
         _check_stopped(source)
+    if steps.copy_clickhouse and source.clickhouse.kind == "server":
+        # Before anything is written: a source whose SLI roll-up is ambiguous refuses.
+        move_ch.telemetry_database(move_ch.connect(source.clickhouse), source.clickhouse.database)
     _prepare_targets(source, target, steps, resuming)
     move_id = _move_id(tgt, target, source)
     record = partial(_write_move, source=source, target=target, started=started, move_id=move_id)

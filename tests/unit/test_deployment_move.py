@@ -930,6 +930,27 @@ def _stores(
     monkeypatch.setattr(dm, "_moves", lambda client, database: [dict(r) for r in client.rows])
 
 
+def test_a_move_refuses_a_source_whose_sli_roll_up_is_ambiguous_before_it_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, target = _side(dm.CLICKHOUSE, "a"), _side(dm.CLICKHOUSE, "b")
+    views = _Views(_TWO)
+    by_host = {source.clickhouse.describe: views}
+    monkeypatch.setattr(dm.move_ch, "connect", lambda ep: by_host.get(ep.describe, _MoveStore()))
+    monkeypatch.setattr(dm, "_moves", lambda client, database: [])
+    monkeypatch.setattr(dm, "source_side", lambda: source)
+    monkeypatch.setattr(dm, "target_side", lambda args, src: target)
+    monkeypatch.setattr(dm, "check_version", lambda side: None)
+    monkeypatch.setattr(dm, "_check_targets", lambda *a: None)
+    monkeypatch.setattr(dm, "_check_stopped", lambda side: None)
+    prepared: list[Any] = []
+    monkeypatch.setattr(dm, "_prepare_targets", lambda *a: prepared.append(a))
+    args = type("Args", (), {"apply": True, "allow_live": False})()
+    with pytest.raises(MoveRefused, match="of t1, t2 all fold loom's ledger"):
+        dm._move(args)
+    assert prepared == []
+
+
 def test_a_rerun_after_the_target_recorded_the_move_writes_the_source_s_record_alone(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
