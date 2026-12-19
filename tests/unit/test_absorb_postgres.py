@@ -345,7 +345,7 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
     monkeypatch.setattr(absorb_objects, "here", lambda: None)
     monkeypatch.setattr(cc, "absorb_all", lambda a: seen.append(a) or cc.AbsorbReport())
     monkeypatch.setattr(
-        cc, "absorb_telemetry", lambda a, theirs, ours: seen.append(("sli", theirs, ours)) or None
+        cc, "absorb_telemetry", lambda a, roll_ups: seen.append(("sli", roll_ups)) or None
     )
     endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
     landing = ia._Landing(
@@ -363,7 +363,7 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
     landing.run(request, {}, {}, lines.append, lambda: False)
     # The SLI roll-up first, in a pass while the source serves too.
     sli, a = seen
-    assert sli == ("sli", "team_telemetry", "loom_telemetry")
+    assert sli == ("sli", ("team_telemetry", "loom_telemetry"))
     assert a.after_copy == (frozenset(absorb_objects.CH_TABLES) if postgres else frozenset())
     assert (a.commit is not None) == postgres
     waits = "Postgres, the originals' rows, accounts" if postgres else "accounts"

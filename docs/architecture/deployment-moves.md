@@ -270,9 +270,9 @@ instead of replacing:
   roll-up still behind then refuses the pass, since a ledger row its view had not folded
   would count in no roll-up of this deployment; the refusal names it, and a run once its
   views caught up goes on. A pass the instance transfers worker cuts off ends the wait as
-  it ends a copy, to resume. The pass then waits, up to three minutes, until each of the source's other
-  appending views refreshed at least `FOLD_LAG_S` after its last process stopped
-  (`move_ch.settle_roll_ups`), and names any still behind.
+  it ends a copy, to resume. The pass then waits, up to three minutes, until each of the
+  source's other appending views refreshed at least `FOLD_LAG_S` after its last process
+  stopped (`move_ch.settle_roll_ups`), and names any still behind.
 
 - **The SLI roll-up.** The orgs' rows of `sli_minute`, in the database beside each schema
   (as in a move), are content: each pass absorbs them first, so before the Postgres copy

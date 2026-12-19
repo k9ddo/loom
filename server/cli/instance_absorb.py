@@ -211,10 +211,16 @@ def _checked(request: Request, say: Say) -> _Checked:
 @dataclass(frozen=True)
 class _Telemetry:
     """The databases of the SLI roll-ups the schemas feed (`move_ch.telemetry_database`):
-    the source's, and this deployment's, which holds one wherever the source does."""
+    the source's, and this deployment's, which holds one wherever the source does
+    (`_check_roll_ups` refuses the rest)."""
 
     there: str | None
     here: str | None
+
+    def pair(self) -> tuple[str, str] | None:
+        """The source's roll-up database and this deployment's, which an absorb copies the
+        orgs' minutes between; None where the source holds no roll-up."""
+        return None if self.there is None or self.here is None else (self.there, self.here)
 
 
 def _check_roll_ups(src: Any, source_db: str, dst: Any, target_db: str) -> _Telemetry:
@@ -461,7 +467,7 @@ class _Landing:
         _record_move(dst, target.database, row, say)
         self._track_orgs(done, committed, say)
         try:
-            sli = cc.absorb_telemetry(a, self.telemetry.there, self.telemetry.here)
+            sli = cc.absorb_telemetry(a, self.telemetry.pair())
             report = cc.absorb_all(a)
             if sli:
                 report.tables[:0] = sli.tables

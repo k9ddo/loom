@@ -370,8 +370,9 @@ def _absorb_telemetry(a: cc.Absorb) -> cc.AbsorbReport | None:
     checks find it."""
     theirs = move_ch.telemetry_database(move_ch.connect(a.source), a.source.database)
     ours = move_ch.telemetry_database(move_ch.connect(a.target), a.target.database)
+    assert theirs is not None and ours is not None
     assert (theirs, ours) == (f"{a.source.database}_sli", f"{a.target.database}_sli")
-    return cc.absorb_telemetry(a, theirs, ours)
+    return cc.absorb_telemetry(a, (theirs, ours))
 
 
 def _refresh(endpoint: move_ch.Endpoint) -> None:
