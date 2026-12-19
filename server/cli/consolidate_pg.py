@@ -250,9 +250,9 @@ def sealed_columns() -> dict[str, dict[str, str]]:
     from server.cli.secrets import PG_SEALED, SEALED
 
     out: dict[str, dict[str, str]] = {}
-    for qualified, _keys, column, purpose, _filter in PG_SEALED:
+    for qualified, _keys, column, path, purpose, _filter in PG_SEALED:
         name = qualified.removeprefix("loom.")
-        if name in CARRIED:
+        if name in CARRIED and not path:
             out.setdefault(name, {})[column] = purpose
     for qualified, column, path, purpose, _filter in SEALED:
         name = qualified.removeprefix("loom.")
