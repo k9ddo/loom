@@ -107,6 +107,7 @@ CARRIED: frozenset[str] = frozenset(
         "shared_current",
         "shared_sources",
         "speaker_erasure_items",
+        "sso_links",
         "suite_drafts",
         "suite_result_sets",
         "suite_revisions",
