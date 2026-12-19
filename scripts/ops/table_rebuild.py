@@ -218,6 +218,9 @@ class Rebuild:
         self.version_int = f"toUInt64(`{self.version}`)"
         self.copied: set[str] = set()
         self.rows_copied = 0
+        # This run exchanged the tables, and then ran both post-swap delta copies: which parts
+        # of the old table those copied is known to this run alone (`copied`).
+        self.swapped = self.settled = False
         self.twin_uuid = ""
         self.live_meta: Any = None
         self.mod = 1
@@ -434,13 +437,28 @@ class Rebuild:
 
     def report_state(self) -> str:
         live, twin, pre = (tr.live_layout(self.ch, n) for n in (self.t, self.twin, self.pre))
-        return tr.guidance(
+        run = f"python -P -m scripts.ops.table_rebuild --table {self.t}"
+        state = tr.guidance(
             self.t,
-            f"python -P -m scripts.ops.table_rebuild --table {self.t}",
+            run,
             None if live is None else live == self.target,
             None if twin is None else twin == self.target,
             None if pre is None else pre == self.target,
             steps=bool(self.steps),
+        )
+        if live != self.target or pre is None or self.settled:
+            return state
+        # A row written in the seconds around the exchange may sit in the old table alone
+        # until the post-swap delta copies ran: dropping that table would lose it.
+        alone = f"rows written in the seconds around the exchange may be only in loom.{self.pre}"
+        if self.swapped:
+            return (
+                f"swapped, then stopped before its post-swap delta copies: {alone}, so "
+                f"`{run} --rollback --yes` brings them back; then run it again"
+            )
+        return (
+            f"{state}; keep it only once the run that swapped logged both `post-swap delta "
+            f"rows:` lines, else roll back first: {alone}"
         )
 
     # -- the run ------------------------------------------------------------
@@ -549,9 +567,11 @@ class Rebuild:
         self.run_steps(self.t)
         self.copy_new(self.t, self.twin)
         tr.swap_in(self.ch, self.t)
+        self.swapped = True
         for _ in range(2):
             time.sleep(self.a.settle_s)
             log("post-swap delta rows:", self.copy_new(self.pre, self.t))
+        self.settled = True
         # The old table holds every row written before the exchange, under the old key.
         self.run_steps(self.pre)
 

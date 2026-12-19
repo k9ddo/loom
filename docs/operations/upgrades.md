@@ -1289,6 +1289,15 @@ upgrade to v1.4.2 first with the [upgrade procedure](#upgrade-procedure), which 
    migration 257 adds, and the command migration 200's check names past a million turns
    needs the table migration 199 creates. After step 5, clear each with step 2's
    `loom migrate --target` from the new build, then run the dry run again until it passes.
+   Size the stop first: past a million turns, which this counts as migration 200 does,
+   the stop also lasts `loom lexical-stats-rebuild --backfill`, about 180 minutes per 100
+   million turns:
+
+   ```sql
+   SELECT sum(rows) FROM system.parts
+   WHERE active AND database = 'loom' AND table IN ('conversations', 'memory_evidence')
+   ```
+
    Under the Postgres authority, also list the unfinished erasures whose scope is a
    namespace list or of a type the new build does not know:
 

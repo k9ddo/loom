@@ -5,6 +5,7 @@ the image ships it."""
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import signal
@@ -481,6 +482,33 @@ def test_a_successful_rebuild_names_its_next_step_and_a_rollback_names_none(
     assert "nothing to do" in _next(capsys.readouterr().out)
 
 
+def test_a_run_stopped_before_its_post_swap_deltas_names_the_rollback_alone(
+    capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows written in the seconds around the exchange may be in the old table alone until
+    the post-swap delta copies ran, and which parts those copied is the swapping run's to
+    know: a run stopped between the exchange and them names the rollback, never the drop,
+    and a later run's report keeps the drop to a run that logged both deltas."""
+    copies = tool.Rebuild.copy_new
+
+    def stopped(self: Any, src: str, dst: str) -> int:
+        if src.endswith(tr.PRE_SUFFIX):
+            raise tr.Interrupted("SIGTERM")
+        return copies(self, src, dst)
+
+    monkeypatch.setattr(tool.Rebuild, "copy_new", stopped)
+    ch = _CH(code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == tr.INTERRUPTED
+    step = _next(capsys.readouterr().out)
+    assert "before its post-swap delta copies" in step and "--rollback --yes" in step
+    assert "--drop-pre-rebuild" not in step
+    later = tool.Rebuild(
+        ch, tool.parse(["--table", "code_test_facets", "--migrations-dir", REBUILD_FIXTURE])
+    ).report_state()
+    assert "--drop-pre-rebuild --yes" in later
+    assert "once the run that swapped logged both `post-swap delta rows:` lines" in later
+
+
 def test_the_next_step_follows_what_the_three_names_hold() -> None:
     g = lambda live, twin, pre: tr.guidance("t", "run", live, twin, pre)  # noqa: E731
     assert "RENAME TABLE loom.t_rebuild TO loom.t_pre_rebuild" in g(True, False, None)
@@ -540,30 +568,35 @@ def test_a_copy_never_names_a_computed_column() -> None:
     assert tr.insertable_columns(_Cols(), "t") == ["k", "d"]
 
 
+@functools.cache
+def _final_stage() -> str:
+    """The Dockerfile's last stage, the image's."""
+    return (REPO_ROOT / "Dockerfile").read_text().rsplit("\nFROM ", 1)[1]
+
+
 def _in_image(path: PurePosixPath) -> list[PurePosixPath]:
     """Where the final stage of the Dockerfile puts a build-context path, relative to its
-    WORKDIR: a destination ending in / takes a copied file's name, and a copied
+    WORKDIR, /app: a destination ending in / takes a copied file's name, and a copied
     directory's contents land under its destination."""
-    final = (REPO_ROOT / "Dockerfile").read_text().rsplit("\nFROM ", 1)[1]
     landed: list[PurePosixPath] = []
-    for line in final.splitlines():
+    for line in _final_stage().splitlines():
         words = line.split()
         if words[:1] != ["COPY"] or any(w.startswith("--from=") for w in words):
             continue
         *sources, dest = [w for w in words[1:] if not w.startswith("--")]
+        into = PurePosixPath(dest)
+        into = into.relative_to("/app") if into.is_absolute() else into
         for src in map(PurePosixPath, sources):
             if src == path:
-                landed.append(
-                    PurePosixPath(dest, path.name) if dest.endswith("/") else PurePosixPath(dest)
-                )
+                landed.append(into / path.name if dest.endswith("/") else into)
             elif src in path.parents:
-                landed.append(PurePosixPath(dest, path.relative_to(src)))
+                landed.append(into / path.relative_to(src))
     return landed
 
 
 def test_the_image_ships_the_tool_the_boot_refusal_names() -> None:
     # the boot refusal names TOOL; the image runs python -P -m on PYTHONPATH=/app, its WORKDIR
-    final = (REPO_ROOT / "Dockerfile").read_text().rsplit("\nFROM ", 1)[1]
+    final = _final_stage()
     assert "\nWORKDIR /app\n" in final and "PYTHONPATH=/app" in final
     module = PurePosixPath(tr.TOOL)
     for path in [module, *(package / "__init__.py" for package in module.parents[:-1])]:
