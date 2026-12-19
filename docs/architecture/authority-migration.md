@@ -13,15 +13,15 @@ cannot be undone.
 
 ## Status
 
-| Part                                                                                                                                                                                  | In this build |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| Preconditions, scope fingerprint, `--precopy`, `--status`                                                                                                                             | yes           |
-| The copy of the memory heads and their journal floors                                                                                                                                 | yes           |
-| The copy of `knowledge_heads`, `knowledge_datasets` and `memory_refusals`                                                                                                             | yes           |
-| A named refusal of a memory head too long for a Postgres index                                                                                                                        | no            |
-| `--apply` (freeze, fence, delta, switch) and `--abort`                                                                                                                                | no            |
-| The offline switch of a stopped deployment (`loom authority switch`), with the copy of `knowledge_heads`, `knowledge_datasets`, `memory_refusals`, `idempotency` and `erasure_ledger` | yes           |
-| `loom ch-setup` refusing on a `migrating` record                                                                                                                                      | no            |
+| Part                                                                                                                                               | In this build |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| Preconditions, scope fingerprint, `--precopy`, `--status`                                                                                          | yes           |
+| The copy of the memory heads and their journal floors                                                                                              | yes           |
+| The copy of `knowledge_heads`, `knowledge_datasets` and `memory_refusals`                                                                          | yes           |
+| A named refusal of a memory head too long for a Postgres index                                                                                     | no            |
+| `--apply` (freeze, fence, delta, switch) and `--abort`                                                                                             | no            |
+| The offline switch of a stopped deployment (`loom authority switch`), which copies `idempotency` and `erasure_ledger` beside the pre-copy's tables | yes           |
+| `loom ch-setup` refusing on a `migrating` record                                                                                                   | no            |
 
 A build refuses to boot, and a CLI command that connects to the stores for the org it
 writes refuses to run, on a ClickHouse record of an authority other than the configured
@@ -642,21 +642,15 @@ one. In order:
 1. **Checks.** The mover's settings checks, no live process of any build, no erasure that
    will still run (queued, in progress, or failed short of abandoned), no unfinished
    document ingestion, no TTL on the memory tables; it waits out the mutations of the
-   tables step 5 reads (an erasure's on `loom.documents`).
+   tables step 5 reads, as each pass waits out those of the tables it reads (an erasure's
+   on `loom.documents`).
 2. **Bind and mark**, as a first `--precopy` pass does.
 3. **Freeze.** ClickHouse records `migrating` at the next epoch, so a process that starts
    refuses.
-4. **Memory.** `--precopy`'s pass copies and verifies every scope that changed, again until
-   a pass leaves none for the next.
+4. **The copy.** `--precopy`'s pass copies and verifies every unit that changed: a scope's
+   memory heads and revisions, document heads and dataset catalog rows, and an org's
+   refusals. Passes run until one leaves none for the next.
 5. **One Postgres transaction**, into tables that must be empty:
-   - `knowledge_heads` from `loom.documents FINAL`, deleted sources too, each row encoded
-     as a commit encodes it (`pg_documents.encode_row`), `chunks_revision` and
-     `chunks_version` left NULL (the head serves the chunks of its revision); a source
-     whose uri or uploader Postgres cannot store stays in ClickHouse alone, as the
-     Postgres authority keeps it, and an org or namespace it cannot store refuses;
-   - `knowledge_datasets` from `loom.datasets FINAL`, the storable rows;
-   - `memory_refusals`, every row with the `unmarked` hints a Postgres write adds; text
-     Postgres cannot store refuses, since a refusal left behind would stop refusing;
    - `idempotency`, the stored answers unexpired at the read, as `done`;
    - `erasure_ledger`, the ended requests (completed or abandoned) in the ledger's days;
    - `scope_generations` at each namespace's highest revision seq, and each namespace's

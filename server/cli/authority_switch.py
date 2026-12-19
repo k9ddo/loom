@@ -11,12 +11,12 @@ the online migration's fencing: no ClickHouse user of its own, no user swap. In 
 2. binds the Postgres to the deployment and marks the copy in ClickHouse, as a first
    pre-copy pass does (`authority_mover.bind_postgres`, `authority_copy.mark`);
 3. freezes: ClickHouse records `migrating` one epoch up, so a process that starts refuses;
-4. copies the memory heads and revisions scope by scope, each verified
-   (`authority_mover.precopy`), until a pass leaves none for the next;
-5. in one Postgres transaction: the knowledge heads, the dataset catalog, the refusals, the
-   unexpired idempotency answers and the erasure ledger's ended requests; each namespace's
-   generation and journal floor at its highest seq; the authority record `postgres` two
-   epochs up; the mover's tables emptied;
+4. copies each scope's memory heads and revisions, document heads and dataset catalog rows,
+   and each org's refusals, each unit verified (`authority_mover.precopy`), until a pass
+   leaves none for the next;
+5. in one Postgres transaction: the unexpired idempotency answers and the erasure ledger's
+   ended requests; each namespace's generation and journal floor at its highest seq; the
+   authority record `postgres` two epochs up; the mover's tables emptied;
 6. ClickHouse records `postgres` at that epoch.
 
 A run cut off anywhere is run again: before 5 it binds and copies again (each pass copies
@@ -40,14 +40,12 @@ from server.cli._proc import run_interruptible
 PAGE = 1000
 # Pre-copy passes before the switch gives up on a scope left for the next pass.
 _PASSES = 5
-# The tables step 5 reads, whose mutations it waits out (an erasure's on the documents).
-SWITCHED = ("documents", "datasets", "memory_refusals", "idempotency", "erasure_requests")
+# The tables step 5 reads, whose mutations it waits out; each pre-copy pass waits out
+# those of the tables it reads.
+SWITCHED = ("idempotency", "erasure_requests")
 # Step 5's Postgres tables, which nothing else writes before the switch: each must be
 # empty when it starts.
 _FILLED = (
-    "knowledge_heads",
-    "knowledge_datasets",
-    "memory_refusals",
     "idempotency",
     "erasure_ledger",
     "scope_generations",
@@ -252,8 +250,8 @@ async def switch(ch: Any, threads: int, *, apply: bool) -> int:
     for n in range(1, _PASSES + 1):
         report = await mover.precopy(ch, threads)
         print(
-            f"→ memory pass {n}: {report.scopes} scopes, {report.rows} rows copied and "
-            f"verified in {report.seconds:.1f} s",
+            f"→ pass {n}: {report.scopes} scopes and {report.orgs} orgs' refusals, "
+            f"{report.rows} rows copied and verified in {report.seconds:.1f} s",
             flush=True,
         )
         if not report.deferred:
@@ -283,9 +281,6 @@ async def _switch_postgres(ch: Any, deployment: str, epoch: int) -> dict[str, in
         for table in _FILLED:
             if await conn.fetchval(f"SELECT EXISTS (SELECT 1 FROM loom.{table})"):
                 raise Refused(f"loom.{table} already holds rows: switch into an empty Postgres")
-        counts["knowledge_heads"] = await _copy_heads(ch, conn)
-        counts["knowledge_datasets"] = await _copy_datasets(ch, conn)
-        counts["memory_refusals"] = await _copy_refusals(ch, conn)
         counts["idempotency"] = await _copy_idempotency(ch, conn)
         counts["erasure_ledger"] = await _copy_ledger(ch, conn)
         counts["scope_generations"] = _rows(
@@ -338,131 +333,6 @@ async def _pages(
         after = tuple(
             v.decode() if isinstance(v, bytes) else v for v in (rows[-1][c] for c, _ in keys)
         )
-
-
-_HEADS = (
-    "SELECT org, namespace, source_uri, toString(doc_id) AS doc_id, title, description, "
-    "content, tags, metadata, version, superseded_at, ingested_at, blob_path, blob_size, "
-    "toString(blob_content_type) AS blob_content_type, original_filename, content_sha256, "
-    "blob_erased_at, agent, user_id, session_id, actor, toString(source_class) AS source_class, "
-    "revision, toString(format) AS format, artifact_sha256, parser, coverage, ingestion_id, "
-    "access_json, auto_anchors_off, hidden_checked, hidden_json, hidden_visible, "
-    "hidden_visible_by, hidden_visible_at, hidden_reviewed, check_off, protected_by, "
-    "protected_at, protected_channel, change_note, published_by "
-    "FROM loom.documents FINAL WHERE 1"
-)
-
-
-async def _copy_heads(ch: Any, conn: Any) -> int:
-    """Each source's newest row, deleted ones too, as a commit writes its head
-    (`pg_documents.commit`). A source whose uri or uploader Postgres cannot store stays in
-    ClickHouse alone, as the Postgres authority keeps it; an org or namespace it cannot
-    store refuses."""
-    from server.core import pg
-    from server.knowledge.store.documents import DOCUMENT_COLUMNS
-    from server.knowledge.store.pg_documents import encode_row
-
-    n = 0
-    keys = (("org", "String"), ("namespace", "String"), ("source_uri", "String"))
-    async for page in _pages(ch, _HEADS, keys, {}):
-        out: list[list[Any]] = [[] for _ in range(8)]
-        for r in page:
-            if pg.unstorable([r["org"], r["namespace"]]):
-                raise Refused(
-                    f"documents of {r['org']!r}/{r['namespace']!r}: an org or namespace "
-                    "Postgres cannot store; erase or move them before the switch"
-                )
-            if pg.unstorable([r["source_uri"], r["user_id"] or "-"]):
-                continue
-            row = encode_row({c: r[c] for c in DOCUMENT_COLUMNS})
-            values = (
-                r["org"],
-                r["namespace"],
-                r["source_uri"],
-                int(r["version"]),
-                int(r["revision"] or 0),
-                r["superseded_at"] is not None,
-                str(r["user_id"] or "-"),
-                json.dumps(row),
-            )
-            for col, v in zip(out, values, strict=True):
-                col.append(v)
-        if out[0]:
-            await conn.execute(
-                "INSERT INTO loom.knowledge_heads (org, namespace, source_uri, version, "
-                "revision, deleted, user_id, row) SELECT o, n, u, v, r, d, w, j::jsonb FROM "
-                "unnest($1::text[], $2::text[], $3::text[], $4::bigint[], $5::integer[], "
-                "$6::boolean[], $7::text[], $8::text[]) AS t(o, n, u, v, r, d, w, j)",
-                *out,
-            )
-            n += len(out[0])
-    return n
-
-
-async def _copy_datasets(ch: Any, conn: Any) -> int:
-    from server.knowledge.store import pg_datasets
-    from server.knowledge.store.datasets import _SELECT
-
-    n = 0
-    keys = (
-        ("org", "String"),
-        ("namespace", "String"),
-        ("source_uri", "String"),
-        ("dataset_id", "String"),
-        ("doc_version", "UInt64"),
-    )
-    async for page in _pages(ch, f"{_SELECT} WHERE 1", keys, {}):
-        args = [pg_datasets._args(r) for r in page if pg_datasets.storable(r)]
-        if not args:
-            continue
-        cols = [list(c) for c in zip(*args, strict=True)]
-        cols[8] = [json.dumps(v) for v in cols[8]]
-        await conn.execute(
-            f"{pg_datasets._INSERT} SELECT o, n, u, dv, d, s, v, w, j::jsonb FROM "
-            "unnest($1::text[], $2::text[], $3::text[], $4::bigint[], $5::text[], "
-            "$6::bigint[], $7::bigint[], $8::text[], $9::text[]) AS t(o, n, u, dv, d, s, v, w, j)",
-            *cols,
-        )
-        n += len(args)
-    return n
-
-
-_REFUSALS = (
-    "SELECT org, namespace, agent, user_id, session_id, toString(scope_kind) AS scope_kind, "
-    "scope_value, actor, toString(source_class) AS source_class, toString(kind) AS kind, "
-    "units, digest, created_at FROM loom.memory_refusals WHERE 1"
-)
-
-
-async def _copy_refusals(ch: Any, conn: Any) -> int:
-    """Every refusal, with the 'unmarked' hints a Postgres write adds; rows the Postgres
-    key holds once collapse to one. Text Postgres cannot store refuses: a refusal left
-    behind would stop refusing."""
-    from server.core import pg
-    from server.erasure.store.refusals import _as_postgres
-    from server.memory.store.refusals import insert_postgres
-
-    keys = (
-        ("org", "String"),
-        ("scope_kind", "String"),
-        ("scope_value", "String"),
-        ("user_id", "String"),
-        ("kind", "String"),
-        ("units", "UInt32"),
-        ("digest", "String"),
-    )
-    n = 0
-    async for page in _pages(ch, _REFUSALS, keys, {}):
-        rows = [_as_postgres(r) for r in page]
-        bad = [r for r in rows if pg.unstorable([str(v) for v in r.values() if isinstance(v, str)])]
-        if bad:
-            raise Refused(
-                f"refusals of {bad[0]['org']!r} hold text Postgres cannot store; erase them "
-                "before the switch"
-            )
-        await insert_postgres(conn, rows)
-        n += len(rows)
-    return n
 
 
 _IDEMPOTENCY = (

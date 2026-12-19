@@ -505,9 +505,6 @@ EXEMPT: dict[str, str | tuple[str, ...]] = {
 # that did) and reasons of REASONS.
 TABLE_MODULES: dict[str, str] = {
     "server/cli/authority_mover.py": "offline",
-    # The offline switch to the Postgres authority copies every source's head, a withheld
-    # copy too, into `knowledge_heads`, with every process of the deployment stopped.
-    "server/cli/authority_switch.py": "offline",
     "server/cli/instance_export.py": "offline",
     "server/cli/instance_import.py": "offline",
     # The governance journal names the tables a removal path deletes from, and its
