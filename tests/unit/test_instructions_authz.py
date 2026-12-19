@@ -125,7 +125,7 @@ def plan_world(monkeypatch: pytest.MonkeyPatch) -> PlanWorld:
         "memory_rows_by_identity_keys": w.rows_by_keys,
         "served_days_of": w.served_days_of,
         "marked_memories": w.marked_memories,
-        "embedder_is_fake": lambda: True,
+        "no_semantic_embedder": lambda: True,
     }.items():
         monkeypatch.setattr(instructions_plan, name, fake)
 

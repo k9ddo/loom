@@ -163,7 +163,7 @@ async def test_a_served_compatible_endpoint_needs_no_key_and_sends_no_authorizat
         return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1, 0]}]})
 
     try:
-        assert served.embedder_is_fake() is False
+        assert served.no_semantic_embedder() is False
         result = served.get_embedder()
         assert isinstance(result, compatible.CompatibleEmbedder)
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:

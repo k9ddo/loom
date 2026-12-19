@@ -589,7 +589,7 @@ def _session_search_reads(
     monkeypatch.setattr(doctor, "disconnect", disconnect)
     monkeypatch.setattr(ch_module, "get_client", lambda: ch)
     monkeypatch.setattr(settings, "extraction_queue_enabled", True)
-    monkeypatch.setattr(embedder, "embedder_is_fake", lambda: False)
+    monkeypatch.setattr(embedder, "no_semantic_embedder", lambda: False)
 
 
 def test_the_doctor_prints_each_session_search_gap_with_its_fix(

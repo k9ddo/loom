@@ -34,7 +34,7 @@ class _CH:
 def served(monkeypatch: pytest.MonkeyPatch) -> None:
     """A deployment with every part of session search: the worker on, a real embedder."""
     monkeypatch.setattr(settings, "extraction_queue_enabled", True)
-    monkeypatch.setattr(embedder, "embedder_is_fake", lambda: False)
+    monkeypatch.setattr(embedder, "no_semantic_embedder", lambda: False)
 
 
 async def test_a_deployment_with_no_gap_has_one_ok_check(served: None) -> None:
@@ -46,7 +46,7 @@ async def test_each_gap_is_a_warn_naming_who_acts(
     served: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(settings, "extraction_queue_enabled", False)
-    monkeypatch.setattr(embedder, "embedder_is_fake", lambda: True)
+    monkeypatch.setattr(embedder, "no_semantic_embedder", lambda: True)
     worker, meaning, parts = await ops_mod.session_search_checks(
         _CH({"content_text": 2, "content_lc_text": 1})
     )

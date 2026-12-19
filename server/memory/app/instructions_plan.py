@@ -35,7 +35,7 @@ from server.code.app.index.instructions_lint import is_instruction_file
 from server.core.datetimes import naive_utc_now, to_naive_utc
 from server.core.errors import ValidationError
 from server.embedding.documents import fit_inputs
-from server.embedding.embedder import embedder_is_fake, get_embedder
+from server.embedding.embedder import get_embedder, no_semantic_embedder
 from server.identity.app.namespace import namespace_is_own
 from server.identity.app.request_scope import request_scope
 from server.identity.domain.read_scope import row_in_read_scope
@@ -942,7 +942,7 @@ class _Planner:
 
     async def _embed(self, texts: list[str]) -> list[list[float]] | None:
         """One vector per text, or None with the X3 line that says why."""
-        if embedder_is_fake():
+        if no_semantic_embedder():
             self.out.unavailable.append(
                 _gap(
                     "close-match check",

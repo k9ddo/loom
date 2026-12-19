@@ -106,11 +106,20 @@ class EmbedderKeyMissing(ProviderRefusedError):
 
 
 def embedder_is_fake() -> bool:
-    """True when no semantic embedder serves the configured model: a fake model or
-    provider (the n-gram embedder, which ranks by character overlap), or a provider that
-    needs a key this process lacks (building it raises `EmbedderKeyMissing`, so nothing
-    embeds). Capability checks read it: no search by meaning either way. False for a model
-    name no provider serves: building its embedder fails with its own error."""
+    """True when the fake n-gram embedder, which ranks by character overlap, serves the
+    configured model: a fake model or provider. False for a model name no provider serves:
+    building its embedder fails with its own error."""
+    try:
+        return provider_for(settings.embedding_model) == "fake"
+    except ValueError:
+        return False
+
+
+def no_semantic_embedder() -> bool:
+    """True when nothing embeds by meaning for the configured model: the fake serves it
+    (`embedder_is_fake`), or its provider needs a key this process lacks (building it
+    raises `EmbedderKeyMissing`, so nothing embeds). Capability checks read it. False for a
+    model name no provider serves: building its embedder fails with its own error."""
     try:
         provider = provider_for(settings.embedding_model)
     except ValueError:

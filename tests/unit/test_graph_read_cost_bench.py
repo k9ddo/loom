@@ -186,6 +186,37 @@ def test_a_read_that_returns_nothing_is_a_harness_error() -> None:
         assert all(body.get("max_nodes", 5000) >= 420 for body in bodies), read.name
 
 
+@pytest.mark.parametrize("key", ["", "sk-test-not-real"], ids=["without-its-key", "with-it"])
+async def test_the_fixture_vectors_refuse_a_hosted_embedder(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    """Only the fake embedder writes the fixture's vectors: a hosted model is refused with
+    its key and without it, where no fake stands in and nothing would embed."""
+    from server.embedding import embedder
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(embedder, "provider_key", lambda p: key)
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    monkeypatch.setattr(embedder, "_cached", None)
+    with pytest.raises(grc.HarnessError, match="not the fake one"):
+        await grc._vectors(["a fact"])
+
+
+async def test_the_fixture_vectors_are_the_fake_embedders(monkeypatch: pytest.MonkeyPatch) -> None:
+    from server.embedding import embedder
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_model", "fake-ngram-16")
+    monkeypatch.setattr(settings, "embedding_dim", 16)
+    monkeypatch.setattr(embedder, "_cached", None)
+    model, vectors = await grc._vectors(["a fact", "another"])
+    assert model == "fake-ngram-16"
+    assert [len(v) for v in vectors] == [16, 16]
+
+
 def test_a_read_over_its_bar_is_reported_as_over() -> None:
     baseline = _result()
     assert grc.over_bar(_result(), baseline) == []

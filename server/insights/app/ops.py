@@ -478,7 +478,7 @@ async def session_search_checks(ch: Any) -> list[OpsHealthCheck]:
     ones a namespace keeps with recording off; a fake LLM still writes them), no embedder
     (no search by meaning), or old parts without the text indexes (word search reads them
     whole). One `ok` check when there is none. `ops.health` and `loom doctor` print them."""
-    from server.embedding.embedder import embedder_is_fake
+    from server.embedding.embedder import no_semantic_embedder
     from server.settings import settings
 
     def gap(detail: str, repair: str, **data: Any) -> OpsHealthCheck:
@@ -489,7 +489,7 @@ async def session_search_checks(ch: Any) -> list[OpsHealthCheck]:
     checks = []
     if not settings.extraction_queue_enabled:
         checks.append(gap(GAP_EXTRACTION_OFF, "set LOOM_EXTRACTION_QUEUE_ENABLED=true"))
-    if embedder_is_fake():
+    if no_semantic_embedder():
         checks.append(gap(GAP_NO_EMBEDDER, "set LOOM_EMBEDDING_MODEL to an embedding model"))
     try:
         lacking = {

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from server.embedding.embedder import embedder_is_fake, get_embedder
+from server.embedding.embedder import get_embedder, no_semantic_embedder
 from server.memory.domain.instruction_lines import parse, rule_lines, rule_text
 
 FIXTURE = (
@@ -33,7 +33,7 @@ GATE = 0.8
 
 
 async def main(threshold: float) -> int:
-    if embedder_is_fake():
+    if no_semantic_embedder():
         print("the server has no embedder; set LOOM_EMBEDDING_MODEL")
         return 2
     rows = json.loads(FIXTURE.read_text())

@@ -484,19 +484,29 @@ def test_a_gated_publisher_fails_its_verdict_when_no_forget_took_a_gate() -> Non
 
 
 @pytest.mark.parametrize(
-    "setting", ["llm_provider", "embedder", "background_workers"], ids=lambda s: s
+    "setting",
+    ["llm_provider", "embedder", "embedder_without_key", "background_workers"],
+    ids=lambda s: s,
 )
 def test_serve_refuses_a_provider_or_worker_that_is_not_free(
     setting: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A hosted embedder is refused with its key and without it: without it no fake stands
+    in, so the run would measure refused embedding calls."""
     from server.embedding import embedder
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_provider", "fake")
     monkeypatch.setattr(settings, "background_workers", "off")
-    monkeypatch.setattr(embedder, "embedder_is_fake", lambda: setting != "embedder")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_model", "fake-ngram-1024")
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
     if setting == "llm_provider":
         monkeypatch.setattr(settings, "llm_provider", "openai")
+    elif setting.startswith("embedder"):
+        monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+        key = "" if setting == "embedder_without_key" else "sk-test-not-real"
+        monkeypatch.setattr(embedder, "provider_key", lambda p: key)
     elif setting == "background_workers":
         monkeypatch.setattr(settings, "background_workers", "auto")
     args = argparse.Namespace(

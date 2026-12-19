@@ -1,6 +1,7 @@
-"""`embedder_is_fake` says whether a semantic embedder serves: not for a fake model or
-provider (the n-gram embedder serves) nor for a model whose provider lacks its key (nothing
-serves: building it raises `EmbedderKeyMissing`, and no fake stands in)."""
+"""`embedder_is_fake` says whether the fake n-gram embedder serves (a fake model or
+provider), and `no_semantic_embedder` whether nothing embeds by meaning: the fake serves, or
+the model's provider lacks its key (building it raises `EmbedderKeyMissing`, and no fake
+stands in, so the fake's checks, the benchmarks' among them, do not pass it)."""
 
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ def test_the_answer_matches_the_embedder_served(
         monkeypatch.setenv("OPENAI_API_KEY", key)
     monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
     assert embedder.embedder_is_fake() is fake
+    assert embedder.no_semantic_embedder() is fake  # with its key, only the fake ranks by text
     served = embedder._served(model)
     assert (type(served).__name__ == "FakeNGramEmbedder") is fake
     assert served.model_name == embedder.served_model_label(model)
@@ -52,7 +54,8 @@ def test_a_model_without_its_key_raises_and_serves_no_fake(
     monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
     monkeypatch.setattr(embedder, "_build", lambda *a: built.append("built"))
     monkeypatch.setattr(embedder, "_cached", None)
-    assert embedder.embedder_is_fake() is True  # no semantic embedder serves
+    assert embedder.no_semantic_embedder() is True
+    assert embedder.embedder_is_fake() is False  # nothing serves, the fake neither
     with pytest.raises(embedder.EmbedderKeyMissing) as raised:
         embedder.get_embedder()
     assert f"LOOM_EMBEDDING_MODEL={model} needs {keys}, which is not set" in raised.value.message
@@ -107,6 +110,7 @@ def test_a_model_no_provider_serves_is_not_reported_fake(monkeypatch: pytest.Mon
     with pytest.raises(ValueError):
         embedder._served("bge-small")
     assert embedder.embedder_is_fake() is False
+    assert embedder.no_semantic_embedder() is False
 
 
 def test_local_override_shares_the_source_label_without_loading_a_model(

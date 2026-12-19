@@ -112,7 +112,7 @@ def _health_provider_fields(
     from server.core import key_rewrite
     from server.core.ch import reader_user_error, reader_user_state
     from server.core.vectors import codes_state
-    from server.embedding.embedder import effective_embedding_dim, embedder_is_fake
+    from server.embedding.embedder import effective_embedding_dim, no_semantic_embedder
     from server.insights.app import provider_runtime, sql_surface_pg
     from server.insights.app.analysis import analysis_state
     from server.knowledge.app import anchor_lag, extractors
@@ -125,7 +125,7 @@ def _health_provider_fields(
     from server.observability.problems import HealthState, collect_problems, derive_status
     from server.workers import leader as _leader
 
-    fake_embedding = embedder_is_fake()
+    fake_embedding = no_semantic_embedder()
     fake_llm = llm_is_fake()
     provider_status = provider_health.status()
     probed_dim = effective_embedding_dim()

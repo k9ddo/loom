@@ -280,7 +280,7 @@ def test_capabilities_say_what_serves_the_process(
 ) -> None:
     _ch().install(monkeypatch, *_GET_CLIENT)
     monkeypatch.setattr(namespace_inventory, "llm_is_fake", lambda: llm_fake)
-    monkeypatch.setattr(namespace_inventory, "embedder_is_fake", lambda: embedder_fake)
+    monkeypatch.setattr(namespace_inventory, "no_semantic_embedder", lambda: embedder_fake)
     enabled = {c.name: c.enabled for c in _run().capabilities}
     assert enabled == {"llm": not llm_fake, "embedder": not embedder_fake}
 
