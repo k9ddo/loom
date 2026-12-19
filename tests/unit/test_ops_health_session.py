@@ -146,15 +146,25 @@ async def test_where_another_configuration_serves_an_embedder_that_cannot_embed_
     cannot_embed: Callable[[str], str], model: str, cause: str
 ) -> None:
     """`loom doctor` grades the environment's settings: where a committed saved
-    configuration serves instead (`models_served` False) the environment's embedder is no
-    gap, and where which serves could not be read (None) search by meaning is a warn that
-    says it is not checked and names the problem line, never an ok "by meaning"."""
+    configuration serves instead (`models_served` False) a missing key is no gap, as that
+    configuration carries its own keys, and a missing fastembed package is a warn that
+    says it is not checked, as that configuration may serve a local model too; where which
+    serves could not be read (None) search by meaning is not checked either. A warn names
+    the problem line, never an ok "by meaning"."""
     code = cannot_embed(model)
     [served] = await ops_mod.session_search_checks(_CH(), models_served=False)
-    assert (served.status, served.detail) == (
-        "ok",
-        "session search reads recorded and kept turns by words and by meaning",
-    )
+    if code == "embedder_key_missing":
+        assert (served.status, served.detail) == (
+            "ok",
+            "session search reads recorded and kept turns by words and by meaning",
+        )
+    else:
+        assert (served.status, served.detail) == (
+            "warn",
+            "not checked: session search by meaning — the saved model configuration serves, "
+            "and whether it runs a local model is not read",
+        )
+        assert served.repair == f"see the problem:{code} line"
     [unread] = await ops_mod.session_search_checks(_CH(), models_served=None)
     assert (unread.name, unread.status) == ("session_search", "warn")
     assert unread.detail == (

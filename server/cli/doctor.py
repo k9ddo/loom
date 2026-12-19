@@ -687,8 +687,9 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
     without the text indexes, which `scripts/ops/materialize_partitions.py` builds), or
     one PASS line when there is none. The environment's embedder that cannot embed is a
     gap only where those settings serve (`_doctor_models_served` True). Where a saved
-    configuration serves instead it is none; where the doctor cannot read which serves,
-    search by meaning is a WARN marked not checked, beside the embedder's `problem:` line."""
+    configuration serves instead a missing key is none and a missing fastembed package is
+    a WARN marked not checked, as is either where the doctor cannot read which serves,
+    beside the embedder's `problem:` line."""
     import asyncio
 
     from server.core.ch import get_client

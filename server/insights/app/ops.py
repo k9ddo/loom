@@ -475,9 +475,11 @@ SESSION_BUILD_COMMANDS = (
 def _cannot_embed_gap(models_served: bool | None) -> tuple[str, str] | None:
     """The detail and repair of the `session_search` line for an embedder that cannot
     embed (`cannot_embed`), whose repair is the fix of the problem that names the cause;
-    None when it embeds, or when a committed saved configuration serves instead
-    (`models_served` False), which was validated when saved. Where which configuration
-    serves could not be read (None), search by meaning is not checked."""
+    None when it embeds. Where a committed saved configuration serves instead
+    (`models_served` False), a missing key is no gap, as the configuration carries its own
+    keys, checked when saved; a missing fastembed package is not checked, as that
+    configuration may serve a local model too. Where which configuration serves could not
+    be read (None), search by meaning is not checked."""
     from server.embedding.embedder import (
         LOCAL_EXTRA_FIX,
         KeysMissing,
@@ -488,8 +490,6 @@ def _cannot_embed_gap(models_served: bool | None) -> tuple[str, str] | None:
     )
     from server.settings import settings
 
-    if models_served is False:
-        return None
     model = settings.embedding_model
     try:
         reason = cannot_embed(provider_for(model))
@@ -498,6 +498,8 @@ def _cannot_embed_gap(models_served: bool | None) -> tuple[str, str] | None:
     if reason is None:
         return None
     if isinstance(reason, KeysMissing):
+        if models_served is False:
+            return None
         code, fix = "embedder_key_missing", missing_key_fix(reason.keys)
         cause = f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(reason.keys)}, which is not set"
     else:
@@ -505,12 +507,14 @@ def _cannot_embed_gap(models_served: bool | None) -> tuple[str, str] | None:
         lacks = local_extra_missing_reason(model)
         cause = lacks[0].lower() + lacks[1:]  # it opens a sentence where the boot prints it
     if models_served is None:
-        return (
-            "not checked: session search by meaning — which model configuration serves "
-            "could not be read",
-            f"see the problem:{code} line",
+        unread = "which model configuration serves could not be read"
+    elif models_served is False:
+        unread = (
+            "the saved model configuration serves, and whether it runs a local model is not read"
         )
-    return f"unavailable: session search by meaning — {cause}", fix
+    else:
+        return f"unavailable: session search by meaning — {cause}", fix
+    return f"not checked: session search by meaning — {unread}", f"see the problem:{code} line"
 
 
 async def session_search_checks(

@@ -326,10 +326,14 @@ def test_unmarked_tests_stub_only_the_saved_configuration_read(
     """Without `doctor_models_read`, `_doctor_models_served` runs as in production and only
     the read it asks for answers "not read": an embedder that can embed, the fake included,
     answers True without it. Fails when production's guard changes, as this test reads it
-    through the real function; the read itself would answer None."""
+    through the real function, or when the stub is gone: the real read would take a
+    client."""
     from server.cli import doctor
     from server.settings import settings
 
+    taken: list[bool] = []
+    monkeypatch.setattr(settings, "ch_host", "clickhouse.invalid")
+    monkeypatch.setattr("server.core.ch.get_client", lambda: taken.append(True))
     monkeypatch.setattr(settings, "embedding_model", model)
     monkeypatch.setattr(settings, "embedding_provider", "")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -339,6 +343,7 @@ def test_unmarked_tests_stub_only_the_saved_configuration_read(
     assert hasattr(doctor._doctor_models_served, "cache_clear")  # the real, cached function
     assert doctor._doctor_saved_configuration_served() is None
     assert doctor._doctor_models_served() is served
+    assert taken == []
 
 
 @pytest.mark.doctor_models_read
