@@ -263,7 +263,7 @@ LOOM_EMBEDDING_PROVIDER=compatible
 LOOM_EMBEDDING_BASE_URL=http://host.docker.internal:11434/v1
 LOOM_EMBEDDING_MODEL=qwen3-embedding:0.6b
 LOOM_EMBEDDING_DIM=1024
-# Ollama ignores the key; the compatible provider needs one set:
+# Ollama ignores the key, so any value works:
 LOOM_EMBEDDING_API_KEY=ollama
 # The context Ollama runs the model with; 4096 tokens below 24 GiB of GPU memory:
 LOOM_EMBEDDING_MAX_INPUT_TOKENS=4096

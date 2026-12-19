@@ -1260,25 +1260,34 @@ async def test_the_legs_of_one_search_embed_its_long_query_once(
 async def test_the_conversation_leg_cuts_a_query_past_the_excerpt_limit_from_all_of_it(
     _stub_fastembed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cut probes from the whole text's length, so a head cut from the query's first
-    2048 characters can differ from the memory leg's, and Qwen3 would embed both. The
-    conversation leg cuts the whole query, as the other legs do."""
-    from server.embedding import bound
-    from server.knowledge.app import session_search
+    """A query whose first 2048 characters fit the query lane and whose whole text does
+    not: cut from those characters it would be embedded with no truncation mark, and
+    Qwen3 would embed it beside the memory leg's head. The conversation leg cuts the whole
+    query, as the memory leg does: the two wait on one cache key and Qwen3 runs one
+    inference."""
+    from server.embedding import _cache as query_cache
+    from server.embedding.bound import bounded_embed
     from server.knowledge.domain.conversations import EMBEDDED_EXCERPT_CHARS
+    from server.observability import genai
 
-    cut: list[str] = []
-
-    async def fit_search_query(embedder: object, text: str) -> str:
-        cut.append(text)
-        return await bound.fit_search_query(embedder, text)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(session_search, "fit_search_query", fit_search_query)
+    monkeypatch.setattr(settings, "embedding_cache_shared", False)
+    query_cache._cache.clear()
+    genai.set_identity(org="acme", namespace="ns", operation="search.query")
     e = local_mod.LocalEmbedder(spec="local:qwen3-0.6b")
-    query = _words(600)
-    assert len(query) > EMBEDDED_EXCERPT_CHARS
-    await _conversation_leg(monkeypatch, e, query)
-    assert cut == [query]
+    # 80 words, then one that crosses the excerpt limit, then 20 more
+    query = f"{_words(80)} {'x' * EMBEDDED_EXCERPT_CHARS} {_words(20)}"
+    assert e.count_tokens(_QWEN3_QUERY + query[:EMBEDDED_EXCERPT_CHARS]) == 96
+    try:
+        memory, conversation = await asyncio.gather(
+            bounded_embed(e, query), _conversation_leg(monkeypatch, e, query)
+        )
+    finally:
+        genai._identity.set(None)
+        query_cache._cache.clear()
+    assert memory == conversation
+    ((sent,),) = _StubTextEmbedding.calls
+    assert sent.startswith(_QWEN3_QUERY + "w0 w1") and e.count_tokens(sent) <= 96
+    assert sent.endswith("…[truncated for embedding]")
 
 
 @pytest.mark.asyncio
