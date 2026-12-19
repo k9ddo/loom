@@ -683,23 +683,20 @@ _SESSION_SEARCH_READ_S = 10.0  # not a setting: a bound on one diagnostic read, 
 
 def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
     """The `session_search` lines `ops.health` reports, each with its fix: one WARN per
-    gap in past-session search (the extraction worker off, no embedder, old parts
+    gap in past-session search (the extraction worker off, the fake embedder, old parts
     without the text indexes, which `scripts/ops/materialize_partitions.py` builds), or
-    one PASS line when there is none. For an environment's embedder that lacks its key
-    or package, the no-embedder gap is left out where a saved model configuration serves
-    instead, or may (`_doctor_models_served`), as the embedder problem is then a warn
-    that says so. The fake embedder's gap is claimed without reading the saved
-    configurations."""
+    one PASS line when there is none. An embedder without its key or package has no
+    line here: its `problem:` line names the cause and the fix."""
     import asyncio
 
     from server.core.ch import get_client
     from server.insights.app.ops import session_search_checks
 
-    async def read(served: bool | None) -> list[Any]:
+    async def read() -> list[Any]:
         client = get_client()
         try:
             await connect_declared(client, org_free=reads("loom doctor reads session search"))
-            return await session_search_checks(client, models_served=served)
+            return await session_search_checks(client)
         finally:
             first = sys.exception()
             try:
@@ -709,8 +706,7 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
                     raise
 
     try:
-        served = _doctor_models_served()  # outside the read: it runs its own event loop
-        checks = asyncio.run(asyncio.wait_for(read(served), timeout=_SESSION_SEARCH_READ_S))
+        checks = asyncio.run(asyncio.wait_for(read(), timeout=_SESSION_SEARCH_READ_S))
     except Exception as e:  # noqa: BLE001 — a doctor line must never crash the doctor
         reason = str(e) or f"no answer within {_SESSION_SEARCH_READ_S:g} s"
         return [("session_search", WARN, f"not checked: {type(e).__name__}: {reason}")]

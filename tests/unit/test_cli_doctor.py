@@ -312,6 +312,27 @@ def test_before_the_migrations_nothing_is_saved_so_the_missing_key_fails_the_doc
     assert not client.connected
 
 
+@pytest.mark.parametrize(
+    ("model", "served"),
+    [("fake-ngram-384", True), ("text-embedding-3-large", None)],
+    ids=["fake", "no-key"],
+)
+def test_unmarked_tests_stub_only_the_saved_configuration_read(
+    monkeypatch: pytest.MonkeyPatch, model: str, served: bool | None
+) -> None:
+    """Without `doctor_models_read`, an embedder that can embed, the fake included, answers
+    True as in production, which reads nothing for it; only the read answers "not read"."""
+    from server.cli import doctor
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_model", model)
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
+
+    assert doctor._doctor_models_served() is served
+
+
 @pytest.mark.doctor_models_read
 @pytest.mark.parametrize("ch_host", ["", "localhost"], ids=["no-clickhouse", "clickhouse-down"])
 def test_the_doctor_cannot_tell_whether_a_saved_configuration_serves_without_clickhouse(
@@ -655,7 +676,7 @@ def _session_search_reads(
     monkeypatch.setattr(doctor, "disconnect", disconnect)
     monkeypatch.setattr(ch_module, "get_client", lambda: ch)
     monkeypatch.setattr(settings, "extraction_queue_enabled", True)
-    monkeypatch.setattr(embedder, "no_semantic_embedder", lambda: False)
+    monkeypatch.setattr(embedder, "embedder_is_fake", lambda: False)
 
 
 def test_the_doctor_prints_each_session_search_gap_with_its_fix(
@@ -689,35 +710,72 @@ def test_the_doctor_prints_each_session_search_gap_with_its_fix(
     assert all(f"{command}" in parts["detail"] for command in SESSION_BUILD_COMMANDS)
 
 
+class _NothingSavedCH(_SessionPartsCH):
+    """`_SessionPartsCH`, whose `loom.provider_configuration` holds no row."""
+
+    async def query_all(self, sql: str, params: Any = None) -> list[dict[str, Any]]:
+        if "loom.provider_configuration" in sql:
+            return []
+        return await super().query_all(sql, params)
+
+
+@pytest.mark.doctor_models_read
 @pytest.mark.parametrize(
-    "served", [True, False, None], ids=["no-saved-configuration", "saved-serves", "not-read"]
+    ("model", "problem", "grade"),
+    [
+        ("fake-ngram-384", "fake_embedder", "WARN"),
+        ("text-embedding-3-large", "embedder_key_missing", "FAIL"),
+        ("local", "local_embedder_extra_missing", "FAIL"),
+    ],
+    ids=["fake", "no-key", "no-fastembed"],
 )
-def test_the_doctor_claims_no_embedder_only_where_the_environments_embedder_serves(
-    monkeypatch: pytest.MonkeyPatch, served: bool | None
+def test_the_doctor_claims_the_no_embedder_session_gap_only_for_the_fake(
+    monkeypatch: pytest.MonkeyPatch,
+    fastembed_installed: Callable[[bool], None],
+    model: str,
+    problem: str,
+    grade: str,
 ) -> None:
-    """Fails when the doctor's session line says the server has no embedder while a saved
-    configuration serves instead of the environment's (or may), where the embedder
-    problem is a warn saying so, or when its fix sends the operator anywhere but that
-    problem's line."""
+    """Fails when the doctor's session line claims the no-embedder gap, whose fix is to
+    choose a real model, for an environment's embedder without its key or package, which
+    a process refuses to start on, or when the fake's session line and its problem line
+    give different fixes. Nothing is saved, so the problem line fails the doctor."""
     from server.cli import doctor
     from server.embedding import embedder
-    from server.insights.app.ops import EMBEDDER_GAP_REPAIR
     from server.knowledge.domain.session_refs import GAP_NO_EMBEDDER
+    from server.settings import settings
 
-    _session_search_reads(monkeypatch, _SessionPartsCH())
-    monkeypatch.setattr(embedder, "no_semantic_embedder", lambda: True)
-    monkeypatch.setattr(doctor, "_doctor_models_served", lambda: served)
+    is_fake = embedder.embedder_is_fake  # the real one, which the reads replace
+    _session_search_reads(monkeypatch, _NothingSavedCH())
+    monkeypatch.setattr(embedder, "embedder_is_fake", is_fake)
+    monkeypatch.setattr(settings, "embedding_model", model)
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "ch_host", "localhost")
+    monkeypatch.setattr(settings, "ch_reader_user", "")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
+    fastembed_installed(False)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
 
-    [(name, grade, detail)] = doctor._doctor_session_search_checks()
-    if served:
-        assert (name, grade, detail) == (
-            "session_search",
-            doctor.WARN,
-            f"{GAP_NO_EMBEDDER} Fix: {EMBEDDER_GAP_REPAIR}",
-        )
-        assert "embedder_key_missing" in detail and "local_embedder_extra_missing" in detail
+    session = doctor._doctor_session_search_checks()
+    problems = {n: (g, d) for n, g, d in doctor._problem_checks(doctor._doctor_problems())}
+
+    assert doctor._doctor_models_served() is True
+    found, detail = problems[f"problem:{problem}"]
+    assert found == getattr(doctor, grade)
+    if problem == "fake_embedder":
+        assert session == [
+            ("session_search", doctor.WARN, f"{GAP_NO_EMBEDDER} Fix: {embedder.FAKE_EMBEDDER_FIX}")
+        ]
+        assert detail.endswith(f"Fix: {embedder.FAKE_EMBEDDER_FIX}")
     else:
-        assert (name, grade) == ("session_search", doctor.PASS)
+        assert session == [
+            (
+                "session_search",
+                doctor.PASS,
+                "session search reads recorded and kept turns by words and by meaning",
+            )
+        ]
 
 
 def test_session_search_with_no_gap_is_one_pass_line_and_an_unread_one_a_warn(

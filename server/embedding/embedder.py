@@ -41,17 +41,18 @@ class Embedder(TokenCounter, Protocol):
 _cached: Embedder | None = None
 
 
-def provider_for(name: str) -> str:
+def provider_for(name: str, explicit: str | None = None) -> str:
     """Resolve the provider for the served model name `name`.
 
     `prefix:*` and `ctx*:*` labels resolve to "prefix" and "alias" whatever
     the setting says. Otherwise `LOOM_EMBEDDING_PROVIDER` wins if set, else
-    the provider is inferred from the name (`_inferred_provider`).
+    the provider is inferred from the name (`_inferred_provider`). `explicit` stands in
+    for the setting when a caller grades settings other than this process's.
     """
     label = _label_provider(name)
     if label:
         return label
-    explicit = settings.embedding_provider.strip().lower()
+    explicit = (settings.embedding_provider if explicit is None else explicit).strip().lower()
     if explicit:
         if explicit not in {"fake", "local", "openai", "gemini", "compatible", "bedrock"}:
             raise ValueError(
@@ -157,17 +158,26 @@ class LocalExtraMissing:
 def cannot_embed(
     provider: str, key: Callable[[str], object] | None = None
 ) -> KeysMissing | LocalExtraMissing | None:
-    """Why an embedder from `provider` cannot embed in this process, as building it would
-    raise (`EmbedderKeyMissing`, or ImportError for the local one); None when it can.
-    `key` as for `missing_keys`. The boot refusal, `no_semantic_embedder`, the health
-    problems and the reset refusal each format their own message from it, so the four
-    cannot disagree on what refuses."""
+    """Why an embedder from `provider` cannot embed in this process, as building it
+    (`_served`) would raise (`EmbedderKeyMissing`, or ImportError for the local one); None
+    when it can. `key` as for `missing_keys`. The boot refusal, the health problems and
+    the reset refusal format their messages from it, and `no_semantic_embedder` reads it
+    as a predicate."""
     if keys := missing_keys(provider, key):
         return KeysMissing(keys)
     if provider == "local" and importlib.util.find_spec("fastembed") is None:
         return LocalExtraMissing()
     return None
 
+
+# How to replace the fake embedder: the `fake_embedder` problem and the session-search
+# gap it leaves (`ops.session_search_checks`) both print it.
+FAKE_EMBEDDER_FIX = (
+    "Choose an embedding model in Settings → Models & keys, which re-embeds what is "
+    "stored at the model's width. Or set LOOM_EMBEDDING_MODEL=<a model of the width "
+    "the vector tables store> with its key and run `loom reembed`, which keeps that "
+    "width."
+)
 
 # How to give the local embedder its package, or replace it: the boot refusal, the
 # `local_embedder_extra_missing` problem and the reset refusal all print it.

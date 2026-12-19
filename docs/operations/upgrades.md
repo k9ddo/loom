@@ -1918,12 +1918,14 @@ WHERE credited_at < now() - INTERVAL (<days> - 1) DAY
 ```
 
 Before rolling back to a build that cannot read a saved local embedder, local LLM or
-embedding-only configuration, reset the model settings to the
-environment (Admin › Models, or `POST /v1/admin/models/reset`), once any model change in
-progress has finished: a queued, validating, rebuilding or failed change refuses the
-reset, and so does an environment whose embedder lacks its key. A failed one is retried (Retry rebuild in Admin › Models, or
-`POST /v1/admin/models/retry`) until it commits, or discarded when it never switched
-stored vectors (Discard change, or `POST /v1/admin/models/discard`). The reset compares the saved model with
+embedding-only configuration, reset the model settings to the environment (Admin › Models,
+or `POST /v1/admin/models/reset`), once any model change in progress has finished: a
+queued, validating, rebuilding or failed change refuses the reset, and so does an
+environment whose embedder lacks its key, or names the local embedder where the server's
+environment lacks the fastembed package of the local-embedder extra. A failed change is
+retried (Retry rebuild in Admin › Models, or `POST /v1/admin/models/retry`) until it
+commits, or discarded when it never switched stored vectors (Discard change, or
+`POST /v1/admin/models/discard`). The reset compares the saved model with
 the environment each process started with, not an edited `.env` file. Where that
 environment already names the saved local model and its width (the standalone stack's
 `LOOM_EMBEDDING_MODEL=local`), the reset rebuilds nothing; otherwise it queues a rebuild

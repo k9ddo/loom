@@ -220,11 +220,13 @@ def _key_env_for_health_name(name: str) -> str | None:
     return _llm_key_env(provider) or next(iter(_embedder_key_envs(provider)), None)
 
 
-def _embedder_provider(model: str) -> str:
+def _embedder_provider(settings: Any) -> str:
+    """The provider of the graded `settings`' embedder, from their own
+    `embedding_provider`, which may not be this process's."""
     from server.embedding.embedder import provider_for
 
     try:
-        return provider_for(model)
+        return provider_for(str(settings.embedding_model), str(settings.embedding_provider))
     except ValueError:
         return "unknown"
 
@@ -316,21 +318,17 @@ def _local_embedder_extra_missing(model: str, state: HealthState) -> Problem:
 def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
     out: list[Problem] = []
     model = str(settings.embedding_model)
-    provider = _embedder_provider(model)
-    fix_real = (
-        "Choose an embedding model in Settings → Models & keys, which re-embeds what is "
-        "stored at the model's width. Or set LOOM_EMBEDDING_MODEL=<a model of the width "
-        "the vector tables store> with its key and run `loom reembed`, which keeps that "
-        "width."
-    )
+    provider = _embedder_provider(settings)
     if provider == "fake":
+        from server.embedding.embedder import FAKE_EMBEDDER_FIX
+
         out.append(
             Problem(
                 "fake_embedder",
                 _fake_severity(settings),
                 f"The embedder is the fake n-gram stub (LOOM_EMBEDDING_MODEL={model}): "
                 "search ranks by character overlap, not meaning.",
-                fix_real,
+                FAKE_EMBEDDER_FIX,
             )
         )
     else:

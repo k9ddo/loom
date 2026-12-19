@@ -472,29 +472,19 @@ SESSION_BUILD_COMMANDS = (
 )
 
 
-# The no-embedder gap's fix: the embedder problem names the cause (the fake, a missing
-# key or the local embedder's missing package) and the fix for it.
-EMBEDDER_GAP_REPAIR = (
-    "the embedder problem in `loom doctor` or /v1/health (fake_embedder, "
-    "embedder_key_missing or local_embedder_extra_missing) names the cause and its fix"
-)
-
-
-async def session_search_checks(
-    ch: Any, *, models_served: bool | None = True
-) -> list[OpsHealthCheck]:
+async def session_search_checks(ch: Any) -> list[OpsHealthCheck]:
     """The gaps in past-session search, a `warn` check named `session_search` each: the
     extraction worker is off (it writes the turns a client sends with `defer`, the only
-    ones a namespace keeps with recording off; a fake LLM still writes them), no embedder
-    (no search by meaning), or old parts without the text indexes (word search reads them
-    whole). One `ok` check when there is none. `ops.health` and `loom doctor` print them.
+    ones a namespace keeps with recording off; a fake LLM still writes them), the fake
+    embedder serves (no search by meaning), or old parts without the text indexes (word
+    search reads them whole). One `ok` check when there is none. `ops.health` and `loom
+    doctor` print them.
 
-    `models_served` says whether the model settings read here are the ones the deployment
-    serves, as a server's are. `loom doctor` reads the environment's and passes
-    `_doctor_models_served()`: where a saved configuration serves instead or the doctor
-    cannot tell (False, None), no embedder gap is claimed, and the embedder problem says
-    which."""
-    from server.embedding.embedder import no_semantic_embedder
+    An embedder without its key or package is no gap here: no server answers on it (it
+    refuses to start, or, while the gateway refuses the saved configuration, every
+    data-plane request), and its problem (`embedder_key_missing`,
+    `local_embedder_extra_missing`) names the cause and the fix."""
+    from server.embedding.embedder import FAKE_EMBEDDER_FIX, embedder_is_fake
     from server.settings import settings
 
     def gap(detail: str, repair: str, **data: Any) -> OpsHealthCheck:
@@ -505,8 +495,8 @@ async def session_search_checks(
     checks = []
     if not settings.extraction_queue_enabled:
         checks.append(gap(GAP_EXTRACTION_OFF, "set LOOM_EXTRACTION_QUEUE_ENABLED=true"))
-    if models_served is True and no_semantic_embedder():
-        checks.append(gap(GAP_NO_EMBEDDER, EMBEDDER_GAP_REPAIR))
+    if embedder_is_fake():
+        checks.append(gap(GAP_NO_EMBEDDER, FAKE_EMBEDDER_FIX))
     try:
         lacking = {
             table: await ops_store.parts_lacking(table, indexes, ch=ch)

@@ -36,6 +36,7 @@ from server.settings import DEV_JWT_SECRET, Settings
 def _settings(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
     for var in (
         "LOOM_EMBEDDING_MODEL",
+        "LOOM_EMBEDDING_PROVIDER",
         "LOOM_EMBEDDING_DIM",
         "LOOM_LLM_PROVIDER",
         "LOOM_LLM_MODEL",
@@ -281,11 +282,6 @@ def test_the_local_embedder_without_fastembed_is_a_warn_where_the_boot_may_start
 def test_a_compatible_embedder_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its endpoint is the operator's: LOOM_EMBEDDING_API_KEY is sent when set, and an
     endpoint that needs one answers 401 for itself."""
-    from server.settings import settings
-
-    # The provider resolves from the process's settings (`provider_for`), not from `s`:
-    # without this the name infers no provider and no key check runs at all.
-    monkeypatch.setattr(settings, "embedding_provider", "compatible")
     s = _settings(
         monkeypatch,
         LOOM_EMBEDDING_PROVIDER="compatible",
@@ -296,6 +292,33 @@ def test_a_compatible_embedder_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> 
     )
     codes = _codes(collect_problems(s, HealthState(env={})))
     assert "embedder_key_missing" not in codes and "fake_embedder" not in codes
+
+
+@pytest.mark.parametrize(
+    ("process", "graded", "missing"),
+    [
+        ("openai", {"LOOM_EMBEDDING_PROVIDER": "compatible"}, False),
+        ("compatible", {"LOOM_EMBEDDING_MODEL": "text-embedding-3-large"}, True),
+    ],
+    ids=["graded-compatible", "graded-openai"],
+)
+def test_the_embedder_problems_resolve_the_provider_from_the_graded_settings(
+    monkeypatch: pytest.MonkeyPatch, process: str, graded: dict[str, str], missing: bool
+) -> None:
+    """The doctor and `/v1/health` grade the settings they pass, which need not be this
+    process's: the provider that decides the key check is theirs."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_provider", process)
+    monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
+    s = _settings(
+        monkeypatch,
+        **{"LOOM_EMBEDDING_MODEL": "nomic-embed-text", **graded},
+        LOOM_EMBEDDING_BASE_URL="http://127.0.0.1:11435/v1",
+        LOOM_LLM_PROVIDER="fake",
+    )
+    codes = _codes(collect_problems(s, HealthState(env={}, saved_keys={})))
+    assert ("embedder_key_missing" in codes) is missing
 
 
 def test_gemini_embedder_accepts_either_key(monkeypatch: pytest.MonkeyPatch) -> None:
