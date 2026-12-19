@@ -14,7 +14,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from server.core.background import register_deferred_task
 from server.core.logging_config import log_value
@@ -1946,21 +1946,77 @@ def install_drain_on_sigterm() -> bool:
     return True
 
 
+def _embedder_refusal() -> Exception | None:
+    """Why the configured embedder cannot embed in this process: a provider that needs a
+    key this process lacks (`EmbedderKeyMissing`; an OpenAI model behind a keyless
+    inference gateway needs none), or the local embedder without the `fastembed` package
+    of the local-embedder extra. None when it can, and for a model name no provider
+    serves, which is left to its build, raising on each use."""
+    import importlib.util
+
+    from server.embedding.embedder import key_refusal, provider_for
+
+    model = settings.embedding_model
+    try:
+        refused = key_refusal(model)
+    except ValueError:
+        return None
+    if refused is not None:
+        return refused
+    if provider_for(model) == "local" and importlib.util.find_spec("fastembed") is None:
+        return EmbedderRefused(
+            f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed "
+            "package, which this environment lacks. Install the server with its "
+            "local-embedder extra (in a checkout: make install), or choose another "
+            "embedder: a hosted model with its key, or fake-ngram-<dim> for tests."
+        )
+    return None
+
+
+def _refuse_embedder(refused: Exception) -> NoReturn:
+    """Logged first, so the reason heads the startup failure's traceback."""
+    logging.getLogger(__name__).error("Embedder: %s", refused)
+    raise refused
+
+
+async def require_environment_embedder(ch: Any) -> None:
+    """`require_embedder` before this process enrolls as a provider participant, where no
+    saved model configuration can change its answer: the environment's embedder cannot
+    embed, and no configuration saved in Settings → Models & keys is committed, or a reset
+    to the environment's is (no table yet, before the first migrations, counts as none).
+    A boot refused once enrolled leaves its participant row running, as a failed boot
+    cannot certify its retirement, and that row blocks every later reconfiguration's
+    drain. Where a saved configuration is committed, or the rows cannot be read here,
+    `require_embedder` decides once that configuration loads. Reads nothing when the
+    environment's embedder can embed."""
+    if (refused := _embedder_refusal()) is None:
+        return
+    from server.core.ch import BEFORE_MIGRATIONS_CODES, sequential_reads
+    from server.core.ch_errors import error_code
+    from server.insights.domain.provider_setup import environment_serves
+    from server.insights.store.provider_configuration import configurations
+
+    try:
+        # In order: a replica that has not seen a committed save would refuse for it.
+        with sequential_reads():
+            rows = await configurations(ch=ch)
+    except Exception as e:  # noqa: BLE001 — unread rows leave the refusal to require_embedder
+        if error_code(e) not in BEFORE_MIGRATIONS_CODES:
+            return
+        rows = []
+    if environment_serves(rows):
+        _refuse_embedder(refused)
+
+
 def require_embedder() -> None:
-    """Refuse to start a process whose served embedder cannot embed, rather than serve
-    with every embedding call failing: a provider that needs a key this process lacks
-    (`EmbedderKeyMissing`; an OpenAI model behind a keyless inference gateway needs none),
-    or the local embedder without the `fastembed` package of the local-embedder extra.
-    Runs once the saved model configuration is loaded, the first point its keys are
-    known. Logged first, so the reason heads the startup failure's traceback. A model name
-    no provider serves is left to its build, which raises on each use.
+    """Refuse to start a process whose served embedder cannot embed (`_embedder_refusal`),
+    rather than serve with every embedding call failing. Runs once the saved model
+    configuration is loaded, the first point its keys are known. In the server,
+    `require_environment_embedder` has refused before enrolling where none is committed.
 
     Skipped while the gateway check refuses the committed configuration: its keys are
     not installed, model work is held until a replacement is saved, so nothing embeds,
     and the process has to start for the dashboard that saves the replacement."""
-    import importlib.util
-
-    from server.embedding.embedder import key_refusal, provider_for
     from server.insights.app.provider_runtime import refused_configuration
 
     if refusal := refused_configuration():
@@ -1970,23 +2026,8 @@ def require_embedder() -> None:
             refusal,
         )
         return
-    model = settings.embedding_model
-    try:
-        refused = key_refusal(model)
-    except ValueError:
-        return
-    if refused is not None:
-        logging.getLogger(__name__).error("Embedder: %s", refused.message)
-        raise refused
-    if provider_for(model) == "local" and importlib.util.find_spec("fastembed") is None:
-        message = (
-            f"The local embedder (LOOM_EMBEDDING_MODEL={model}) runs on the fastembed "
-            "package, which this environment lacks. Install the server with its "
-            "local-embedder extra (in a checkout: make install), or choose another "
-            "embedder: a hosted model with its key, or fake-ngram-<dim> for tests."
-        )
-        logging.getLogger(__name__).error("Embedder: %s", message)
-        raise EmbedderRefused(message)
+    if (refused := _embedder_refusal()) is not None:
+        _refuse_embedder(refused)
 
 
 def build_embedder() -> None:

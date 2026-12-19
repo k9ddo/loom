@@ -1,7 +1,8 @@
 """A server or workers process whose served embedder cannot embed refuses to start, once
 the saved model configuration (and its keys) is loaded: a provider that needs a key the
 process lacks, or the local embedder without `fastembed`. Nothing falls back to the fake
-n-gram embedder."""
+n-gram embedder. Where no saved configuration can supply the key, the server refuses
+before it enrolls as a provider participant, so a refused boot leaves no row behind."""
 
 from __future__ import annotations
 
@@ -152,10 +153,17 @@ def test_the_local_embedder_without_fastembed_refuses_naming_the_extra(
     assert any("fastembed" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
 
 
-def test_the_lifespan_checks_the_embedder_once_the_saved_keys_are_loaded() -> None:
-    """After load_active_configuration (the first point the saved keys are installed),
-    before this process takes the workers lease or starts anything that serves."""
+def test_the_lifespan_checks_the_embedder_before_it_enrolls_and_once_the_saved_keys_load() -> None:
+    """The environment's embedder once ClickHouse is connected, before Postgres, the
+    migrations and the participant enrollment; the served one after
+    load_active_configuration (the first point the saved keys are installed), before this
+    process takes the workers lease or starts anything that serves."""
     wanted = [
+        "ch.connect",
+        "boot.require_environment_embedder",
+        "boot.start_postgres",
+        "boot.run_fenced_boot_migrations",
+        "register_process",
         "load_active_configuration",
         "boot.require_embedder",
         "emitter.start",
@@ -191,3 +199,179 @@ async def test_the_workers_child_checks_the_embedder_once_the_saved_keys_are_loa
     with pytest.raises(boot.EmbedderRefused):
         await worker_main._start_services(object())
     assert calls == ["load_active_configuration", "require_embedder"]
+
+
+class _Reached(Exception):
+    """A boot step after the environment embedder's check ran."""
+
+
+_NOTHING_SAVED = Exception(
+    "Code: 60. DB::Exception: Unknown table expression identifier "
+    "'loom.provider_configuration' in scope SELECT. (UNKNOWN_TABLE)"
+)
+_ACTIVE = {"config_id": "c2", "state": "active", "version": 2}
+_RESET = {"config_id": "c3", "state": "environment", "version": 3}
+_QUEUED = {"config_id": "c4", "state": "queued", "version": 4}
+
+
+def _saved(monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Exception) -> list[bool]:
+    """`configurations` answers `answer`, rows or an error. Each read appends whether it
+    read with sequential consistency."""
+    from server.core.ch import sequential_reads_active
+    from server.insights.store import provider_configuration
+
+    reads: list[bool] = []
+
+    async def configurations(*, ch: Any = None) -> list[dict[str, Any]]:
+        await asyncio.sleep(0)
+        reads.append(sequential_reads_active())
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(provider_configuration, "configurations", configurations)
+    return reads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        [],
+        [_RESET, _ACTIVE],
+        [_QUEUED],
+        _NOTHING_SAVED,
+        Exception("Code: 81. DB::Exception: Database loom does not exist. (UNKNOWN_DATABASE)"),
+    ],
+    ids=["none-saved", "reset-to-environment", "pending-only", "no-table", "no-database"],
+)
+async def test_the_environment_embedder_refuses_where_nothing_saved_serves(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    answer: list[dict[str, Any]] | Exception,
+) -> None:
+    """None saved, a reset to the environment's, a change still pending with none
+    committed, or no table before the first migrations: nothing loaded later supplies the
+    key, so the boot refuses before it enrolls."""
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    reads = _saved(monkeypatch, answer)
+    with caplog.at_level(logging.ERROR, logger="server.boot"):
+        with pytest.raises(embedder.EmbedderKeyMissing):
+            await boot.require_environment_embedder(object())
+    assert reads == [True]
+    assert any("OPENAI_API_KEY" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_the_environment_local_embedder_without_fastembed_refuses_before_it_enrolls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "embedding_model", "local")
+    _fastembed(monkeypatch, installed=False)
+    _saved(monkeypatch, [])
+    with pytest.raises(boot.EmbedderRefused, match="local-embedder extra"):
+        await boot.require_environment_embedder(object())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        [_ACTIVE],
+        [_QUEUED, _ACTIVE],
+        Exception("Code: 210. DB::NetException: Connection refused. (NETWORK_ERROR)"),
+    ],
+    ids=["saved", "pending-over-saved", "unread"],
+)
+async def test_a_saved_configuration_leaves_the_check_to_its_load(
+    monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Exception
+) -> None:
+    """A committed saved configuration may hold the key, and rows that cannot be read
+    tell nothing: `require_embedder` decides once the configuration loads."""
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    reads = _saved(monkeypatch, answer)
+    await boot.require_environment_embedder(object())
+    assert reads == [True]
+
+
+@pytest.mark.asyncio
+async def test_an_environment_embedder_that_can_embed_reads_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    reads = _saved(monkeypatch, [])
+    await boot.require_environment_embedder(object())
+    assert reads == []
+
+
+@pytest.fixture
+def boot_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The server's lifespan run to its ClickHouse connect, with the checks before it that
+    need a deployment's settings or a server stubbed. The list names each later step the
+    boot reached (Postgres, the migrations, the participant enrollment); the first one
+    stops it with `_Reached`."""
+    from unittest.mock import AsyncMock
+
+    from server import main
+    from server.auth import jwt
+    from server.core import object_store
+    from server.insights.app import provider_barrier
+    from server.observability import instance
+
+    steps: list[str] = []
+
+    def step(name: str) -> Any:
+        async def reached(*args: Any, **kwargs: Any) -> None:
+            await asyncio.sleep(0)
+            steps.append(name)
+            raise _Reached(name)
+
+        return reached
+
+    monkeypatch.setattr(instance, "require_instance_label", lambda *args, **kwargs: None)
+    monkeypatch.setattr(jwt, "require_real_signing_secret", lambda **kwargs: None)
+    monkeypatch.setattr(boot, "require_identity_settings", lambda: None)
+    monkeypatch.setattr(boot, "require_safe_bind", lambda **kwargs: None)
+    monkeypatch.setattr(object_store, "require_client", lambda: None)
+    monkeypatch.setattr(boot, "require_clickhouse_ready", AsyncMock())
+    monkeypatch.setattr(main, "get_client", lambda: SimpleNamespace(connect=AsyncMock()))
+    monkeypatch.setattr(boot, "register_readiness_checks", lambda ch: None)
+    monkeypatch.setattr(boot, "start_postgres", step("start_postgres"))
+    monkeypatch.setattr(boot, "run_fenced_boot_migrations", step("migrations"))
+    monkeypatch.setattr(provider_barrier, "enroll_before_migrations", step("enroll"))
+    monkeypatch.setattr(provider_barrier, "register_process", step("enroll"))
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    return steps
+
+
+async def _boot() -> None:
+    from server import main
+
+    async with main.lifespan(main.app):
+        pytest.fail("the boot must stop before it serves")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [[], [_RESET], _NOTHING_SAVED], ids=["none", "reset", "fresh"])
+async def test_a_boot_refused_for_its_key_leaves_no_participant_behind(
+    monkeypatch: pytest.MonkeyPatch,
+    boot_steps: list[str],
+    answer: list[dict[str, Any]] | Exception,
+) -> None:
+    """A failed boot cannot certify its retirement: once enrolled, its participant row
+    would stay running and block every later reconfiguration's drain."""
+    _saved(monkeypatch, answer)
+    with pytest.raises(embedder.EmbedderKeyMissing):
+        await _boot()
+    assert boot_steps == []
+
+
+@pytest.mark.asyncio
+async def test_a_boot_with_a_saved_configuration_goes_on_to_load_it(
+    monkeypatch: pytest.MonkeyPatch, boot_steps: list[str]
+) -> None:
+    _saved(monkeypatch, [_ACTIVE])
+    with pytest.raises(_Reached):
+        await _boot()
+    assert boot_steps == ["start_postgres"]

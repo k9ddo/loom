@@ -400,6 +400,13 @@ Without the key, the new pods stop at boot, with the key named in their log:
   no background loop runs until the key is set.
 - A Compose stack's single server stops; nothing is served until the key is set.
 
+With no configuration saved in Settings → Models & keys, or a reset to the environment's,
+a process refuses before it enrolls as a provider participant, so these restarts leave
+nothing for a later model change to wait on. A saved configuration that lacks the key is
+refused only once it loads, after the process enrolled: each such boot leaves a
+participant row that the next model change waits on until it is retired
+([where a stopped participant can be retired](../architecture/provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
+
 Two ways through:
 
 - Set the key (`secrets.extra.OPENAI_API_KEY` in the chart, the `.env` under Compose), or
@@ -411,6 +418,16 @@ Two ways through:
   publishes it (`loom deployment publish --yes`) and a Helm upgrade carries a new
   `mustMatchChange.publish` token ([kubernetes](./kubernetes.md)). Search ranks by
   character overlap until a real embedder replaces it and its vectors are rebuilt.
+
+A `compatible` embedder with no `LOOM_EMBEDDING_API_KEY` starts on the new build and is
+called without a key, where an older build served the fake n-gram embedder for it. At a
+host that is not loopback, a restricted namespace's embedding calls are then refused, a
+request with 503 `MODEL_ENDPOINT_INSECURE` and a background job by holding its batch, until
+`LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` lists the host or, at an https endpoint,
+`LOOM_EMBEDDING_API_KEY` is set
+([model endpoint posture](../architecture/security.md#model-endpoint-posture)). Once the
+rollout ends, `loom reembed` rebuilds the rows the older build wrote under
+`fake-ngram-<dim>`.
 
 ## The document extractor
 

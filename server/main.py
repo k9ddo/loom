@@ -219,6 +219,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await boot.require_clickhouse_ready()
     ch = get_client()
     await ch.connect()
+    # An environment embedder that cannot embed, with no saved configuration to replace
+    # it, refuses here: before this process enrolls, so it leaves no participant behind.
+    await boot.require_environment_embedder(ch)
     # What /v1/health/ready checks; each answers not-ready until its state loads.
     boot.register_readiness_checks(ch)
 

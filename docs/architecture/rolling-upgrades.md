@@ -12984,13 +12984,19 @@ in ClickHouse as before.
      does not check this rule.
 
 575. **An embedder without its key refuses to start** (no migration; `PROVIDER_REFUSED`
-     gains a cause): N's server and workers stop at boot, once the saved model
-     configuration loads, when the served embedder's provider needs a key the process
-     lacks (`openai` without `OPENAI_API_KEY` and no keyless inference gateway, `gemini`
-     without `GEMINI_API_KEY` or `GOOGLE_API_KEY`), and when a `local` model has no
-     `fastembed`, unless the gateway check refuses the saved configuration, whose hold
-     stops model work on N as on N-1; a call that reaches such an embedder at runtime answers 503
-     `PROVIDER_REFUSED` (`EmbedderKeyMissing`). N-1 serves the fake n-gram embedder for
+     gains a cause): N's server and workers stop at boot when the served embedder's
+     provider needs a key the process lacks (`openai` without `OPENAI_API_KEY` and no
+     keyless inference gateway, `gemini` without `GEMINI_API_KEY` or `GOOGLE_API_KEY`),
+     and when a `local` model has no `fastembed`, unless the gateway check refuses the
+     saved configuration, whose hold stops model work on N as on N-1. With no saved model
+     configuration committed, N's server refuses before it enrolls as a provider
+     participant (`boot.require_environment_embedder`), so a refused boot leaves no
+     participant row; a committed saved configuration without the key refuses once it
+     loads, after enrolling, and the row it leaves blocks the next model change until it
+     is retired
+     ([where a stopped participant can be retired](provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
+     A call that reaches such an embedder at runtime answers 503 `PROVIDER_REFUSED`
+     (`EmbedderKeyMissing`). N-1 serves the fake n-gram embedder for
      the missing key and writes its rows under `fake-ngram-<LOOM_EMBEDDING_DIM>`, while
      its code-index reads ask for the configured model's label (`served_model_label`)
      and find none of them. A rolling upgrade of such a deployment stalls at N's first
@@ -13004,6 +13010,11 @@ in ClickHouse as before.
      serve, N-1 writes `fake-ngram-<dim>` rows and N writes under the endpoint's model
      label, and a search on either build matches only the rows of its own label, so the
      two spaces are never mixed; `loom reembed` after the rollout rebuilds the fake rows.
+     N calls that endpoint where N-1 never did: at a host that is not loopback, a
+     restricted namespace's embedding calls on N are refused (503
+     `MODEL_ENDPOINT_INSECURE` for a request, a held batch for a job) until
+     `LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` lists the host or, at an https endpoint,
+     `LOOM_EMBEDDING_API_KEY` is set ([model endpoint posture](security.md#model-endpoint-posture)).
      A keyless `compatible` configuration saved in Settings → Models & keys on N is
      applied by N-1 the same way, so it waits for the rollout to end. N refuses with 409
      a reset of a saved configuration to the environment's while the environment's

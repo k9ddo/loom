@@ -982,7 +982,7 @@ def _doctor_models_served() -> bool | None:
     from server.core.ch import BEFORE_MIGRATIONS_CODES, get_client
     from server.core.ch_errors import error_code
     from server.embedding.embedder import key_refusal
-    from server.insights.domain.provider_setup import committed_configuration
+    from server.insights.domain.provider_setup import environment_serves
     from server.insights.store.provider_configuration import configurations
     from server.settings import settings
 
@@ -1000,8 +1000,7 @@ def _doctor_models_served() -> bool | None:
             await connect_declared(
                 client, org_free=reads("loom doctor reads the saved model configuration")
             )
-            active = committed_configuration(await configurations(ch=client))
-            return active is None or active["state"] == "environment"
+            return environment_serves(await configurations(ch=client))
         finally:
             first = sys.exception()
             try:
