@@ -273,6 +273,34 @@ async def test_the_orgs_retention_is_read_from_its_postgres_and_its_row_lands(
     assert await own() == [ORG, f"{ORG}/team"]
 
 
+async def test_the_orgs_scim_tokens_land_revoked_ones_too(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An org's own SCIM tokens are hashes the org's directory sends: they land with the
+    org's sign-in connection, a revoked one too, so a revoked token stays refused."""
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    insert = (
+        "INSERT INTO loom.org_scim_tokens (org, token_hash, revoked_at) "
+        "VALUES ($1, $2, CASE WHEN $3 THEN now() END)"
+    )
+    await _execute(
+        source,
+        (insert, (ORG, "a" * 64, False)),
+        (insert, (ORG, "b" * 64, True)),
+        (insert, ("other", "c" * 64, False)),
+    )
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    report = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    assert report.tables["org_scim_tokens"] == 2
+    read = "SELECT org, token_hash, created_at, revoked_at FROM loom.org_scim_tokens"
+    held = [tuple(r) for r in await _fetch(source, read + " WHERE org = $1 ORDER BY 2", ORG)]
+    assert [tuple(r) for r in await _fetch(target, read + " ORDER BY 2")] == held
+
+
 async def test_a_value_the_source_root_does_not_open_refuses_the_copy(
     pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

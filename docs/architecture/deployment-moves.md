@@ -453,7 +453,8 @@ instead of replacing:
   its defaults until its reconcile installed the source's values. Under the Postgres
   authority that check reads the source's Postgres: its ClickHouse keeps no org retention
   past the upgrade's copy and mirrors its namespaces a delivery behind. The Postgres copy
-  carries the org's retention row (`org_retention`) with its other settings.
+  carries the org's retention row (`org_retention`) with its other settings, and its own
+  SCIM tokens (`org_scim_tokens`, hashes, revoked ones too) with its sign-in connection.
 
 ## Tests
 

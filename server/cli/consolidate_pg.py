@@ -96,6 +96,7 @@ CARRIED: frozenset[str] = frozenset(
         "org_model_calls",
         "org_oidc_connections",
         "org_retention",
+        "org_scim_tokens",
         "org_token_issuers",
         "org_usage_counts",
         "principal_group_members",
