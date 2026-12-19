@@ -13004,11 +13004,16 @@ in ClickHouse as before.
      a single Compose server or with one workers replica nothing serves until the key is
      set ([upgrades](../operations/upgrades.md#embedding-key-at-boot)). The key changes
      no embedding-space field, so N then rolls. `loom reembed`,
-     `loom code backfill --embed`, `loom rechunk --apply` per namespace and a new
-     `knowledge.ingest` of each file it names to ingest again rebuild N-1's
-     `fake-ngram-<dim>` memory, entity, conversation, code chunk and document vectors. No command rebuilds its memory chunks, session and
-     entity summaries, categories, code summaries or cached code answers, which stay out
-     of a search by meaning until a write replaces them under the served model.
+     `loom code backfill --embed`, `loom rechunk --apply` per namespace and per mirrored
+     source (`--source <name>`) and a new `knowledge.ingest` of each file it names to
+     ingest again rebuild N-1's `fake-ngram-<dim>` memory, entity, conversation, code
+     chunk and document vectors. A mirrored source's copies live in the namespace's
+     mirror, which a namespace-wide `loom rechunk` does not read, and the source's sync
+     leaves an unchanged copy's chunks as they are; only a deployment with mirrored sources
+     (`LOOM_KNOWLEDGE_MIRRORED_SOURCES_ENABLED`) has such copies. No command rebuilds
+     N-1's memory chunks, session and entity summaries, categories, code summaries or
+     cached code answers, which stay out of a search by meaning until a write replaces
+     them under the served model.
      `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` instead keeps serving every fake row and is
      published as any other embedding-space change; a real embedder chosen after it in
      Settings → Models & keys runs the provider rebuild, which embeds every store searched

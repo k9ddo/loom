@@ -437,6 +437,13 @@ these rebuild the stores they cover
   new `knowledge.ingest` of its original (`GET /v1/knowledge.download` serves it)
   embeds it again
   ([re-chunking](../features/knowledge.md#re-chunking-stored-documents)).
+- `loom rechunk --org <org> --namespace <ns> --source <name> --apply`, for each source
+  `loom knowledge source list --namespace <ns>` shows with `access: mirrored`: that
+  source's copies. They live in the namespace's
+  [mirror](../architecture/document-sources.md#the-mirror), which the namespace-wide run
+  does not read, and the source's sync leaves an unchanged copy's chunks as they are.
+  Only a deployment with mirrored sources (`LOOM_KNOWLEDGE_MIRRORED_SOURCES_ENABLED`, off
+  by default) has such copies.
 
 No command rebuilds the other stores the older build wrote under `fake-ngram-<dim>`. The
 verbatim conversation chunks (`loom.memory_chunks`), session and entity summaries,
