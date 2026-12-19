@@ -21,7 +21,7 @@ from server.cli.move_ch import Column, MoveRefused, Partition, ServerAddress, Ta
 from server.core import moved_away
 from server.core.paths import PG_MIGRATIONS_DIR
 from server.settings import settings
-from tests.unit.schema_ddl import ddl, schema_text, tables
+from tests.unit.schema_ddl import columns, ddl, engine, schema_text, tables
 
 
 def _endpoint(name: str) -> move_ch.Endpoint:
@@ -59,10 +59,25 @@ def test_a_bare_host_is_https() -> None:
     assert move_ch.parse_clickhouse_url("host.example").secure
 
 
-def test_a_url_of_another_scheme_is_refused_without_its_password() -> None:
+@pytest.mark.parametrize(
+    "url",
+    [
+        "tcp://loom:hunter2@host:9000",
+        "https://loom:hunter2@[::1:8443/loom",
+        "https://loom:hunter2@host:port/loom",
+        "https://loom:hunter2@host:99999/loom",
+    ],
+)
+def test_a_url_that_names_no_clickhouse_is_refused_without_its_password(url: str) -> None:
     with pytest.raises(MoveRefused) as e:
-        move_ch.parse_clickhouse_url("tcp://loom:hunter2@host:9000")
+        move_ch.parse_clickhouse_url(url)
     assert "hunter2" not in str(e.value)
+
+
+def test_an_ipv6_host_is_described_in_brackets() -> None:
+    a = move_ch.parse_clickhouse_url("https://loom@[::1]:8443/loom")
+    assert a.host == "::1"
+    assert a.describe() == "ClickHouse https://loom@[::1]:8443/loom"
 
 
 @pytest.mark.parametrize(
@@ -269,6 +284,67 @@ def test_the_row_hash_covers_every_stored_column_in_one_tuple() -> None:
     )
     assert move_ch.hash_expr(t.stored) == "sum(cityHash64(tuple(`a`, `b`, toString(`j`), `m`)))"
     assert move_ch.hash_expr(()) == "toUInt64(0)"
+
+
+def test_a_read_with_final_hashes_each_aggregate_state_by_its_result() -> None:
+    t = _table(
+        "t",
+        ("k", "String", ""),
+        ("df", "AggregateFunction(uniqExact, UUID)", ""),
+        ("q", "AggregateFunction(quantiles(0.5, 0.95), UInt32)", ""),
+        ("s", "SimpleAggregateFunction(groupUniqArrayArray, Array(String))", ""),
+        ("u", "AggregateFunction(groupUniqArray, String)", ""),
+        ("hwm", "SimpleAggregateFunction(max, DateTime64(3))", ""),
+        engine="AggregatingMergeTree",
+    )
+    assert move_ch.hash_expr(t.stored, final=True) == (
+        "sum(cityHash64(tuple(`k`, finalizeAggregation(`df`), arraySort(`s`), "
+        "arraySort(finalizeAggregation(`u`)), `hwm`)))"
+    )
+    assert move_ch.hash_expr(t.stored) == "sum(cityHash64(tuple(`k`, `s`, `hwm`)))"
+
+
+# What a read with FINAL hashes of an aggregate's result: one result whatever the order of
+# the merges, as `move_ch.row_hash` says, for sums over integers and decimals alone.
+_EXACT_RESULTS = {"any", "anyLast", "count", "max", "min", "sum", "uniqCombined"}
+_EXACT_RESULTS |= {"uniqCombined64", "uniqExact"}
+
+
+def test_every_aggregate_the_schema_stores_reads_the_same_after_any_merge() -> None:
+    """An absorb records a collapsing unit's rows as a read with FINAL sees them, and after
+    its Postgres commit a unit whose rows read otherwise refuses once the source wrote to
+    its partition (`consolidate_ch._after_commit`). Each function the schema stores gives
+    one result whatever the order of the merges, or is left out of the hash with a `count`
+    state beside it, which each row folded into a key raises; a sum over floats would read
+    differently after a merge."""
+    classified = _EXACT_RESULTS | move_ch.UNHASHED_STATES | move_ch.SET_VALUED
+    seen: set[str] = set()
+    for name in tables():
+        cols = columns(name)
+        fns = {c: move_ch.aggregate_function(t) for c, t in cols.items()}
+        for c, fn in fns.items():
+            if fn is None:
+                continue
+            seen.add(fn)
+            assert fn in classified, f"{name}.{c}: classify {fn} for move_ch.row_hash"
+            if fn == "sum":
+                assert "Float" not in cols[c], f"{name}.{c}: a float sum depends on merge order"
+        if set(fns.values()) & move_ch.UNHASHED_STATES:
+            assert "AggregateFunction(count)" in cols.values(), name
+    assert move_ch.UNHASHED_STATES <= seen, "an unhashed state the schema no longer stores"
+
+
+def test_a_table_the_source_s_views_append_to_after_its_stop_sums_no_float() -> None:
+    """The source's refreshable views append to their tables after its processes stop, so
+    after the Postgres commit their marks rise in a partition whose rows only merged; a
+    float a summing engine adds there would read differently after the merge, and the
+    absorb would refuse a unit no one wrote to."""
+    appended = set(re.findall(r"REFRESH EVERY [^\n]*? APPEND TO loom\.(\w+)", schema_text()))
+    assert appended
+    for name in appended:
+        if engine(name).startswith(("SummingMergeTree", "AggregatingMergeTree")):
+            floats = [c for c, t in columns(name).items() if "Float" in t]
+            assert not floats, f"{name}: {floats}"
 
 
 def test_the_clickhouse_schemas_must_store_the_same_columns() -> None:

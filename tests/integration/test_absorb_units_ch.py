@@ -2,7 +2,9 @@
 the Postgres copy committed and the orgs are served here, a merge on the source changes its
 parts and its tally and is no write, nor are another org's rows, an insert of the orgs'
 there is one, and a late table lands beside what this deployment wrote of the orgs since,
-once. Before it, a lightweight update on the source copies its partition again.
+once. Before it, a lightweight update on the source copies its partition again. An
+aggregate state is judged by its result: a row folded into a key with something new is a
+write, before the commit and after it.
 
 Two databases of their own on the test's ClickHouse stand for the source's and this
 deployment's; each is dropped after."""
@@ -54,6 +56,12 @@ def stores(ch_client: Any) -> Iterator[tuple[move_ch.Endpoint, move_ch.Endpoint]
                 "ENGINE = MergeTree PARTITION BY toYYYYMM(at) ORDER BY (org, k) "
                 "SETTINGS enable_block_number_column = 1, enable_block_offset_column = 1"
             )
+            # A roll-up of the shape memory_exposure_breadth_hourly keeps: one exact set per key.
+            ch_client.command(
+                f"CREATE TABLE `{name}`.exposure (org String, k String, "
+                "keys AggregateFunction(uniqExact, String), at Date) "
+                "ENGINE = AggregatingMergeTree PARTITION BY toYYYYMM(at) ORDER BY (org, k)"
+            )
         yield tuple(move_ch.server_endpoint(_address(n)) for n in names)  # type: ignore[misc]
     finally:
         for name in names:
@@ -71,8 +79,37 @@ def _insert(endpoint: move_ch.Endpoint, table: str, *rows: tuple[str, str, int])
     )
 
 
+def _fold(endpoint: move_ch.Endpoint, org: str, k: str, *keys: str) -> None:
+    """One roll-up row of `keys` under (org, k), as a refresh appends it."""
+    move_ch.connect(endpoint).command(
+        f"INSERT INTO `{endpoint.database}`.exposure SELECT org, k, uniqExactState(key), "
+        "toDate('2026-12-01') FROM values('org String, k String, key String', "
+        + ", ".join(f"('{org}', '{k}', '{key}')" for key in keys)
+        + ") GROUP BY org, k",
+        settings={"async_insert": 0},
+    )
+
+
+def _distinct(endpoint: move_ch.Endpoint) -> list[tuple[Any, ...]]:
+    """Each key's distinct members as a read counts them."""
+    return [
+        tuple(r)
+        for r in move_ch.connect(endpoint)
+        .query(
+            f"SELECT org, k, uniqExactMerge(keys) FROM `{endpoint.database}`.exposure "
+            "GROUP BY org, k ORDER BY org, k"
+        )
+        .result_rows
+    ]
+
+
 def _absorb(
-    there: move_ch.Endpoint, here: move_ch.Endpoint, table: str, *, committed: bool
+    there: move_ch.Endpoint,
+    here: move_ch.Endpoint,
+    table: str,
+    *,
+    committed: bool,
+    columns: str = "org, k, version",
 ) -> list[tuple[Any, ...]]:
     """One unit pass of `table`; this deployment's rows of it after, sorted."""
     src, dst = move_ch.connect(there), move_ch.connect(here)
@@ -86,7 +123,7 @@ def _absorb(
     return sorted(
         tuple(r)
         for r in dst.query(
-            f"SELECT org, k, version FROM `{here.database}`.`{table}` ORDER BY org, k, version"
+            f"SELECT {columns} FROM `{here.database}`.`{table}` ORDER BY {columns}"
         ).result_rows
     )
 
@@ -156,3 +193,38 @@ def test_a_lightweight_update_on_the_source_copies_its_partition_again_before_th
     assert after["202612"].parts != before["202612"].parts
     assert move_ch.readable_rows(src, there.database, "retained", after["202612"], "202612") == 1
     assert _absorb(there, here, "retained", committed=False) == [("acme", "k1", 7)]
+
+
+def test_a_row_folded_into_a_key_and_merged_on_the_source_copies_its_unit_again(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    there, here = stores
+    _fold(there, "acme", "k1", "a")
+    _absorb(there, here, "exposure", committed=False, columns="org, k")
+    assert _distinct(here) == [("acme", "k1", 1)]
+    # The source reads one more key under k1; merged, its row count and every column but
+    # the state read as recorded.
+    _fold(there, "acme", "k1", "b")
+    move_ch.connect(there).command(f"OPTIMIZE TABLE `{there.database}`.exposure FINAL")
+    _absorb(there, here, "exposure", committed=False, columns="org, k")
+    assert _distinct(here) == _distinct(there) == [("acme", "k1", 2)]
+
+
+def test_a_roll_up_unit_after_the_commit_stands_through_a_merge_and_refuses_a_new_key(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    there, here = stores
+    _fold(there, "acme", "k1", "a")
+    _fold(there, "acme", "k1", "a", "b")
+    _absorb(there, here, "exposure", committed=False, columns="org, k")
+    # The views' org '' marks and a merge, as a stopped source's roll-ups take them.
+    _fold(there, "", "mark", "x")
+    move_ch.connect(there).command(f"OPTIMIZE TABLE `{there.database}`.exposure FINAL")
+    _absorb(there, here, "exposure", committed=True, columns="org, k")
+    assert _distinct(here) == [("acme", "k1", 2)]
+    # A key already counted changes nothing a read sees; a new one is a write.
+    _fold(there, "acme", "k1", "b")
+    _absorb(there, here, "exposure", committed=True, columns="org, k")
+    _fold(there, "acme", "k1", "c")
+    with pytest.raises(cc.Diverged, match="exposure: the source's rows of these orgs"):
+        _absorb(there, here, "exposure", committed=True, columns="org, k")

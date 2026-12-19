@@ -305,7 +305,11 @@ instead of replacing:
   refuse the copy: no absorb copy wrote them. A ClickHouse unit recorded before the commit
   whose source parts changed stands while the orgs' rows read as its record keeps them,
   read with FINAL where the engine's merges collapse rows: a merge, and the org `''`
-  marks a stopped source's refreshable views still append each minute, leave them so.
+  marks a stopped source's refreshable views still append each minute, leave them so. That
+  read hashes each aggregate state by its result (`move_ch.row_hash`), which no merge order
+  changes and each row folded into a key with something new moves; `quantiles`, which
+  samples, is left out beside a `count` state, and no table those views append to sums a
+  float (`tests/unit/test_deployment_move.py`).
   Once they read otherwise, it stands while the source took no write there: a TTL
   deletion changes them but raises no part's block number or mutation version
   (`Partition.mark`, kept in the unit's record), so the unit is recorded again as it

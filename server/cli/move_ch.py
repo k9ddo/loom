@@ -207,20 +207,27 @@ class ServerAddress:
 
     def describe(self) -> str:
         scheme = "https" if self.secure else "http"
-        return f"ClickHouse {scheme}://{self.user}@{self.host}:{self.port}/{self.database}"
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"ClickHouse {scheme}://{self.user}@{host}:{self.port}/{self.database}"
 
 
 def parse_clickhouse_url(url: str, password: str = "") -> ServerAddress:
     """`https://user[:password]@host[:port][/database]`: TLS for https, none for http; the
     password from the URL, else `password`. The port defaults to 8443 over TLS (ClickHouse
-    Cloud) and 8123 without, the user to `default` and the database to `loom`."""
-    parsed = urllib.parse.urlsplit(url if "://" in url else f"https://{url}")
+    Cloud) and 8123 without, the user to `default` and the database to `loom`. An IPv6
+    host is written in brackets; the client brackets it again."""
+    refused = MoveRefused(
+        f"a ClickHouse URL reads https://user@host:8443[/database]: {_redacted(url)}"
+    )
+    try:
+        parsed = urllib.parse.urlsplit(url if "://" in url else f"https://{url}")
+        given = parsed.port
+    except ValueError:  # an unclosed or misplaced bracket around the host, or a port not a number
+        raise refused from None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise MoveRefused(
-            f"a ClickHouse URL reads https://user@host:8443[/database]: {_redacted(url)}"
-        )
+        raise refused
     secure = parsed.scheme == "https"
-    port = parsed.port or (8443 if secure else 8123)
+    port = given or (8443 if secure else 8123)
     return ServerAddress(
         host=parsed.hostname,
         port=port,
@@ -455,14 +462,40 @@ def quoted(name: str) -> str:
     return f"`{name.replace('`', '``')}`"
 
 
-def row_hash(columns: tuple[Column, ...]) -> str | None:
-    """A row's hash over the stored columns; None with none it can hash. An aggregate state
-    has no hash, and a JSON or dynamic value is hashed as its text."""
+# Aggregate functions whose result a read with FINAL cannot hash: `quantiles` samples past
+# 8,192 values, so two reads of the same rows can differ after a merge. A table holding one
+# also holds a `count` state, which each row folded into a key raises
+# (tests/unit/test_deployment_move.py checks it).
+UNHASHED_STATES = frozenset({"quantiles"})
+# Set-valued results, whose array order follows the merges: hashed sorted.
+SET_VALUED = frozenset({"groupUniqArray", "groupUniqArrayArray"})
+_FUNCTION = re.compile(r"^(?:Simple)?AggregateFunction\((\w+)")
+
+
+def aggregate_function(type_: str) -> str | None:
+    """The function of an `AggregateFunction` or `SimpleAggregateFunction` column type."""
+    m = _FUNCTION.match(type_)
+    return m.group(1) if m else None
+
+
+def row_hash(columns: tuple[Column, ...], *, final: bool = False) -> str | None:
+    """A row's hash over the stored columns; None with none it can hash. A JSON or dynamic
+    value is hashed as its text. An aggregate state is left out of a row as stored. Read
+    with FINAL (`final`), it is hashed by its result: every function the schema stores
+    there (sum over integers and decimals, count, min, max, uniqExact, uniqCombined) gives
+    one result whatever the order of the merges, and folding in a row that leaves the
+    result as it was leaves the state reading the same."""
     parts = []
     for c in columns:
+        fn = aggregate_function(c.type)
         if c.type.startswith("AggregateFunction("):
+            if final and fn not in UNHASHED_STATES:
+                value = f"finalizeAggregation({quoted(c.name)})"
+                parts.append(f"arraySort({value})" if fn in SET_VALUED else value)
             continue
-        if any(k in c.type for k in ("JSON", "Dynamic", "Variant", "Object(")):
+        if final and fn in SET_VALUED:
+            parts.append(f"arraySort({quoted(c.name)})")
+        elif any(k in c.type for k in ("JSON", "Dynamic", "Variant", "Object(")):
             parts.append(f"toString({quoted(c.name)})")
         else:
             parts.append(quoted(c.name))
@@ -471,9 +504,9 @@ def row_hash(columns: tuple[Column, ...]) -> str | None:
     return f"cityHash64(tuple({', '.join(parts)}))" if parts else None
 
 
-def hash_expr(columns: tuple[Column, ...]) -> str:
+def hash_expr(columns: tuple[Column, ...], *, final: bool = False) -> str:
     """A sum of row hashes over the stored columns, which no row order changes."""
-    h = row_hash(columns)
+    h = row_hash(columns, final=final)
     return f"sum({h})" if h else "toUInt64(0)"
 
 

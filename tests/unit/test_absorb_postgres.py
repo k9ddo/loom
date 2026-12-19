@@ -104,6 +104,11 @@ def test_every_sealed_carried_column_is_sealed_again() -> None:
     in_pg = {t.removeprefix("loom.") for t, *_ in PG_SEALED}
     in_ch = {t.removeprefix("loom.") for t, _c, path, *_ in SEALED if not path}
     assert set(sealed) == (in_pg | in_ch) & cp.CARRIED
+    # A value sealed at a JSON path inside a column is not sealed again: no carried table
+    # holds one, or the copy would land it sealed under the source's root.
+    at_path = {t for t, _k, _c, path, *_ in PG_SEALED if path}
+    at_path |= {t for t, _c, path, *_ in SEALED if path}
+    assert not {t.removeprefix("loom.") for t in at_path} & cp.CARRIED
     assert set(sealed) == {
         "org_oidc_connections",
         "code_repos",

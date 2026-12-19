@@ -154,8 +154,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   orgs act here, so keep the team stopped: a `--live` run is refused, and a later last
   pass compares the team's Postgres with what the copy recorded and refuses, naming the
   tables, if the team wrote since; a merge or an expiry on the team's ClickHouse is not a
-  write, nor are the marks its roll-ups keep refreshing after the stop. What the orgs write here after the copy is never deleted: a run that stopped
-  after it lands the rest beside their rows.
+  write, nor are the marks its roll-ups keep refreshing after the stop. What the orgs
+  write here after the copy is never deleted: a run that stopped after it lands the rest
+  beside their rows.
 
   ```bash
   export LOOM_ABSORB_PG_PASSWORD=...         # the team's Postgres password
