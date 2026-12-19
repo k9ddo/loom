@@ -2117,6 +2117,24 @@ or the entry itself when the issuer's tokens for other applications must stay re
 previous build refuses to start with the key. Set the conditions again once the newer build
 serves alone.
 
+Before rolling back to a build without `loom instance absorb`, wait for every absorb to
+end (`instance.transfer.list` names each with kind `absorb`), then delete their records: a
+previous build's `instance.transfer.list` answers 500 on one, and its worker runs a queued
+one as an upload. `instance.transfer.delete` keeps the record until its TTL, so remove it
+outright
+([rolling upgrades](../architecture/rolling-upgrades.md), rule 536). Under the ClickHouse
+memory authority:
+
+```sql
+ALTER TABLE loom.instance_transfers DELETE WHERE kind = 'absorb'
+```
+
+Under the Postgres memory authority, where a transfer is a job:
+
+```sql
+DELETE FROM loom.jobs WHERE kind = 'instance_transfer' AND payload->>'kind' = 'absorb'
+```
+
 There are no down-migrations. To return to an earlier schema, restore a backup taken
 before the upgrade ([backup and recovery](./backup-and-recovery.md)).
 

@@ -11678,13 +11678,16 @@ in ClickHouse as before.
      source stopped, and an absorb runs its last pass so. N's boot refuses stores a move
      recorded as moved (`server/core/moved_away.py`); a build before N does not read that
      record, so a moved deployment's old stores stay stopped. A source an absorb fenced
-     stays fenced only while it runs N or later: a build before N neither reads the record
-     that fences a source absorbed whole nor refuses an org its org directory holds
-     suspended, as it does the orgs a source that keeps others gave away. Before a
-     rollback under the ClickHouse authority, wait for every absorb to end and delete
-     their rows, which `instance.transfer.delete` keeps as `deleted` until their TTL:
-     `ALTER TABLE loom.instance_transfers DELETE WHERE kind = 'absorb'`. Under the
-     Postgres authority a transfer is a job (rule 304), which N-1 does not read.
+     whole stays fenced only while it runs N or later: a build before N does not read the
+     record that fences it. The orgs an absorb suspended in a source that keeps others
+     stay refused by N-1 too, whose gate and workers refuse an org its org directory holds
+     suspended. N-1 reads an absorb's transfer as it reads its own: its list and get answer
+     500 on the kind, and its worker runs a queued one as an upload. So before a rollback,
+     wait for every absorb to end and delete its record, which `instance.transfer.delete`
+     keeps (as `deleted`, or as a `cancelled` job) until its TTL: under the ClickHouse
+     authority `ALTER TABLE loom.instance_transfers DELETE WHERE kind = 'absorb'`, and
+     under the Postgres authority, where a transfer is a job (rule 304),
+     `DELETE FROM loom.jobs WHERE kind = 'instance_transfer' AND payload->>'kind' = 'absorb'`.
      `tests/unit/test_instance_absorb_op.py` checks the refusal; the mixed-version gate
      does not check this rule.
 

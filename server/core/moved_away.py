@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.core.ch_errors import error_code
+from server.core.ch_errors import UNKNOWN_TABLE_CODE, error_code
 
 _MOVED = (
     "SELECT target, updated_at FROM loom.deployment_moves FINAL "
@@ -31,7 +31,7 @@ async def moved_refusal(ch: Any) -> str | None:
     try:
         row = await ch.query_one(_MOVED)
     except Exception as e:
-        if error_code(e) == 60:  # UNKNOWN_TABLE
+        if error_code(e) == UNKNOWN_TABLE_CODE:
             return None
         raise
     return refusal(str(row["target"]), row["updated_at"]) if row else None
