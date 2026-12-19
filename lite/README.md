@@ -160,10 +160,10 @@ Everything is a setting, from the environment, `loom.env` in the data directory
 server change while it runs, under Admin → Settings. To change
 the embedder, choose it under Settings → Models & keys: `local:bge-base` (768
 dimensions) or `local:minilm` on your machine, the multilingual `local:arctic-m-v2` (768
-dimensions, a 1.23 GB download, 1.6 to 2 GB of memory, and about 2.9 GB on Arm at 4
-threads while it embeds a batch of 16 long texts, one batch at a time) or
-`local:qwen3-0.6b` (1024 dimensions, a 1.12 GB download, about 1.7 GB of memory and up
-to 0.9 GB more while it embeds), or a hosted model such as `text-embedding-3-large` with
+dimensions, a 1.23 GB download, about 2.3 GB of memory, and up to 3.8 GB while it
+embeds a batch of 16 long texts, one batch at a time) or `local:qwen3-0.6b` (1024
+dimensions, a 1.12 GB download, about 2 GB of memory, and up to 3.2 GB while it embeds
+a 2048-token text), or a hosted model such as `text-embedding-3-large` with
 its key.
 Loom rebuilds the stored vectors, and requests wait until the rebuild finishes.
 `LOOM_EMBEDDING_MODEL` chooses the embedder of a new data directory, and
