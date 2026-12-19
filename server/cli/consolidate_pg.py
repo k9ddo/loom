@@ -90,6 +90,7 @@ CARRIED: frozenset[str] = frozenset(
         "namespace_calibration",
         "namespace_grants",
         "namespace_invites",
+        "namespace_types",
         "namespaces",
         "org_admins",
         "org_model_calls",
