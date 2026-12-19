@@ -723,8 +723,10 @@ def _doctor_session_search_checks() -> list[tuple[str, str, str]]:
         served = _doctor_models_served()  # outside the read: it runs its own event loop
         checks = asyncio.run(asyncio.wait_for(read(served), timeout=_SESSION_SEARCH_READ_S))
     except Exception as e:  # noqa: BLE001 — a doctor line must never crash the doctor
-        reason = str(e) or f"no answer within {_SESSION_SEARCH_READ_S:g} s"
-        return [("session_search", WARN, f"not checked: {type(e).__name__}: {reason}")]
+        timed_out = isinstance(e, TimeoutError) and not str(e)
+        reason = f"no answer within {_SESSION_SEARCH_READ_S:g} s" if timed_out else str(e)
+        why = f"{type(e).__name__}: {reason}" if reason else type(e).__name__
+        return [("session_search", WARN, f"not checked: {why}")]
     return [
         (
             check.name,
@@ -1042,11 +1044,11 @@ _SAVED_CONFIGURATIONS_READ_S = 5.0  # not a setting: a bound on one diagnostic r
 def _doctor_saved_configurations() -> list[dict[str, Any]] | str:
     """The model provider configurations, newest first, as the boot reads them
     (`boot.held_configuration_rows`): an empty list before the migrations or the first
-    boot. Where they cannot be read, why: `<ExceptionType>: <message>` on one line, the
-    bound for a read that does not answer, or the setting that is not set. The read
-    returns the rows as stored, each envelope sealed, so its errors carry no key;
-    `_doctor_models_served` opens the envelope and prints nothing of it. Which store holds
-    them: docs/architecture/llm-architecture.md#selection."""
+    boot. Where they cannot be read, why (`_read_failure`, or the setting that is not
+    set). The read returns the rows as stored, each envelope sealed, so its errors carry
+    no provider key, and `_read_failure` prints no Postgres driver text, which can quote
+    LOOM_PG_DSN; `_doctor_models_served` opens the envelope and prints nothing of it.
+    Which store holds them: docs/architecture/llm-architecture.md#selection."""
     import asyncio
 
     from server.boot import held_configuration_rows
@@ -1085,8 +1087,26 @@ def _doctor_saved_configurations() -> list[dict[str, Any]] | str:
         # boot migrates and finds nothing saved; anything else, or the bound, unknown.
         if error_code(e) in BEFORE_MIGRATIONS_CODES:
             return []
-        why = " ".join(str(e).split()) or f"no answer within {_SAVED_CONFIGURATIONS_READ_S:g} s"
-        return f"{type(e).__name__}: {why}"
+        return _read_failure(e, _SAVED_CONFIGURATIONS_READ_S)
+
+
+def _read_failure(e: Exception, bound_s: float) -> str:
+    """Why a diagnostic read failed, on one line: `<ExceptionType>: <message>` for an error
+    whose text ClickHouse, the authority check or the operating system writes; the type
+    and its ClickHouse code or SQLSTATE alone for any other, whose text may quote a
+    setting's value (a malformed LOOM_PG_DSN quotes part of its password); the bound for a
+    read that did not answer."""
+    from clickhouse_connect.driver.exceptions import DatabaseError
+
+    from server.core.error_summary import error_summary
+    from server.core.pg import AuthorityMismatch
+
+    if isinstance(e, TimeoutError) and not str(e):
+        return f"TimeoutError: no answer within {bound_s:g} s"
+    text = " ".join(str(e).split())
+    if text and isinstance(e, (DatabaseError, AuthorityMismatch, OSError)):
+        return f"{type(e).__name__}: {text}"
+    return error_summary(e)
 
 
 def _doctor_problems() -> list[Any]:

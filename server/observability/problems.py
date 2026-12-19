@@ -191,11 +191,12 @@ class HealthState:
     # True in a server process, which grades what it loaded. The doctor grades the
     # environment's: True when no configuration saved in Settings → Models & keys is
     # active, and when one is but the gateway check refuses it (`refused_configuration`),
-    # as a server then keeps the environment's; False when one is active and applied;
+    # as a server then keeps the environment's; False when one is active and the doctor
+    # opened it and the gateway check accepts it, or when the doctor cannot open it;
     # None when it could not read which.
     models_served: bool | None = True
     # Where `models_served` is None, why the doctor could not read which configuration
-    # serves ("<ExceptionType>: <message>", or what is not set).
+    # serves (`doctor._read_failure`, or what is not set).
     models_unread: str = ""
     # Where a saved configuration serves (`models_served` False), its embedder as the
     # doctor read it from the envelope; None in a server, and where the doctor's

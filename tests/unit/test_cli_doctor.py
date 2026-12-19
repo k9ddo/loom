@@ -672,15 +672,20 @@ _READ_REFUSED = DatabaseError(
             "DatabaseError: HTTPDriver received ClickHouse error code 497 Code: 497. "
             "DB::Exception: default: Not enough privileges. (ACCESS_DENIED)",
         ),
+        # A malformed LOOM_PG_DSN: the driver quotes part of the password.
+        ("localhost", ValueError("invalid literal for int() with base 10: 'se'"), "ValueError"),
+        ("localhost", ConnectionResetError(), "ConnectionResetError"),
     ],
-    ids=["no-clickhouse", "clickhouse-down", "read-refused"],
+    ids=["no-clickhouse", "clickhouse-down", "read-refused", "driver-text", "no-message"],
 )
 def test_the_doctor_says_why_it_cannot_tell_whether_a_saved_configuration_serves(
     monkeypatch: pytest.MonkeyPatch, ch_host: str, read_error: Exception | None, unread: str
 ) -> None:
     """Fails when the doctor drops why it could not read the saved configurations, which
     the problem line and the session line print: no ClickHouse host, a connection that
-    fails, or a configuration read the store refuses, on one line."""
+    fails, or a configuration read the store refuses, on one line. Another error prints
+    its type alone, as its text may quote a setting's value, and an error with no message
+    never prints the read's bound, which only a read that does not answer reaches."""
     from server.cli import doctor
     from server.settings import settings
 
@@ -1219,6 +1224,14 @@ def test_session_search_with_no_gap_is_one_pass_line_and_an_unread_one_a_warn(
     _session_search_reads(monkeypatch, _SessionPartsCH(), refused=True)
     assert doctor._doctor_session_search_checks() == [
         ("session_search", doctor.WARN, "not checked: ConnectionRefusedError: refused")
+    ]
+
+    async def reset(*_a: Any, **_k: Any) -> None:
+        raise ConnectionResetError()
+
+    monkeypatch.setattr(doctor, "connect_declared", reset)  # no message: no bound either
+    assert doctor._doctor_session_search_checks() == [
+        ("session_search", doctor.WARN, "not checked: ConnectionResetError")
     ]
 
 
