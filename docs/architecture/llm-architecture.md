@@ -938,11 +938,14 @@ long-context threshold (`_LONG_CONTEXT`, cached input counted) bills every token
 tier's multiples of those rates. A reply that reasoning starved and its re-send are two
 requests: the `openai`, `local`, Anthropic and Vertex AI clients report each at its own
 prompt's rates, also when the re-send failed and a retry sent it again, and the call's
-`LLMResult` counts the tokens of both. A call that fails after a billed reply, because
-its re-send was refused or ran out of retries, still reports that reply. A generation
-span's cost is the sum of the ledger rows of the requests it covers. An unlisted model
-contributes a zero cost estimate and logs one warning. Missing embedding usage also
-leaves the numeric ledger incomplete. These zeros do not establish zero provider spend.
+`LLMResult` counts the tokens of both. Each reply is reported as it is read, before the
+call sends again: an assistant answer's tool budget settles a charge on the latest send,
+so each reply settles the send that bought it. A call that fails after a billed reply,
+because its re-send was refused or ran out of retries, has already reported that reply.
+A generation span's cost is the sum of the ledger rows of the requests it covers, also
+on a call that failed. An unlisted model contributes a zero cost estimate and logs one
+warning. Missing embedding usage also leaves the numeric ledger incomplete. These zeros
+do not establish zero provider spend.
 
 Generation spans omit unpriced cost and set `loom.llm.cost_unknown`. Embedding spans
 set `loom.embed.cost_unknown` or `loom.embed.usage_unknown` when price or usage is

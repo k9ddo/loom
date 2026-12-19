@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from typing import Any
 
@@ -853,3 +854,143 @@ def test_only_a_followed_redirect_releases_its_hops_reservation(hop: str) -> Non
     assert budget.reserved == sum(sent.reserved for sent in budget.sends)
     assert acc.cost_estimated is (hop != "followed")
     assert not budget.refused
+
+
+class _Span:
+    def __init__(self) -> None:
+        self.attrs: dict[str, Any] = {}
+
+    def set_attribute(self, key: str, value: object) -> None:
+        self.attrs[key] = value
+
+
+def _reasoning_bodies(client: str) -> tuple[dict, dict]:
+    """A reply that reasoning starved (40 prompt tokens, 10 output) and the answer to its
+    re-send (40 and 7), in the client's API."""
+    if client == "openai":
+        starved = {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [{"type": "reasoning"}],
+            "usage": {
+                "input_tokens": 40,
+                "output_tokens": 10,
+                "output_tokens_details": {"reasoning_tokens": 10},
+            },
+        }
+        answer = {
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "ok"}]}],
+            "usage": {"input_tokens": 40, "output_tokens": 7},
+        }
+        return starved, answer
+    if client == "anthropic":
+        starved = {
+            "stop_reason": "max_tokens",
+            "content": [{"type": "thinking", "thinking": "", "signature": "x"}],
+            "usage": {
+                "input_tokens": 40,
+                "output_tokens": 10,
+                "output_tokens_details": {"thinking_tokens": 10},
+            },
+        }
+        answer = {
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": "ok"}],
+            "usage": {"input_tokens": 40, "output_tokens": 7},
+        }
+        return starved, answer
+    starved = {
+        "choices": [{"message": {"content": "<think>weigh"}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 40, "completion_tokens": 10},
+    }
+    answer = {
+        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 40, "completion_tokens": 7},
+    }
+    return starved, answer
+
+
+@pytest.mark.usefixtures("no_retry_wait")
+@pytest.mark.parametrize(
+    ("client", "price"),
+    [
+        ("openai", "gpt-4o-mini"),
+        ("anthropic", "claude-haiku-4-5"),
+        # The operator's own model server, at $0: a second $0 charge on one send refuses.
+        ("local", cost_accumulator.LOCAL_MODEL_PRICE),
+    ],
+)
+@pytest.mark.parametrize("then", ["answer", "refused", "retried"])
+def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
+    monkeypatch: pytest.MonkeyPatch, client: str, price: str, then: str
+) -> None:
+    # A tool's model call under the answer's tool budget, whose reply reasoning starved:
+    # the re-send answers, is refused, or fails once and is retried. Each billed reply
+    # settles the send that bought it, so none is refused and a known charge leaves no
+    # reservation estimate behind.
+    from server.llm import anthropic, openai, traits
+    from server.llm.local import LocalLLMClient
+    from server.observability import genai, provider_budget
+
+    traits.reset_for_tests()
+    monkeypatch.setattr(settings, "local_llm_base_url", _LOCAL)
+    starved, answer = _reasoning_bodies(client)
+    replies = [httpx.Response(200, json=starved)]
+    if then == "refused":
+        replies.append(httpx.Response(400, json={"error": {"message": "bad request"}}))
+    else:
+        replies += [httpx.Response(503)] if then == "retried" else []
+        replies.append(httpx.Response(200, json=answer))
+    span = _Span()
+
+    @contextlib.contextmanager
+    def generation_span(**_: Any) -> Any:
+        yield genai._Generation(span, price)
+
+    monkeypatch.setattr(genai, "generation_span", generation_span)
+    make = {
+        "openai": lambda: openai.OpenAILLMClient("gpt-4o-mini", api_key="fixture-key"),
+        "anthropic": lambda: anthropic.AnthropicLLMClient("claude-haiku-4-5", api_key="k"),
+        "local": lambda: LocalLLMClient("qwen3:8b"),
+    }[client]
+
+    async def check() -> tuple[provider_budget.Budget, Any, Any]:
+        async with _hooked(lambda _: replies.pop(0)) as hooked:
+            monkeypatch.setattr(anthropic, "_http_client", lambda: hooked)
+            monkeypatch.setattr(openai, "_http_client", lambda: hooked)
+            raised = pytest.raises(httpx.HTTPStatusError)
+            # The answer's own ledger, where a send with no reported usage leaves its
+            # reservation as an estimate, and the tool's.
+            with cost_accumulator.isolated_op() as answer_ledger:
+                with raised if then == "refused" else contextlib.nullcontext():
+                    with provider_budget.limited(1) as budget:
+                        with cost_accumulator.isolated_op() as tool_ledger:
+                            await make().complete("s", "u", max_tokens=10)
+        return budget, answer_ledger, tool_ledger
+
+    budget, answer_ledger, tool_ledger = asyncio.run(check())
+    assert replies == []
+    reported = {
+        "answer": [True, True],
+        "refused": [True, False],
+        "retried": [True, False, True],
+    }[then]
+    assert [sent.reported for sent in budget.sends] == reported
+    assert not budget.refused and budget.unreserved == 0
+    billed = [sent for sent in budget.sends if sent.reported]
+    usage = [(40, 10), (40, 7)][: len(billed)]
+    each = [
+        cost_accumulator.turn_cost_usd(price, input_tokens=i, output_tokens=o) for i, o in usage
+    ]
+    assert [sent.actual for sent in billed] == pytest.approx(each)
+    # One ledger row per billed reply, and only a send that reported no usage (the refused
+    # or failed re-send) leaves its reservation on the answer's ledger.
+    assert tool_ledger.llm_calls == len(billed) and not tool_ledger.cost_estimated
+    assert tool_ledger.cost_usd == pytest.approx(sum(each))
+    unknown = [sent.reserved for sent in budget.sends if not sent.reported]
+    assert answer_ledger.llm_calls == len(unknown)
+    assert answer_ledger.cost_usd == pytest.approx(sum(unknown))
+    # The span counts every billed reply, also when the call failed, and costs their rows.
+    assert span.attrs["gen_ai.usage.input_tokens"] == 40 * len(billed)
+    assert span.attrs["gen_ai.usage.cost"] == pytest.approx(sum(each))

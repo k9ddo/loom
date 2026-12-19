@@ -491,10 +491,12 @@ def test_each_request_of_a_re_sent_call_is_priced_on_its_own_prompt() -> None:
 
     starved = openai_mod.Reply("", 200_000, 1_000, 0, 1_000, "length")
     answer = openai_mod.Reply("hi", 200_000, 2_000, 0, 500, "stop")
-    call = openai_mod.Call("sys", "user", 64, None, 0.0, "")
     span: dict = {}
     acc = cost.begin_op()
-    openai_mod._report(_Gen(span), "gpt-5.4", call, starved, answer)
+    billed = openai_mod.Billed("gpt-5.4")
+    billed.add(starved)
+    billed.add(answer)
+    billed.record(_Gen(span))
     base_in, base_out = cost.price_per_1k_tokens("gpt-5.4")
     assert acc.llm_calls == 2
     assert acc.cost_usd == pytest.approx(400 * base_in + 3 * base_out)

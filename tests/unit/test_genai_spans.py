@@ -124,9 +124,7 @@ def test_the_span_prices_a_call_as_its_ledger_row_does() -> None:
 def test_a_re_sent_calls_span_costs_the_sum_of_its_ledger_rows() -> None:
     """Two 200,000-token prompts each bill at gpt-5.4's base rate; their 400,000-token sum
     would pass its 272,000-token tier, and the span still costs what the two rows do."""
-    from types import SimpleNamespace
-
-    from server.llm.openai import Reply, _report
+    from server.llm.openai import Billed, Reply
     from server.observability import cost_accumulator
 
     starved = Reply(
@@ -147,13 +145,10 @@ def test_a_re_sent_calls_span_costs_the_sum_of_its_ledger_rows() -> None:
     )
     span = _FakeSpan()
     with cost_accumulator.isolated_op() as acc:
-        _report(
-            genai._Generation(span, "gpt-5.4"),
-            "gpt-5.4",
-            SimpleNamespace(system="", user=""),
-            starved,
-            answer,
-        )
+        billed = Billed("gpt-5.4")
+        billed.add(starved)
+        billed.add(answer)
+        billed.record(genai._Generation(span, "gpt-5.4"))
     summed = cost_accumulator.turn_cost_usd(
         "gpt-5.4", input_tokens=350_000, output_tokens=3_000, cache_read_tokens=50_000
     )

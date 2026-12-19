@@ -451,17 +451,20 @@ def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(monkeypatch, f
 
 def test_a_starved_reply_whose_re_send_is_refused_is_still_booked(monkeypatch) -> None:
     """The call raises the refusal, and the starved reply it was billed for is one ledger
-    entry and the span's usage."""
+    entry and the span's usage and cost."""
     from server.observability import cost_accumulator
 
+    # A local server a gateway bills, so the call is priced as the model it serves.
+    monkeypatch.setattr("server.llm.local.is_free_local_server", lambda: False)
     span = _spanned(monkeypatch)
     starved = _Resp(200, _content("", "length", _usage(40, 100, 100)))
     refused = _Resp(400, {"error": {"message": "bad request"}})
     with cost_accumulator.isolated_op() as acc, pytest.raises(httpx.HTTPStatusError):
-        _complete_results("a-thinking-model", monkeypatch, [starved, refused])
+        _complete_results("gpt-4o-mini", monkeypatch, [starved, refused])
     assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (1, 40, 100)
+    assert acc.cost_usd > 0
     assert (span.usage["tokens_in"], span.usage["tokens_out"]) == (40, 100)
-    assert span.usage["cost_usd"] == acc.cost_usd
+    assert span.usage["cost_usd"] == pytest.approx(acc.cost_usd)
 
 
 @pytest.mark.usefixtures("no_retry_wait")

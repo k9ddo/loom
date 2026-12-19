@@ -863,9 +863,10 @@ still refuses the answer.
 Tool reservations remain charged to the answer allowance after failure or
 cancellation. Reported charges remain on the tool's own ledger row; sends without
 reported usage leave reservation estimates on the answer ledger, with no invented
-token counts. Known charges are never reported a second time. Reservations are
-conservative and can refuse further work before actual reported spend reaches the
-ceiling. A zero cost ceiling refuses calls.
+token counts. A reported charge settles the latest send, so a model client reports
+each reply before it sends again. Known charges are never reported a second time.
+Reservations are conservative and can refuse further work before actual reported spend
+reaches the ceiling. A zero cost ceiling refuses calls.
 
 ## Who can use it
 

@@ -16,6 +16,7 @@ import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Any, ClassVar, Final, Literal, NamedTuple
 
 import httpx
@@ -152,40 +153,55 @@ def _summed(sent: Sequence[_Usage]) -> _Usage:
     return _Usage(*map(sum, zip(*sent, strict=True)))
 
 
-def _book(gen: Any, provider: str, model: str, sent: Sequence[_Usage]) -> None:
-    """The cost of each request the call sent to the ledger, and their summed usage and
-    cost to its span. Fail-quiet, so attribution never breaks the completion or replaces
-    its error."""
-    if not sent:
-        return
-    try:
-        from server.observability.cost_accumulator import is_priced, named_price, report_llm
+@dataclass
+class _Billed:
+    """The usage of each request a call was billed for, and what the ledger booked."""
 
-        price = named_price(provider, model)
-        # One entry per request, since a long-context rate applies to one request's
-        # prompt.
-        cost = 0.0
-        for u in sent:
-            cost += report_llm(
-                price,
+    # The price-table name the call reports under (`named_price`).
+    price: str
+    sent: list[_Usage] = field(default_factory=list)
+    cost_usd: float = 0.0
+
+    def add(self, u: _Usage) -> None:
+        """Books `u` as soon as its reply is read, before the call sends again: an answer's
+        tool budget settles a charge on the latest send (`provider_budget.observed`), so a
+        reply booked after its re-send would settle on the re-send. One ledger entry per
+        request, since a long-context rate applies to one request's prompt."""
+        self.sent.append(u)
+        try:
+            from server.observability.cost_accumulator import report_llm
+
+            self.cost_usd += report_llm(
+                self.price,
                 u.uncached_in,
                 u.tokens_out,
                 cache_read=u.cache_read,
                 cache_write_5m=u.cache_write_5m,
                 cache_write_1h=u.cache_write_1h,
             )
-        total = _summed(sent)
-        gen.record_usage(
-            total.tokens_in,
-            total.tokens_out,
-            priced=is_priced(price),
-            cached_input_tokens=min(total.cache_read, total.tokens_in),
-            cache_write_5m_tokens=total.cache_write_5m,
-            cache_write_1h_tokens=total.cache_write_1h,
-            cost_usd=cost,
-        )
-    except Exception:  # noqa: BLE001 — cost attribution must not fail the call
-        pass
+        except Exception:  # noqa: BLE001 — cost attribution must not fail the call
+            pass
+
+    def record(self, gen: Any) -> None:
+        """The requests' summed usage, and the cost of their ledger entries, to the call's
+        span. Fail-quiet, so it never replaces the call's error."""
+        if not self.sent:
+            return
+        try:
+            from server.observability.cost_accumulator import is_priced
+
+            total = _summed(self.sent)
+            gen.record_usage(
+                total.tokens_in,
+                total.tokens_out,
+                priced=is_priced(self.price),
+                cached_input_tokens=min(total.cache_read, total.tokens_in),
+                cache_write_5m_tokens=total.cache_write_5m,
+                cache_write_1h_tokens=total.cache_write_1h,
+                cost_usd=self.cost_usd,
+            )
+        except Exception:  # noqa: BLE001 — span attribution must not fail the call
+            pass
 
 
 def _thinking_starved(data: dict[str, Any]) -> bool:
@@ -334,15 +350,17 @@ class AnthropicLLMClient:
         # customer is the caller's to fix, not a provider failure.
         who = await customer.require()
         client = _http_client()
-        # Each reply's usage, and the last reply read. Outside the retries: a reply read
-        # before a retried failure was billed too.
-        billed: list[_Usage] = []
-        data: dict[str, Any] = {}
-        system, schema, json_mode = _json_request(system, response_format)
-        payload = _payload(self.model, system, user, max_tokens, temperature, schema)
+        from server.observability.cost_accumulator import named_price
         from server.observability.genai import generation_span
         from server.observability.provider_health import recording
         from server.settings import settings
+
+        # Each reply's usage, and the last reply read. Outside the retries: a reply read
+        # before a retried failure was billed too, and is booked once.
+        billed = _Billed(named_price(self.provider, self.model))
+        data: dict[str, Any] = {}
+        system, schema, json_mode = _json_request(system, response_format)
+        payload = _payload(self.model, system, user, max_tokens, temperature, schema)
 
         # Span covers the WHOLE retry loop, so its duration is the latency the
         # caller paid; timing a single attempt would under-report it.
@@ -374,7 +392,7 @@ class AnthropicLLMClient:
                                 r = await _post(client, self.model, key, payload, who)
                             _raise_for_status(r, "anthropic:messages")
                             data = r.json()
-                            billed.append(_usage(data, _asked_one_hour(payload)))
+                            billed.add(_usage(data, _asked_one_hour(payload)))
                             hidden = _thinking_tokens(data)
                             traits.note_hidden(self.model, hidden)
                             if _thinking_starved(data):
@@ -385,13 +403,12 @@ class AnthropicLLMClient:
                                 r = await _post(client, self.model, key, payload, who)
                                 _raise_for_status(r, "anthropic:messages")
                                 data = r.json()
-                                billed.append(_usage(data, _asked_one_hour(payload)))
+                                billed.add(_usage(data, _asked_one_hour(payload)))
                                 traits.note_hidden(self.model, _thinking_tokens(data))
-            except BaseException:
-                # A call that fails or is cancelled after a billed reply (a starved reply
-                # whose re-send was refused or ran out of retries) still spent it.
-                _book(_gen, self.provider, self.model, billed)
-                raise
+            finally:
+                # Also when the call fails after a billed reply (a starved reply whose
+                # re-send was refused or ran out of retries): its span carries that spend.
+                billed.record(_gen)
             text = "".join(
                 str(block.get("text", ""))
                 for block in (data.get("content") or [])
@@ -404,9 +421,7 @@ class AnthropicLLMClient:
             # prompt_cache_hit_ratio gauge see the same shape the OpenAI client
             # reports (total prompt, cached subset); the DOLLARS are computed from
             # the split, at the cache rates of `cost_accumulator.turn_cost_usd`.
-            total = _summed(billed)
-            # Attribute cost to the active op.
-            _book(_gen, self.provider, self.model, billed)
+            total = _summed(billed.sent)
             try:
                 # Bounded prompt + completion, and the prompt-version link. Here
                 # rather than at the call sites because this is the only place
