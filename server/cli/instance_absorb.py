@@ -220,7 +220,10 @@ class _Telemetry:
     def pair(self) -> tuple[str, str] | None:
         """The source's roll-up database and this deployment's, which an absorb copies the
         orgs' minutes between; None where the source holds no roll-up."""
-        return None if self.there is None or self.here is None else (self.there, self.here)
+        if self.there is None:
+            return None
+        assert self.here is not None  # `_check_roll_ups` refuses a source roll-up with none here
+        return self.there, self.here
 
 
 def _check_roll_ups(src: Any, source_db: str, dst: Any, target_db: str) -> _Telemetry:
