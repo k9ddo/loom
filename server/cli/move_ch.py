@@ -112,12 +112,15 @@ class Endpoint:
     database: str
     driver: Callable[[], Any]
     kind: str  # "chdb" or "server"
+    # The database the `loom` alias names on a client of it, when `database` is another of
+    # the store's (`in_database`): the schema's, which holds the move's records.
+    schema: str = ""
 
 
 def connect(endpoint: Endpoint) -> Any:
     """A client on `endpoint`, a deployment's store this process's settings may not name:
-    a statement that names the `loom` alias names the endpoint's database."""
-    return NamedClient(endpoint.driver(), schema=endpoint.database)
+    a statement that names the `loom` alias names the endpoint's schema."""
+    return NamedClient(endpoint.driver(), schema=endpoint.schema or endpoint.database)
 
 
 def lite_endpoint(path: str, database: str = "loom") -> Endpoint:
@@ -398,8 +401,9 @@ def telemetry_database(client: Any, database: str) -> str | None:
 
 
 def in_database(endpoint: Endpoint, database: str) -> Endpoint:
-    """`endpoint`'s store, another of its databases."""
-    return replace(endpoint, database=database)
+    """`endpoint`'s store, another of its databases; the `loom` alias still names its
+    schema's, where the records are (`records` of `CopyOptions` and `Absorb`)."""
+    return replace(endpoint, database=database, schema=endpoint.schema or endpoint.database)
 
 
 def copied(tables: Mapping[str, Table]) -> list[Table]:

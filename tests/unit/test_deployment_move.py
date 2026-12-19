@@ -504,6 +504,29 @@ def test_the_sli_roll_up_s_database_is_the_one_whose_view_folds_the_schema_s_led
     assert move_ch.telemetry_database(_Views(views), database) == found
 
 
+class _Statements:
+    """A driver that keeps the statements it was sent."""
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def query(self, sql: str, **_: Any) -> _Rows:
+        self.sent.append(sql)
+        return _Rows([])
+
+
+@pytest.mark.parametrize("schema", ["loom", "team_b"])
+def test_a_client_of_the_sli_roll_up_s_database_names_the_schema_s_records(schema: str) -> None:
+    """The copy of the roll-up's database records in the schema's `move_partitions`: on a
+    client of that database the `loom` alias still names the schema's."""
+    driver = _Statements()
+    endpoint = move_ch.Endpoint("x", schema, lambda: driver, "server")
+    move_ch.recorded(move_ch.connect(move_ch.in_database(endpoint, "telemetry_b")), schema, "m")
+    move_ch.connect(move_ch.in_database(endpoint, "telemetry_b")).query("SELECT 1 FROM loom.t")
+    assert f"`{schema}`.move_partitions" in driver.sent[0]
+    assert driver.sent[1] == f"SELECT 1 FROM {schema}.t"
+
+
 class _Store:
     """A ClickHouse holding tables of rows in one partition each, read by the copy's
     statements: the part set, the tallies, and a stream that hands the target the rows the
