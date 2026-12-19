@@ -231,10 +231,14 @@ lists the checks that prove a call reached the intended provider.
   instead) or when the doctor cannot read the saved configurations. With a saved
   configuration, the server's own log line says which embedder it loaded.
 - **Fix:** set the key in the environment of every server and workers process, or save
-  it in Settings → Models & keys, then restart. Or choose an embedder that needs no key
-  (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own endpoint); that is a new
-  vector space, so rebuild stored vectors ([models and keys](../getting-started/models-and-keys.md)).
-  Rows written under `fake-ngram-*` need `loom reembed` once a real embedder serves.
+  it in Settings → Models & keys on a server that still runs, then restart. Or choose an
+  embedder that needs no key (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own
+  endpoint); that is a new vector space, so rebuild stored vectors
+  ([models and keys](../getting-started/models-and-keys.md)). Vectors written under
+  `fake-ngram-*` are rebuilt once a real embedder serves: `loom reembed` for memory, entity
+  and conversation vectors, `loom rechunk --org <org> --namespace <ns> --apply` for each
+  namespace's documents and `loom code backfill --org <org> --namespace <ns> --embed` for
+  each code index ([maintenance](./maintenance.md#re-embed-and-re-extract)).
 
 ### The server refuses to start: the local embedder lacks fastembed
 

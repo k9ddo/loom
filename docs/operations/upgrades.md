@@ -411,13 +411,23 @@ Two ways through:
 
 - Set the key (`secrets.extra.OPENAI_API_KEY` in the chart, the `.env` under Compose), or
   save it in Settings → Models & keys on a server that still runs. The embedding settings
-  do not change, so the release rolls with no publication. Then run `loom reembed`, which
-  rebuilds the rows the older build wrote under `fake-ngram-<dim>`.
-- Keep serving those rows as they are: set `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` at the
-  width the tables store. That is a change of embedding space, so a Compose deployment
+  do not change, so the release rolls with no publication. Then rebuild the vectors the
+  older build wrote under `fake-ngram-<dim>`, as below.
+- Keep serving those vectors as they are: set `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` at
+  the width the tables store. That is a change of embedding space, so a Compose deployment
   publishes it (`loom deployment publish --yes`) and a Helm upgrade carries a new
   `mustMatchChange.publish` token ([kubernetes](./kubernetes.md)). Search ranks by
   character overlap until a real embedder replaces it and its vectors are rebuilt.
+
+A search by meaning reads only the vectors of the model it serves, so each store the older
+build wrote under `fake-ngram-<dim>` is rebuilt by its own command
+([maintenance](./maintenance.md#re-embed-and-re-extract)):
+
+- `loom reembed`: memory, entity and conversation vectors.
+- `loom rechunk --org <org> --namespace <ns> --apply`: the namespace's documents.
+- `loom code backfill --org <org> --namespace <ns> --embed`: a code index, read again at
+  its branch tip, each chunk without a vector of the served model embedded
+  ([code index operations](./code-index-operations.md#first-index)).
 
 A `compatible` embedder with no `LOOM_EMBEDDING_API_KEY` starts on the new build and is
 called without a key, where an older build served the fake n-gram embedder for it. At a
@@ -426,7 +436,7 @@ request with 503 `MODEL_ENDPOINT_INSECURE` and a background job by holding its b
 `LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` lists the host or, at an https endpoint,
 `LOOM_EMBEDDING_API_KEY` is set
 ([model endpoint posture](../architecture/security.md#model-endpoint-posture)). Once the
-rollout ends, `loom reembed` rebuilds the rows the older build wrote under
+rollout ends, the same three commands rebuild the vectors the older build wrote under
 `fake-ngram-<dim>`.
 
 ## The document extractor
