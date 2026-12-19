@@ -331,27 +331,23 @@ def test_a_capped_reply_that_does_not_open_with_the_tag_is_not_starved() -> None
     assert (reply.text, reply.starved) == ("We are given a query and three", False)
 
 
-def test_a_reply_cut_inside_its_reasoning_is_sent_once_more_with_room(monkeypatch) -> None:
-    from server.settings import settings
-
-    cut = _Resp(200, _content("<think>The user wants the facts. First, the", "length"))
-    sent, texts = _complete_texts("a-thinking-model", monkeypatch, [cut, _Resp(200, _OK)])
-    assert texts == ["ok"]
-    # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
-    assert [s["max_tokens"] for s in sent] == [
-        100,
-        100 + settings.llm_hidden_reasoning_reserve_max,
-    ]
-
-
-def test_a_capped_reply_whose_reasoning_closes_with_nothing_after_is_sent_once_more(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<think>The user wants the facts. First, the",
+        "<think>The user wants the facts.</think>",
+    ],
+    ids=["cut-inside-the-block", "block-closed-with-nothing-after"],
+)
+def test_a_capped_reply_with_only_reasoning_is_sent_once_more_with_room(
+    monkeypatch, content: str
 ) -> None:
     from server.settings import settings
 
-    spent = _Resp(200, _content("<think>The user wants the facts.</think>", "length"))
-    sent, texts = _complete_texts("a-thinking-model", monkeypatch, [spent, _Resp(200, _OK)])
+    cut = _Resp(200, _content(content, "length"))
+    sent, texts = _complete_texts("a-thinking-model", monkeypatch, [cut, _Resp(200, _OK)])
     assert texts == ["ok"]
+    # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
     assert [s["max_tokens"] for s in sent] == [
         100,
         100 + settings.llm_hidden_reasoning_reserve_max,

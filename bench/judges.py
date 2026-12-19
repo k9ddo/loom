@@ -90,7 +90,9 @@ async def achat(
             return _openai.learn_from_refusal(wire, model_name, resp, sent)
 
         def starved(data: dict[str, Any]) -> bool:
-            return wire.reply(data).starved
+            # The pinned function, not Reply.starved: a property cannot be pinned.
+            reply = wire.reply(data)
+            return _openai.is_starved(reply.stop_reason, reply.text)
 
         def hidden(data: dict[str, Any]) -> int:
             return wire.reply(data).hidden
