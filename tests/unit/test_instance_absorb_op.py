@@ -5,12 +5,13 @@ in-memory ledger of `test_instance_transfers`."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import re
 import threading
 import time
 import uuid
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
@@ -18,16 +19,17 @@ from server.cli import consolidate_ch as cc
 from server.cli import instance_absorb as ia
 from server.cli import instance_jobs, move_ch
 from server.core.errors import AuthInsufficientError, OverloadedError, ValidationError
-from server.core.paths import MIGRATIONS_DIR
+from server.core.paths import MIGRATIONS_DIR, REPO_ROOT
 from server.core.secrets_at_rest import unseal
 from server.identity.api.models_instance import (
     AbsorbSource,
     InstanceAbsorbInput,
     TransferGetInput,
+    TransferKind,
     TransferListInput,
 )
 from server.identity.app import instance_transfers as h
-from server.identity.domain import absorb_source
+from server.identity.domain import absorb_source, transfer_jobs
 from server.identity.store import pg_transfers
 from server.operations.base import Role
 from server.settings import settings
@@ -51,6 +53,19 @@ def test_the_absorb_migration_is_the_one_that_adds_its_columns() -> None:
         assert re.search(rf"instance_transfers ADD COLUMN IF NOT EXISTS {column} String", text)
 
 
+def test_a_rollback_deletes_the_absorbs_records_as_each_authority_stores_them() -> None:
+    """The statements a rollback runs name the ledger's kind column and, under the Postgres
+    authority, the job a transfer is, whose payload holds that column."""
+    ch = "DELETE FROM loom.instance_transfers WHERE kind = 'absorb'"
+    pg = (
+        f"DELETE FROM loom.jobs WHERE kind = '{transfer_jobs.KIND}' AND payload->>'kind' = 'absorb'"
+    )
+    for page in ("operations/upgrades.md", "architecture/rolling-upgrades.md"):
+        text = (REPO_ROOT / "docs" / page).read_text()
+        assert ch in text and pg in text, page
+    assert "kind" in pg_transfers.FIELDS and "absorb" in get_args(TransferKind)
+
+
 @pytest.mark.parametrize(
     ("given", "kept", "password"),
     [
@@ -69,6 +84,29 @@ def test_a_postgres_address_keeps_no_password() -> None:
         "postgresql://loom@pg.team-a:5432/loom",
         "pw",
     )
+
+
+def test_a_postgres_address_keeps_the_tls_parameters_a_managed_postgres_asks_for() -> None:
+    dsn = "postgres://loom:pw@pg.cloud:5432/loom?sslmode=verify-full&sslrootcert=/etc/ca.pem"
+    assert absorb_source.postgres(dsn) == (
+        "postgres://loom@pg.cloud:5432/loom?sslmode=verify-full&sslrootcert=/etc/ca.pem",
+        "pw",
+    )
+
+
+@pytest.mark.parametrize(
+    ("given", "why"),
+    [
+        ("postgres://loom@h/loom?password=pw", "holds only sslmode and sslrootcert, not password"),
+        ("postgres://loom@h/loom?sslmode=require&sslkey=/k", "not sslkey"),
+        ("postgres://loom@h/loom?sslmode=strict", "sslmode one of"),
+        ("postgres://loom@h/loom?sslmode=require&sslmode=disable", "each parameter once"),
+        ("postgres://loom@h/loom#frag", "no query or fragment"),
+    ],
+)
+def test_a_postgres_address_with_any_other_parameter_is_refused(given: str, why: str) -> None:
+    with pytest.raises(absorb_source.BadAddress, match=re.escape(why)):
+        absorb_source.postgres(given)
 
 
 @pytest.mark.parametrize(
@@ -316,6 +354,7 @@ def test_the_copy_stops_between_tables_once_asked(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(move_ch, "check_columns", lambda source, target, alias: [])
     monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
     monkeypatch.setattr(cc, "sealed_columns", dict)
+    monkeypatch.setattr(move_ch, "appended_tables", lambda client, db: frozenset())
 
     class Unit:
         def __init__(self, a: Any, src: Any, dst: Any, st: Any, t: Any, sealed: Any) -> None:
@@ -334,6 +373,39 @@ def test_the_copy_stops_between_tables_once_asked(monkeypatch: pytest.MonkeyPatc
     assert copied == ["memory"]
 
 
+def test_a_live_pass_holds_back_the_bots_with_the_accounts_and_grants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bot mints a token from its own row, whose `ns_roles` reach the orgs' namespaces,
+    with no org directory entry: copied early, it would reach content still landing."""
+    copied: list[str] = []
+    tables = {n: object() for n in ("memory", cc.BOTS, "namespace_grants", "org_directory")}
+    monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
+    monkeypatch.setattr(cc, "org_tables", lambda client, db: tables)
+    monkeypatch.setattr(move_ch, "check_columns", lambda source, target, alias: [])
+    monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
+    monkeypatch.setattr(cc, "sealed_columns", dict)
+    monkeypatch.setattr(move_ch, "appended_tables", lambda client, db: frozenset())
+    monkeypatch.setattr(cc, "bot_filter", lambda *args: cc.NO_FILTER)
+
+    class Unit:
+        def __init__(self, a: Any, src: Any, dst: Any, st: Any, t: Any, sealed: Any) -> None:
+            self.name = next(n for n, v in tables.items() if v is t)
+
+        def absorb(self, done: Any, tr: Any) -> None:
+            copied.append(self.name)
+
+    monkeypatch.setattr(cc, "_Unit", Unit)
+    endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
+    a = cc.Absorb(endpoint, endpoint, ["globex"], "r", "absorb:d:globex", None, final=False)
+    a.progress = lambda line: None
+    cc.absorb_all(a)
+    assert copied == ["memory"]
+    copied.clear()
+    cc.absorb_all(dataclasses.replace(a, final=True))
+    assert copied == ["memory", cc.BOTS, "namespace_grants", "org_directory"]
+
+
 def test_a_job_written_before_the_absorb_columns_reads_them_empty() -> None:
     """A build N-1 serving beside this one queues jobs whose payload has no absorb fields."""
     row = {f: "" for f in pg_transfers.FIELDS if f not in ("source", "sealed")}
@@ -341,3 +413,30 @@ def test_a_job_written_before_the_absorb_columns_reads_them_empty() -> None:
         row[f] = "2026-01-02T03:04:05+00:00"
     got = pg_transfers._row(uuid.uuid4(), row)
     assert (got["source"], got["sealed"]) == ("", "")
+
+
+async def test_an_absorb_naming_an_org_suspended_here_runs_to_its_own_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from server.core import org_registry
+
+    async def refused() -> list[str]:
+        return ["globex"]  # a leftover of the name, suspended here
+
+    monkeypatch.setattr(org_registry, "work_refused", refused)
+    row = {"kind": "absorb", "orgs": ["globex"]}
+    # Not held back: the pass runs and its check refuses the org this deployment holds.
+    assert await instance_jobs._checked_orgs(row) == (None, [])
+    with pytest.raises(instance_jobs._OrgWaits):
+        await instance_jobs._checked_orgs({"kind": "export", "orgs": ["globex"]})
+
+
+async def test_an_absorb_waits_while_the_cell_gate_is_shut(monkeypatch: pytest.MonkeyPatch) -> None:
+    from server.core import org_registry
+
+    async def shut() -> None:
+        return None
+
+    monkeypatch.setattr(org_registry, "work_refused", shut)
+    with pytest.raises(instance_jobs._OrgWaits):
+        await instance_jobs._checked_orgs({"kind": "absorb", "orgs": ["globex"]})

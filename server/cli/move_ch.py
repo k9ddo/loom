@@ -189,6 +189,23 @@ def unsettled_views(client: Any, database: str, telemetry: str | None = None) ->
     ]
 
 
+_APPEND_TO = re.compile(r"\bAPPEND TO\s+(?:(`[^`]+`|\w+)\.)?(`[^`]+`|\w+)")
+
+
+def appended_tables(client: Any, database: str) -> frozenset[str]:
+    """The tables of `database` a refreshable view appends to (`APPEND TO`), whichever
+    database holds the view."""
+    out: set[str] = set()
+    for view_db, query in client.query(
+        "SELECT database, create_table_query FROM system.tables "
+        "WHERE engine = 'MaterializedView' AND create_table_query LIKE '% APPEND TO %'"
+    ).result_rows:
+        if m := _APPEND_TO.search(str(query)):
+            if (m.group(1) or str(view_db)).strip("`") == database:
+                out.add(m.group(2).strip("`"))
+    return frozenset(out)
+
+
 def settle_roll_ups(
     client: Any,
     database: str,

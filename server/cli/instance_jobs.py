@@ -99,14 +99,19 @@ async def _wait_for_orgs(orgs: list[str]) -> None:
 async def _checked_orgs(row: dict[str, Any]) -> tuple[Any, list[str]]:
     """An import's map and the orgs it names, parsed off the event loop, once
     `_wait_for_orgs` passed them; an export's orgs are checked the same way. An upload
-    writes no org's rows and is not checked: the import of its bundle is."""
+    writes no org's rows and is not checked: the import of its bundle is. An absorb waits
+    for the cell gate alone: it lands orgs this deployment does not hold, and its own check
+    refuses one held here in any state (`consolidate_ch.held_orgs`), which a wait on a
+    suspended one would never reach."""
     if row["kind"] == "import":
         rules = await in_thread(load_map, row["map_yaml"])
         named = await in_thread(named_orgs, row["orgs"], rules)
         await _wait_for_orgs(named)
         return rules, named
-    if row["kind"] in ("export", "absorb"):
+    if row["kind"] == "export":
         await _wait_for_orgs(row["orgs"])
+    elif row["kind"] == "absorb":
+        await _wait_for_orgs([])
     return None, []
 
 

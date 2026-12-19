@@ -6873,7 +6873,7 @@ export interface InstanceAbsorbInput {
   from_clickhouse: string;
   /** Its password; kept sealed until the pass ends, never returned. */
   clickhouse_password?: string;
-  /** The source's Postgres, postgres://user@host:5432/database, when both deployments run the Postgres memory authority; empty under the ClickHouse one. */
+  /** The source's Postgres, postgres://user@host:5432/database, with sslmode and sslrootcert as query parameters where its TLS asks for them, when both deployments r */
   from_postgres?: string;
   /** Its password; kept sealed until the pass ends, never returned. */
   postgres_password?: string;
@@ -6881,7 +6881,7 @@ export interface InstanceAbsorbInput {
   orgs?: string[];
   /** The source's root secret (its LOOM_JWT_SECRET): the credentials it sealed are sealed again here; without it they stay behind. Kept sealed until the pass ends, n */
   source_secret?: string;
-  /** Copy while the source serves, holding back its accounts, grants and sign-in links; run it as often as wanted, then once with false and the source stopped. */
+  /** Copy while the source serves, holding back its accounts, bots, grants and sign-in links; run it as often as wanted, then once with false and the source stopped. */
   live?: boolean;
   /** Copy; false (the default) only plans, reporting what the orgs hold and what the source still owes. */
   apply?: boolean;
@@ -6892,7 +6892,7 @@ export interface AbsorbSource {
   clickhouse: string;
   /** The source's Postgres under the Postgres authority, with no password; empty under the ClickHouse authority. */
   postgres: string;
-  /** A pass while the source serves, holding back its accounts, grants and sign-in links; false: the last pass, with the source stopped. */
+  /** A pass while the source serves, holding back its accounts, bots, grants and sign-in links; false: the last pass, with the source stopped. */
   live: boolean;
 }
 

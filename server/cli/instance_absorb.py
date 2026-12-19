@@ -23,7 +23,7 @@ import argparse
 import asyncio
 import os
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -109,7 +109,7 @@ def add_absorb_parser(isub: Any) -> None:
     p.add_argument(
         "--live",
         action="store_true",
-        help="Copy while the source serves, holding back its accounts, grants and sign-in "
+        help="Copy while the source serves, holding back its accounts, bots, grants and sign-in "
         "links; a later run without --live, with the source stopped, finishes",
     )
     add_apply_flags(p, writes="copy")
@@ -255,6 +255,9 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     pg_side, held_there = checked.pg_side, checked.held_there
     orgs = _absorbed_orgs(request, held_there, source)
     absorb_id = record_key(checked.deployment_id, orgs, held_there)
+    if set(request.orgs) - set(held_there):
+        brought = cc.recorded_orgs(cc.recorded(dst, target.database, absorb_id))
+        _refuse_unheld(request.orgs, held_there, brought, source)
     fence = _Fence((src, source.database), (dst, target.database), held_there, say)
     landed = _move_row(dst, target.database, absorb_id, "target")
     if landed and landed["state"] == "moved":
@@ -386,6 +389,22 @@ def _absorbed_orgs(request: Request, held_there: list[str], source: Any) -> list
     return orgs
 
 
+def _refuse_unheld(
+    named: Sequence[str], held_there: list[str], brought: Collection[str], source: Any
+) -> None:
+    """Refuse an org the request names that the source holds no namespace of and no
+    earlier pass of this absorb copied: a typo would key a record no absorb of every org
+    finds, and the cutover would suspend on the source an org it never held. One an
+    earlier pass copied and the source has since let go is still named, so the run deletes
+    what it copied of it here."""
+    if missing := sorted(set(named) - set(held_there) - set(brought)):
+        held = ", ".join(held_there[:20]) + (" …" if len(held_there) > 20 else "")
+        raise AbsorbRefused(
+            f"--org {', '.join(missing)}: {source.describe} holds no such org (it holds "
+            f"{held or 'none'})"
+        )
+
+
 def _preflight(
     request: Request,
     checked: _Checked,
@@ -481,9 +500,9 @@ class _Landing:
         say(f"✓ copied {report.rows:,} rows of {', '.join(orgs)}")
         if request.live:
             held = (
-                "accounts, grants and sign-in links"
+                "accounts, bots, grants and sign-in links"
                 if self.side is None
-                else "Postgres, the originals' rows, accounts, grants and sign-in links"
+                else "Postgres, the originals' rows, accounts, bots, grants and sign-in links"
             )
             say(f"  {held} wait for the last run, with the source stopped")
             return Outcome(orgs, rows=report.rows, owed=owed)

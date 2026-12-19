@@ -131,14 +131,23 @@ def refusal(count: int, roots: Iterable[str], reloc: Relocation | None) -> str |
             "none to copy them into: set document_s3_bucket here, or merge with "
             "`loom instance merge`, which carries their bytes"
         )
-    if shared := [r for r in held if _overlap(r, reloc.root)]:
+    ours = _beside(reloc.root)
+    if shared := [r for r in held if any(_overlap(a, b) for a in _beside(r) for b in ours)]:
         return (
             f"the source keeps these orgs' objects under {', '.join(shared)}, which shares "
-            f"keys with this deployment's own {reloc.root}: an erasure deletes an org's "
-            "objects by prefix, so each deployment needs a document_s3_prefix that neither "
-            "holds nor sits under the other's; merge with `loom instance merge` instead"
+            f"keys with this deployment's own {reloc.root} or its offloads beside it: an "
+            "erasure deletes an org's objects by prefix, so each deployment needs a "
+            "document_s3_prefix whose roots neither hold nor sit under the other's; merge "
+            "with `loom instance merge` instead"
         )
     return None
+
+
+def _beside(root: str) -> tuple[str, str]:
+    """A deployment's two roots, from either: its originals' and its offloads' beside it,
+    each of which an erasure deletes an org's objects under."""
+    base = root.removesuffix(OFFLOADS)
+    return base, base + OFFLOADS
 
 
 def _overlap(a: str, b: str) -> bool:

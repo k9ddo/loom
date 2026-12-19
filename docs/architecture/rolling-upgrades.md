@@ -11685,7 +11685,7 @@ in ClickHouse as before.
      500 on the kind, and its worker runs a queued one as an upload. So before a rollback,
      wait for every absorb to end and delete its record, which `instance.transfer.delete`
      keeps (as `deleted`, or as a `cancelled` job) until its TTL: under the ClickHouse
-     authority `ALTER TABLE loom.instance_transfers DELETE WHERE kind = 'absorb'`, and
+     authority `DELETE FROM loom.instance_transfers WHERE kind = 'absorb'`, and
      under the Postgres authority, where a transfer is a job (rule 304),
      `DELETE FROM loom.jobs WHERE kind = 'instance_transfer' AND payload->>'kind' = 'absorb'`.
      `tests/unit/test_instance_absorb_op.py` checks the refusal; the mixed-version gate

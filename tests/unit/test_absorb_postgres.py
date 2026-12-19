@@ -300,6 +300,7 @@ def test_the_postgres_copy_runs_once_before_the_first_identity_table(
     monkeypatch.setattr(move_ch, "check_columns", lambda source, target, alias: [])
     monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
     monkeypatch.setattr(cc, "sealed_columns", dict)
+    monkeypatch.setattr(move_ch, "appended_tables", lambda client, db: frozenset())
 
     class Unit:
         def __init__(self, a: Any, src: Any, dst: Any, st: Any, t: Any, sealed: Any) -> None:
@@ -367,10 +368,8 @@ def test_a_pass_under_the_postgres_authority_lands_the_originals_after_its_copy(
     assert a.after_copy == (frozenset(absorb_objects.CH_TABLES) if postgres else frozenset())
     assert (a.commit is not None) == postgres
     waits = "Postgres, the originals' rows, accounts" if postgres else "accounts"
-    assert (
-        lines[-1]
-        == f"  {waits}, grants and sign-in links wait for the last run, with the source stopped"
-    )
+    held = "bots, grants and sign-in links wait for the last run, with the source stopped"
+    assert lines[-1] == f"  {waits}, {held}"
 
 
 @pytest.mark.parametrize("postgres", [False, True])
@@ -388,6 +387,7 @@ def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_las
     )
     monkeypatch.setattr(cc, "org_tally", lambda client, db, table, orgs, part: (2, 0))
     monkeypatch.setattr(cc, "sealed_columns", dict)
+    monkeypatch.setattr(move_ch, "appended_tables", lambda client, db: frozenset())
     lines: list[str] = []
     request = ia.Request(clickhouse="http://source:8123", live=True, source_root="root")
     source = move_ch.Endpoint("team", "loom", lambda: None, "server")

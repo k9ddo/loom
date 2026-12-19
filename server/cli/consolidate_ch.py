@@ -14,7 +14,7 @@ here (the Postgres copy committed), no unit deletes a row of theirs (`_Unit._aft
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -42,10 +42,16 @@ NOT_CARRIED: Mapping[str, str] = {
     # from before the absorb for a record to take out again.
     "governance_outbox": "the source's removal records, for restores of its own backups",
 }
+# Keyed by name across the deployment: a source bot is copied only under a name this
+# deployment does not hold, and never one that wields platform_admin, which spans every org.
+BOTS = "machine_identities"
 # Copied after the content tables, so nobody signs in to, or is granted, an org whose
 # content is still landing; in this order.
 IDENTITY_LAST: tuple[str, ...] = (
     "service_accounts",
+    # A bot's roles are on its own row (`ns_roles`) and it needs no org directory entry
+    # to mint a token, so a bot copied early would reach the orgs' content still landing.
+    BOTS,
     "principal_groups",
     "namespace_invites",
     "namespace_grants",
@@ -57,14 +63,14 @@ IDENTITY_LAST: tuple[str, ...] = (
 # The row of an absorb's record in `move_partitions` that lists, as JSON in `source_parts`,
 # the orgs its passes copied rows of here: table '' names no table.
 ORGS_RECORD = ("", "orgs")
-# Keyed by name across the deployment: a source bot is copied only under a name this
-# deployment does not hold, and never one that wields platform_admin, which spans every org.
-BOTS = "machine_identities"
 # The crawl approval names the source's scope and signing authority: the source is
 # approved again here, so the value is cleared.
 CLEARED: Mapping[tuple[str, str], str] = {
     ("knowledge_sources", "approval_enc"): "approve each crawled source again",
 }
+# What a unit's record adds to its orgs when the pass left its sealed values out, without
+# the source's root secret (`_Unit._rewrite`): a pass with the secret copies it again.
+UNSEALED = "+unsealed"
 # Columns set to this value on each row copied here (`tests/unit/test_absorb_tables.py`):
 # - a column a refreshable view reads its watermark from across every org (`max(col)` of
 #   its own table with no `org = ''` sentinel): a source's newer mark would move this
@@ -257,6 +263,9 @@ class Absorb:
     # in the schema's records (`absorb_telemetry`).
     records: str = ""
     alias: str = SCHEMA
+    # The source's tables a refreshable view appends to (`move_ch.appended_tables`), read by
+    # `absorb_all`: their views write them, stopped or not.
+    appended: frozenset[str] = frozenset()
 
     def key(self, table: str) -> str:
         """A table's name in the absorb's records."""
@@ -323,6 +332,7 @@ def absorb_all(a: Absorb) -> AbsorbReport:
             "run the same release on both, upgrading the older first"
         )
     sealed = sealed_columns()
+    a.appended = move_ch.appended_tables(src, a.source.database)
     if BOTS in target_tables:
         a.filters[BOTS] = bot_filter(dst, a.target.database, a.source.database, a.orgs)
     done = recorded(dst, a.records or a.target.database, a.absorb_id)
@@ -413,6 +423,13 @@ class _Unit:
         """The columns that differ here from the source's, which the tallies leave out."""
         return self.resealed | self.relocated | set(self.reset)
 
+    @property
+    def org_set(self) -> str:
+        """The orgs a unit's record says this pass copied it for, marked `UNSEALED` when
+        the pass leaves its sealed values out."""
+        unsealed = self.a.reseal is None and self.sealed is not None and bool(self.sealed.columns)
+        return self.a.org_set + (UNSEALED if unsealed else "")
+
     def absorb(self, done: Mapping[str, Done], tr: TableReport) -> None:
         parts = move_ch.partitions(self.src, self.a.source.database, self.table.name)
         held = set(
@@ -421,19 +438,27 @@ class _Unit:
             )
         )
         if self.by_partition:
-            units = {p: unit_parts(self.a.org_set, {p: parts[p]}) for p in held if p in parts}
+            units = {p: unit_parts(self.org_set, {p: parts[p]}) for p in held if p in parts}
         else:
-            units = {move_ch.WHOLE: unit_parts(self.a.org_set, parts)} if held else {}
+            # Copied whole, over the partitions that hold the orgs' rows: the others change
+            # with other orgs' writes alone.
+            ours = {p: parts[p] for p in held if p in parts}
+            units = {move_ch.WHOLE: unit_parts(self.org_set, ours)} if ours else {}
         # A unit copied before whose rows of the orgs the source no longer holds.
         gone = {p: "" for p in done if p not in units and done[p].rows}
         todo: dict[str, str] = {}
         diverged: list[str] = []
         for pid, sets in {**units, **gone}.items():
-            if pid in done and done[pid].parts == sets:
-                continue
+            # A unit an earlier pass copied with its sealed values left out is copied again
+            # by a pass with the source's root secret, whatever its tally (which leaves the
+            # rewritten columns out); one not copied again keeps how it was copied.
+            resealing = pid in done and _unsealed(done[pid].parts) and not _unsealed(sets)
+            if pid in done and _sealed_as(sets, "") == _sealed_as(done[pid].parts, ""):
+                if not resealing:
+                    continue
             # Unread for a unit the source no longer holds or no run recorded.
             now: tuple[int, int] | None = None
-            if pid in done and sets:
+            if pid in done and sets and not resealing:
                 # The orgs' rows read as recorded (`_kept`): the source's parts changed by a
                 # merge, or by rows of other orgs (the org '' marks its own refreshable views
                 # append each minute, stopped or not), so the copy here stands and only its
@@ -442,10 +467,18 @@ class _Unit:
                 # over this run's orgs too: the org's rows may sit in parts copied before.
                 now = self._kept(pid)
                 if now == (done[pid].rows, done[pid].checksum):
-                    record(self.dst, self.a, self.table.name, pid, sets, now)
+                    marked = _sealed_as(sets, done[pid].parts)
+                    record(self.dst, self.a, self.table.name, pid, marked, now)
                     continue
             if self.a.committed:
-                verdict = self._after_commit(pid, sets, done, parts, now)
+                if resealing and sets:
+                    raise move_ch.MoveRefused(
+                        f"{self.a.key(self.table.name)}: an earlier pass copied it without "
+                        "the source's root secret, leaving its sealed values out, and the "
+                        "Postgres copy has committed since, from when the orgs are served "
+                        "here, so no pass copies it again: set those credentials again here"
+                    )
+                verdict = self._after_commit(pid, sets, done, parts, now, held)
                 if verdict == "diverged":
                     diverged.append(pid)
                 elif verdict == "land":
@@ -481,6 +514,7 @@ class _Unit:
         done: Mapping[str, Done],
         parts: Mapping[str, move_ch.Partition],
         now: tuple[int, int] | None,
+        held: set[str],
     ) -> Literal["land", "kept", "diverged"]:
         """What becomes of a unit whose source parts changed or that no run recorded, once
         the Postgres copy committed and the orgs are served here, so that no unit deletes a
@@ -490,17 +524,29 @@ class _Unit:
         unit stands while the source took no write there since its copy: its rows changed
         by the engine's TTL alone, which raises no part's block number or mutation version
         (`wrote_since`), and it is recorded again as it reads now. One the source wrote to
-        since, or recorded for other orgs, diverged.
+        since, or recorded for other orgs, diverged. In a table a refreshable view appends
+        to (`Absorb.appended`) the views raise the marks with their org '' rows each minute,
+        stopped or not, so there a unit whose orgs' rows only fell in number, as a TTL
+        deletes them, stands whatever its marks; one whose rows grew or changed in place
+        took a fold of the orgs' rows, and diverged.
         A unit no run recorded lands when its table lands after the commit (`Absorb.late`):
         its rows join what this deployment wrote of the orgs since the commit (`_copy`).
         Any other diverged: the run that committed copied every content unit before it, so
         the source wrote this one since."""
         if pid in done:
             was = done[pid].parts
-            if was.split("/", 1)[0] != self.a.org_set or wrote_since(was, parts, pid):
+            orgs = was.split("/", 1)[0].removesuffix(UNSEALED)
+            if orgs != self.a.org_set:
+                return "diverged"
+            # The views append their org '' marks, stopped or not: fewer rows of the orgs
+            # is a TTL's work, whatever the marks say.
+            expired = (
+                self.table.name in self.a.appended and now is not None and now[0] < done[pid].rows
+            )
+            if not expired and wrote_since(was, parts, pid, held):
                 return "diverged"
             kept = now if now is not None else (done[pid].rows, done[pid].checksum)
-            record(self.dst, self.a, self.table.name, pid, sets, kept)
+            record(self.dst, self.a, self.table.name, pid, _sealed_as(sets, was), kept)
             return "kept"
         return "land" if self.table.name in self.a.late else "diverged"
 
@@ -557,9 +603,14 @@ class _Unit:
             _delete_orgs(self.dst, self.a.target.database, self.table.name, self.a.orgs, pid)
 
     def _source_parts(self, pid: str | None) -> str | None:
+        """The part set of a source unit: one partition's, or for a unit copied whole
+        (None) that of every partition holding the orgs' rows."""
         parts = move_ch.partitions(self.src, self.a.source.database, self.table.name)
         if pid is None:
-            return move_ch.part_sets(parts).parts
+            ours = _org_partitions(
+                self.src, self.a.source.database, self.table.name, self.a.orgs, self.extra
+            )
+            return move_ch.part_sets({p: v for p, v in parts.items() if p in ours}).parts
         held = parts.get(pid)
         return held.parts if held else None
 
@@ -708,6 +759,20 @@ class _Unit:
         return got
 
 
+def _unsealed(recorded_parts: str) -> bool:
+    """Whether a unit's record says its pass left its sealed values out (`UNSEALED`)."""
+    return recorded_parts.split("/", 1)[0].endswith(UNSEALED)
+
+
+def _sealed_as(sets: str, was: str) -> str:
+    """`sets`, a unit's record, marked as `was` is: a unit not copied again keeps the mark
+    of the pass that copied it."""
+    if not sets:
+        return sets
+    orgs, rest = sets.split("/", 1)
+    return orgs.removesuffix(UNSEALED) + (UNSEALED if _unsealed(was) else "") + "/" + rest
+
+
 def unit_parts(org_set: str, parts: Mapping[str, move_ch.Partition]) -> str:
     """What a unit's record keeps of its source parts: the orgs it was copied for, the
     hash of the part sets, and each partition's write mark (`Partition.mark`)."""
@@ -715,14 +780,20 @@ def unit_parts(org_set: str, parts: Mapping[str, move_ch.Partition]) -> str:
     return f"{org_set}/{move_ch.part_sets(parts).parts}/{marks}"
 
 
-def wrote_since(recorded_parts: str, parts: Mapping[str, move_ch.Partition], pid: str) -> bool:
+def wrote_since(
+    recorded_parts: str,
+    parts: Mapping[str, move_ch.Partition],
+    pid: str,
+    held: Collection[str] = (),
+) -> bool:
     """Whether the source wrote to a unit since its record (`unit_parts`): a partition of
-    it now holds a part numbered above the record's mark, or one the record lacks (a
-    partition of every partition the source holds, for a unit copied whole)."""
+    it now holds a part numbered above the record's mark, or one the record lacks. A unit
+    copied whole spans the partitions its record names and those holding the orgs' rows
+    now (`held`); a partition of neither holds only other orgs' rows."""
     marks = recorded_parts.split("/")[2] if recorded_parts.count("/") == 2 else ""
     was = {k: int(v) for k, v in (m.rsplit(":", 1) for m in marks.split(",") if m)}
-    now = parts if pid == move_ch.WHOLE else {k: v for k, v in parts.items() if k == pid}
-    return any(p.mark > was.get(k, -1) for k, p in now.items())
+    span = was.keys() | set(held) if pid == move_ch.WHOLE else {pid}
+    return any(parts[k].mark > was.get(k, -1) for k in span if k in parts)
 
 
 def _delete_orgs(dst: Any, database: str, table: str, orgs: Sequence[str], pid: str | None) -> None:

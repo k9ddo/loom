@@ -2120,13 +2120,12 @@ serves alone.
 Before rolling back to a build without `loom instance absorb`, wait for every absorb to
 end (`instance.transfer.list` names each with kind `absorb`), then delete their records: a
 previous build's `instance.transfer.list` answers 500 on one, and its worker runs a queued
-one as an upload. `instance.transfer.delete` keeps the record until its TTL, so remove it
-outright
-([rolling upgrades](../architecture/rolling-upgrades.md), rule 536). Under the ClickHouse
-memory authority:
+one as an upload. `instance.transfer.delete` keeps each record until its TTL, so remove
+them outright ([rolling upgrades](../architecture/rolling-upgrades.md), rule 536). Under
+the ClickHouse memory authority:
 
 ```sql
-ALTER TABLE loom.instance_transfers DELETE WHERE kind = 'absorb'
+DELETE FROM loom.instance_transfers WHERE kind = 'absorb'
 ```
 
 Under the Postgres memory authority, where a transfer is a job:

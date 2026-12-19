@@ -179,7 +179,9 @@ finds another epoch than its ClickHouse records and refuses to start.
 
 The source keeps its copy: nothing is deleted from it. It records the move and refuses to
 serve that copy from then on, naming the target, so two copies of one deployment never
-serve at once. To serve the source again (the target was thrown away, say):
+serve at once. Only this release and later read that record: keep the source's servers
+stopped rather than start an older image on its stores. To serve the source again (the
+target was thrown away, say):
 
 ```bash
 loom deployment move --release-source

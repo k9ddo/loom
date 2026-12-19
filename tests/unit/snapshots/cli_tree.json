@@ -60374,7 +60374,7 @@
            "nargs": 0,
            "type": null,
            "required": false,
-           "help": "Copy while the source serves, holding back its accounts, grants and sign-in links; a later run without --live, with the source stopped, finishes",
+           "help": "Copy while the source serves, holding back its accounts, bots, grants and sign-in links; a later run without --live, with the source stopped, finishes",
            "metavar": null
           },
           {

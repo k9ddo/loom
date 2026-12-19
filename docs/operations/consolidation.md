@@ -100,14 +100,14 @@ servers to run it: **Absorb a deployment** on its Instance transfers page, or th
 Once it lands, the central deployment's processes serve the orgs at once, as after a
 write of their grants.
 
-| What it needs             | Why                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The same version on both  | the rows are copied as stored: each store's migration ledger is compared, and the older side upgrades first                                                                                                                                                                                                                                                                                                       |
-| One type on both          | both on ClickHouse, or both on ClickHouse and Postgres, whose Postgres the absorb reads with `--from-postgres`                                                                                                                                                                                                                                                                                                    |
-| Orgs that are new here    | each team's org lands under its own name; to merge into an org that exists, or to rename one, use `loom instance merge`                                                                                                                                                                                                                                                                                           |
-| No retention of their own | an org or namespace with its own retention is refused: this deployment's TTLs would apply its defaults until its reconcile ran                                                                                                                                                                                                                                                                                    |
-| The team's root secret    | `--source-secret-file`: the credentials the team saved (repository tokens, source passwords) are sealed again here                                                                                                                                                                                                                                                                                                |
-| A bucket for its objects  | an original or a context offload the team keeps as an object (`document_object_store: s3`) is copied, inside the store, into this deployment's bucket under its own prefix, before the row naming it lands: this deployment needs `document_s3_bucket`, credentials that read the team's bucket, and a prefix that neither holds nor sits under the team's, since an erasure deletes an org's originals by prefix |
+| What it needs             | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The same version on both  | the rows are copied as stored: each store's migration ledger is compared, and the older side upgrades first                                                                                                                                                                                                                                                                                                                                                                                         |
+| One type on both          | both on ClickHouse, or both on ClickHouse and Postgres, whose Postgres the absorb reads with `--from-postgres`                                                                                                                                                                                                                                                                                                                                                                                      |
+| Orgs that are new here    | each team's org lands under its own name; to merge into an org that exists, or to rename one, use `loom instance merge`                                                                                                                                                                                                                                                                                                                                                                             |
+| No retention of their own | an org or namespace with its own retention is refused: this deployment's TTLs would apply its defaults until its reconcile ran                                                                                                                                                                                                                                                                                                                                                                      |
+| The team's root secret    | `--source-secret-file`: the credentials the team saved (repository tokens, source passwords) are sealed again here; a pass without it leaves them out, and a later pass with it, before the last, copies them again                                                                                                                                                                                                                                                                                 |
+| A bucket for its objects  | an original or a context offload the team keeps as an object (`document_object_store: s3`) is copied, inside the store, into this deployment's bucket under its own prefix, before the row naming it lands: this deployment needs `document_s3_bucket`, credentials that read the team's bucket, and a prefix whose roots (the originals' and the offloads' beside them, `<prefix>-offloads`) neither hold nor sit under the team's, since an erasure deletes an org's objects by prefix under both |
 
 ```bash
 export LOOM_ABSORB_CH_PASSWORD=...           # the team's ClickHouse password
@@ -118,7 +118,7 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
 ```
 
 - **While the team works.** `--live --apply` copies while the source serves, its
-  service-level minutes included, and holds back its accounts, grants and sign-in links,
+  service-level minutes included, and holds back its accounts, bots, grants and sign-in links,
   so nobody signs in to an org still landing.
   Run it as often as wanted: each run copies again only the partitions whose parts
   changed. Without `--org` it brings every org the source holds, an org created there
@@ -131,7 +131,7 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   `loom instance merge` instead.
 - **The cutover.** With every process of the source stopped, `--apply` waits for the
   source's roll-ups (costs, spend, search statistics, service levels) to fold what it took
-  last, copies what changed since the last run, lands the accounts, grants and sign-in
+  last, copies what changed since the last run, lands the accounts, bots, grants and sign-in
   links, and checks each table's rows of the orgs by count and hash against the source's.
   The wait lasts as long as the cost, spend and service-level roll-ups gain on the
   source's last request, a minute for each hour they fell behind, and refuses the run if
@@ -139,10 +139,11 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   through those roll-ups. Read the source's `system.view_refreshes` for the failing
   refresh, let the views catch up, and run again. A run that stops resumes where it
   stopped; a run after the cutover copies nothing. Once no active org of the source is
-  left, the source records that it moved and refuses to start; `loom deployment move
---release-source` on it undoes that. The orgs' copied request rows read `ingested_at`
-  1970-01-01 here, in `sql_v1_agent_events` too: this deployment takes them at the epoch so
-  that its own roll-ups do not count them a second time.
+  left, the source records that it moved and refuses to start, from this release on: keep
+  its servers stopped rather than start an older image on its stores. Run
+  `loom deployment move --release-source` on it to undo that. The orgs' copied request
+  rows read `ingested_at` 1970-01-01 here, in `sql_v1_agent_events` too: this deployment
+  takes them at the epoch so that its own roll-ups do not count them a second time.
 - **One org at a time.** With `--org`, the source keeps serving its other orgs after the
   cutover. Its own org directory then holds each absorbed org suspended, so with auth on
   its processes answer 403 `ORG_SUSPENDED` for it and its workers take none of its items;
@@ -348,7 +349,7 @@ source alone, and the source must list the target dashboard's origin in
 and password, its Postgres address and password under the Postgres authority, the orgs
 (every org it holds when empty) and, optionally, its root secret. **Plan** reports what the
 orgs hold and what the source still owes, **Copy while it serves** runs a pass that holds
-back accounts, grants and sign-in links, and **Finish**, with every process of the team
+back accounts, bots, grants and sign-in links, and **Finish**, with every process of the team
 stopped, runs the last pass, which lands them and fences the source. The page keeps what
 was typed while it is open, so each step runs without typing the passwords again, and it
 shows each pass's report as the worker saves it, every 30 seconds.

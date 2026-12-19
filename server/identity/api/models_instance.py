@@ -34,7 +34,7 @@ class AbsorbSource(BaseModel):
         "empty under the ClickHouse authority."
     )
     live: bool = Field(
-        description="A pass while the source serves, holding back its accounts, grants and "
+        description="A pass while the source serves, holding back its accounts, bots, grants and "
         "sign-in links; false: the last pass, with the source stopped."
     )
 
@@ -145,7 +145,8 @@ class InstanceAbsorbInput(BaseModel):
     from_postgres: str = Field(
         default="",
         max_length=2048,
-        description="The source's Postgres, postgres://user@host:5432/database, when both "
+        description="The source's Postgres, postgres://user@host:5432/database, with sslmode "
+        "and sslrootcert as query parameters where its TLS asks for them, when both "
         "deployments run the Postgres memory authority; empty under the ClickHouse one.",
     )
     postgres_password: str = Field(
@@ -169,7 +170,7 @@ class InstanceAbsorbInput(BaseModel):
     )
     live: bool = Field(
         default=False,
-        description="Copy while the source serves, holding back its accounts, grants and "
+        description="Copy while the source serves, holding back its accounts, bots, grants and "
         "sign-in links; run it as often as wanted, then once with false and the source stopped.",
     )
     apply: bool = Field(

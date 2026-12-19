@@ -58,6 +58,11 @@ def test_this_deployment_s_root_is_its_bucket_and_prefix(monkeypatch: pytest.Mon
         (["s3://central/loom"], "shares keys"),  # holds every key of this deployment's
         (["s3://central/loom/originals/team"], "shares keys"),  # sits under it
         (["s3://central/loom/orig"], None),  # a prefix of the name, not of the path
+        # Each deployment's offloads sit beside its originals, under `<prefix>-offloads`.
+        (["s3://central/loom/originals-offloads"], "shares keys"),  # this one's offloads
+        (["s3://central/loom/originals-offloads/team"], "shares keys"),
+        (["s3://central/loom"], "shares keys"),
+        (["s3://central/loom/originals-off"], None),
     ],
 )
 def test_a_source_root_that_shares_keys_with_this_deployment_s_refuses(
@@ -67,6 +72,15 @@ def test_a_source_root_that_shares_keys_with_this_deployment_s_refuses(
     assert (got is None) if refused is None else (got is not None and refused in got)
     assert ao.refusal(0, roots, None) is None
     assert "has none to copy them into" in str(ao.refusal(2, roots, None))
+
+
+def test_a_source_whose_offloads_root_is_this_deployment_s_originals_root_refuses() -> None:
+    # The source's prefix `loom/team` keeps offloads under `loom/team-offloads`, the root of
+    # this deployment's originals: an erasure of an org here would delete the source's.
+    here = ao.Relocation("s3://central/loom/team-offloads")
+    assert "shares keys" in str(ao.refusal(1, ["s3://central/loom/team"], here))
+    assert "shares keys" in str(ao.refusal(1, ["s3://central/loom/team-offloads"], here))
+    assert ao.refusal(1, ["s3://central/loom/other"], here) is None
 
 
 def test_each_original_is_copied_once_a_run_and_again_if_its_copy_aged_before_its_row_landed(

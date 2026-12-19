@@ -4,7 +4,8 @@ parts and its tally and is no write, nor are another org's rows, an insert of th
 there is one, and a late table lands beside what this deployment wrote of the orgs since,
 once. Before it, a lightweight update on the source copies its partition again. An
 aggregate state is judged by its result: a row folded into a key with something new is a
-write, before the commit and after it. Of one key's rows in several unmerged source parts,
+write, before the commit and after it. A table partitioned on the source alone is one unit
+over the partitions of the orgs' rows. Of one key's rows in several unmerged source parts,
 the copy keeps the one the source's engine keeps, and a bot is judged by the version it
 keeps. The orgs' minutes of the SLI roll-up beside the schema land in every pass, and this
 deployment folds none of the ledger rows an absorb copies.
@@ -183,6 +184,46 @@ def test_another_orgs_rows_and_a_merge_on_the_source_after_the_commit_are_no_wri
     _insert(there, "memory_events", ("acme", "k1", 3))
     with pytest.raises(cc.Diverged, match="memory_events: the source's rows of these orgs"):
         _absorb(there, here, "memory_events", committed=True)
+
+
+def test_a_table_partitioned_on_the_source_alone_is_one_unit_over_the_orgs_partitions(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    """A deployment moved to Postgres keeps a tenant table's partition per org, which one
+    created under Postgres lacks (`server/core/schema/partition_layout.py`): the table is
+    one unit, over the source partitions that hold the orgs' rows. Another org's write
+    changes neither its record nor the part set its read is checked by; an insert of the
+    orgs' rows after the commit refuses."""
+    there, here = stores
+    for side, key in ((there, "PARTITION BY org "), (here, "")):
+        move_ch.connect(side).command(
+            f"CREATE TABLE `{side.database}`.tenants (org String, k String, version UInt64, "
+            f"at Date) ENGINE = ReplacingMergeTree(version) {key}ORDER BY (org, k)"
+        )
+    _insert(there, "tenants", ("acme", "k1", 1), ("initech", "k1", 1))
+    copied = _absorb(there, here, "tenants", committed=False)
+    assert copied == [("acme", "k1", 1)]
+    src, dst = move_ch.connect(there), move_ch.connect(here)
+    (acme,) = cc._org_partitions(src, there.database, "tenants", ORGS)
+
+    def marked() -> list[str]:
+        ((key, done),) = cc.recorded(dst, here.database, "absorb:it:*").items()
+        assert key == ("tenants", move_ch.WHOLE)
+        return [m.rsplit(":", 1)[0] for m in done.parts.split("/")[2].split(",")]
+
+    assert marked() == [acme]
+    a = cc.Absorb(there, here, ORGS, "probe", "absorb:it:*", None)
+    source = move_ch.inventory(src, there.database)["tenants"]
+    unit = cc._Unit(a, src, dst, source, move_ch.inventory(dst, here.database)["tenants"], None)
+    assert not unit.by_partition
+    read = unit._source_parts(None)
+    _insert(there, "tenants", ("initech", "k2", 1))
+    assert unit._source_parts(None) == read
+    assert _absorb(there, here, "tenants", committed=True) == copied
+    assert marked() == [acme]
+    _insert(there, "tenants", ("acme", "k2", 1))
+    with pytest.raises(cc.Diverged, match="tenants: the source's rows of these orgs"):
+        _absorb(there, here, "tenants", committed=True)
 
 
 def test_a_lightweight_update_on_the_source_copies_its_partition_again_before_the_commit(

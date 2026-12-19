@@ -18,11 +18,11 @@ Queue an absorb of another deployment's orgs, read from its stores: a plan, a pa
 | --- | --- | --- | --- |
 | `from_clickhouse` | `str` | required | The source's ClickHouse, https://user@host:8443[/database] (http:// for no TLS); on the same release as this deployment. |
 | `clickhouse_password` | `str` | `''` | Its password; kept sealed until the pass ends, never returned. |
-| `from_postgres` | `str` | `''` | The source's Postgres, postgres://user@host:5432/database, when both deployments run the Postgres memory authority; empty under the ClickHouse one. |
+| `from_postgres` | `str` | `''` | The source's Postgres, postgres://user@host:5432/database, with sslmode and sslrootcert as query parameters where its TLS asks for them, when both deployments run the Postgres memory authority; empty under the ClickHouse one. |
 | `postgres_password` | `str` | `''` | Its password; kept sealed until the pass ends, never returned. |
 | `orgs` | `list[str]` | *(computed)* | The source's orgs to bring, new here; empty brings every org it holds. |
 | `source_secret` | `str` | `''` | The source's root secret (its LOOM_JWT_SECRET): the credentials it sealed are sealed again here; without it they stay behind. |
-| `live` | `bool` | `False` | Copy while the source serves, holding back its accounts, grants and sign-in links; run it as often as wanted, then once with false and the source stopped. |
+| `live` | `bool` | `False` | Copy while the source serves, holding back its accounts, bots, grants and sign-in links; run it as often as wanted, then once with false and the source stopped. |
 | `apply` | `bool` | `False` | Copy; false (the default) only plans, reporting what the orgs hold and what the source still owes. |
 
 | Output field | Type | Meaning |

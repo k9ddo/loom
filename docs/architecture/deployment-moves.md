@@ -241,7 +241,11 @@ instead of replacing:
   a collapsing engine's rows copied a part at a time in block order and read with `FINAL`
   alike, as in a move), and attached with `ATTACH PARTITION … FROM`, which appends parts
   beside the other orgs' and fires no materialized view; the views' own tables are copied
-  as tables. A table the two sides partition differently is copied whole.
+  as tables. A table the two sides partition differently (a deployment moved to
+  ClickHouse and Postgres keeps the partitions a deployment created under Postgres lacks)
+  is one unit, over the source partitions that hold the orgs' rows: its record, the part
+  set its read is checked by and its verdict after the commit leave out the partitions of
+  other orgs' rows alone, so their writes neither keep a pass reading nor refuse it.
 - **Roll-ups.** A refreshable view folds its source tables into its own table past a
   watermark, and the absorb copies both. Most keep the watermark in a sentinel row of org
   `''`, which no absorb copies; one that reads it as the largest value across every org's
@@ -283,7 +287,10 @@ instead of replacing:
   side's ledger (`instance_absorb._check_roll_ups`).
 - **Values tied to a deployment.** A credential sealed under the source's root secret is
   opened with it and sealed again under this one's (`secrets_at_rest.sealed_from`); the
-  crawl approval names the source's scope and signing authority and is cleared. A bot is
+  crawl approval names the source's scope and signing authority and is cleared. A pass
+  without the source's secret leaves those values out, and its unit's record says so
+  (`UNSEALED`): a later pass with the secret copies the unit again, before the Postgres
+  copy commits, and refuses once it has, since the orgs are served here from then on. A bot is
   keyed by name across the deployment, so one is copied only under a name no other org's
   bot holds here, and never one that wields platform_admin, which reaches every org, each
   judged by the version of it a read with `FINAL` keeps on the source: an older version of
@@ -365,7 +372,10 @@ instead of replacing:
   Once they read otherwise, it stands while the source took no write there: a TTL
   deletion changes them but raises no part's block number or mutation version
   (`Partition.mark`, kept in the unit's record), so the unit is recorded again as it
-  reads; one the source wrote to refuses alike. A unit of an identity or
+  reads; one the source wrote to refuses alike. In a table a refreshable view appends
+  to, its views raise the marks with org `''` rows each minute, stopped or not, so a unit
+  whose orgs' rows only fell in number, as a TTL deletes them, stands whatever its marks;
+  one whose rows grew or changed in place took a write of the orgs and diverged. A unit of an identity or
   originals table no run recorded (the run stopped before it) lands beside what this
   deployment wrote of the orgs since the commit, such as the link a sign-in here writes:
   nothing here is deleted, and a staged partition is attached unless every row of it is
@@ -434,9 +444,12 @@ instead of replacing:
   original no row names once it is that old.
 - **What it refuses.** Two deployments of different types or versions, a source whose
   switch to Postgres has begun and not finished (`migrating`), an org name that names no
-  tenant, originals in a
-  bucket this deployment has no bucket to copy into, cannot read, or shares keys with (an
-  erasure deletes an org's originals by prefix), and an org or namespace with retention of
+  tenant, or one the source holds no namespace of and no earlier pass of the absorb copied
+  (a typo would key a record no absorb of every org finds, and the cutover would suspend
+  it on the source), originals in a bucket this deployment has no bucket to copy into,
+  cannot read, or shares keys with through either root, its originals' or its offloads'
+  beside it (an erasure deletes an org's objects by prefix under both), and an org or
+  namespace with retention of
   its own, whose rows this deployment's TTLs would expire by its defaults until its
   reconcile installed the source's values.
 

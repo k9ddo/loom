@@ -477,7 +477,7 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
       const ok = await confirmAction({
         title: "Run the last pass?",
         message:
-          "Stop every process of the source deployment first. The last pass copies what changed, lands its accounts, grants and sign-in links, and the source then refuses to serve these orgs.",
+          "Stop every process of the source deployment first. The last pass copies what changed, lands its accounts, bots, grants and sign-in links, and the source then refuses to serve these orgs.",
         confirmLabel: "Finish",
       });
       if (!ok) return;
