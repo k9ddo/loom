@@ -121,6 +121,48 @@ def test_the_span_prices_a_call_as_its_ledger_row_does() -> None:
     assert span.attrs["gen_ai.usage.cost"] == 0.0
 
 
+def test_a_re_sent_calls_span_costs_the_sum_of_its_ledger_rows() -> None:
+    """Two 200,000-token prompts each bill at gpt-5.4's base rate; their 400,000-token sum
+    would pass its 272,000-token tier, and the span still costs what the two rows do."""
+    from types import SimpleNamespace
+
+    from server.llm.openai import Reply, _report
+    from server.observability import cost_accumulator
+
+    starved = Reply(
+        text="",
+        tokens_in=200_000,
+        tokens_out=1_000,
+        cached_in=0,
+        hidden=1_000,
+        stop_reason="length",
+    )
+    answer = Reply(
+        text="hi",
+        tokens_in=200_000,
+        tokens_out=2_000,
+        cached_in=50_000,
+        hidden=0,
+        stop_reason="stop",
+    )
+    span = _FakeSpan()
+    with cost_accumulator.isolated_op() as acc:
+        _report(
+            genai._Generation(span, "gpt-5.4"),
+            "gpt-5.4",
+            SimpleNamespace(system="", user=""),
+            starved,
+            answer,
+        )
+    summed = cost_accumulator.turn_cost_usd(
+        "gpt-5.4", input_tokens=350_000, output_tokens=3_000, cache_read_tokens=50_000
+    )
+    assert acc.llm_calls == 2
+    assert span.attrs["gen_ai.usage.cost"] == pytest.approx(acc.cost_usd)
+    assert span.attrs["gen_ai.usage.cost"] < summed
+    assert span.attrs["gen_ai.usage.input_tokens"] == 400_000
+
+
 @pytest.mark.parametrize(
     ("module", "ok_body"),
     [

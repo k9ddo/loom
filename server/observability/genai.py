@@ -671,16 +671,15 @@ class _Generation:
         cache_write_5m_tokens: int = 0,
         cache_write_1h_tokens: int = 0,
         price_model: str = "",
+        cost_usd: float | None = None,
     ) -> None:
         """`tokens_in` is the whole prompt (the provider's total);
         `cached_input_tokens` the share read from the provider's prompt cache
         and the `cache_write_*` counts the share written to it (Anthropic
-        only). The span's `gen_ai.usage.cost` prices the shares at the cache
+        only). The span's `gen_ai.usage.cost` is `cost_usd` when given, the sum
+        of the call's ledger rows; otherwise it prices the shares at the cache
         rates under the name the ledger row is booked under (`price_model`, else
-        the span's model) so it agrees with that row. A re-sent call's span counts
-        both requests' tokens at one prompt's rates, so where their summed prompt
-        passes a long-context threshold neither request passed, it reads higher
-        than the call's two ledger rows."""
+        the span's model) so it agrees with that row."""
         if self._span is None:
             return
         try:
@@ -710,7 +709,9 @@ class _Generation:
                 self._span.set_attribute("gen_ai.usage.cache_creation.input_tokens", w5 + w1)
             if self._attempts:
                 self._span.set_attribute("gen_ai.request.attempts", self._attempts)
-            if priced:
+            if priced and cost_usd is not None:
+                self._span.set_attribute("gen_ai.usage.cost", float(cost_usd))
+            elif priced:
                 reads = max(0, int(cached_input_tokens))
                 self._span.set_attribute(
                     "gen_ai.usage.cost",
@@ -745,8 +746,7 @@ def generation_span(
 
     The span covers the whole retry loop, so its duration is the latency the
     caller actually paid: the providers retry the POST within their retry budget
-    (`server/clients/_retry.py`) and return only the last attempt's usage, so
-    timing a single attempt would under-report it.
+    (`server/clients/_retry.py`), so timing a single attempt would under-report it.
 
     Streamed calls can close in another task. Set `attach=False` to inherit the
     request span without changing the active context.

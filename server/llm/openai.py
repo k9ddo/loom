@@ -292,16 +292,17 @@ async def _post(
 
 def _report(gen: Any, model: str, call: Call, *replies: Reply) -> None:
     """The cost of each request the call sent to the ledger, and their summed usage and
-    the answer's bounded content to its span. Fail-quiet, so attribution never breaks
-    the completion."""
+    cost and the answer's bounded content to its span. Fail-quiet, so attribution never
+    breaks the completion."""
     try:
         from server.observability.cost_accumulator import is_priced, report_llm
 
         # One entry per request, since a long-context rate applies to one request's
         # prompt. The prompt count includes the cached share, which bills at a
         # discount, so the ledger takes the split.
+        cost = 0.0
         for sent in replies:
-            report_llm(
+            cost += report_llm(
                 model, sent.tokens_in - sent.cached_in, sent.tokens_out, cache_read=sent.cached_in
             )
         reply = spent(replies)
@@ -310,7 +311,7 @@ def _report(gen: Any, model: str, call: Call, *replies: Reply) -> None:
             reply.tokens_out,
             priced=is_priced(model),
             cached_input_tokens=reply.cached_in,
-            price_model=model,
+            cost_usd=cost,
         )
         # Bounded prompt + completion, and the prompt-version link. Here
         # rather than at the call sites because this is the only place
@@ -386,8 +387,8 @@ class OpenAILLMClient:
         from server.observability.genai import generation_span
         from server.observability.provider_health import recording
 
-        # Span covers the WHOLE retry loop: only the last attempt's usage is
-        # returned, so timing a single attempt would under-report latency.
+        # Span covers the WHOLE retry loop, so its duration is the latency the
+        # caller paid; timing a single attempt would under-report it.
         with generation_span(provider=self.provider, model=self.model) as gen:
             # A failure after the retries (or a non-retryable one, or an
             # unreadable answer) marks the provider failing for /v1/health.
@@ -406,9 +407,9 @@ class OpenAILLMClient:
         )
 
     async def _send(self, call: Call, who: customer.Customer, gen: Any) -> tuple[Reply, ...]:
-        """The replies after the retries, the answer last. Within an attempt, a 400 that
-        teaches the model's traits re-sends the call without what it refused, and a
-        reply that reasoning starved is re-sent once with room, so both are returned."""
+        """Every reply the call read, across its retries, the answer last. Within an
+        attempt, a 400 that teaches the model's traits re-sends the call without what it
+        refused, and a reply that reasoning starved is re-sent once with room."""
         client = _http_client()
         wire, model = self._wire, self.model
         url = f"{self._root().rstrip('/')}{wire.path}"
@@ -418,6 +419,8 @@ class OpenAILLMClient:
             **customer.headers(who),
         }
         payload = wire.payload(model, call)
+        # Outside the retries: a reply read before a retried failure was billed too.
+        billed: list[Reply] = []
         async for attempt in retrying(self.provider):
             with attempt:
                 gen.note_attempt()
@@ -429,6 +432,7 @@ class OpenAILLMClient:
                     payload = wire.payload(model, call)
                     r = await _post(client, url, headers, payload)
                 reply = self._read(url, r)
+                billed.append(reply)
                 traits.note_hidden(model, reply.hidden)
                 cap_field = wire.cap_field(payload)
                 if reply.starved and cap_field:
@@ -437,8 +441,9 @@ class OpenAILLMClient:
                         model, int(payload[cap_field]), reply.hidden
                     )
                     r = await _post(client, url, headers, payload)
-                    return reply, self._read(url, r)
-                return (reply,)
+                    billed.append(self._read(url, r))
+                    traits.note_hidden(model, billed[-1].hidden)
+                return tuple(billed)
         raise RuntimeError("LLM retry loop exited without result")
 
     def _read(self, url: str, r: httpx.Response) -> Reply:

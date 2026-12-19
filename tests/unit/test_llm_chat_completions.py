@@ -73,9 +73,10 @@ def _complete(model: str, monkeypatch, responses: list[_Resp], calls: int = 1) -
 
 
 def _complete_results(
-    model: str, monkeypatch, responses: list[_Resp], calls: int = 1
+    model: str, monkeypatch, responses: list, calls: int = 1
 ) -> tuple[list[dict], list[LLMResult]]:
-    """The requests `calls` completions sent, and each completion's result."""
+    """The requests `calls` completions sent, and each completion's result. Each request
+    gets the next of `responses`, raised when it is an exception."""
     sent: list[dict] = []
     results: list[LLMResult] = []
 
@@ -83,7 +84,10 @@ def _complete_results(
         async def post(self, url, headers=None, json=None, **_kw):
             assert url.endswith("/chat/completions")
             sent.append(dict(json))
-            return responses.pop(0)
+            reply = responses.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
 
     monkeypatch.setattr(oa, "_http_client", lambda: _Client())
     monkeypatch.setattr(oa, "_raise_for_status", lambda r, _label: r.raise_for_status())
@@ -404,6 +408,45 @@ def test_a_re_sent_reply_counts_both_requests(monkeypatch) -> None:
     assert span.usage["cached_input_tokens"] == 60
 
 
+def _usage(prompt: int, completion: int, reasoning: int = 0) -> dict:
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "completion_tokens_details": {"reasoning_tokens": reasoning},
+    }
+
+
+@pytest.mark.usefixtures("no_retry_wait")
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("connection reset"),
+        httpx.Response(503, request=httpx.Request("POST", "http://localhost/chat/completions")),
+    ],
+    ids=["transport", "status"],
+)
+def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(monkeypatch, failure) -> None:
+    from server.observability import cost_accumulator
+
+    starved = _Resp(200, _content("", "length", _usage(40, 100, 100)))
+    answer = _Resp(200, _content("ok", "stop", _usage(40, 7, 5)))
+    with cost_accumulator.isolated_op() as acc:
+        sent, (result,) = _complete_results(
+            "a-thinking-model", monkeypatch, [starved, failure, answer]
+        )
+    # The retry sends the raised cap again, and its reply is the answer.
+    assert len(sent) == 3 and sent[1]["max_tokens"] == sent[2]["max_tokens"]
+    assert (result.text, result.tokens_in, result.tokens_out) == ("ok", 80, 107)
+    assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 80, 107)
+
+
+def test_a_re_sent_reply_sets_the_reserve_by_its_own_reasoning(monkeypatch) -> None:
+    starved = _Resp(200, _content("", "length", _usage(40, 100, 100)))
+    answer = _Resp(200, _content("ok", "stop", _usage(40, 3007, 3000)))
+    _complete("a-thinking-model", monkeypatch, [starved, answer])
+    assert traits.traits("a-thinking-model").reserve == 2 * 3000
+
+
 def _achat(model: str, replies: list[httpx.Response]) -> tuple[str, dict[str, int], list[dict]]:
     """A bench judge's `achat` against `replies`, one per request: its text, its usage
     and the requests it sent."""
@@ -487,6 +530,36 @@ def test_a_re_sent_judge_verdict_counts_both_requests(
     text, usage, sent = _achat(model, replies)
     assert (text, usage) == ("yes", {"prompt_tokens": 80, "completion_tokens": 11})
     assert [s[cap_field] for s in sent] == [8, 8 + settings.llm_hidden_reasoning_reserve_max]
+
+
+@pytest.mark.parametrize(
+    ("model", "starved", "answer"),
+    [
+        (
+            "a-thinking-judge",
+            _content("", "length", _usage(40, 8, 8)),
+            _content("yes", "stop", _usage(40, 3003, 3000)),
+        ),
+        (
+            "claude-thinking-judge",
+            _THINKING_STARVED,
+            {
+                **_THINKING_ANSWER,
+                "usage": {
+                    "input_tokens": 40,
+                    "output_tokens": 3003,
+                    "output_tokens_details": {"thinking_tokens": 3000},
+                },
+            },
+        ),
+    ],
+    ids=["chat-completions", "messages"],
+)
+def test_a_re_sent_judge_verdict_sets_the_reserve_by_its_own_reasoning(
+    model: str, starved: dict, answer: dict
+) -> None:
+    _achat(model, [httpx.Response(200, json=starved), httpx.Response(200, json=answer)])
+    assert traits.traits(model).reserve == 2 * 3000
 
 
 def test_a_judge_verdict_after_a_reasoning_block_is_read_without_it() -> None:

@@ -936,12 +936,11 @@ worker supervisor binds it per pass. Prices come from `PRICE_PER_1K_TOKENS` in t
 module, with cache-read and cache-write multipliers. A request past its model's
 long-context threshold (`_LONG_CONTEXT`, cached input counted) bills every token at that
 tier's multiples of those rates. A reply that reasoning starved and its re-send are two
-requests: the `openai`, `local` and Vertex AI clients report each at its own prompt's
-rates, and the call's `LLMResult` counts the tokens of both. The `openai` and `local`
-call's span prices the two together, so where their summed prompt passes a
-long-context threshold neither prompt passed, its cost reads higher than the two
-ledger rows. An unlisted model
-contributes a zero cost estimate and logs one warning. Missing embedding usage also
+requests: the `openai`, `local`, Anthropic and Vertex AI clients report each at its own
+prompt's rates, also when the re-send failed and a retry sent it again, and the call's
+`LLMResult` counts the tokens of both. A generation span's cost is the sum of the ledger
+rows of the requests it covers. An unlisted model contributes a zero cost estimate and
+logs one warning. Missing embedding usage also
 leaves the numeric ledger incomplete. These zeros do not establish zero provider spend.
 
 Generation spans omit unpriced cost and set `loom.llm.cost_unknown`. Embedding spans

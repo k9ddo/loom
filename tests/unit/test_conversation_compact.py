@@ -125,6 +125,34 @@ def test_compact_reads_without_final_and_carries_the_threads_user(monkeypatch) -
     assert vec["embedding_model"] == ch_mod.get_embedder().model_name
 
 
+def test_the_summary_turn_counts_the_tokens_of_its_text(monkeypatch) -> None:
+    """A turn's `tokens` is its text's length; the summarizer's tokens_out also counts
+    its hidden reasoning and any re-sent request."""
+    import server.core.ch
+    import server.llm.client
+
+    class Reasoning(_FakeLLM):
+        async def complete(self, **kw: Any) -> LLMResult:
+            return LLMResult(
+                text="a summary", tokens_in=1, tokens_out=5000, provider="fake", model="fake"
+            )
+
+    fake = ConversationsCH([_turn(i) for i in range(8)])
+    monkeypatch.setattr(server.core.ch, "get_client", lambda: fake)
+    monkeypatch.setattr(server.llm.client, "get_llm_client", lambda: Reasoning())
+
+    out = asyncio.run(
+        ch_mod.handle_conversation_compact(
+            ConversationCompactInput(
+                org="o", namespace="n", agent="a", thread_id="t", keep_recent=2, min_to_compact=2
+            )
+        )
+    )
+    assert (out.compacted, out.tokens_out) == (True, 5000)
+    [summary] = fake.inserted
+    assert summary["tokens"] == ch_mod.get_embedder().count_tokens("a summary") < 5000
+
+
 def test_compact_tombstones_only_the_messages_the_summary_read(monkeypatch) -> None:
     """The window is cut where the prompt budget ends: a message the summarizer never
     saw stays verbatim for the next run instead of being tombstoned."""

@@ -12,6 +12,9 @@ from server.core.llm_provider import KEY_ENV_BY_PROVIDER
 @dataclass(frozen=True)
 class LLMResult:
     text: str
+    # Summed over every reply the call was billed for (a reply starved by reasoning and
+    # its re-send both are), and tokens_out counts hidden reasoning: neither is the
+    # length of `text`.
     tokens_in: int
     tokens_out: int
     provider: str

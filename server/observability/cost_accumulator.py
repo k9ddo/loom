@@ -651,25 +651,23 @@ def report_llm(
     cache_read: int = 0,
     cache_write_5m: int = 0,
     cache_write_1h: int = 0,
-) -> None:
-    """Report one completion to the bound accumulator. `input_tokens` is the
-    uncached prompt share; pass the provider's cache counters separately so
-    they are priced at the cache rates. A caller with no
-    cache breakdown passes the whole prompt as `input_tokens`."""
-    _observed(
+) -> float:
+    """Report one completion to the bound accumulator, and return its cost, so a span
+    can carry what the ledger booked. `input_tokens` is the uncached prompt share; pass
+    the provider's cache counters separately so they are priced at the cache rates. A
+    caller with no cache breakdown passes the whole prompt as `input_tokens`."""
+    dollars = turn_cost_usd(
         model,
-        turn_cost_usd(
-            model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cache_read_tokens=cache_read,
-            cache_creation_5m_tokens=cache_write_5m,
-            cache_creation_1h_tokens=cache_write_1h,
-        ),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read,
+        cache_creation_5m_tokens=cache_write_5m,
+        cache_creation_1h_tokens=cache_write_1h,
     )
+    _observed(model, dollars)
     acc = _current.get()
     if acc is None:
-        return
+        return dollars
     acc.add_llm(
         model,
         input_tokens,
@@ -678,6 +676,7 @@ def report_llm(
         cache_write_5m=cache_write_5m,
         cache_write_1h=cache_write_1h,
     )
+    return dollars
 
 
 @contextmanager

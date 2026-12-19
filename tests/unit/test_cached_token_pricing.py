@@ -499,6 +499,7 @@ def test_each_request_of_a_re_sent_call_is_priced_on_its_own_prompt() -> None:
     assert acc.llm_calls == 2
     assert acc.cost_usd == pytest.approx(400 * base_in + 3 * base_out)
     assert (span["tokens_in"], span["tokens_out"]) == (400_000, 3_000)
+    assert span["cost_usd"] == pytest.approx(acc.cost_usd)
 
 
 @pytest.mark.parametrize(

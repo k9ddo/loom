@@ -128,6 +128,7 @@ async def achat(
         payload[field] = traits.starved_cap(model, int(payload[field]), spent)
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
         r.raise_for_status()
-        text, more, _spent, _starved = read(r.json())
+        text, more, spent, _starved = read(r.json())
+        traits.note_hidden(model, spent)
         usage = {k: usage[k] + more[k] for k in usage}
     return text.strip(), usage

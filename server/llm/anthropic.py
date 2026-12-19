@@ -16,7 +16,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, ClassVar, Final, Literal
+from typing import Any, ClassVar, Final, Literal, NamedTuple
 
 import httpx
 
@@ -114,6 +114,37 @@ def _split_cache_writes(
         if isinstance(raw, (int, float)) and not isinstance(raw, bool):
             one_hour = max(0, min(int(raw), total_write))
     return one_hour, max(0, total_write - one_hour)
+
+
+class _Usage(NamedTuple):
+    """One request's billed tokens, split as the ledger prices them. Anthropic reports
+    cached prefix tokens outside `input_tokens`: `cache_read` was served from the cache
+    and the writes went to it on this request."""
+
+    uncached_in: int
+    tokens_out: int
+    cache_read: int
+    cache_write_5m: int
+    cache_write_1h: int
+
+    @property
+    def tokens_in(self) -> int:
+        """The whole prompt, the total the OpenAI client reports."""
+        return self.uncached_in + self.cache_read + self.cache_write_5m + self.cache_write_1h
+
+
+def _usage(data: dict[str, Any], asked_one_hour: bool) -> _Usage:
+    """A reply's usage; `asked_one_hour` is whether its request asked for 1-hour writes."""
+    usage = data.get("usage") or {}
+    cache_write = max(0, int(usage.get("cache_creation_input_tokens", 0) or 0))
+    cache_write_1h, cache_write_5m = _split_cache_writes(usage, cache_write, asked_one_hour)
+    return _Usage(
+        uncached_in=int(usage.get("input_tokens", 0)),
+        tokens_out=int(usage.get("output_tokens", 0)),
+        cache_read=max(0, int(usage.get("cache_read_input_tokens", 0) or 0)),
+        cache_write_5m=cache_write_5m,
+        cache_write_1h=cache_write_1h,
+    )
 
 
 def _thinking_starved(data: dict[str, Any]) -> bool:
@@ -262,15 +293,17 @@ class AnthropicLLMClient:
         # customer is the caller's to fix, not a provider failure.
         who = await customer.require()
         client = _http_client()
-        data: dict[str, Any] = {}
+        # Each reply read, with whether its request asked for 1-hour cache writes. Outside
+        # the retries: a reply read before a retried failure was billed too.
+        billed: list[tuple[dict[str, Any], bool]] = []
         system, schema, json_mode = _json_request(system, response_format)
         payload = _payload(self.model, system, user, max_tokens, temperature, schema)
         from server.observability.genai import generation_span
         from server.observability.provider_health import recording
         from server.settings import settings
 
-        # Span covers the WHOLE retry loop: only the last attempt's usage is
-        # returned, so timing a single attempt would under-report latency.
+        # Span covers the WHOLE retry loop, so its duration is the latency the
+        # caller paid; timing a single attempt would under-report it.
 
         with generation_span(provider=self.provider, model=self.model) as _gen:
             # Retries exhausted or non-retryable: health reports a
@@ -298,6 +331,7 @@ class AnthropicLLMClient:
                             r = await _post(client, self.model, key, payload, who)
                         _raise_for_status(r, "anthropic:messages")
                         data = r.json()
+                        billed.append((data, _asked_one_hour(payload)))
                         hidden = _thinking_tokens(data)
                         traits.note_hidden(self.model, hidden)
                         if _thinking_starved(data):
@@ -308,6 +342,9 @@ class AnthropicLLMClient:
                             r = await _post(client, self.model, key, payload, who)
                             _raise_for_status(r, "anthropic:messages")
                             data = r.json()
+                            billed.append((data, _asked_one_hour(payload)))
+                            traits.note_hidden(self.model, _thinking_tokens(data))
+            data = billed[-1][0]  # the answer
             text = "".join(
                 str(block.get("text", ""))
                 for block in (data.get("content") or [])
@@ -315,24 +352,13 @@ class AnthropicLLMClient:
             )
             if json_mode:
                 text = strip_code_fence(text)
-            usage = data.get("usage") or {}
-            uncached_in = int(usage.get("input_tokens", 0))
-            tokens_out = int(usage.get("output_tokens", 0))
-            # Anthropic reports cached prefix tokens OUTSIDE input_tokens:
-            # input_tokens = uncached, cache_read_input_tokens = served from
-            # cache, cache_creation_input_tokens = written to cache this call
-            # (split by TTL under `cache_creation` when the API sends it).
-            # The token total folds all of them so `LLMResult.tokens_in`, the
-            # ledger's input_tokens and the prompt_cache_hit_ratio gauge see
-            # the same shape the OpenAI client reports (total prompt, cached
-            # subset); the DOLLARS are computed from the split, at the cache
-            # rates of `cost_accumulator.turn_cost_usd`.
-            cache_read = max(0, int(usage.get("cache_read_input_tokens", 0) or 0))
-            cache_write = max(0, int(usage.get("cache_creation_input_tokens", 0) or 0))
-            cache_write_1h, cache_write_5m = _split_cache_writes(
-                usage, cache_write, _asked_one_hour(payload)
-            )
-            tokens_in = uncached_in + cache_read + cache_write
+            # The token total folds the cache reads and writes in, so
+            # `LLMResult.tokens_in`, the ledger's input_tokens and the
+            # prompt_cache_hit_ratio gauge see the same shape the OpenAI client
+            # reports (total prompt, cached subset); the DOLLARS are computed from
+            # the split, at the cache rates of `cost_accumulator.turn_cost_usd`.
+            sent = [_usage(reply, one_hour) for reply, one_hour in billed]
+            total = _Usage(*map(sum, zip(*sent, strict=True)))
             # Attribute cost to the active op; fail-quiet so it never breaks completion.
             try:
                 from server.observability.cost_accumulator import (
@@ -342,21 +368,26 @@ class AnthropicLLMClient:
                 )
 
                 price = named_price(self.provider, self.model)
-                report_llm(
-                    price,
-                    uncached_in,
-                    tokens_out,
-                    cache_read=cache_read,
-                    cache_write_5m=cache_write_5m,
-                    cache_write_1h=cache_write_1h,
-                )
+                # One entry per request, since a long-context rate applies to one
+                # request's prompt.
+                cost = 0.0
+                for u in sent:
+                    cost += report_llm(
+                        price,
+                        u.uncached_in,
+                        u.tokens_out,
+                        cache_read=u.cache_read,
+                        cache_write_5m=u.cache_write_5m,
+                        cache_write_1h=u.cache_write_1h,
+                    )
                 _gen.record_usage(
-                    tokens_in,
-                    tokens_out,
+                    total.tokens_in,
+                    total.tokens_out,
                     priced=is_priced(price),
-                    cached_input_tokens=min(cache_read, tokens_in),
-                    cache_write_5m_tokens=cache_write_5m,
-                    cache_write_1h_tokens=cache_write_1h,
+                    cached_input_tokens=min(total.cache_read, total.tokens_in),
+                    cache_write_5m_tokens=total.cache_write_5m,
+                    cache_write_1h_tokens=total.cache_write_1h,
+                    cost_usd=cost,
                 )
                 # Bounded prompt + completion, and the prompt-version link. Here
                 # rather than at the call sites because this is the only place
@@ -367,11 +398,13 @@ class AnthropicLLMClient:
                 pass
         return LLMResult(
             text=text or "",
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
+            tokens_in=total.tokens_in,
+            tokens_out=total.tokens_out,
             provider=self.provider,
             model=self.model,
-            cached_input_tokens=min(cache_read, tokens_in),
-            cache_write_input_tokens=min(cache_write, tokens_in),
+            cached_input_tokens=min(total.cache_read, total.tokens_in),
+            cache_write_input_tokens=min(
+                total.cache_write_5m + total.cache_write_1h, total.tokens_in
+            ),
             stop_reason=str(data.get("stop_reason") or ""),
         )

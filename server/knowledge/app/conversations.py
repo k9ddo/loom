@@ -2315,7 +2315,9 @@ async def handle_conversation_compact(input: ConversationCompactInput) -> Conver
                 "llm_model": llm.model,
             }
         ),
-        tokens=result.tokens_out,
+        # The summary text's length, as a caller reports a turn's: the call's tokens_out
+        # also counts hidden reasoning and any re-sent request.
+        tokens=get_embedder().count_tokens(summary_text),
         ts=earliest_ts,
         writer=summary_writer,
     )

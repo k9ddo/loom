@@ -654,7 +654,7 @@ async def _ask(
             org=org, namespace=ns, operation="worker.structured_profile", started=started
         )
     if out.stop_reason in _CUT_OFF:
-        raise CutOff(f"the answer was cut off at {out.tokens_out} tokens")
+        raise CutOff("the answer was cut off at the output cap")
     answer = parse_answer(out.text)
     if answer is None:
         raise ValueError("the profile model's answer is not a JSON object")
