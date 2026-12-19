@@ -506,9 +506,11 @@ setting names the same model.
   its cap inside the reasoning, keeps its input order, and a `memory.ask` answer holds
   the reasoning. Use an instruct build or a hybrid one; a
   `LOOM_LLM_OPENAI_REASONING_EFFORT` pin above `none` turns a hybrid model's thinking
-  back on, and a reply cut at its cap with nothing after a block it opened with
-  `<think>` is sent once more with room, so on a CPU the call holds one request cut at
-  its cap and a second that can run to the request timeout (`LOOM_LLM_REQUEST_TIMEOUT_S`).
+  back on.
+- **A reply cut in its reasoning.** A reply cut at its cap before any answer, with its
+  reasoning in a field of its own or in a block it opened with `<think>`, is sent once
+  more with room, so on a CPU the call holds one request cut at its cap and a second
+  that can run to the request timeout (`LOOM_LLM_REQUEST_TIMEOUT_S`).
 - **A larger model.** With 16 GB of memory or more, `LOOM_LLM_MODEL=qwen3:8b` (a 5.2 GB
   pull, about 10 GB of memory at a 32,768-token window) is the model Loom Lite's Ask AI
   runs, so where the assistant runs on the same Ollama, one loaded model serves both. It

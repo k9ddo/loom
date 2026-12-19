@@ -57,16 +57,19 @@ PLACEHOLDER_MODEL: Final = "-"
 # temperature and the JSON-object mode.
 _ACHAT: Final = "bench.judges:achat"
 # The chat-completions wire `achat` sends through: the request builder and the effort
-# and cap it reads, the reader of a 400 refusal, the reply's text after a leading
-# reasoning block, and a reply that reasoning starved sent once more with room. As for
-# every name here, a function these call counts only when it is named, so the helpers
-# the refusal reader calls to pick what it drops are not. `traits.traits` is not either:
-# it reads the process's learned traits, so only the lists it starts from are pinned.
+# and cap it reads, the reader of a 400 refusal with the payload's cap and effort fields
+# it reads, the reply's text after a leading reasoning block, and a reply that reasoning
+# starved sent once more with room. As for every name here, a function these call counts
+# only when it is named, so the `traits` helpers the refusal reader calls to pick what it
+# drops are not. `traits.traits` is not either: it reads the process's learned traits, so
+# only the lists it starts from are pinned.
 _CHAT_WIRE: Final = (
     "server.llm.chat_completions:ChatCompletions.payload",
     "server.llm.openai:effort_for",
     "server.llm.traits:output_cap",
     "server.llm.openai:learn_from_refusal",
+    "server.llm.chat_completions:ChatCompletions.cap_field",
+    "server.llm.chat_completions:ChatCompletions.effort",
     "server.llm.chat_completions:ChatCompletions.reply",
     "server.llm.chat_completions:_answer",
     "server.llm.openai:is_starved",

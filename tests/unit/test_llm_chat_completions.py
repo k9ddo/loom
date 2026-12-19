@@ -347,7 +347,7 @@ def test_a_capped_reply_with_only_reasoning_is_sent_once_more_with_room(
     cut = _Resp(200, _content(content, "length"))
     sent, texts = _complete_texts("a-thinking-model", monkeypatch, [cut, _Resp(200, _OK)])
     assert texts == ["ok"]
-    # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
+    # The re-send adds the whole reserve ceiling to the cap.
     assert [s["max_tokens"] for s in sent] == [
         100,
         100 + settings.llm_hidden_reasoning_reserve_max,
@@ -392,7 +392,7 @@ def test_a_judge_verdict_cut_inside_its_reasoning_is_sent_once_more_with_room() 
         "a-thinking-judge", [cut, httpx.Response(200, json=_content("yes"))]
     )
     assert text == "yes"
-    # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
+    # The re-send adds the whole reserve ceiling to the cap.
     assert [s["max_completion_tokens"] for s in sent] == [
         8,
         8 + settings.llm_hidden_reasoning_reserve_max,
