@@ -23,13 +23,10 @@ CAP_FIELD = "max_completion_tokens"
 
 
 def _answer(content: str) -> str:
-    """`content` after a reasoning block at its start. A reply that opens with
-    `<think>` loses everything up to the first `</think>`, and a reply cut inside that
-    block has no answer yet, so a capped one reads as starved and is re-sent with room.
-    Any other reply is kept whole, since a `</think>` in it can be text quoting the
-    tag; so the reasoning of a thinking-only build, whose chat template opens the block
-    in the prompt, is read as its answer. The tags are literals, so the judges that read
-    replies through here (bench/judge_configs.py) fingerprint them."""
+    """`content` after a reasoning block at its start: everything up to the first
+    `</think>` of a reply that opens with `<think>`, and nothing of one cut inside the
+    block. Any other reply is kept whole, since a `</think>` in it can quote the tag. The
+    tags are literals so the judges that read replies here fingerprint them."""
     text = content.lstrip()
     if not text.startswith("<think>"):
         return content

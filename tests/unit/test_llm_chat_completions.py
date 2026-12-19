@@ -335,7 +335,7 @@ def test_a_reply_cut_inside_its_reasoning_is_sent_once_more_with_room(monkeypatc
     from server.settings import settings
 
     cut = _Resp(200, _content("<think>The user wants the facts. First, the", "length"))
-    sent, texts = _complete_texts("qwen3:4b", monkeypatch, [cut, _Resp(200, _OK)])
+    sent, texts = _complete_texts("a-thinking-model", monkeypatch, [cut, _Resp(200, _OK)])
     assert len(sent) == 2
     assert texts == ["ok"]
     # The server reported no reasoning tokens, so the re-send gets the whole ceiling.
@@ -359,6 +359,29 @@ def test_a_capped_judge_verdict_that_quotes_the_tag_is_not_starved() -> None:
 
     assert asyncio.run(run())[0] == verdict
     assert len(sent) == 1
+
+
+def test_a_judge_verdict_cut_inside_its_reasoning_is_sent_once_more_with_room() -> None:
+    from bench.judges import achat
+
+    replies = [
+        httpx.Response(200, json=_content("<think>weigh the answer against the", "length")),
+        httpx.Response(200, json=_content("yes")),
+    ]
+    sent: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return replies.pop(0)
+
+    async def run() -> tuple[str, dict[str, int]]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await achat(client, "a-thinking-judge", "q", max_tokens=8, api_key="k")
+
+    assert asyncio.run(run())[0] == "yes"
+    assert len(sent) == 2
+    cap = next(k for k in ("max_completion_tokens", "max_tokens") if k in sent[0])
+    assert sent[1][cap] > sent[0][cap] == 8
 
 
 def test_a_judge_verdict_after_a_reasoning_block_is_read_without_it() -> None:
