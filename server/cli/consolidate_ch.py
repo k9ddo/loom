@@ -354,8 +354,12 @@ def absorb_telemetry(a: Absorb, theirs: str | None, ours: str | None) -> AbsorbR
     identity tables, and replaced by a later pass until then. This deployment folds none of
     the ledger rows the absorb copies (`RESET`), so the copied minutes are their only fold
     here; the mark is a row of org '', which no absorb copies."""
-    if theirs is None or ours is None:
+    if theirs is None:
         return None
+    if ours is None:
+        raise move_ch.MoveRefused(
+            f"this deployment holds no SLI roll-up beside {a.target.database}"
+        )
     return absorb_all(
         replace(
             a,

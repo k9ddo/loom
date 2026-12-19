@@ -224,9 +224,9 @@ def _make_views(ch_client: Any, db: str, tel: str) -> None:
     _refresh_views(ch_client, db, tel, again=False)
 
 
-def _refresh_views(ch_client: Any, db: str, tel: str, *, again: bool = True) -> None:
+def _refresh_views(ch_client: Any, db: str, tel: str, *, again: bool = True, but: str = "") -> None:
     for home, views in _LEDGER_VIEWS.items():
-        for view in views:
+        for view in (v for v in views if v != but):
             name = f"`{tel if home == 'loom_telemetry' else db}`.{view}"
             if again:
                 ch_client.command(f"SYSTEM REFRESH VIEW {name}")
@@ -271,6 +271,19 @@ def test_a_last_pass_waits_until_each_ledger_roll_up_folded_the_newest_row(
     behind = move_ch.settle_ledger(src, source.database, said.append, telemetry=tel, timeout_s=0)
     assert behind == sorted(view for views in _LEDGER_VIEWS.values() for view in views)
     assert said[0].startswith("  waiting for the source's ledger roll-ups to fold its last rows")
+    # The cost view stalled while the others refresh each poll: their marks rise past the
+    # newest row and on, the cost view's stays, and the wait runs out naming it.
+    behind = move_ch.settle_ledger(
+        src,
+        source.database,
+        said.append,
+        telemetry=tel,
+        timeout_s=8,
+        sleep=lambda _: _refresh_views(
+            ch_client, source.database, tel, but="agent_cost_rollup_refresh"
+        ),
+    )
+    assert behind == ["agent_cost_rollup_refresh"]
     refreshes: list[float] = []
 
     def refresh(_: float) -> None:
@@ -281,7 +294,8 @@ def test_a_last_pass_waits_until_each_ledger_roll_up_folded_the_newest_row(
         move_ch.settle_ledger(src, source.database, said.append, telemetry=tel, sleep=refresh) == []
     )
     assert len(refreshes) == 1
-    # Each mark the wait read is its view's own: every ledger row folded, once.
+    # Each mark the wait read is its view's own: every ledger row folded, once, the spend
+    # and SLI views' too through the refreshes they ran alone.
     rolled = src.query(
         f"SELECT (SELECT countMerge(ops_state) FROM `{source.database}`.agent_cost_rollup_daily "
         f"WHERE org = 'acme'), (SELECT sum(cost_usd) FROM `{source.database}`.agent_spend_hourly "

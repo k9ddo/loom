@@ -159,9 +159,10 @@ def hold_views(client: Any) -> None:
 # started (the widest of the views' lags, `agent_cost_rollup_refresh`'s 70 s).
 # not a setting: the views' SQL fixes the lag (tests/unit/test_deployment_move.py checks it)
 FOLD_LAG_S = 70
-# How long a last pass waits for a source's roll-ups before it goes on without them: that
-# lag and one refresh (every view refreshes each minute), with room for the refresh to run.
-# A view still behind then has stalled, and the run names it.
+# How long a last pass waits for a source's view to refresh, past the stop or since its
+# last gain: that lag and one refresh (every view refreshes each minute), with room for the
+# refresh to run. A view still behind then has stalled: `settle_roll_ups` names it and the
+# pass goes on, `settle_ledger` hands it back for an absorb to refuse.
 # not a setting: the views' lag and schedule fix it
 SETTLE_S = 180.0
 # not a setting: how often the operator's terminal reads the refreshes again; no outcome changes
@@ -195,10 +196,12 @@ def settle_roll_ups(
     *,
     telemetry: str | None = None,
     timeout_s: float = SETTLE_S,
+    stop: Callable[[], bool] = lambda: False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[str]:
     """Wait until the roll-ups of a stopped ClickHouse server fold what its processes took
-    last (`unsettled_views`), up to `timeout_s`; the views still behind then. A server runs
+    last (`unsettled_views`), up to `timeout_s` or until `stop` says so; the views still
+    behind then. A server runs
     its views when Loom is stopped, so without the wait a last pass right after the stop
     can copy a roll-up's partitions from either side of a refresh, and the target's own
     views fold again what the copied rows hold, or never fold what they lack."""
@@ -207,7 +210,7 @@ def settle_roll_ups(
         behind = unsettled_views(client, database, telemetry)
         if behind:
             say(f"  waiting for the source's roll-ups to fold its last rows: {', '.join(behind)}")
-        while behind and time.monotonic() < deadline:
+        while behind and time.monotonic() < deadline and not stop():
             sleep(_SETTLE_POLL_S)
             behind = unsettled_views(client, database, telemetry)
     except Exception as e:  # noqa: BLE001 — a login that cannot read the refreshes copies without the wait
@@ -219,13 +222,13 @@ def settle_roll_ups(
 _EPOCH = "toDateTime64(0, 3)"
 
 
-def ledger_marks(database: str, telemetry: str | None) -> dict[str, str]:
-    """The roll-ups that sum the ledger from a mark of their own, by refresh view, and the
-    mark each has folded to as its refresh reads it: the `ingested_hwm` of its rows of org
-    '', under the floor older rows are never folded past. A refresh folds the rows taken
-    past it, at most an hour past the first of them. The SLI roll-up's (`telemetry`, its
-    database) where there is one. tests/integration/test_move_copy_ch.py reads them on the
-    views of this build's schema."""
+def ledger_marks(database: str, telemetry: str | None) -> dict[str, tuple[str, str]]:
+    """The roll-ups that sum the ledger from a mark of their own, by refresh view: the mark
+    each refresh wrote last (the `ingested_hwm` of its rows of org ''), and the floor its
+    refresh never folds below, whatever the mark. A refresh folds the rows taken past the
+    higher of the two, at most an hour past the first of them. The SLI roll-up's
+    (`telemetry`, its database) where there is one. tests/integration/test_move_copy_ch.py
+    reads them on the views of this build's schema."""
     db = quoted(database)
     month = "toStartOfMonth(now('UTC'))"
 
@@ -237,28 +240,37 @@ def ledger_marks(database: str, telemetry: str | None) -> dict[str, str]:
 
     marks = {
         # A mark for last month's rows and one for this month's: each refresh writes both.
-        "agent_cost_rollup_refresh": f"least({cost(f'{month} - toIntervalMonth(1)')}, "
-        f"{cost(month)})",
-        "agent_spend_hourly_refresh": "greatest(ifNull((SELECT max(ingested_hwm) FROM "
-        f"{db}.agent_spend_hourly WHERE org = '' AND namespace = '' AND scope = 'w'), "
-        f"{_EPOCH}), now64(3) - toIntervalHour(25))",
+        "agent_cost_rollup_refresh": (
+            f"least({cost(f'{month} - toIntervalMonth(1)')}, {cost(month)})",
+            _EPOCH,
+        ),
+        "agent_spend_hourly_refresh": (
+            f"ifNull((SELECT max(ingested_hwm) FROM {db}.agent_spend_hourly WHERE org = '' "
+            f"AND namespace = '' AND scope = 'w'), {_EPOCH})",
+            "now64(3) - toIntervalHour(25)",
+        ),
     }
     if telemetry:
         marks[_SLI_VIEW] = (
-            f"greatest(ifNull((SELECT max(ingested_hwm) FROM {quoted(telemetry)}.sli_minute "
-            "WHERE slo_class = '' AND minute >= toStartOfMinute(now() - toIntervalDay(31))), "
-            f"{_EPOCH}), now64(3) - toIntervalDay(31))"
+            f"ifNull((SELECT max(ingested_hwm) FROM {quoted(telemetry)}.sli_minute WHERE "
+            f"slo_class = '' AND minute >= toStartOfMinute(now() - toIntervalDay(31))), {_EPOCH})",
+            "now64(3) - toIntervalDay(31)",
         )
     return marks
 
 
-def _marks(client: Any, database: str, telemetry: str | None) -> dict[str, int]:
-    """Each ledger roll-up's mark (`ledger_marks`), in milliseconds since the epoch."""
+def _marks(client: Any, database: str, telemetry: str | None) -> dict[str, tuple[int, int]]:
+    """Each ledger roll-up's mark and floor (`ledger_marks`), in milliseconds since the
+    epoch."""
     marks = ledger_marks(database, telemetry)
     row = client.query(
-        "SELECT " + ", ".join(f"toUnixTimestamp64Milli({m})" for m in marks.values())
+        "SELECT "
+        + ", ".join(
+            f"toUnixTimestamp64Milli({mark}), toUnixTimestamp64Milli({floor})"
+            for mark, floor in marks.values()
+        )
     ).result_rows[0]
-    return {view: int(ms) for view, ms in zip(marks, row, strict=True)}
+    return {view: (int(row[2 * i]), int(row[2 * i + 1])) for i, view in enumerate(marks)}
 
 
 def _newest_ledger_row(client: Any, database: str, floor_ms: int) -> int:
@@ -287,32 +299,39 @@ def settle_ledger(
     *,
     telemetry: str | None = None,
     timeout_s: float = SETTLE_S,
+    stop: Callable[[], bool] = lambda: False,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> list[str]:
     """Wait until each roll-up of a stopped server that sums its ledger (`ledger_marks`)
     has folded the newest ledger row; the views still behind once `timeout_s` passed with
-    no mark of theirs moving. An absorb copies the ledger at the epoch, which no refresh
-    here folds, so a row the source's own refreshes have not folded by its last pass would
-    be in no roll-up of either side. A refresh folds at most an hour of rows, so the wait
-    of a source whose views fell hours behind lasts as long as they gain."""
+    no refresh of theirs writing a higher mark, or once `stop` says so. An absorb copies
+    the ledger at the epoch, which no refresh here folds, so a row the source's own
+    refreshes have not folded by its last pass would be in no roll-up of either side. A
+    refresh folds at most an hour of rows, so the wait of a source whose views fell hours
+    behind lasts as long as they gain. Only a view still behind gains: one that caught up
+    writes a higher mark each minute, and a floor rises with the clock."""
     marks = _marks(client, database, telemetry)
-    newest = _newest_ledger_row(client, database, min(marks.values()))
+
+    def folded(view: str) -> int:
+        return max(marks[view])
+
+    newest = _newest_ledger_row(client, database, min(map(folded, marks)))
 
     def behind() -> list[str]:
-        return [view for view, mark in marks.items() if mark < newest]
+        return [view for view in marks if folded(view) < newest]
 
     def lags() -> str:
-        return ", ".join(f"{v} ({_lag_text(newest - marks[v])} behind)" for v in behind())
+        return ", ".join(f"{v} ({_lag_text(newest - folded(v))} behind)" for v in behind())
 
     if behind():
         say(f"  waiting for the source's ledger roll-ups to fold its last rows: {lags()}")
     told = clock()
     deadline = told + timeout_s
-    while behind() and clock() < deadline:
+    while (late := behind()) and clock() < deadline and not stop():
         sleep(_SETTLE_POLL_S)
         was, marks = marks, _marks(client, database, telemetry)
-        if any(marks[v] > was[v] for v in was):
+        if any(marks[v][0] > was[v][0] for v in late):
             deadline = clock() + timeout_s
         if behind() and clock() - told >= 60:
             told = clock()

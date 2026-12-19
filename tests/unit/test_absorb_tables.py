@@ -164,9 +164,9 @@ def test_a_last_pass_waits_on_the_mark_of_each_roll_up_that_sums_the_ledger() ->
     for name, stmt in views.items():
         target = re.search(r"APPEND TO (\w+)\.(\w+)", stmt)
         assert target, name
-        assert f"FROM `{target[1]}`.{target[2]} WHERE " in marks[name], name
-        for floor in re.findall(r"now64\(3\) - toInterval\w+\(\d+\)", marks[name]):
-            assert floor in stmt, (name, floor)
+        mark, floor = marks[name]
+        assert f"FROM `{target[1]}`.{target[2]} WHERE " in mark, name
+        assert floor in stmt or floor == "toDateTime64(0, 3)", (name, floor)
 
 
 def test_a_ledger_a_roll_up_sums_past_its_intake_is_taken_at_the_epoch_when_copied() -> None:

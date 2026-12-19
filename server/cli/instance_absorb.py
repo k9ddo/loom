@@ -456,7 +456,7 @@ class _Landing:
             a.commit = lambda: side.copy(a, reseal)
             a.after_copy = frozenset(absorb_objects.CH_TABLES)
         if not request.live:
-            self._settle(say)
+            self._settle(say, stop)
         row = self._row(request, source, target)
         _record_move(dst, target.database, row, say)
         self._track_orgs(done, committed, say)
@@ -483,22 +483,29 @@ class _Landing:
         self.fence.write(landed, orgs)
         return Outcome(orgs, rows=report.rows, landed=True)
 
-    def _settle(self, say: Say) -> None:
+    def _settle(self, say: Say, stop: Callable[[], bool]) -> None:
         """Wait, before a last pass copies, until the source's roll-ups fold what its
         processes took last. A roll-up of the ledger still behind refuses: this deployment
         folds none of the ledger rows the absorb copies (`consolidate_ch.RESET`), so a row
-        the source's views have not folded would count in no roll-up. The others are named."""
+        the source's views have not folded would count in no roll-up. The others are named.
+        A pass `stop` cuts off ends as one stopped while it copies does."""
         from server.cli import move_ch
 
         (src, source), sli = self.there, self.telemetry.there
-        if late := move_ch.settle_ledger(src, source.database, say, telemetry=sli):
+        late = move_ch.settle_ledger(src, source.database, say, telemetry=sli, stop=stop)
+        if stop():
+            raise AbsorbRefused("the absorb was stopped part way; run it again to resume")
+        if late:
             raise AbsorbRefused(
                 f"the source's roll-ups {', '.join(late)} have not folded the last rows of "
                 "its ledger, and this deployment folds none of the ledger rows an absorb "
                 "copies: let them catch up (the source's `system.view_refreshes` holds each "
                 "one's status and last exception), then run the absorb again"
             )
-        if behind := move_ch.settle_roll_ups(src, source.database, say, telemetry=sli):
+        behind = move_ch.settle_roll_ups(src, source.database, say, telemetry=sli, stop=stop)
+        if stop():
+            raise AbsorbRefused("the absorb was stopped part way; run it again to resume")
+        if behind:
             say(
                 f"  the source's roll-ups {', '.join(behind)} have not refreshed since its "
                 "processes stopped: their roll-ups of what it took last stay behind"

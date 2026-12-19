@@ -263,11 +263,14 @@ instead of replacing:
   until the mark of each of the source's cost, spend and SLI roll-ups
   (`move_ch.ledger_marks`) reached the newest ledger row the source took. A refresh folds
   at most an hour past the first row it has not folded, so a source whose views fell
-  hours behind takes a refresh, a minute, for each hour: the wait lasts while a mark
-  moves, and ends three minutes after none did (`move_ch.settle_ledger`). A roll-up still
-  behind then refuses the pass, since a ledger row its view had not folded would count in
-  no roll-up of this deployment; the refusal names it, and a run once its views caught up
-  goes on. The pass then waits, up to three minutes, until each of the source's other
+  hours behind takes a refresh, a minute, for each hour: the wait lasts while a roll-up
+  still behind writes a higher mark, and ends three minutes after none did
+  (`move_ch.settle_ledger`). A roll-up that caught up writes a higher mark each minute,
+  and the spend and SLI views' floors rise with the clock, so neither counts as a gain. A
+  roll-up still behind then refuses the pass, since a ledger row its view had not folded
+  would count in no roll-up of this deployment; the refusal names it, and a run once its
+  views caught up goes on. A pass the instance transfers worker cuts off ends the wait as
+  it ends a copy, to resume. The pass then waits, up to three minutes, until each of the source's other
   appending views refreshed at least `FOLD_LAG_S` after its last process stopped
   (`move_ch.settle_roll_ups`), and names any still behind.
 

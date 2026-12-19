@@ -752,9 +752,10 @@ def test_a_source_s_roll_ups_still_behind_at_the_deadline_are_named_and_the_copy
 
 class _Ledger:
     """A stopped server whose ledger's newest row was taken at `newest` (ms) and whose
-    ledger roll-ups read the marks of `marks`, one read after another, the last again."""
+    ledger roll-ups read the (mark, floor) pairs of `marks`, one read after another, the
+    last again."""
 
-    def __init__(self, newest: int, marks: list[dict[str, int]]) -> None:
+    def __init__(self, newest: int, marks: list[dict[str, tuple[int, int]]]) -> None:
         self.newest = newest
         self.marks = marks
         self.sent: list[Any] = []
@@ -764,7 +765,7 @@ class _Ledger:
         if "max(ingested_at)" in sql:
             return _Rows([[self.newest]])
         marks = self.marks.pop(0) if len(self.marks) > 1 else self.marks[0]
-        return _Rows([list(marks.values())])
+        return _Rows([[ms for pair in marks.values() for ms in pair]])
 
 
 class _Clock:
@@ -780,6 +781,7 @@ class _Clock:
 
 
 _HOUR = 3_600_000
+_MINUTE = 60_000
 _COST, _SPEND, _SLI = (
     "agent_cost_rollup_refresh",
     "agent_spend_hourly_refresh",
@@ -787,8 +789,26 @@ _COST, _SPEND, _SLI = (
 )
 
 
-def _marks(cost: int, spend: int, sli: int) -> dict[str, int]:
-    return {_COST: cost, _SPEND: spend, _SLI: sli}
+def _marks(
+    cost: int, spend: int, sli: int, floors: tuple[int, int] = (0, 0)
+) -> dict[str, tuple[int, int]]:
+    """Each view's mark, and the spend and SLI floors (the cost roll-up has none)."""
+    return {_COST: (cost, 0), _SPEND: (spend, floors[0]), _SLI: (sli, floors[1])}
+
+
+def _settle(client: _Ledger, timeout_s: float, **kw: Any) -> tuple[list[str], _Clock, list[str]]:
+    clock, said = _Clock(), []
+    behind = move_ch.settle_ledger(
+        client,
+        "loom",
+        said.append,
+        telemetry="loom_telemetry",
+        timeout_s=timeout_s,
+        sleep=clock.sleep,
+        clock=lambda: clock.now,
+        **kw,
+    )
+    return behind, clock, said
 
 
 def test_a_last_pass_waits_while_the_ledger_roll_ups_gain_on_the_newest_row() -> None:
@@ -799,21 +819,12 @@ def test_a_last_pass_waits_while_the_ledger_roll_ups_gain_on_the_newest_row() ->
         newest,
         [
             _marks(newest - 3 * _HOUR, newest, newest - _HOUR),
-            _marks(newest - 2 * _HOUR, newest, newest),
-            _marks(newest - _HOUR, newest, newest),
-            _marks(newest, newest, newest),
+            _marks(newest - 2 * _HOUR, newest + _MINUTE, newest),
+            _marks(newest - _HOUR, newest + 2 * _MINUTE, newest + _MINUTE),
+            _marks(newest, newest + 3 * _MINUTE, newest + 2 * _MINUTE),
         ],
     )
-    clock, said = _Clock(), []
-    behind = move_ch.settle_ledger(
-        client,
-        "loom",
-        said.append,
-        telemetry="loom_telemetry",
-        timeout_s=4,
-        sleep=clock.sleep,
-        clock=lambda: clock.now,
-    )
+    behind, clock, said = _settle(client, 4)
     assert behind == [] and len(clock.slept) == 3
     assert said == [
         "  waiting for the source's ledger roll-ups to fold its last rows: "
@@ -828,14 +839,14 @@ def test_a_last_pass_waits_while_the_ledger_roll_ups_gain_on_the_newest_row() ->
 
 
 def test_a_ledger_roll_up_that_stops_gaining_is_named_once_the_wait_runs_out() -> None:
+    """The views that caught up write a higher mark each refresh, which is no gain of the
+    one still behind: once it stops gaining, the wait runs out."""
     newest = 100 * _HOUR
-    gaining = [_marks(newest - _HOUR + i * 60_000, newest, newest) for i in range(40)]
-    client = _Ledger(newest, gaining)
-    clock, said = _Clock(), []
-    behind = move_ch.settle_ledger(
-        client, "loom", said.append, telemetry="loom_telemetry", timeout_s=60,
-        sleep=clock.sleep, clock=lambda: clock.now,
-    )  # fmt: skip
+    reads = [
+        _marks(newest - _HOUR + min(i, 39) * _MINUTE, newest + i * _MINUTE, newest + i * _MINUTE)
+        for i in range(200)
+    ]
+    behind, clock, said = _settle(_Ledger(newest, reads), 60)
     assert behind == [_COST]
     # Each gain moved the deadline on: 39 reads gained, then a minute without a gain.
     assert len(clock.slept) == 39 + 60 / move_ch._SETTLE_POLL_S
@@ -844,11 +855,44 @@ def test_a_ledger_roll_up_that_stops_gaining_is_named_once_the_wait_runs_out() -
     assert len(said) - 1 == int(clock.now // 60)
 
 
+def test_a_stalled_roll_up_below_its_floor_runs_the_wait_out_as_the_floor_rises() -> None:
+    """A floor rises with the clock, so the spend roll-up's mark, read under it, rises at
+    every read while its refresh writes none: only the mark a refresh writes is a gain."""
+    newest = 100 * _HOUR
+    floor = newest - 25 * _HOUR
+    reads = [
+        _marks(newest, 0, newest, floors=(floor + i * 5_000, newest - 31 * 24 * _HOUR))
+        for i in range(100)
+    ]
+    behind, clock, _ = _settle(_Ledger(newest, reads), 60)
+    assert behind == [_SPEND]
+    assert len(clock.slept) == 60 / move_ch._SETTLE_POLL_S
+
+
+def test_the_ledger_wait_ends_when_the_pass_is_stopped() -> None:
+    newest = 100 * _HOUR
+    stops = iter([False, False, True])
+    behind, clock, _ = _settle(
+        _Ledger(newest, [_marks(newest - _HOUR, newest, newest)]), 600, stop=lambda: next(stops)
+    )
+    assert behind == [_COST] and len(clock.slept) == 2
+
+
 def test_a_source_without_an_sli_roll_up_waits_on_the_schema_s_ledger_roll_ups_alone() -> None:
-    client = _Ledger(0, [{_COST: 5, _SPEND: 5}])
+    client = _Ledger(0, [{_COST: (5, 0), _SPEND: (5, 0)}])
     assert move_ch.settle_ledger(client, "loom", lambda _: None) == []
     assert "sli_minute" not in client.sent[0][0]
     assert set(move_ch.ledger_marks("loom", None)) == {_COST, _SPEND}
+
+
+def _landing() -> Any:
+    from server.cli import instance_absorb as ia
+
+    source = move_ch.server_endpoint(ServerAddress("h", 8123, "loom", "", False, "team_a"))
+    return ia._Landing(
+        ("src", source), ("dst", source), ["acme"], "absorb:d:*", None, None, None,  # type: ignore[arg-type]
+        ia._Telemetry("team_a_telemetry", "loom_telemetry"),
+    )  # fmt: skip
 
 
 def test_an_absorb_refuses_a_last_pass_whose_ledger_roll_ups_stay_behind(
@@ -858,20 +902,25 @@ def test_an_absorb_refuses_a_last_pass_whose_ledger_roll_ups_stay_behind(
 
     seen: list[Any] = []
 
-    def settle(client: Any, db: str, say: Any, *, telemetry: str | None) -> list[str]:
-        seen.append((client, db, telemetry))
+    def settle(client: Any, db: str, say: Any, *, telemetry: str | None, stop: Any) -> list[str]:
+        seen.append((client, db, telemetry, stop()))
         return [_COST]
 
     monkeypatch.setattr(move_ch, "settle_ledger", settle)
     monkeypatch.setattr(move_ch, "settle_roll_ups", lambda *a, **k: seen.append("roll-ups") or [])
-    source = move_ch.server_endpoint(ServerAddress("h", 8123, "loom", "", False, "team_a"))
-    landing = ia._Landing(
-        ("src", source), ("dst", source), ["acme"], "absorb:d:*", None, None, None,  # type: ignore[arg-type]
-        ia._Telemetry("team_a_telemetry", "loom_telemetry"),
-    )  # fmt: skip
     with pytest.raises(ia.AbsorbRefused, match="agent_cost_rollup_refresh have not folded"):
-        landing._settle(lambda _: None)
-    assert seen == [("src", "team_a", "team_a_telemetry")]
+        _landing()._settle(lambda _: None, lambda: False)
+    assert seen == [("src", "team_a", "team_a_telemetry", False)]
+
+
+def test_an_absorb_stopped_while_it_waits_for_the_roll_ups_ends_to_resume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from server.cli import instance_absorb as ia
+
+    monkeypatch.setattr(move_ch, "settle_ledger", lambda *a, **k: [_COST])
+    with pytest.raises(ia.AbsorbRefused, match="stopped part way; run it again to resume"):
+        _landing()._settle(lambda _: None, lambda: True)
 
 
 # ---- the Postgres copy -------------------------------------------------------------------
@@ -1076,6 +1125,48 @@ def test_a_move_refuses_a_source_whose_sli_roll_up_is_ambiguous_before_it_writes
     with pytest.raises(MoveRefused, match="of t1, t2 all fold loom's ledger"):
         dm._move(args)
     assert prepared == []
+
+
+def test_a_move_refuses_a_target_whose_sli_roll_up_is_ambiguous_before_the_first_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The target's migrations ran first, so its roll-ups are read once they did: before
+    the move's record or any row is written there."""
+    source, target = _side(dm.CLICKHOUSE, "a"), _side(dm.CLICKHOUSE, "b")
+    by_host = {source.clickhouse.describe: _Views(_ONE), target.clickhouse.describe: _Views(_TWO)}
+    monkeypatch.setattr(dm.move_ch, "connect", lambda ep: by_host[ep.describe])
+    monkeypatch.setattr(dm, "_moves", lambda client, database: [])
+    monkeypatch.setattr(dm, "source_side", lambda: source)
+    monkeypatch.setattr(dm, "target_side", lambda args, src: target)
+    monkeypatch.setattr(dm, "check_version", lambda side: None)
+    monkeypatch.setattr(dm, "_check_targets", lambda *a: None)
+    monkeypatch.setattr(dm, "_check_stopped", lambda side: None)
+    done: list[str] = []
+    monkeypatch.setattr(dm, "_prepare_targets", lambda *a: done.append("prepared"))
+    monkeypatch.setattr(dm, "_write_move", lambda *a, **k: done.append("recorded"))
+    monkeypatch.setattr(dm, "_copy_clickhouse", lambda *a: done.append("copied"))
+    args = type("Args", (), {"apply": True, "allow_live": False})()
+    with pytest.raises(MoveRefused, match="of t1, t2 all fold loom's ledger"):
+        dm._move(args)
+    assert done == ["prepared"]
+
+
+def test_a_move_s_plan_marks_an_ambiguous_sli_roll_up_as_a_refusal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, target = _side(dm.CLICKHOUSE, "a"), _side(dm.CLICKHOUSE, "b")
+    monkeypatch.setattr(dm.move_ch, "connect", lambda ep: _Views(_TWO))
+    monkeypatch.setattr(dm.move_ch, "inventory", lambda client, db: {})
+    monkeypatch.setattr(dm, "_source_size", lambda client, db, names: (0, 0))
+    args = type("Args", (), {"apply": False, "allow_live": False})()
+    dm._print_plan(source, target, dm.steps_for(source, target), args)
+    out = capsys.readouterr().out
+    assert (
+        "    3. ✗ copy every ClickHouse table: the SLI roll-ups of t1, t2 all fold loom's "
+        "ledger: drop `sli_minute_refresh` in each database LOOM_CH_TELEMETRY_DATABASE does "
+        "not name; --apply refuses"
+    ) in out
+    assert "could not be read" not in out
 
 
 def test_a_rerun_after_the_target_recorded_the_move_writes_the_source_s_record_alone(
