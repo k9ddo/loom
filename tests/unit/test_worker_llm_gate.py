@@ -13,6 +13,9 @@
   also one asleep in a failure hold, and a pass that ends while `none` still holds
   publishes 0 and waits the held wait in place of its interval, failed-leg retry or
   failure hold.
+- A saved LLM starts them once the configuration is applied: a save that also queues an
+  embedding rebuild leaves `none` in force, and the conflict resolver held and off, until
+  the rebuild commits.
 - `workers.status` reads such a switched-on worker as not effective, with
   `disabled_reason` `llm_disabled`.
 """
@@ -290,6 +293,103 @@ async def test_a_reset_to_a_none_environment_zeroes_the_streak_of_a_worker_in_it
         supervisor._stopping.set()
         released.set()
         await asyncio.wait_for(task, timeout=5)
+
+
+async def test_a_save_that_queues_a_rebuild_turns_the_resolver_on_once_the_rebuild_commits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Over an environment that sets `none`, a save that changes the LLM and the embedder
+    over stored vectors is stored `queued`, and no part of it is applied: its LLM is
+    applied with its embedder once the rebuild commits, at a process's refresh
+    (`load_active_configuration`). Until then `none` stays in force: the conflict
+    resolver's unset switch stays off, its worker stays held and a write the conflict check
+    asks a judgement for is not marked for it."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from server.core.model_work_gate import ModelWorkGate
+    from server.insights.api.models_provider_setup import ProviderSetupInput, ProviderValidation
+    from server.insights.app import provider_activation as activation
+    from server.insights.app import provider_runtime as runtime
+    from server.memory.app import conflicts
+    from server.memory.store.conflict_resolver import OWED_MARK
+    from server.settings import Settings
+
+    for var in ("LOOM_LLM_MODEL", "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    loaded = Settings(_env_file=None, llm_provider="none")  # the environment's `none`
+    for module in (runtime, activation, registry, conflicts):
+        monkeypatch.setattr(module, "settings", loaded)
+    monkeypatch.setattr(runtime, "_environment_settings", None)
+    monkeypatch.setattr(runtime, "_applied_version", "")
+    monkeypatch.setattr(runtime, "_maintenance_config_id", None)
+    monkeypatch.setattr(runtime, "_refused", "")
+    gate = ModelWorkGate()
+    for module in (runtime, activation):
+        monkeypatch.setattr(module, "get_model_work_gate", lambda: gate)
+    monkeypatch.setattr(runtime, "drain_task_sets", AsyncMock(return_value=True))
+    monkeypatch.setattr(runtime, "_refresh_calibration", AsyncMock())
+    monkeypatch.setattr(sup, "_supervisor", sup.WorkerSupervisor())
+    setup = ProviderSetupInput.model_validate(
+        {
+            "llm": {"provider": "anthropic", "model": "claude-test"},
+            "embedding": {"provider": "openai", "model": "text-embedding-test", "dimensions": 3072},
+            "keys": {"anthropic": "saved-llm-key", "openai": "saved-embedding-key"},
+            "expected_version": "0",
+        }
+    )
+    stored: list[dict[str, Any]] = []
+
+    @asynccontextmanager
+    async def lock() -> Any:
+        yield None
+
+    monkeypatch.setattr(activation, "configuration_lock", lock)
+    monkeypatch.setattr(activation, "configurations", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        activation,
+        "validate_providers",
+        AsyncMock(return_value=ProviderValidation(ready=True, checks=[])),
+    )
+    monkeypatch.setattr(activation, "seal_configuration", Mock(return_value="sealed"))
+    for module in (activation, runtime):
+        monkeypatch.setattr(module, "open_configuration", Mock(return_value=setup))
+    monkeypatch.setattr(activation, "write_configuration", AsyncMock(side_effect=stored.append))
+    monkeypatch.setattr(activation, "rebuild_inventory", AsyncMock(return_value=()))
+    monkeypatch.setattr(activation, "unpublishable_rebuild_tables", AsyncMock(return_value=()))
+    monkeypatch.setattr(activation, "tables_with_vectors", AsyncMock(return_value=("memory",)))
+
+    async def idle() -> None:
+        raise AssertionError("not run")
+
+    resolver = WorkerSpec("conflict_resolver", 10.0, idle, needs_llm=True)
+
+    def in_force() -> tuple[str, bool, bool, bool]:
+        """The LLM, the switch, whether the worker is held and whether a write is marked."""
+        return (
+            loaded.llm_provider,
+            loaded.memory_conflict_resolver_enabled,
+            registry.worker_meta()["conflict_resolver"]["llm_off"],
+            conflicts.resolver_mark(SimpleNamespace(review=True)) == OWED_MARK,
+        )
+
+    runtime.environment_settings()
+    assert in_force() == ("none", False, True, False)
+    assert "conflict_resolver" in registry.enabled_worker_names()
+    result = await activation.save_configuration(setup)
+    assert result.state == "queued" and [row["state"] for row in stored] == ["queued"]
+    assert in_force() == ("none", False, True, False)
+    assert sup._hold_back(resolver) == 10.0
+    # A refresh while the rebuild runs holds model work and applies nothing.
+    await runtime.load_active_configuration(stored)
+    assert gate.closed and in_force() == ("none", False, True, False)
+    # The rebuild commits the row, and the next refresh applies the configuration.
+    committed = {**stored[0], "state": "active", "version": stored[0]["version"] + 1}
+    await runtime.load_active_configuration([committed])
+    assert not gate.closed and loaded.embedding_model == "text-embedding-test"
+    assert in_force() == ("anthropic", True, False, True)
+    assert sup._hold_back(resolver) is None
 
 
 @pytest.mark.parametrize("ending", ["raises", "notes_a_failed_leg"])

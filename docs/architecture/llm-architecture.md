@@ -968,14 +968,16 @@ save that keeps the environment's LLM (**No LLM (server environment)**), which l
 `none` in force; over any other environment it keeps the answer it had at load. It follows
 by the load's rule, which reads the providers of the LLM and of
 `LOOM_CONFLICT_RESOLVER_MODEL` and no key, and the judge stays that model, which a
-configuration does not set: saving an LLM over `none` marks writes for the resolver from
-the save on, and they wait, unjudged, for that model's provider key as they would after a
-start with the same LLM. The supervisor reads the switches only when it starts, so it
-starts the `conflict_resolver` worker also while its unset switch waits for an LLM (the
-row's `starts_while`, `Settings.conflict_resolver_waits_for_llm`); `needs_llm` holds its
-passes until the saved LLM is in force, and they run within a minute of the save, with no
-restart. Each pass reads the switch, so a saved LLM that leaves it off (a fake
-`LOOM_CONFLICT_RESOLVER_MODEL`) leaves the started worker idle: it reads no row and
+configuration does not set: once a saved LLM is in force over `none`, writes are marked
+for the resolver, and they wait, unjudged, for that model's provider key as they would
+after a start with the same LLM. A save is in force once it is applied, and one that also
+queues an embedding rebuild is applied only when the rebuild commits: until then `none`
+holds, the switch stays off and no write is marked. The supervisor reads the switches only
+when it starts, so it starts the `conflict_resolver` worker also while its unset switch
+waits for an LLM (the row's `starts_while`, `Settings.conflict_resolver_waits_for_llm`);
+`needs_llm` holds its passes until the saved LLM is in force, and they run within a minute
+of that, with no restart. Each pass reads the switch, so a saved LLM that leaves it off (a
+fake `LOOM_CONFLICT_RESOLVER_MODEL`) leaves the started worker idle: it reads no row and
 reports no model unavailable.
 
 `/v1/health` reports `llm_jobs_enabled: false` and no `fake_llm` or `llm_key_missing`

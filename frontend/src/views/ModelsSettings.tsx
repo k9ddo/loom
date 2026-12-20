@@ -133,7 +133,7 @@ export function ModelsSettings() {
                 Remove dashboard overrides and use this server's startup environment? If the embedding space changes,
                 Loom must rebuild before switching. This does not reload a changed .env file.
               </p>
-              {/* The reset puts none in force at once over a saved LLM: the queue then replays a waiting
+              {/* Once applied, the reset puts none in force over a saved LLM: the queue then replays a waiting
                   window unextracted. With none already in force, only the embedder can change. */}
               {status.environment_llm_provider === "none" && status.llm_provider !== "none" && (
                 <p className="mt-2">

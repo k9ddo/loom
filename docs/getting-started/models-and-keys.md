@@ -536,22 +536,24 @@ still pending when `none` takes effect is stored without extraction, and an LLM 
 later does not extract it (`loom memory extractions` prints `0 waiting` for a drained
 namespace). The same holds in Models & keys over an environment that sets `none` while a
 saved LLM is in force: **Use environment configuration**, and a save with **LLM provider**
-on **No LLM (server environment)**, put `none` back in force at once, so the reset's
+on **No LLM (server environment)**, put `none` back in force once applied, so the reset's
 confirmation and the form ask you to let the queue drain first.
 
 In Models & keys, **LLM provider** reads **No LLM (server environment)** while `none` is
 in force, and a save that keeps it changes only the embedder. To turn the LLM jobs on
 later, choose an LLM there and save, or set a provider and restart. Unless
 `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` is set, a save also turns on the conflict
-resolver, as a start with that LLM would, and writes are marked for it at once. The
-resolver does not run on the LLM you save: its model is `LOOM_CONFLICT_RESOLVER_MODEL`
-(`gpt-6.1-sol`, OpenAI, by default), which Models & keys does not set. With that model's
-provider key, in the environment or saved in Models & keys, its worker sends the marked
-memories to that provider within a minute; without it, they stay marked and are judged
-once the key is set. To keep the resolver on the provider you save, set
-`LOOM_CONFLICT_RESOLVER_MODEL` to one of its models, after the check under [keep every LLM
-job on your chosen provider](#keep-every-llm-job-on-your-chosen-provider); to keep it off,
-set `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=false`.
+resolver, as a start with that LLM would, once the saved configuration is in force (for a
+save that queues an embedding rebuild, after the rebuild commits), and writes are marked
+for it from then on. The resolver does not run on the LLM you save: its model is
+`LOOM_CONFLICT_RESOLVER_MODEL` (`gpt-6.1-sol`, OpenAI, by default), which Models & keys
+does not set. With that model's provider key, in the environment or saved in Models &
+keys, its worker starts sending the marked memories to that provider within a minute of
+that; without it, they stay marked and are judged once the key is set. To keep the
+resolver on the provider you save, set `LOOM_CONFLICT_RESOLVER_MODEL` to one of its
+models, after the check under [keep every LLM job on your chosen
+provider](#keep-every-llm-job-on-your-chosen-provider); to keep it off, set
+`LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=false`.
 
 ### Through an inference gateway
 

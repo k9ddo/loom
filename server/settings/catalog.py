@@ -4066,10 +4066,11 @@ class MemorySettings(BaseModel):
     # flags or clears. Unset, it is resolved at load: off when the LLM provider or
     # conflict_resolver_model's provider is `fake` or `none`, else on (without the key,
     # writes are marked and judged once it is set). Over LOOM_LLM_PROVIDER=none it is
-    # resolved again by the same rule when a Models & keys configuration is applied, which
-    # does not set conflict_resolver_model; the worker, started beside `none`, runs its
-    # passes within a minute of that save. true / false force it, and true under
-    # LOOM_LLM_PROVIDER=none refuses to load. ~$0.005 per judged write on gpt-6.1-sol.
+    # resolved again by the same rule once a Models & keys configuration is in force (a
+    # save that queues a rebuild, after the rebuild commits), which does not set
+    # conflict_resolver_model; the worker, started beside `none`, runs its passes within a
+    # minute of that. true / false force it, and true under LOOM_LLM_PROVIDER=none refuses
+    # to load. ~$0.005 per judged write on gpt-6.1-sol.
     memory_conflict_resolver_enabled: bool = False
     # Peers down to this cosine (same memory_type) mark a write for the resolver and
     # join the cluster it is judged in. The cosine `conflicted` flag stays at the

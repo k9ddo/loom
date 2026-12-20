@@ -485,11 +485,11 @@ async with Agent(org="acme", namespace="support", agent="curator") as agent:
 ### The conflict resolver
 
 With `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` on (the default wherever neither
-`LOOM_LLM_PROVIDER` nor the provider of `LOOM_CONFLICT_RESOLVER_MODEL` is `fake` or `none`,
-and over `none` by the same rule once an LLM is saved in Models & keys, which does not set
-`LOOM_CONFLICT_RESOLVER_MODEL`), a leader-only worker judges each write but a `definition`
-that has a live peer of its type at cosine 0.60 or more, or was flagged `conflicted`,
-against up to eight such peers in one call to `LOOM_CONFLICT_RESOLVER_MODEL`
+`LOOM_LLM_PROVIDER` nor the provider of `LOOM_CONFLICT_RESOLVER_MODEL` is `fake` or
+`none`, and over `none` by the same rule once an LLM saved in Models & keys is in force,
+which does not set `LOOM_CONFLICT_RESOLVER_MODEL`), a leader-only worker judges each write
+but a `definition` that has a live peer of its type at cosine 0.60 or more, or was flagged
+`conflicted`, against up to eight such peers in one call to `LOOM_CONFLICT_RESOLVER_MODEL`
 (`gpt-6.1-sol`). Per pair:
 
 - an update it is sure of (confidence 0.98 or more) under `auto_reinforce` (the default)
