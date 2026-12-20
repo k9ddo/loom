@@ -243,7 +243,8 @@ after the swap at an older version, as an edge that `memory.move` carries to a n
 keeps its `created_at` ([upgrades](../operations/upgrades.md#upgrade-procedure)). A
 rollback stopped after its exchange is finished by `--rollback --since <v> --yes` with
 that version; run it before an erasure, whose rows it would bring back from the new-layout
-copy. The version is the `ReplacingMergeTree` engine's column, a `version` number or a
+copy. A delete or an update that lands on the live table while a rollback copies stops it
+(exit 6) with the statements to run on the copy too. The version is the `ReplacingMergeTree` engine's column, a `version` number or a
 `created_at` time read in seconds. A target that appends columns to the old key keeps
 apart rows the old table merges, so there the check compares both tables by the old key:
 the keys each holds, and the newest version of each. It refuses to swap, keeping the twin,

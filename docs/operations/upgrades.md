@@ -734,7 +734,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    `memory.move` carries to a new key keeps its `created_at`. It reads both tables for
    that, and logs `ROLLED BACK:` only when no such key is left. A row written after the
    swap below that version and at exactly the version the live table holds for its old key
-   stays in the copy.
+   stays in the copy. A mutation or a lightweight update that reaches the live table after
+   the rollback's exchange, as an erasure's delete does, does not reach the copy, so a copy
+   back would undo it: the rollback stops there (exit 6) before its next copy and names the
+   statements. Run each on `loom.<t>_pre_rebuild` too and on `loom.<t>` again, then the
+   `--since` its `next:` line names.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

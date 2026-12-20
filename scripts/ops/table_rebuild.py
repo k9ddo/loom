@@ -80,12 +80,16 @@ into it every row of the new layout at or above the version it held at the
 exchange, which its `rollback:` line names: the rows written since the swap. It
 then copies back each old key the new-layout copy holds at a newer version, or
 the live table lacks: a row written since at an older version, as an edge that
-`memory.move` carries to a new key keeps its `created_at`. It logs `ROLLED
-BACK:` once no such key is left. A rollback stopped after its exchange is
-finished by `--rollback --since <v> --yes`, which copies from that version
+`memory.move` carries to a new key keeps its `created_at`. It logs
+`ROLLED BACK:` once no such key is left. A rollback stopped after its exchange
+is finished by `--rollback --since <v> --yes`, which copies from that version
 again without exchanging. Run it before an erasure: only an org deletion, and
 for a `code_*` table a namespace purge, reach the new-layout copy, so the copy
-brings back what any other erasure removed.
+brings back what any other erasure removed. A mutation or a lightweight update
+that reaches the live table after the rollback's exchange, as an erasure's
+delete does, stops the rollback (exit 6) before its next copy and before
+`ROLLED BACK:`, naming the statements: run each on the new-layout copy too and
+on the live table again, then the `--since` its `next:` line names.
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
 long enough. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or `--abort-file`) stops
 the run between batches before the swap; the twin is left for inspection and
@@ -304,6 +308,7 @@ class Rebuild:
         self.rollback_since: int | None = None  # the version its copies back start from
         self.twin_uuid = ""
         self.live_meta: Any = None
+        self.next_step = ""  # the summary's next step, where a refusal decides it
         self.mod = 1
         self.abort = Path(args.abort_file) if args.abort_file else None
 
@@ -386,14 +391,16 @@ class Rebuild:
         log("delta passes did not settle; verifying anyway")
 
     # -- guards and checks ----------------------------------------------------
-    def patch_parts(self) -> set[str]:
+    def patch_parts(self, name: str = "") -> set[str]:
+        """The patch parts of `loom.<name>`, the live table by default: one is a lightweight
+        update's."""
         return {
             str(r[0])
             for r in self.q(
                 "SELECT name FROM system.parts "
                 "WHERE database = currentDatabase() AND table = {t:String} "
                 "AND active AND startsWith(name, 'patch')",
-                t=self.t,
+                t=name or self.t,
             )
         }
 
@@ -412,6 +419,42 @@ class Rebuild:
     def touched(self, started: Any, patches: set[str]) -> bool:
         """A mutation or a lightweight update reached the live table since `started`."""
         return bool(self.mutations(started) or self.patch_parts() - patches)
+
+    def reached_since_exchange(
+        self, started: Any, patches: set[str], key: list[str], since: int
+    ) -> bool:
+        """Whether a mutation or a lightweight update reached the live table, the old layout,
+        since the rollback's exchange, as an erasure's delete does; if so, log the refusal.
+        It did not reach `loom.<pre>`, which the copies back read, so a copy from here on
+        would bring back what it removed, and one running as it was created may have."""
+        if not self.touched(started, patches):
+            return False
+        done = [
+            str(r[0])
+            for r in self.q(
+                "SELECT command FROM system.mutations WHERE database = currentDatabase() "
+                "AND table = {t:String} AND create_time >= {s:DateTime} ORDER BY create_time",
+                t=self.t,
+                s=started,
+            )
+        ]
+        if self.patch_parts() - patches:
+            done.append("a lightweight update")
+        keys = self.q(newer_sql(self.t, self.pre, key, self.version_int))
+        shown = "".join(f"; {k}" for k in keys[:5])
+        log(
+            f"REFUSED: since the rollback's exchange, {', '.join(done)} reached loom.{self.t} "
+            f"and not loom.{self.pre}, which the copies back read: a copy from here on would "
+            f"bring back what it removed. loom.{self.pre} holds {len(keys)} key(s) that "
+            f"loom.{self.t} lacks or holds older{shown}"
+        )
+        self.next_step = (
+            f"run each of those statements on loom.{self.pre} too, and on loom.{self.t} again "
+            "for a row a copy back running as it was created brought back, then "
+            f"`python -P -m scripts.ops.table_rebuild --table {self.t} --rollback --since "
+            f"{since} --yes`"
+        )
+        return True
 
     def sample(self, name: str) -> list[Row]:
         key = ", ".join(self.compared)
@@ -518,6 +561,8 @@ class Rebuild:
             )
 
     def report_state(self) -> str:
+        if self.next_step:
+            return self.next_step
         live, twin, pre = (tr.live_layout(self.ch, n) for n in (self.t, self.twin, self.pre))
         return tr.guidance(
             self.t,
@@ -698,12 +743,17 @@ class Rebuild:
             return REFUSED
         # The copy back names the live table's columns, and the application writes them.
         if diff := tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre)):
+            again = " --since <v>" if exchanged else ""
+            self.next_step = (
+                "after a migration file of the release altered the table (as 234 does "
+                "code_chunks from 1.4), restore a backup taken before the upgrade instead: what "
+                "that file wrote is not on the copy. After an ALTER of your own, run it on the "
+                f"other first, then `python -P -m scripts.ops.table_rebuild --table {self.t} "
+                f"--rollback{again} --yes`"
+            )
             log(
                 f"REFUSED: loom.{self.t} and loom.{self.pre} differ on columns {diff}: an ALTER "
-                "since the swap reached one of them alone. After a migration file of the release "
-                "altered the table (as 234 does code_chunks from 1.4), restore a backup taken "
-                "before the upgrade instead: what that file wrote is not on the copy. After an "
-                "ALTER of your own, run it on the other first"
+                f"since the swap reached one of them alone. {self.next_step}"
             )
             return REFUSED
         # Read before the exchange: the version a rollback stopped after it resumes from.
@@ -719,6 +769,10 @@ class Rebuild:
             log("plan only: pass --yes to roll back")
             return UNCONFIRMED
         self.rollback_started, self.rollback_since = True, since
+        # An erasure's delete or an update reaches the live table alone (rule 481): from the
+        # exchange on, the copies back, which read loom.<pre>, would undo one.
+        started = self.q("SELECT now()")[0][0]
+        patches = self.patch_parts(self.t if exchanged else self.pre)
         if not exchanged:
             tr.flush_before_exchange(self.ch, self.t)
             self.ch.command(f"EXCHANGE TABLES loom.{self.t} AND loom.{self.pre}")
@@ -731,14 +785,18 @@ class Rebuild:
         # taking at the exchange; a row copied twice is one the engine collapses.
         at = f"{self.version_int} >= {{v:UInt64}}"
         old = live if exchanged else kept  # the old layout, whichever name held it before
+        key = tr.key_columns(old.sorting_key)
         # The second pass: writes in flight at the exchange, landed long since on a resume.
         for i in range(1 if exchanged else 2):
             if i:
                 time.sleep(self.a.settle_s)
+                if self.reached_since_exchange(started, patches, key, since):
+                    return TOUCHED
             n = copy_back(self.ch, self.pre, self.t, old.partition_key, at, {"v": since})
             self.rows_copied += n
             log("rows copied back:", n)
-        key = tr.key_columns(old.sorting_key)
+        if self.reached_since_exchange(started, patches, key, since):
+            return TOUCHED
         keys, rows = self.copy_newer(key, old.partition_key)
         self.rows_copied += rows
         log(f"keys the copy held newer, copied back: {keys} ({rows} rows)")
@@ -751,6 +809,8 @@ class Rebuild:
         if tr.live_layout(self.ch, self.pre) != self.target:
             log(f"POSTCONDITION FAILED: loom.{self.pre} does not hold the target layout")
             return POSTCONDITION
+        if self.reached_since_exchange(started, patches, key, since):
+            return TOUCHED
         log(
             f"ROLLED BACK: loom.{self.t} is the old layout again; "
             f"loom.{self.pre} holds the new one, drop it when done"
