@@ -83,9 +83,10 @@ to that deployment's type.
 - **The review.** `--apply` refuses a work directory whose dry run fetched from another
   source, or selected other orgs or another map, and the import refuses a plan whose
   digest changed since. A dry run fetches the bundle again, replacing the one it kept,
-  and refuses before the fetch a `bundle` or `bundle.tar` in the work directory that no
-  dry run of the merge wrote; an apply that stopped part way resumes from the same bundle
-  when run again ([running it again](#running-it-again)).
+  and refuses before the fetch a `bundle` or `bundle.tar` in the work directory that the
+  last dry run's record does not name as fetched (a download a stopped run left
+  included); an apply that stopped part way resumes from the same bundle when run again
+  ([running it again](#running-it-again)).
 
 To merge several installations, run the command once for each. What a merge brings and
 what stays behind is the import's ([what moves](#what-moves)): to keep every row of one
@@ -195,8 +196,8 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   each of the team's revocations lapses, the refusal says that waiting for them works too.
   A token id revoked for good that reads as an undashed UUID, which an issuer may give a
   person as a subject, is refused as a person is; revoking it here settles it either way.
-  A person's subject of 32 hex characters that is no UUID, revoked for good, is copied as
-  a token id, which revokes the person in every org here.
+  A person's subject of 32 hex characters is copied as a token id, and revokes the person
+  in every org here, when it was revoked until a given time (until then) or is no UUID.
 - **What stays behind.** Tokens and sign-in sessions, which the source's keys signed:
   people sign in here again, and agents and bots take new tokens here. A bot whose name
   another org's bot holds here, or one that wields `platform_admin`, stays behind. Under

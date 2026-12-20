@@ -255,17 +255,22 @@ def _prepare(src: Source, work: Path, map_text: str, token_file: Path | None) ->
     """Fetch the source's bundle into `work` and write the map and state beside it."""
     fetched = src.kind != "bundle"
     bundle = work / BUNDLE if fetched else Path(src.where)
-    if not fetched:  # before `work` changes: a refused run keeps the last dry run
+    # The refusals come before `work` changes: a refused run keeps the last dry run.
+    if not fetched:
         _bundle_orgs(src, bundle)
-    if bundle == work / BUNDLE and not fetched:
+    elif not _last_fetched(work):  # else the clear removes the last fetch's files
+        for stray in (bundle, work / _TAR):
+            if stray.exists():  # the fetch would meet it, and the apply remove it
+                raise MergeRefused(
+                    f"{stray} is no bundle the last dry run fetched (a stopped run's, or one"
+                    " of your own): remove it, or pass another --work"
+                )
+    if not fetched and bundle == work / BUNDLE:
         _discard(work, fetched=False)  # the bundle this run reads, whoever fetched it
     else:
         clear(work)
     # after the clear, which removes `work` once it holds nothing else
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for stray in (bundle, work / _TAR) if fetched else ():
-        if stray.exists():  # the clear at the apply would remove it
-            raise MergeRefused(f"{stray} is not a merge's: remove it, or pass another --work")
     try:
         if fetched:
             fetch(src, bundle, token_file)
@@ -316,14 +321,19 @@ def clear(work: Path) -> None:
     """Remove what a merge wrote in `work` (the bundle holds password hashes), and `work`
     once nothing else is in it. The bundle goes only when the state file names a source
     the merge fetched: `--from-bundle` may name the operator's own `work/bundle`."""
+    if (work / STATE).exists():
+        _discard(work, fetched=_last_fetched(work))
+
+
+def _last_fetched(work: Path) -> bool:
+    """Whether the state file in `work` names a source the merge fetched: not when there is
+    none, or it names none, as whose bundle sits beside it is then unknown."""
     try:
         held = json.loads((work / STATE).read_text())
-    except FileNotFoundError:
-        return
     except (OSError, ValueError):
-        held = None  # whose bundle sits beside it is unknown, so it stays
+        return False
     source = held.get("source") if isinstance(held, dict) else None
-    _discard(work, fetched=isinstance(source, str) and not source.startswith("bundle:"))
+    return isinstance(source, str) and not source.startswith("bundle:")
 
 
 def _discard(work: Path, *, fetched: bool) -> None:

@@ -422,6 +422,31 @@ def test_a_bundle_an_earlier_dry_run_fetched_may_be_named_with_from_bundle(
 
 
 @pytest.mark.usefixtures("lite_here")
+def test_a_refused_fetch_keeps_the_last_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imports: _Imports
+) -> None:
+    """A fetch refused by a bundle the last dry run's record names as the operator's leaves
+    that dry run for its apply."""
+    work = tmp_path / "work"
+
+    def exported(s: merge.Source, out: Path, token_file: Path | None) -> None:
+        out.mkdir()
+        (out / "manifest.json").write_text("{}")
+
+    monkeypatch.setattr(merge, "fetch", exported)
+    lite = ["--from-lite", str(tmp_path / "lite"), "--work", str(work)]
+    assert merge.run_merge(_parse(*lite)) == 0
+    flags = ["--from-bundle", str(work / merge.BUNDLE), "--work", str(work)]
+    assert merge.run_merge(_parse(*flags)) == 0
+    kept = (work / merge.STATE).read_text()
+    with pytest.raises(merge.MergeRefused, match="is no bundle the last dry run fetched"):
+        merge.run_merge(_parse(*lite))
+    assert (work / merge.STATE).read_text() == kept
+    assert merge.run_merge(_parse(*flags, "--apply", "--expect-plan", "0" * 16)) == 0
+    assert (work / merge.BUNDLE / "manifest.json").exists()
+
+
+@pytest.mark.usefixtures("lite_here")
 def test_a_download_no_dry_run_wrote_is_refused_before_the_fetch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imports: _Imports
 ) -> None:
@@ -435,7 +460,9 @@ def test_a_download_no_dry_run_wrote_is_refused_before_the_fetch(
         raise AssertionError("fetched")
 
     monkeypatch.setattr(merge, "fetch", never)
-    with pytest.raises(merge.MergeRefused, match="bundle.tar is not a merge's"):
+    with pytest.raises(
+        merge.MergeRefused, match="bundle.tar is no bundle the last dry run fetched"
+    ):
         merge.run_merge(_parse("--from-lite", str(tmp_path / "lite"), "--work", str(work)))
     assert (work / "bundle.tar").read_bytes() == b"mine"
 
@@ -487,7 +514,7 @@ def test_a_bundle_directory_the_merge_did_not_write_is_left_alone(
 ) -> None:
     work = tmp_path / "work"
     (work / merge.BUNDLE).mkdir(parents=True)
-    with pytest.raises(merge.MergeRefused, match="is not a merge's"):
+    with pytest.raises(merge.MergeRefused, match="is no bundle the last dry run fetched"):
         merge.run_merge(_parse("--from-lite", str(tmp_path / "lite"), "--work", str(work)))
     assert (work / merge.BUNDLE).is_dir()
 
