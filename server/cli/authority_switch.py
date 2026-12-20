@@ -224,9 +224,14 @@ async def switch(ch: Any, threads: int, *, apply: bool) -> int:
         # Cut off after step 5: ClickHouse's record alone is left.
         if held["deployment_id"] != deployment:
             raise Refused(f"this Postgres records deployment {held['deployment_id']}")
-        if apply:
-            await _ch_write(ch, "postgres", int(held["epoch"]), deployment)
-            print(f"✓ the memory authority is Postgres (epoch {held['epoch']})")
+        if not apply:
+            print(
+                f"✓ Postgres holds the authority (epoch {held['epoch']}) and ClickHouse still "
+                "records `migrating`; run again with --apply to finish the switch"
+            )
+            return 0
+        await _ch_write(ch, "postgres", int(held["epoch"]), deployment)
+        print(f"✓ the memory authority is Postgres (epoch {held['epoch']})")
         return 0
     if recorded["authority"] not in ("clickhouse", "migrating"):
         raise Refused(f"this ClickHouse records the authority {recorded['authority']}")

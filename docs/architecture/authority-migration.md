@@ -661,11 +661,12 @@ one. In order:
 6. **Switch.** ClickHouse records `postgres` at that epoch.
 
 A run cut off before step 5 commits runs again from the bind and copies only the scopes
-that changed; after it, it writes step 6 alone. `--abort` undoes a frozen switch while
-Postgres has not taken the authority: ClickHouse records `clickhouse` one epoch up, and
-the copy stays bound and marked for a later switch. `loom migrate` under the Postgres
-authority then runs the first boot's one-time steps (`boot.carry_moved_queues`): with the
-erasure ledger in Postgres they leave out the scopes of the erasures it holds open.
+that changed; after it, it writes step 6 alone, and without `--apply` says that step 6 is
+left to write. `--abort` undoes a frozen switch while Postgres has not taken the
+authority: ClickHouse records `clickhouse` one epoch up, and the copy stays bound and
+marked for a later switch. `loom migrate` under the Postgres authority then runs the
+first boot's one-time steps (`boot.carry_moved_queues`): with the erasure ledger in
+Postgres they leave out the scopes of the erasures it holds open.
 
 ## The window
 

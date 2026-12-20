@@ -149,6 +149,8 @@ def test_a_rollback_deletes_the_absorbs_records_as_each_authority_stores_them() 
         ("https://loom:s3cret@ch.team-a:8443/loom", URL, "s3cret"),
         ("http://ch.local", "http://ch.local", ""),
         ("https://us%40er:p%2Fw@h/db", "https://us%40er@h/db", "p/w"),
+        # `urlsplit` leaves the password encoded: one decode, so a `%41` in it stays.
+        ("https://loom:p%2541@h", "https://loom@h", "p%41"),
         ("https://[::1]:8443/loom", "https://[::1]:8443/loom", ""),
     ],
 )
