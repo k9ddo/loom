@@ -1034,14 +1034,22 @@ class VectorRebuild:
         return row is not None and row[1] == self.twin_uuid
 
     def delta_into(
-        self, dst: str, src: str, sel: str, version: str | None, key: list[str], limit_s: float
+        self,
+        dst: str,
+        src: str,
+        sel: str,
+        version: str | None,
+        key: list[str],
+        limit_s: float,
+        *,
+        ties: bool,
     ) -> int:
-        """Copy the rows of `src` that `dst` lacks: the versions at or above `dst`'s highest,
-        or, without `version`, the keys `dst` lacks. The reads that find them and the INSERT
-        each run under `limit_s` seconds. The rows at `dst`'s highest version are copied
-        again: another key written later at that version is among them, and a row copied
-        twice collapses under the `FINAL` every check reads with. How many rows, those
-        copied again included."""
+        """Copy the rows of `src` that `dst` lacks: the versions above `dst`'s highest, and
+        with `ties` those at it too, or, without `version`, the keys `dst` lacks. The reads
+        that find them and the INSERT each run under `limit_s` seconds. With `ties` the rows
+        at `dst`'s highest version are copied again: another key written later at that
+        version is among them, and a row copied twice collapses under the `FINAL` every
+        check reads with. How many rows, those copied again included."""
         params: dict[str, Any] | None = None
         if version:
             above = self.q(f"SELECT max({version}) FROM loom.{dst}", max_execution_time=limit_s)[0][
@@ -1050,7 +1058,7 @@ class VectorRebuild:
             if above is None:
                 return 0
             (vtype,) = tr.column_types(tr.columns(self.ch, src), [version])
-            cond, params = f"{version} >= {{above:{vtype}}}", {"above": above}
+            cond, params = f"{version} {'>=' if ties else '>'} {{above:{vtype}}}", {"above": above}
         else:
             ident = ", ".join(key)
             cond = f"({ident}) NOT IN (SELECT {ident} FROM loom.{dst})"
@@ -1258,7 +1266,7 @@ class VectorRebuild:
         at = " (at or above its highest version)" if version else ""
         log(
             f"delta-1 rows into twin{at}:",
-            self.delta_into(self.twin, self.t, sel, version, key, limit),
+            self.delta_into(self.twin, self.t, sel, version, key, limit, ties=True),
         )
         cons = self.twin_consistent(version, key)
         log("consistency (mismatched, source_only, twin_only):", cons)
@@ -1308,7 +1316,7 @@ class VectorRebuild:
         # the flush in swap_in then has nothing left to add after the checks below
         self.drain(engine)
         self.reads = dict(tr.CONSISTENT)
-        self.delta_into(self.twin, self.t, sel, version, key, limit)
+        self.delta_into(self.twin, self.t, sel, version, key, limit, ties=True)
         # writers and erasure must be stopped; check again that nothing landed during the gates
         if why := self.width_refusal(ddl):
             log(f"GATE FAILED: {why}; no swap")
@@ -1460,9 +1468,10 @@ class VectorRebuild:
             if same:
                 why.append(same)
             return (
-                "; ".join(why) + ". --rollback would drop a change the new table holds, "
-                "since it copies back only the versions at or above the old table's highest "
-                "(on a table without a version column, the keys the old table lacks)"
+                "; ".join(why) + ". --rollback would lose such a change or bring back a row "
+                "the old table deleted: it copies back only the versions above the old "
+                "table's highest, or on a table without a version column the keys the old "
+                "table lacks"
             ), False
         # a delete in the new table after the swap also leaves keys only in the copy
         if live_mutations := self.mutations_since(self.t, since):
@@ -1514,9 +1523,9 @@ class VectorRebuild:
             )
             log(f"REFUSED: loom.{self.t} is not on the layout this line names; {self.next_step}")
             return REFUSED
-        # the copy back takes only the versions at or above the old table's highest (the keys
-        # it lacks on a table without a version column), so a change only the new table
-        # holds, or a mutation on it, would be lost
+        # the copy back takes only the versions above the old table's highest, or the keys
+        # the old table lacks on a table without a version column, so it would lose a change
+        # only the new table holds, or a mutation on it, or bring back a row the old deleted
         try:
             why, restores = self.swapped_change()
         except Exception as e:  # noqa: BLE001 - checks that cannot run refuse the rollback
@@ -1537,11 +1546,17 @@ class VectorRebuild:
         # coded arrays to its plain Array column).
         cols = ", ".join(f"`{c}`" for c in tr.insertable_columns(self.ch, self.t))
         sel = f"({cols}) SELECT {cols}"
-        at = " (at or above the old table's highest version)" if version else ""
+        at = " (above the old table's highest version)" if version else ""
         for i in range(2):  # the second pass: writes in flight at the exchange
             if i:
                 time.sleep(self.a.settle_s)
-            n = self.delta_into(self.t, self.pre, sel, version, key, COPY_EXECUTION_TIME_S)
+            # Not the rows at the old table's highest version: the checks found no row the
+            # new table holds that the old one lacks, and a copy of one would land past a
+            # mutation pending on the old table, which then leaves the copy in place of the
+            # row it deletes or changes.
+            n = self.delta_into(
+                self.t, self.pre, sel, version, key, COPY_EXECUTION_TIME_S, ties=False
+            )
             log(f"rows copied back{at}:", n)
         try:
             self.cmd(f"SYSTEM START MERGES loom.{self.t}")
