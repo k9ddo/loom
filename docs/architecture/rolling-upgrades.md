@@ -11817,35 +11817,6 @@ in ClickHouse as before.
      `tests/integration/test_pg_reports_erasure.py` check the paths; the mixed-version gate
      does not check this rule.
 
-562. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
-     the columns `source` and `sealed` on `loom.instance_transfers`, migration
-     `306_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `132_absorb_copies.sql`; the transfer kind `absorb`; the op
-     `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
-     rows name their columns, so the two new columns take their empty defaults. N-1's
-     `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
-     `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
-     replica, in every deployment sharing the database, has a schema version below 306, or
-     no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
-     absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
-     not serve. `loom deployment move` and `loom instance absorb` are N's commands: each
-     refuses stores whose migration ledgers differ from its own, a move copies with the
-     source stopped, and an absorb runs its last pass so. N's boot refuses stores a move
-     recorded as moved (`server/core/moved_away.py`); a build before N does not read that
-     record, so a moved deployment's old stores stay stopped. A source an absorb fenced
-     whole stays fenced only while it runs N or later: a build before N does not read the
-     record that fences it. The orgs an absorb suspended in a source that keeps others
-     stay refused by N-1 too, whose gate and workers refuse an org its org directory holds
-     suspended. N-1 reads an absorb's transfer as it reads its own: its list and get answer
-     500 on the kind, and its worker runs a queued one as an upload. So before a rollback,
-     wait for every absorb to end and delete its record, which `instance.transfer.delete`
-     keeps (as `deleted`, or as a `cancelled` job) until its TTL: under the ClickHouse
-     authority `DELETE FROM loom.instance_transfers WHERE kind = 'absorb'`, and
-     under the Postgres authority, where a transfer is a job (rule 304),
-     `DELETE FROM loom.jobs WHERE kind = 'instance_transfer' AND payload->>'kind' = 'absorb'`.
-     `tests/unit/test_instance_absorb_op.py` checks the refusal; the mixed-version gate
-     does not check this rule.
-
 562. **A document write stores no name a user erasure replaced** (`knowledge.add`,
      `knowledge.upsert`, `knowledge.bulk_add`, `knowledge.update_metadata`,
      `knowledge.move`, `knowledge.restore`, an ingest's publication and a write that
@@ -11875,43 +11846,34 @@ in ClickHouse as before.
      `tests/integration/test_erasure_legal_holds.py` check N's side; the mixed-version
      gate does not check this rule.
 
-563. **An MCP result names each continuation as the connection calls it, and a document
-     hit leaves out its default evidence values** (no migration, no stored form): N's
-     MCP result renders each `next` and `next_live` for the listing of the connection's
-     URL, as `{tool, arguments}`, as `loom_op` with the op inside where only `loom_op`
-     routes it, or not at all where the connection can call neither; N-1 serves
-     `{op, arguments}` as the op answers it. N's document hit of `loom_search` and of
-     `knowledge.search` leaves out `evidence`, `authority` and `ranked_by` at their
-     documented default, a false `noise` and a `current` lifecycle status, and, on every
-     schema profile but a compact-shaped one, a `next` that reads its own whole
-     document, so a `loom_search` hit in the searched namespace keeps its `namespace`.
-     N-1 serves each of these values and leaves that `namespace` out, except a false
-     `noise` on a `loom_search` hit, which its lean pass already leaves out: on N-1
-     only a `knowledge.search` hit called by name carries `noise: false`. N names each
-     author of a hit's passages once, by name, in `locator.authors`, where N-1 sends one
-     `{name, at, permalink}` per passage; `locator.authors_total` counts the passages on
-     both. N's meeting or chat `discussion` leaves out each field at its model default,
-     in the block and in each cited turn, and a `title` equal to the hit's; N-1 sends
-     them all. HTTP and the SDKs answer the same on both builds. A client follows either
-     continuation: `tool` names the tool to call, and `op` the op to call through
-     `loom_op`. N's `loom_search` description says that a hit without `next` is read
-     whole by its `source_uri` and `namespace`. A client that N-1 listed has a
-     description without that sentence, so it is not told how to read such a hit until
-     it lists the tools again. On `?schema_profile=full`, N declares a continuation as
-     `{tool, arguments}` and also accepts `{op, arguments}`, and a lifecycle without a
-     required `status`, so a client that N listed accepts an N-1 reply. N-1 declares
-     `NextCall` with `op` required and no other key, and requires `status`, so a client
-     that checks `structuredContent` against a schema N-1 listed refuses N's reply to a
-     call whose result holds a continuation or a document hit, until every replica runs
-     N and the client lists the tools again. Closing that window would take the widened
-     schema in a release of its own before this rendering. It is left open, as rule
-     457's is, because it reaches only a client served the full profile that checks its
-     results, and it ends at that client's next listing. The release after this one
-     removes `op` from the continuation N declares (`_RENDERED_NEXT` in
-     `server/transport/mcp_schemas.py`). A rollback leaves nothing behind.
-     `tests/unit/test_next_render.py`, `tests/unit/test_mcp_lean_results.py`,
-     `tests/unit/test_knowledge_hits_lean.py` and `tests/integration/test_next_replay.py`
-     check N's side; the mixed-version gate does not check this rule.
+563. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+     the columns `source` and `sealed` on `loom.instance_transfers`, migration
+     `306_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
+     Postgres migration `132_absorb_copies.sql`; the transfer kind `absorb`; the op
+     `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
+     rows name their columns, so the two new columns take their empty defaults. N-1's
+     `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
+     `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
+     replica, in every deployment sharing the database, has a schema version below 306, or
+     no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
+     absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
+     not serve. `loom deployment move` and `loom instance absorb` are N's commands: each
+     refuses stores whose migration ledgers differ from its own, a move copies with the
+     source stopped, and an absorb runs its last pass so. N's boot refuses stores a move
+     recorded as moved (`server/core/moved_away.py`); a build before N does not read that
+     record, so a moved deployment's old stores stay stopped. A source an absorb fenced
+     whole stays fenced only while it runs N or later: a build before N does not read the
+     record that fences it. The orgs an absorb suspended in a source that keeps others
+     stay refused by N-1 too, whose gate and workers refuse an org its org directory holds
+     suspended. N-1 reads an absorb's transfer as it reads its own: its list and get answer
+     500 on the kind, and its worker runs a queued one as an upload. So before a rollback,
+     wait for every absorb to end and delete its record, which `instance.transfer.delete`
+     keeps (as `deleted`, or as a `cancelled` job) until its TTL: under the ClickHouse
+     authority `DELETE FROM loom.instance_transfers WHERE kind = 'absorb'`, and
+     under the Postgres authority, where a transfer is a job (rule 304),
+     `DELETE FROM loom.jobs WHERE kind = 'instance_transfer' AND payload->>'kind' = 'absorb'`.
+     `tests/unit/test_instance_absorb_op.py` checks the refusal; the mixed-version gate
+     does not check this rule.
 
 564. **A source assigned to a worker subject with `access: mirrored`**
      (`306_access_lists_gate.sql`, no statement). N-1 reads an assigned row only with
