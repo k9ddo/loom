@@ -114,10 +114,10 @@ it before `embed`:
 - `procedure.match`'s goal;
 - `namespace.search_categories`.
 
-The legs of one search that embed the same text share one vector, cached for the org,
-or within the request under [private work](live-broker.md#private-work), which caches
-none (`memory.search` may add the dates a query names, a respelled identifier or a HyDE
-passage), and none waits behind a document (`SEARCH_QUERY_CALLS` in
+The legs of one search that embed the same text (`memory.search` may add the dates a
+query names, a respelled identifier or a HyDE passage) share one vector, cached for the
+org, or within the request under [private work](live-broker.md#private-work), which
+caches none, and none waits behind a document (`SEARCH_QUERY_CALLS` in
 `tests/unit/test_embed_purpose_census.py`).
 
 Every other query keeps the input limit: `code.ask`'s question, `code.search`'s query (an
