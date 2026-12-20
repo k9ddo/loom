@@ -626,8 +626,9 @@ async def test_a_reply_starved_by_thinking_is_sent_once_more_with_room(
 async def test_a_reply_starved_with_no_thinking_count_gives_the_next_call_room(
     monkeypatch: pytest.MonkeyPatch, keyed
 ) -> None:
-    """A starved reply whose usage reports no thinking tokens is taken to have spent its
-    cap, so the next call goes out with twice the starved floor over its cap."""
+    """A starved reply whose usage carries no thinking count
+    (`output_tokens_details.thinking_tokens`) teaches the starved floor's reserve, so the
+    next call goes out with twice the floor over its cap."""
     starved = _thought("", 10, stop="max_tokens")
     del starved["usage"]["output_tokens_details"]
     stub = _SeqHTTP([starved, _thought("yes", 0), _thought("yes", 0)])

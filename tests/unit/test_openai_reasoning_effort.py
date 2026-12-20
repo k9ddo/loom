@@ -216,8 +216,9 @@ def test_a_reply_starved_by_reasoning_is_sent_once_more_with_room(monkeypatch) -
 def test_a_starved_reply_with_no_count_teaches_room_only_when_it_showed_reasoning(
     monkeypatch, output: list, room: int
 ) -> None:
-    """A starved reply whose usage reports no reasoning tokens is taken to have spent its
-    cap when it carries a reasoning item; one with none is re-sent but teaches nothing."""
+    """A starved reply whose usage reports no reasoning tokens teaches the starved floor's
+    reserve when it carries a reasoning item; one with none is re-sent but teaches
+    nothing."""
     from server.settings import settings
 
     starved = {
@@ -353,6 +354,8 @@ def test_a_cancelled_call_is_not_a_provider_failure(monkeypatch) -> None:
 
 
 def test_a_starved_400_is_resent_with_room_for_the_reasoning(monkeypatch) -> None:
+    from server.settings import settings
+
     body = {
         "error": {
             "message": "Could not finish the message because max_tokens or model output "
@@ -361,8 +364,10 @@ def test_a_starved_400_is_resent_with_room_for_the_reasoning(monkeypatch) -> Non
         }
     }
     sent = _complete("gpt-thinks", monkeypatch, [_Resp(400, body), _Resp(200, _OK)])
-    assert len(sent) == 2
-    assert sent[1]["max_output_tokens"] >= 100 + 2 * traits.STARVED_FLOOR
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    assert [s["max_output_tokens"] for s in sent] == [100, 100 + ceiling]
+    # It reports no reasoning count: the floor's reserve, not one from the cap it refused.
+    assert traits.traits("gpt-thinks").reserve == 2 * traits.STARVED_FLOOR
 
 
 def test_a_client_effort_replaces_the_pin_but_not_the_models_floor(monkeypatch) -> None:

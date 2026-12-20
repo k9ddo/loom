@@ -17,18 +17,23 @@ are learned from provider responses, once per model:
   output cap as the reply, so a cap sized for the reply can be spent before a
   word of it. Usage reports how many the model spent; the model's reserve is
   twice the most it has spent (at most `llm_hidden_reasoning_reserve_max`) and
-  is added to every caller's cap. A reply that hit the cap with no visible text
-  is re-sent once at the caller's cap plus the ceiling, whatever reserve the cut
-  request carried, unless that request already had as much; the re-sent reply's
-  count then sets the model's reserve, and cut again it teaches nothing more, also
-  when a retry after a failed re-send reads it. A retry that a 400 below rebuilds
-  goes out at a first send's cap (`output_cap`) and is read as a first send. A
-  starved reply that reports no count but showed reasoning (a block it opened with
-  `<think>`, a reasoning field or item, thinking blocks) is taken to have spent its
-  whole cap, as a starved 400 below is; one that showed none teaches nothing.
+  is added to every caller's cap (`output_cap`). A reply that hit the cap with no
+  visible text is re-sent once at the caller's cap plus the ceiling, whatever
+  reserve the cut request carried, unless that request already had as much
+  (`starved_cap`). The re-sent reply's count then sets the reserve, and cut again
+  it teaches nothing more, also when a retry after a failed re-send reads it: a
+  client carries whether it has re-sent across its retries. A retry that a
+  refused field, effort or output limit rebuilds goes out at a first send's cap
+  and is read as a first send. A starved reply that reports no count but
+  showed reasoning (a block it opened with `<think>`, a reasoning field or item,
+  thinking blocks) teaches the reserve a count of `STARVED_FLOOR` would and no
+  more, whatever cap it was cut at (`note_starved`); one that showed none
+  teaches nothing.
 * **Starved by an error.** Some endpoints answer a cap spent on reasoning with a
   400 ("could not finish the message because max_tokens …") instead of a
-  `length` stop; it is handled like a starved reply: re-sent with room.
+  `length` stop. It reports no count either, so it is read as a starved reply
+  that showed reasoning: it teaches the floor's reserve, and the call is re-sent
+  once at the caller's cap plus the ceiling and read as the re-send.
 * **Output limit.** A 400 that says the cap is over the model's maximum names
   the maximum; caps are clamped to it from then on.
 
@@ -63,8 +68,8 @@ _PARTIAL_STOPS = frozenset(
         "malformed_tool_use",
     }
 )
-# The least reasoning a starved reply is taken to have spent: a tiny cap
-# (a 3-token judge) would otherwise grow by a few tokens per try.
+# The reasoning a starved reply that reports no count is taken to have spent,
+# whatever cap it was cut at: the cut says the cap ran out, not by how much.
 STARVED_FLOOR = 1024
 
 # "'reasoning_effort' does not support 'none' with this model" (chat completions,
@@ -162,18 +167,20 @@ def note_hidden(model: str, hidden: int) -> None:
         t.reserve = min(_reserve_max(), max(t.reserve, 2 * hidden))
 
 
-def note_starved(model: str, sent: int, hidden: int, *, reasoned: bool) -> None:
-    """Record a reply that hit `sent`, the cap its request carried, with no visible
-    text, in place of `note_hidden` for that reply. The reasoning count it reports
-    sets the reserve as any reply's does. A reply that reports none (a server that
-    leaves its reasoning in the reply's text) is taken to have spent `sent`, as a
-    starved 400 is, so the model's next call carries room, but only when it showed
-    reasoning (`reasoned`); one cut with nothing to show, such as a run of
-    whitespace, teaches nothing."""
+def note_starved(model: str, hidden: int, *, reasoned: bool) -> None:
+    """Record a reply that hit its cap with no visible text, in place of `note_hidden`
+    for that reply. The reasoning count it reports sets the reserve as any reply's does.
+    One that reports none but showed reasoning (`reasoned`: a server that leaves its
+    reasoning in the text, a starved 400) teaches the reserve a count of `STARVED_FLOOR`
+    would and no more. The cap it was cut at holds the reserve earlier cuts taught, so a
+    reserve from that cap would double at every cut, and with no count Loom cannot tell
+    what the model needs: the call's one re-send at the caller's cap plus the ceiling
+    (`starved_cap`) gives that call its room. A reply cut with nothing to show, such as
+    a run of whitespace, teaches nothing."""
     if hidden:
         note_hidden(model, hidden)
     elif reasoned:
-        note_hidden(model, max(sent, STARVED_FLOOR))
+        note_hidden(model, STARVED_FLOOR)
 
 
 def starved_cap(model: str, cap: int, sent: int) -> int | None:

@@ -57,14 +57,16 @@ PLACEHOLDER_MODEL: Final = "-"
 # temperature and the JSON-object mode.
 _ACHAT: Final = "bench.judges:achat"
 # The chat-completions wire `achat` sends through. Left out: the `traits` helpers the
-# refusal reader calls (`learn_output_limit`, `starved_error`, `lower_effort`,
-# `refused_field`), which learn what a provider's 400 names, and `traits.traits`, which
-# reads the process's learned traits; the lists it starts from are pinned below.
+# refusal readers (`learn_from_refusal`, `resend_starved`) call (`learn_output_limit`,
+# `starved_error`, `lower_effort`, `refused_field`), which learn what a provider's 400
+# names, and `traits.traits`, which reads the process's learned traits; the lists it
+# starts from are pinned below.
 _CHAT_WIRE: Final = (
     "server.llm.chat_completions:ChatCompletions.payload",
     "server.llm.openai:effort_for",
     "server.llm.traits:output_cap",
     "server.llm.openai:learn_from_refusal",
+    "server.llm.openai:resend_starved",
     "server.llm.chat_completions:ChatCompletions.cap_field",
     "server.llm.chat_completions:ChatCompletions.effort",
     "server.llm.chat_completions:ChatCompletions.reply",

@@ -96,6 +96,9 @@ async def achat(
         def learn(model_name: str, resp: httpx.Response, sent: dict[str, Any]) -> bool:
             return _anthropic._refusal(model_name, resp, sent) is not None
 
+        def resend(resp: httpx.Response, sent: dict[str, Any]) -> bool:
+            return False  # the Messages API stops at the cap; it sends no starved 400
+
         def read(data: dict[str, Any]) -> _Reply:
             text = "".join(
                 b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text"
@@ -137,6 +140,9 @@ async def achat(
         def learn(model_name: str, resp: httpx.Response, sent: dict[str, Any]) -> bool:
             return _openai.learn_from_refusal(wire, model_name, resp, sent)
 
+        def resend(resp: httpx.Response, sent: dict[str, Any]) -> bool:
+            return _openai.resend_starved(wire, model, max_tokens, resp, sent)
+
         def read(data: dict[str, Any]) -> _Reply:
             reply = wire.reply(data)
             return _Reply(
@@ -153,21 +159,25 @@ async def achat(
 
     payload = build()
     r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
+    resent = False
     for _ in range(traits.MAX_NEGOTIATION):
-        if not learn(model, r, payload):
+        if not resent and resend(r, payload):
+            resent = True
+        elif learn(model, r, payload):
+            payload = build()
+            resent = False
+        else:
             break
-        payload = build()
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     r.raise_for_status()
     reply = read(r.json())
     count_usage(usage, reply.usage)
     field = cap_field(payload)
-    if not (reply.starved and field):
+    if resent or not (reply.starved and field):
         traits.note_hidden(model, reply.hidden)
         return reply.text.strip()
-    sent = int(payload[field])
-    traits.note_starved(model, sent, reply.hidden, reasoned=reply.reasoned)
-    room = traits.starved_cap(model, max_tokens, sent)
+    traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
+    room = traits.starved_cap(model, max_tokens, int(payload[field]))
     if room is not None:
         payload[field] = room
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)

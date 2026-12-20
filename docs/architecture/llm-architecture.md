@@ -533,16 +533,20 @@ traits once per model per process:
   whatever reserve the cut request carried, so no request asks for more; a cut request
   that already carried the whole ceiling is not re-sent. A re-sent reply cut again ends
   the call and teaches only the reasoning count it reports, also when a retry after a
-  failed re-send reads it. A 400 that teaches the retry a trait, such as the model's
-  output limit, rebuilds it at a first send's cap, the caller's cap plus the learned
-  reserve, without the re-send's room: it is read as a first send, so a cut reply to it
-  is re-sent under the same rule. When the cut reply reports no reasoning tokens but
-  showed reasoning (a block it opened with `<think>`, a `reasoning` or
-  `reasoning_content` field, a Responses reasoning item, thinking blocks), it is taken to
-  have spent the whole cap it was sent with, as is a 400 that says the cap ran out before
-  the reply finished: the reserve becomes twice that cap (at least 2,048 tokens), so each
-  such cut doubles the room up to the ceiling. A reply cut with nothing to show, such as a
-  run of whitespace, is re-sent but teaches nothing.
+  failed re-send reads it. A 400 that refuses a field or an effort, or names the model's
+  output limit, rebuilds the retry at a first send's cap, the caller's cap plus the
+  learned reserve, without the re-send's room: it is read as a first send, so a cut reply
+  to it is re-sent under the same rule. When the cut reply reports no reasoning tokens
+  but showed reasoning (a block it opened with `<think>`, a `reasoning` or
+  `reasoning_content` field, a Responses reasoning item, thinking blocks), it raises the
+  reserve to 2,048 tokens when the reserve is lower, whatever cap the reply was cut at:
+  with no count the cut says the cap ran out, not what the model needs, and the re-send
+  gives that call its room. A reply cut with nothing to show, such as a run of
+  whitespace, is re-sent but teaches nothing;
+- a 400 that says the cap ran out before the reply finished reports no count either, and
+  is read as a cut reply that showed reasoning: it raises the reserve to 2,048 tokens when
+  the reserve is lower, and the call is re-sent once at the caller's cap plus the ceiling
+  and read as the re-send, unless the refused request already had that much.
 
 On a local server the lowest effort, `none`, is the thinking switch, on the servers and
 versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)

@@ -458,7 +458,7 @@ async def _send(
     # unless its cap already had all the room a re-send adds. Its thinking blocks are
     # the reasoning it showed.
     sent_cap = int(payload["max_tokens"])
-    traits.note_starved(model, sent_cap, spent, reasoned=True)
+    traits.note_starved(model, spent, reasoned=True)
 
     def build_with_room() -> dict[str, Any]:
         # Sized on each build: a refusal that names the output limit lowers the room, and

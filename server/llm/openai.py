@@ -140,12 +140,8 @@ def learn_from_refusal(wire: Wire, model: str, r: httpx.Response, payload: dict[
     if traits.learn_output_limit(model, body):
         return True
     if traits.starved_error(body):
-        # Reasoning spent at least the whole cap: the reserve grows to twice it,
-        # so each starved try doubles the room up to the ceiling.
-        cap_field = wire.cap_field(payload)
-        cap = int(payload[cap_field]) if cap_field else 0
-        traits.note_hidden(model, max(cap, traits.STARVED_FLOOR))
-        return True
+        # It names the cap but refuses no field: `resend_starved` re-sends it.
+        return False
     t = traits.traits(model)
     sent = wire.effort(payload)
     if sent:
@@ -160,6 +156,34 @@ def learn_from_refusal(wire: Wire, model: str, r: httpx.Response, payload: dict[
     if name is None:
         return False
     t.refused.add(name)
+    return True
+
+
+def resend_starved(
+    wire: Wire, model: str, cap: int, r: httpx.Response, payload: dict[str, Any]
+) -> bool:
+    """Whether `r` is a 400 saying `payload`'s output cap ran out before the reply
+    finished (`traits.starved_error`), and `payload` now carries the cap to re-send it
+    at. It is a starved reply from an endpoint that answers one with a 400, and like a
+    cut reply with no reasoning count it says the cap ran out, not by how much: it is
+    read as one that showed reasoning (`traits.note_starved`), so it teaches the floor's
+    reserve rather than one from the cap it refused, and it is re-sent once at `cap`,
+    the caller's own, plus the ceiling (`traits.starved_cap`), as the re-send. False
+    when `payload` already had that much."""
+    cap_field = wire.cap_field(payload)
+    if r.status_code != 400 or cap_field is None:
+        return False
+    try:
+        body = r.json()
+    except Exception:  # noqa: BLE001 — an undecodable body is not a refusal
+        return False
+    if not traits.starved_error(body):
+        return False
+    traits.note_starved(model, 0, reasoned=True)
+    room = traits.starved_cap(model, cap, int(payload[cap_field]))
+    if room is None:
+        return False
+    payload[cap_field] = room
     return True
 
 
@@ -382,14 +406,8 @@ class OpenAILLMClient:
         )
 
     async def _send(self, call: Call, who: customer.Customer, gen: Any, billed: Billed) -> Reply:
-        """The call's answer. Every reply the call reads, across its retries, is added to
-        `billed` as it is read. Within an attempt, a 400 that teaches the model's traits
-        re-sends the call without what it refused, and a reply that reasoning starved is
-        re-sent once with room, unless its request already had as much as a re-send gets
-        (traits.starved_cap). A retry after a failed re-send sends the re-send again, and
-        its reply is read as the re-send's: cut again, it ends the call. A 400 rebuilds the
-        request at a first send's cap, the caller's plus the learned reserve, so a retry it
-        rebuilds is read as a first send."""
+        """The call's answer, each reply it reads, retries included, added to `billed`.
+        A refusal and a starved reply are re-sent by the rules in server/llm/traits.py."""
         client = _http_client()
         wire, model = self._wire, self.model
         url = f"{self._root().rstrip('/')}{wire.path}"
@@ -399,22 +417,21 @@ class OpenAILLMClient:
             **customer.headers(who),
         }
         payload = wire.payload(model, call)
-        # `billed` lives outside the retries: a reply read before a retried failure was
-        # billed too, and is booked once. So does `resent`: a retry of the re-send is
-        # still the re-send, whose reply teaches only the count it reports, until a 400
-        # rebuilds it.
+        # Across the retries: a retry of the re-send is still the re-send.
         resent = False
         async for attempt in retrying(self.provider):
             with attempt:
                 gen.note_attempt()
                 r = await _post(client, url, headers, payload)
                 for _ in range(traits.MAX_NEGOTIATION):
-                    # A refused field or effort: re-send without it.
-                    if not learn_from_refusal(wire, model, r, payload):
+                    if not resent and resend_starved(wire, model, call.max_tokens, r, payload):
+                        resent = True
+                    elif learn_from_refusal(wire, model, r, payload):
+                        # Without what it refused, at a first send's cap.
+                        payload = wire.payload(model, call)
+                        resent = False
+                    else:
                         break
-                    payload = wire.payload(model, call)
-                    # At a first send's cap, without the re-send's room.
-                    resent = False
                     r = await _post(client, url, headers, payload)
                 reply = self._read(url, r)
                 billed.add(reply.usage)
@@ -422,9 +439,8 @@ class OpenAILLMClient:
                 if resent or not (reply.starved and cap_field):
                     traits.note_hidden(model, reply.hidden)
                     return reply
-                sent = int(payload[cap_field])
-                traits.note_starved(model, sent, reply.hidden, reasoned=reply.reasoned)
-                room = traits.starved_cap(model, call.max_tokens, sent)
+                traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
+                room = traits.starved_cap(model, call.max_tokens, int(payload[cap_field]))
                 if room is not None:
                     # Reasoning spent the whole cap: once more with room.
                     payload[cap_field] = room

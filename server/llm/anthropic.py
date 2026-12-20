@@ -338,24 +338,16 @@ class AnthropicLLMClient:
         gen: Any,
         billed: Billed,
     ) -> dict[str, Any]:
-        """The body of the call's last reply. Every reply the call reads, across its retries,
-        is added to `billed` as it is read. Within an attempt, a 400 that names what the
-        model refused re-sends the call without it, and a reply that thinking starved is
-        re-sent once with room, unless its request already had as much as a re-send gets
-        (traits.starved_cap). A retry after a failed re-send sends the re-send again, and
-        its reply is read as the re-send's: cut again, it ends the call. A 400 rebuilds the
-        request at a first send's cap, the caller's plus the learned reserve, so a retry it
-        rebuilds is read as a first send."""
+        """The body of the call's last reply, each reply it reads, retries included, added
+        to `billed`. A refusal and a starved reply are re-sent by the rules in
+        server/llm/traits.py."""
         from server.settings import settings
 
         client = _http_client()
         payload = _payload(self.model, system, user, max_tokens, temperature, schema)
         root = settings.anthropic_base_url.rstrip("/")
         key = await gateway.bearer(self._api_key, root)  # an outage is the provider's
-        # `billed` lives outside the retries: a reply read before a retried failure was
-        # billed too, and is booked once. So does `resent`: a retry of the re-send is
-        # still the re-send, whose reply teaches only the count it reports, until a 400
-        # rebuilds it.
+        # Across the retries: a retry of the re-send is still the re-send.
         resent = False
         async for attempt in retrying(self.provider):
             with attempt:
@@ -379,9 +371,8 @@ class AnthropicLLMClient:
                     traits.note_hidden(self.model, _thinking_tokens(data))
                     return data
                 # A thinking-starved reply carries thinking blocks: it showed reasoning.
-                sent = int(payload["max_tokens"])
-                traits.note_starved(self.model, sent, _thinking_tokens(data), reasoned=True)
-                room = traits.starved_cap(self.model, max_tokens, sent)
+                traits.note_starved(self.model, _thinking_tokens(data), reasoned=True)
+                room = traits.starved_cap(self.model, max_tokens, int(payload["max_tokens"]))
                 if room is not None:
                     # Thinking used the whole cap: once more with room.
                     payload["max_tokens"] = room
