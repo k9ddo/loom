@@ -227,7 +227,7 @@ def copy_back(
     dst: str,
     partition_key: str,
     where: str,
-    params: dict[str, Any] | None = None,
+    params: dict[str, Any],
 ) -> None:
     """INSERT into `loom.<dst>` the rows of `loom.<src>` matching `where`, at most
     `MAX_PARTITIONS_PER_INSERT` of `loom.<dst>`'s partitions (`partition_key`) to an INSERT:
@@ -248,7 +248,7 @@ def copy_back(
         statements = [
             (
                 f"({where}) AND has({{parts:Array(String)}}, {part})",
-                {**(params or {}), "parts": parts[i : i + cap]},
+                {**params, "parts": parts[i : i + cap]},
             )
             for i in range(0, len(parts), cap)
         ]

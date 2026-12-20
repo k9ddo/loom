@@ -243,15 +243,13 @@ def keys_in(
     return [(cond, {"keys": part}) for part in ch_params.chunks([tuple(k) for k in keys])]
 
 
-def insert_bound(
-    ch: Any, sql: str, params: Mapping[str, Any] | None, settings: Mapping[str, Any]
-) -> None:
+def insert_bound(ch: Any, sql: str, params: Mapping[str, Any], settings: Mapping[str, Any]) -> None:
     """Run the INSERT … SELECT `sql` through `query`, which sends a parameter longer than
     4 KiB in the request body. `command` puts every parameter in the URL, where
     percent-encoding takes three bytes for each byte of a non-ASCII string, and a part of
     keys `keys_in` sized to one form field then passes ClickHouse's 128 KiB limit
     ("Field value too long")."""
-    ch.query(sql, parameters=dict(params or {}), settings=dict(settings))
+    ch.query(sql, parameters=dict(params), settings=dict(settings))
 
 
 def copy_sql(src: str, dst: str, cols: Iterable[str], where: str = "") -> str:
