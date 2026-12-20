@@ -87,14 +87,17 @@ def test_a_rollback_copies_back_to_a_layout_partitioned_by_namespace(tmp_path: P
         ch.command(tr.copy_sql(src, dst, cols, at), {"v": 5})
     live = tr.live_layout(ch, dst)
     assert live is not None and live.partition_key == "(org, namespace)"
-    tool.copy_back(ch, src, dst, live.partition_key, at, {"v": 5})
+    assert tool.copy_back(ch, src, dst, live.partition_key, at, {"v": 5}) == 101
     newer = tool.newer_sql(dst, src, key, version)
     # The rows below the floor, under keys the live table lacks; the driver reads a UUID.
     keys = [(*k[:4], uuid.UUID(k[4])) for k in ch.query(newer).result_rows]
     assert len(keys) == 101
     types = tr.column_types(tr.columns(ch, dst), key)
-    for where, params in tr.keys_in(key, types, keys):
+    copied = [
         tool.copy_back(ch, src, dst, live.partition_key, where, params)
+        for where, params in tr.keys_in(key, types, keys)
+    ]
+    assert sum(copied) == 101
     assert ch.query(newer).result_rows == []
     assert ch.query(f"SELECT count() FROM loom.{dst}").result_rows == [(202,)]
 

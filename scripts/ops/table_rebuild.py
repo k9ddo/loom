@@ -228,12 +228,20 @@ def copy_back(
     partition_key: str,
     where: str,
     params: dict[str, Any],
-) -> None:
+) -> int:
     """INSERT into `loom.<dst>` the rows of `loom.<src>` matching `where`, at most
     `MAX_PARTITIONS_PER_INSERT` of `loom.<dst>`'s partitions (`partition_key`) to an INSERT:
     ClickHouse refuses a block that spans more, a limit ClickHouse Cloud pins. The rows a
     rollback copies back reach every partition written since the swap, all the namespaces
-    written to for an old layout partitioned by namespace, as `code_chunks` was."""
+    written to for an old layout partitioned by namespace, as `code_chunks` was. How many
+    rows match, counted first: nothing writes `loom.<src>`, the rollback copy, meanwhile."""
+    rows = int(
+        ch.query(
+            f"SELECT count() FROM loom.{src} WHERE {where}",
+            parameters=params,
+            settings=tr.CONSISTENT,
+        ).result_rows[0][0]
+    )
     cols = tr.insertable_columns(ch, dst)
     statements = [(where, params)]
     if partition_key.strip() not in ("", "tuple()"):
@@ -254,6 +262,7 @@ def copy_back(
         ]
     for w, p in statements:
         tr.insert_bound(ch, tr.copy_sql(src, dst, cols, w), p, tr.CONSISTENT)
+    return rows
 
 
 def disk_refusal(table_bytes: int, free_bytes: float | None) -> str:
@@ -720,8 +729,7 @@ class Rebuild:
         for i in range(1 if exchanged else 2):
             if i:
                 time.sleep(self.a.settle_s)
-            n = int(self.q(f"SELECT count() FROM loom.{self.pre} WHERE {at}", v=since)[0][0])
-            copy_back(self.ch, self.pre, self.t, old.partition_key, at, {"v": since})
+            n = copy_back(self.ch, self.pre, self.t, old.partition_key, at, {"v": since})
             self.rows_copied += n
             log("rows copied back:", n)
         key = tr.key_columns(old.sorting_key)
@@ -755,10 +763,7 @@ class Rebuild:
         types = tr.column_types(tr.columns(self.ch, self.t), key)
         rows = 0
         for where, params in tr.keys_in(key, types, keys):
-            rows += int(
-                self.q(f"SELECT count() FROM loom.{self.pre} WHERE {where}", **params)[0][0]
-            )
-            copy_back(self.ch, self.pre, self.t, partition_key, where, params)
+            rows += copy_back(self.ch, self.pre, self.t, partition_key, where, params)
         return len(keys), rows
 
     def drop_pre(self) -> int:
