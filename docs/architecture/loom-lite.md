@@ -304,9 +304,10 @@ side by side and none meets the Lite on `~/.loom/lite`.
   the directory is new at every start. The server reads it there, the banner names it
   as the settings file, and it goes with the directory. Nothing outside the directory
   is written: with `LOOM_ENV_FILE` set, the option, and the variable where it would
-  write, stop the start with exit 2, as on any start. The start never asks. The ready
-  file holds what it holds on any start; `/v1/health` names the LLM the server runs
-  (`llm_provider`, `llm_model`).
+  write, stop the start with exit 2, as on any start. That refusal, and the variable's
+  note, name "its temporary directory's loom.env" rather than its path, which is gone
+  once the start exits. The start never asks. The ready file holds what it holds on any
+  start; `/v1/health` names the LLM the server runs (`llm_provider`, `llm_model`).
 - `--ephemeral` goes without `--path` and `--restore-cleanup`, so it removes only a
   directory it made, and a service is never ephemeral.
 - The local embedding model stays where every Lite reads it

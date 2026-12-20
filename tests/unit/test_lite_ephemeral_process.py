@@ -185,7 +185,8 @@ class _Run:
         self.pids = tmp_path / _PIDS
         self.lite = [self.script("lite", _LITE), self.script("server", _SERVER, records=False)]
         # None of the session's Loom settings, and no network: a fake embedder, no
-        # bundled extractor, no local model server to ask about.
+        # bundled extractor, no local model server to ask about (a closed port where the
+        # local-LLM preset's start asks whether the model is pulled).
         kept = {k: v for k, v in os.environ.items() if not k.startswith("LOOM_")}
         self.env = kept | {
             "PYTHONPATH": os.pathsep.join([str(ROOT), str(ROOT / "sdk" / "python")]),
@@ -194,6 +195,7 @@ class _Run:
             "LOOM_ENV_FILE": "",
             "LOOM_EMBEDDING_MODEL": "fake-ngram-1024",
             "LOOM_DOCUMENT_EXTRACTOR_URL": "http://127.0.0.1:9",
+            "LOOM_LOCAL_LLM_BASE_URL": "http://127.0.0.1:9/v1",
             "LOOM_ASSISTANT_ENABLED": "false",
             "OTEL_SDK_DISABLED": "true",
             "STAND_IN_READY": "1" if ready else "0",
@@ -666,7 +668,7 @@ def test_an_ephemeral_lite_on_the_local_llm_takes_the_preset_for_that_run_alone(
     Lite made, its server reads it there, and it goes with the directory."""
     from dotenv import dotenv_values
 
-    from server.cli.local_llm_preset import LITE_BASE_URL, preset
+    from server.cli.local_llm_preset import LITE_BASE_URL, PULL, model, preset
 
     run = _Run(tmp_path)
     del run.env["LOOM_ENV_FILE"]  # Lite writes the preset into its own directory's file
@@ -684,6 +686,10 @@ def test_an_ephemeral_lite_on_the_local_llm_takes_the_preset_for_that_run_alone(
         said = run.until("no banner", lambda: "Ctrl-C" in (t := output.read_text()) and t, holder)
         assert f"  Written to {settings_file}\n" in said
         assert f"Settings:   {settings_file} (read at start)" in said
+        # The pull check asked the closed port the environment names, not this machine's
+        # Ollama, whose base URL the file holds.
+        assert "! LOOM_LOCAL_LLM_BASE_URL in Lite's environment wins over loom.env\n" in said
+        assert PULL.format(model=model()) in said
         holder.kill()
         holder.wait()
         run.until("Lite outlived the application", lambda: not run.directories())

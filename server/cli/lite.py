@@ -809,7 +809,13 @@ def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | No
     elsewhere = ""
     if named is None or Path(named).expanduser().resolve() != target.resolve():
         where = f"LOOM_ENV_FILE names {named}" if named else "LOOM_ENV_FILE is empty"
-        elsewhere = f"{where}, and Lite writes the local-LLM preset only into {target}"
+        # Not an ephemeral directory's path, which is gone once the start exits.
+        own = (
+            f"its temporary directory's {SETTINGS_FILE}"
+            if getattr(args, "ephemeral", False)
+            else str(target)
+        )
+        elsewhere = f"{where}, and Lite writes the local-LLM preset only into {own}"
     if not flag and (kept := _llm_kept(settings, named, data)):
         # Quiet once a local LLM is chosen, as after the preset's own write.
         if choice and settings.llm_provider != "local":
