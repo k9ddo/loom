@@ -2083,6 +2083,34 @@ async def test_two_orgs_sending_one_query_get_an_inference_each(_held_query) -> 
 
 
 @pytest.mark.asyncio
+async def test_private_work_shares_no_query_inference(_held_query) -> None:
+    """Under private work the query cache keeps nothing (`genai.cache_org`), and the lane
+    shares nothing either: two callers of one org that send the same query each wait
+    their own inference."""
+    from server.core.diagnostics import private_work
+
+    e, queries = _held_query
+
+    async def search() -> list[float]:
+        _as_org("acme")
+        with private_work():
+            return await e.embed("where is the config")
+
+    first = asyncio.create_task(search())
+    second: asyncio.Task[list[float]] | None = None
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        second = asyncio.create_task(search())
+        await _until(lambda: len(queries) == 2, "the second caller's query is on the lane")
+    finally:
+        _HeldQuery.release.set()
+    assert second is not None
+    assert await first == await second == [1.0, 0.0]
+    assert _HeldQuery.calls[1:] == [["q: where is the config"]] * 2
+    assert not e._lane_flights
+
+
+@pytest.mark.asyncio
 async def test_a_cancelled_call_with_no_org_drops_its_queued_inference(_held_query) -> None:
     """A call with no org (a worker, a rebuild) shares no inference, so nothing waits on its
     query once it is cancelled: the lane drops it before its turn."""
