@@ -154,7 +154,9 @@ function readConfig(ts, checkout, file) {
   }
   const raw = read.config || {};
   const declaresNoFiles =
-    (Array.isArray(raw.files) && raw.files.length === 0 && (raw.include === undefined || (Array.isArray(raw.include) && raw.include.length === 0))) ||
+    (Array.isArray(raw.files) &&
+      raw.files.length === 0 &&
+      (raw.include === undefined || (Array.isArray(raw.include) && raw.include.length === 0))) ||
     (raw.files === undefined && Array.isArray(raw.include) && raw.include.length === 0);
   const extended = [];
   try {
@@ -197,7 +199,10 @@ function readConfig(ts, checkout, file) {
     // A reference keeps the shape it was written with: a directory names the
     // project's directory, an explicit .json names the config file itself.
     projectReferences: (parsed.projectReferences || []).map((r) =>
-      rel(ts.combinePaths(dirname(absolute), r.path.endsWith(".json") ? r.path : r.path.replace(/\/tsconfig\.json$/, "")))),
+      rel(
+        ts.combinePaths(dirname(absolute), r.path.endsWith(".json") ? r.path : r.path.replace(/\/tsconfig\.json$/, "")),
+      ),
+    ),
     extendedSourceFiles: [...new Set(extended.map(rel))],
     // The include globs, resolved at the directory of the config declaring
     // them (extends included): a key outside the project's directory says
