@@ -1371,8 +1371,8 @@ class Rebuild:
         # The rows at the last version too, which a version in seconds may still have been
         # taking at the exchange; a row copied twice is one the engine collapses.
         at = f"{self.version_int} >= {{v:UInt64}}"
-        old = live if exchanged else kept  # the old layout, whichever name held it before
-        key = tr.key_columns(old.sorting_key)
+        old_layout = live if exchanged else kept  # whichever name held it before
+        key = tr.key_columns(old_layout.sorting_key)
         # The live table takes erasures from the exchange on, and the copy does not: before
         # each copy, and after the last read, every delete on one must be on the other too.
         # The second pass: writes in flight at the exchange, landed long since on a resume.
@@ -1381,12 +1381,12 @@ class Rebuild:
                 time.sleep(self.a.settle_s)
             if self.stopped_for_a_delete(patches, since):
                 return TOUCHED
-            n = copy_back(self.ch, self.pre, self.t, old.partition_key, at, {"v": since})
+            n = copy_back(self.ch, self.pre, self.t, old_layout.partition_key, at, {"v": since})
             self.rows_copied += n
             log("rows copied back:", n)
         if self.stopped_for_a_delete(patches, since):
             return TOUCHED
-        keys, rows = self.copy_newer(key, old.partition_key)
+        keys, rows = self.copy_newer(key, old_layout.partition_key)
         self.rows_copied += rows
         log(f"keys the copy held newer, copied back: {keys} ({rows} rows)")
         left = self.q(newer_sql(self.t, self.pre, key, self.version_int))
