@@ -201,6 +201,11 @@ class _LaneFlight:
         self.left = 0.0
 
 
+def _failed(future: Future[list[float]]) -> bool:
+    """Whether a query-lane inference ended with no vector: cancelled or raised."""
+    return future.done() and (future.cancelled() or future.exception() is not None)
+
+
 class _Unwanted(Exception):
     """A query-lane inference whose callers had all left a search bound before its turn: it
     does not run. No caller awaits this; the future each caller left reads it as it lands
@@ -575,12 +580,14 @@ class LocalEmbedder:
                 current = flights.get(key)
                 if current is None or current.future is not done:
                     return
-                if current.waiters or done.cancelled() or done.exception() is not None:
+                if current.waiters or _failed(done):
                     del flights[key]
 
         with guard:
             self._drop_kept(rejoin)
             flight = flights.get(key)
+            if flight is not None and _failed(flight.future):
+                flight = None  # done before its `landed` removes it: a failure is not joined
             started = flight is None
             if flight is None:
                 flight = flights[key] = _LaneFlight(lane.submit(turn))

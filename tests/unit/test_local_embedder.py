@@ -29,6 +29,7 @@ import sys
 import threading
 import weakref
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
@@ -1892,6 +1893,54 @@ async def test_a_failed_inference_whose_callers_all_left_is_not_kept(
     assert isinstance(flight.future.exception(), RuntimeError)
     assert await e.embed("where is the config") == [1.0, 0.0]
     assert len(queries) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_caller_that_finds_a_failed_inference_before_its_callbacks_run_sends_again(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lane future is done before its done callbacks run, so a retry can find its try's
+    failed inference in the map before the callback that removes it: the retry sends the
+    text again instead of raising the error that inference ended on."""
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 30.0)
+    sent = "q: where is the config"
+    landing, land = threading.Event(), threading.Event()
+
+    def hold(_: Future[list[float]]) -> None:  # the first of the future's callbacks
+        landing.set()
+        land.wait(timeout=30)
+
+    class _HeldLanding(local_mod._LaneFlight):
+        def __init__(self, future: Future[list[float]]) -> None:
+            super().__init__(future)
+            future.add_done_callback(hold)
+
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        monkeypatch.setattr(local_mod, "_LaneFlight", _HeldLanding)
+        _HeldQuery.failures.append(RuntimeError("the session failed"))
+        _as_org("acme")
+        gone = asyncio.create_task(e.embed("where is the config"))
+        await _until(lambda: len(queries) == 2, "the query is queued on the lane")
+        flight = e._lane_flights[("acme", sent)]
+        gone.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await gone
+        _HeldQuery.release.set()
+        assert await asyncio.to_thread(landing.wait, 30)
+        assert isinstance(flight.future.exception(), RuntimeError)
+        assert e._lane_flights[("acme", sent)] is flight, "no callback has removed it yet"
+        again = asyncio.create_task(e.embed("where is the config"))
+        await _until(lambda: again.done() or len(queries) == 3, "the retry reaches the lane")
+    finally:
+        land.set()
+        _HeldQuery.release.set()
+    assert await again == await blocker == [1.0, 0.0]
+    assert len(queries) == 3, "the retry sent the text again"
+    assert e._lane_flights.get(("acme", sent)) is not flight
 
 
 @pytest.mark.asyncio
