@@ -220,9 +220,9 @@ PINNED: dict[str, PinnedModel] = {
         },
         max_input_tokens=512,
         query_prefix="query: ",
-        # Measured loaded at about 1.6 GB on an Arm server and 2.0 GB on an x86 one, and at
-        # about 85 MB more for each stream embedding a text of about 510 tokens on x86 (81 MB
-        # a text in a batch on Arm): the larger of each.
+        # Measured loaded at about 2.0 GB on an Arm server and on an x86 one, and at about
+        # 85 MB more for each stream embedding a text of about 510 tokens on x86 (81 MB a
+        # text in a batch on Arm): the larger of each.
         footprint=Footprint(loaded=2_000_000_000, stream=85_000_000),
         # A batch of 16 texts near the input limit holds over a gigabyte of activations
         # beside the model.
