@@ -189,6 +189,7 @@ from typing import Any
 if (_ROOT := str(Path(__file__).resolve().parents[2])) not in sys.path:  # run as a file
     sys.path.insert(0, _ROOT)
 
+from server.core import ch_names
 from server.core.ch_writes import MAX_PARTITIONS_PER_INSERT
 from server.core.paths import MIGRATIONS_DIR
 from server.core.schema import table_rebuild as tr
@@ -319,10 +320,19 @@ _QUERY_LOG = (
 )
 
 
-def _once(step: str) -> str:
-    """`step` with the query log's note in full at its first mention, referred to after."""
+def _notes_once(step: str) -> str:
+    """`step` with the query log's note, and what running a delete again does, each in full
+    at its first mention: the query log is referred to after, the other left out."""
     head, note, rest = step.partition(_QUERY_LOG)
-    return head + note + rest.replace(_QUERY_LOG, "the query log, as above")
+    step = head + note + rest.replace(_QUERY_LOG, "the query log, as above")
+    head, note, rest = step.partition(_AGAIN)
+    return head + note + rest.replace(_AGAIN, "")
+
+
+def _db() -> str:
+    """The configured database as a statement the operator runs names it: the tool's own
+    statements say `loom.`, which its client maps there."""
+    return ch_names.quote(ch_names.database())
 
 
 # When the query log shows the live table took a delete its listing may no longer name.
@@ -594,7 +604,7 @@ class Rebuild:
         took from `since` on, or '': an `ALTER` since would hide a setting lowered and raised
         again, and its listing may be full (`listing_full`)."""
         _, _, keep = self.mutations_kept(name)
-        row = self.table_row(name) if since is not None else None
+        row = self.table_row(name)
         if row is not None and row[2] > since:  # a delete or an update leaves the time alone
             return (
                 f"loom.{name} was altered after {since}: a `finished_mutations_to_keep` lowered "
@@ -602,7 +612,7 @@ class Rebuild:
             )
         return self.listing_full(name, keep, since)
 
-    def mutations_kept(self, name: str) -> tuple[str, re.Match[str] | None, int]:
+    def mutations_kept(self, name: str) -> tuple[str, str | None, int]:
         """`loom.<name>`'s engine, its own `finished_mutations_to_keep` and how many finished
         mutations `system.mutations` keeps of it: that setting, else the server's for its
         engine (0 keeps all)."""
@@ -613,9 +623,10 @@ class Rebuild:
             "FROM system.tables WHERE database = currentDatabase() AND name = {t:String}",
             t=name,
         )[0]
-        own = _KEEP.search(str(full))
+        found = _KEEP.search(str(full))
+        own = found.group(1) if found else None
         default = replicated if str(engine).startswith("Replicated") else plain
-        return str(engine), own, int(own.group(1) if own else default)
+        return str(engine), own, int(own if own is not None else default)
 
     def listing_full(self, name: str, keep: int, after: Any = None) -> str:
         """Why `loom.<name>`'s listing may have dropped a finished mutation, or '': the
@@ -638,11 +649,11 @@ class Rebuild:
             "and raising the setting does not bring back one it dropped"
         )
 
-    def cut_since_creation(self, name: str, engine: str, own: re.Match[str] | None) -> str:
+    def cut_since_creation(self, name: str, engine: str, own: str | None) -> str:
         """Why the new layout `loom.<name>` may have lost a mutation from its listing even
         though it now keeps more than it lists, or '' (`new_layout_cut`)."""
         declared = _KEEP.search(self.stmt)
-        if (own and own.group(1)) != (declared and declared.group(1)):
+        if own != (declared.group(1) if declared else None):
             return (
                 f"loom.{name}'s `finished_mutations_to_keep` changed since the rebuild created "
                 "it: a value raised, or 0, does not bring back a mutation a lower one dropped"
@@ -706,14 +717,14 @@ class Rebuild:
             why.append(
                 f"{len(to_old)} delete(s) or update(s) ran on loom.{new} and not on loom.{old}"
             )
-            run += [f"ALTER TABLE loom.{old} {b}" for b in to_old]
+            run += [f"ALTER TABLE {_db()}.{old} {b}" for b in to_old]
         if to_new:
             why.append(
                 f"{len(to_new)} delete(s) or update(s) ran on loom.{old} and not on loom.{new}"
             )
-            run += [f"ALTER TABLE loom.{new} {b}" for b in to_new]
+            run += [f"ALTER TABLE {_db()}.{new} {b}" for b in to_new]
             if exchanged:
-                run += [f"ALTER TABLE loom.{old} {b}" for b in to_new]
+                run += [f"ALTER TABLE {_db()}.{old} {b}" for b in to_new]
         if running:
             why.append(f"{len(running)} delete(s) or update(s) on loom.{new} are not done yet")
         if updated:
@@ -734,10 +745,10 @@ class Rebuild:
             self.started_merges()
             + "".join(f"{s}; " for s in steps)
             + "wait until `SELECT mutation_id, command, latest_fail_reason FROM "
-            f"system.mutations WHERE database = 'loom' AND table = '{new}' AND NOT "
-            "is_done` returns no row (a failing one names its error: fix its cause, or `KILL "
-            f"MUTATION` it and run it again), then {self.resume(since, exchanged)} before an "
-            "erasure runs"
+            f"system.mutations WHERE database = '{ch_names.database()}' AND table = '{new}' "
+            "AND NOT is_done` returns no row (a failing one names its error: fix its cause, or "
+            f"`KILL MUTATION` it and run it again), then {self.resume(since, exchanged)} before "
+            "an erasure runs"
         )
         return (
             "; ".join(why) + ": a copy back would bring back the rows a delete removed, or "
@@ -755,7 +766,7 @@ class Rebuild:
         """The start of the live table's merges, which a rollback could not start, as the
         first clause of a next step, or '': a delete the old table took while they were
         stopped runs only then."""
-        return f"run `SYSTEM START MERGES loom.{self.t}`; " if self.merges_failed else ""
+        return f"run `SYSTEM START MERGES {_db()}.{self.t}`; " if self.merges_failed else ""
 
     def sample(self, name: str) -> list[Row]:
         key = ", ".join(self.compared)
@@ -862,7 +873,7 @@ class Rebuild:
             )
 
     def report_state(self) -> str:
-        return _once(self.next_step or self.state_guidance())
+        return _notes_once(self.next_step or self.state_guidance())
 
     def state_guidance(self) -> str:
         """The next step from what the three names hold (`tr.guidance`), prefixed by the
@@ -1123,14 +1134,14 @@ class Rebuild:
             self.hand[0] = self.old_cut_check()
         if not why:
             return OK
-        steps = [f"run `ALTER TABLE loom.{self.t} {b}`" for b in run]
+        steps = [f"run `ALTER TABLE {_db()}.{self.t} {b}`" for b in run]
         if steps:
             steps[-1] += _AGAIN
         if unsure:
             steps.append(
                 f"run on loom.{self.t} each of these it did not take, which its listing may no "
                 f"longer name (it took one when {_TAKEN}): "
-                + ", ".join(f"`ALTER TABLE loom.{self.t} {b}`" for b in unsure)
+                + ", ".join(f"`ALTER TABLE {_db()}.{self.t} {b}`" for b in unsure)
                 + _AGAIN
             )
         if late:

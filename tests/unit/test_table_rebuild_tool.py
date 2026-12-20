@@ -279,7 +279,7 @@ def test_the_replicated_default_of_the_mutation_history_is_listed_on_a_real_serv
 ) -> None:
     """`system.replicated_merge_tree_settings` lists the MergeTree settings with the
     replicated engines' defaults, `finished_mutations_to_keep` among them: a Replicated
-    table without a value of its own reads its limit there (`history_cut`)."""
+    table without a value of its own reads its limit there (`mutations_kept`)."""
     data = tmp_path / "ch"
     run([], "SELECT 1", path=data)
     rows = (
@@ -895,7 +895,11 @@ def test_a_swap_whose_live_listing_may_be_cut_names_what_to_check_by_hand(
         f"({tool._QUERY_LOG}){tool._AGAIN}; "
     )
     named = f"run `ALTER TABLE loom.{name} {_RAN}`" if stepped else asked
-    if not stepped:  # the query log's note is in full once, in `asked`
+    # Each note is in full once: what running a delete again does in the step before, and
+    # the query log's in `asked` when it is there.
+    assert step.count(tool._AGAIN) == 1
+    late = late.replace(tool._AGAIN, "")
+    if not stepped:
         late = late.replace(tool._QUERY_LOG, "the query log, as above")
     assert step.index(named) < step.index(late)
 
@@ -1004,7 +1008,7 @@ def test_an_old_table_listing_cut_after_the_first_check_stops_the_resume(
     out = capsys.readouterr().out
     assert f"STOPPED: loom.{live}_pre_rebuild lists 2 finished mutation(s)" in out
     left = "" if stepped else _rerun_live(live)
-    assert _next(out).startswith(tool._once(_old_cut(live) + left) + "swapped: ")
+    assert _next(out).startswith(tool._notes_once(_old_cut(live) + left) + "swapped: ")
 
 
 def test_a_delete_the_old_table_finishes_while_the_steps_run_is_named_to_run(
@@ -1049,7 +1053,7 @@ def test_a_lightweight_update_at_the_exchange_stops_the_run(capsys: Any) -> None
         f"took ({tool._QUERY_LOG}); run again the lightweight UPDATE loom.code_test_facets took "
         f"({tool._QUERY_LOG}); "
     )
-    lead = tool._once(lead)
+    lead = tool._notes_once(lead)
     assert step.startswith(lead) and step[len(lead) :].startswith(_SWAPPED)
 
 
@@ -1355,12 +1359,12 @@ def test_a_history_checked_resume_names_what_to_run_by_hand_when_nothing_else_is
     ch.keep = 1
     assert tool.main([*argv, "--dry-run", "--history-checked"], ch=ch) == tool.OK
     step = _next(capsys.readouterr().out)
-    assert step.startswith(tool._once(_moved("edges") + _STEPS_BY_HAND))
+    assert step.startswith(tool._notes_once(_moved("edges") + _STEPS_BY_HAND))
     assert "--table edges --history-checked --yes`" in step
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
     assert ch.commands == [STEP_AFTER_SWAP]
     step = _next(capsys.readouterr().out)
-    assert step.startswith(tool._once(_moved("edges") + _STEPS_BY_HAND) + "swapped: ")
+    assert step.startswith(tool._notes_once(_moved("edges") + _STEPS_BY_HAND) + "swapped: ")
     assert "--yes`, which" not in step
     ch.keep = 100
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
@@ -1400,7 +1404,7 @@ def test_a_resume_after_an_alter_of_the_live_table_asks_for_the_check_by_hand(
     assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
     step = _next(capsys.readouterr().out)
     left = "" if stepped else _rerun_live(live)
-    assert step.startswith(tool._once(_checked_by_hand(live) + left) + "swapped: ")
+    assert step.startswith(tool._notes_once(_checked_by_hand(live) + left) + "swapped: ")
     assert "then run again" not in step and "--yes`, which" not in step
 
 
@@ -1429,9 +1433,11 @@ def test_a_resume_names_the_time_its_check_reads_from_for_an_alter_it_cannot_see
     step = _next(capsys.readouterr().out)
     if stepped:
         ran = f"run `ALTER TABLE loom.{live} DELETE WHERE org = 'y'`{tool._AGAIN}; "
-        assert step.startswith(tool._once(ran + _moved(live, altered)) + "swapped: ")
+        assert step.startswith(tool._notes_once(ran + _moved(live, altered)) + "swapped: ")
     else:
-        assert step.startswith(tool._once(_moved(live, altered) + _rerun_live(live)) + "swapped: ")
+        assert step.startswith(
+            tool._notes_once(_moved(live, altered) + _rerun_live(live)) + "swapped: "
+        )
 
 
 def test_a_mutation_listing_cut_while_the_steps_run_stops_the_resume(
@@ -1466,7 +1472,7 @@ def test_a_mutation_listing_cut_while_the_steps_run_stops_the_resume(
         "post-swap copies or the steps brought: run again on loom.edges each one this `next:` "
         f"line does not name ({tool._QUERY_LOG}){tool._AGAIN}; "
     )
-    assert _next(out).startswith(tool._once(ran + late + _moved("edges")) + "swapped: ")
+    assert _next(out).startswith(tool._notes_once(ran + late + _moved("edges")) + "swapped: ")
 
 
 @pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
@@ -1514,6 +1520,8 @@ def test_a_cut_live_listing_names_an_old_table_s_delete_only_if_the_live_table_l
         + ", ".join(f"`ALTER TABLE loom.{live} {b}`" for b in unsure)
         + f"{tool._AGAIN}; "
     )
+    if stepped:  # the run it names says what running a delete again does
+        asked = asked.replace(tool._AGAIN, "")
     assert asked in step
     ch.keep = 100  # whole: the listing names each delete the live table took
     assert tool.main([*argv, *flags], ch=ch) == tool.TOUCHED
@@ -1540,7 +1548,7 @@ def test_an_altered_swapped_table_s_steps_name_the_deletes_they_undid_then_the_c
     step = _next(capsys.readouterr().out)
     ran = f"run `ALTER TABLE loom.edges {tool.mutation_body(_ERASED_AGAIN)}`{tool._AGAIN}; "
     assert step.startswith(
-        tool._once(ran + _checked_by_hand("edges") + _STEPS_BY_HAND) + "swapped: "
+        tool._notes_once(ran + _checked_by_hand("edges") + _STEPS_BY_HAND) + "swapped: "
     )
     assert "--yes`, which" not in step
 
@@ -1563,7 +1571,7 @@ def test_a_swapped_table_s_steps_wait_while_its_mutation_history_may_be_cut(
     assert tool.main(argv, ch=ch) == tool.REFUSED and ch.commands == []
     out = capsys.readouterr().out
     assert "REFUSED: loom.edges lists 1 finished mutation(s)" in out
-    by_hand = tool._once(_moved("edges") + _STEPS_BY_HAND)
+    by_hand = tool._notes_once(_moved("edges") + _STEPS_BY_HAND)
     step = _next(out)
     # What the swap leaves follows, its `--yes` with the flag; no rollback takes it.
     assert step.startswith(by_hand + "swapped: ")
@@ -1576,8 +1584,9 @@ def test_a_swapped_table_s_steps_wait_while_its_mutation_history_may_be_cut(
     assert re.findall(r"run `([^`]+)`", step) == [
         f"ALTER TABLE loom.edges {tool.mutation_body(_ERASED_AGAIN)}"
     ]
-    # The run that ran the steps names what to run by hand, and no `--yes` again.
-    assert by_hand in step and "--yes`, which" not in step
+    # The run that ran the steps names what to run by hand, and no `--yes` again; the run
+    # it names first says what running a delete again does.
+    assert by_hand.replace(tool._AGAIN, "") in step and "--yes`, which" not in step
     assert "--rollback --history-checked" not in step
 
 
@@ -1660,7 +1669,7 @@ def test_a_dry_run_on_a_swapped_table_names_the_yes_only_for_steps_left_to_run(
     if not stepped:
         # Nothing is left to `--yes`; a run interrupted before its check leaves its rerun.
         assert "--yes`, which" not in step
-        assert step.startswith(tool._once(_moved(live) + _rerun_live(live)) + "swapped: ")
+        assert step.startswith(tool._notes_once(_moved(live) + _rerun_live(live)) + "swapped: ")
         # The query log's note is in full once; each later mention refers to it.
         assert step.count(tool._QUERY_LOG) == 1
         assert "(the query log, as above)" in step
@@ -2054,6 +2063,25 @@ def test_a_delete_after_the_rollback_s_exchange_stops_it_before_its_next_copy(
         )
     assert "table = 'code_test_facets_pre_rebuild' AND NOT is_done" in step
     assert step.endswith(f"{_ROLLBACK} --since 3 --yes` before an erasure runs")
+
+
+def test_the_statements_a_next_step_names_name_the_configured_database(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """The tool's own statements say `loom.`, which its client maps to the configured
+    database; a statement it names for the operator to run names that database itself, so
+    on a service that holds a second schema it reaches this deployment's table."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "ch_database", "loom_b")
+    tables = _rolled_back_tables()
+    tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    ch = _CH(**tables)
+    assert _run(ch, "--rollback", "--yes") == tool.REFUSED and _writes(ch) == []
+    step = _next(capsys.readouterr().out)
+    assert step.startswith(f"run `ALTER TABLE loom_b.code_test_facets_pre_rebuild {_RAN}`")
+    assert "WHERE database = 'loom_b' AND table = 'code_test_facets' AND NOT is_done" in step
+    assert "`ALTER TABLE loom." not in step
 
 
 def test_a_rollback_refuses_a_delete_the_new_layout_took_and_the_old_one_did_not(
