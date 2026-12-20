@@ -262,7 +262,7 @@ mutations, and raising the setting does not bring back one a lower value dropped
 `--history-checked` says each delete since the swap was checked by hand. A rebuild stops
 after its swap (exit 6) when its old table took a delete after the run's last check that
 the live table did not, or the live table took one from the exchange on, before the
-post-swap copies brought rows from the old table.
+post-swap copies and steps brought rows from the old table.
 `loom migrate --dry-run --strict` fails while a declared table still holds rows in the old
 layout, so the deploy preflight catches a skipped step.
 

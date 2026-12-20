@@ -748,9 +748,12 @@ Upgrading to the first release after 1.4 does not roll: it is
    (100 by default, 0 keeps all), so the rollback refuses once the new layout lists that
    many, or the old table that many since. It refuses too once the new layout's setting
    changed since its creation, since raising it does not bring back what a lower value
-   dropped, and when a Replicated new layout's oldest listed mutation id is not
-   `0000000000`. Check by hand that each erasure since the swap reached both tables
-   (`system.query_log` lists the statements each took), then run the command its `next:`
+   dropped, when a Replicated new layout's oldest listed mutation id is not `0000000000`
+   (one dropped or killed), and when the old table was altered since that creation, as a
+   setting lowered and raised again leaves it. Check by hand that each erasure since the
+   swap reached both tables (`system.query_log` lists the statements each took while its
+   TTL keeps them, each node its own: on a cluster read
+   `clusterAllReplicas('<cluster>', system.query_log)`), then run the command its `next:`
    line names with `--history-checked`, which a resume it names later keeps, or restore a
    backup taken before the upgrade; after its exchange keep the rollback copy, which alone
    holds the rows written since the swap. Otherwise its first check refuses (exit 3), on a
@@ -764,12 +767,14 @@ Upgrading to the first release after 1.4 does not roll: it is
    removes every row its condition matches then, so run it before the application writes
    to that scope again. A rebuild stops after the swap (exit 6) when its old table took a
    delete after the run's last check that the live table did not, or when the live table
-   took one from the exchange on, before the post-swap copies brought rows from the old
-   table. Its `next:` line names each statement to run on the live table, then what the
-   swap leaves. An org deletion in that window reaches both tables under a tag of its own
-   on each and is named too. A run stopped after its exchange leaves that check to `--yes`
-   again, which compares the old table from the new layout's creation; run again by hand
-   each delete the live table took between the exchange and the stop.
+   took one from the exchange on, before the post-swap copies and steps brought rows from
+   the old table. Its `next:` line names each statement to run on the live table, and a
+   lightweight update to run again by hand, then what the swap leaves. An org deletion in
+   that window reaches both tables under a tag of its own on each and is named too. A run
+   stopped after its exchange leaves that check to `--yes` again, which compares the old
+   table from the new layout's creation. On a table with steps it runs them again and
+   names each delete the live table took since that creation too; on one without, run
+   again by hand each delete the live table took between the exchange and the stop.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

@@ -757,16 +757,22 @@ class _ErasedAtExchange(_CH):
     before the time read]) rows, and with `patch` a lightweight update's patch part."""
 
     def __init__(
-        self, on_old: list[Any], on_live: list[Any], patch: bool = False, **tables: Any
+        self,
+        on_old: list[Any],
+        on_live: list[Any],
+        patch: bool = False,
+        live: str = "code_test_facets",
+        cols: list[tuple[str, ...]] = COLS,
+        **tables: Any,
     ) -> None:
-        super().__init__(**tables)
-        self.on_old, self.on_live, self.patch = on_old, on_live, patch
+        super().__init__(cols, **tables)
+        self.on_old, self.on_live, self.patch, self.live = on_old, on_live, patch, live
 
     def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
         super().command(stmt, parameters, settings)
         if stmt.startswith("RENAME TABLE"):
-            self.t["code_test_facets_pre_rebuild"]["mutations"] = list(self.on_old)
-            self.t["code_test_facets"]["mutations"] = list(self.on_live)
+            self.t[f"{self.live}_pre_rebuild"]["mutations"] = list(self.on_old)
+            self.t[self.live]["mutations"] = list(self.on_live)
             if self.patch:
                 self.patches.append("patch-u-all_9_9_0")
 
@@ -830,7 +836,7 @@ def test_a_delete_around_the_exchange_that_the_live_table_lacks_stops_the_run(
     if any(not row[2:] for row in on_live):
         assert (
             "1 delete(s) or update(s) reached loom.code_test_facets before the post-swap "
-            "copies brought rows from loom.code_test_facets_pre_rebuild"
+            "copies or the steps brought rows from loom.code_test_facets_pre_rebuild"
         ) in out
     step = _next(out)
     assert re.findall(r"run `([^`]+)`", step) == [
@@ -843,7 +849,8 @@ def test_a_delete_around_the_exchange_that_the_live_table_lacks_stops_the_run(
 def test_a_lightweight_update_at_the_exchange_stops_the_run(capsys: Any) -> None:
     """A lightweight update shows only as a patch part, on the old table between the last
     check and the exchange, or on the live table before the post-swap copies: the run stops
-    after the swap and says so."""
+    after the swap, and its next step says to run the update on the live table, before what
+    the swap leaves."""
     ch = _ErasedAtExchange([], [], patch=True, code_test_facets=_table(OLD, 5))
     assert _run(ch, "--yes") == tool.TOUCHED
     out = capsys.readouterr().out
@@ -851,7 +858,33 @@ def test_a_lightweight_update_at_the_exchange_stops_the_run(capsys: Any) -> None
         "a lightweight update reached loom.code_test_facets_pre_rebuild since the run's last "
         "check: run its UPDATE on loom.code_test_facets too"
     ) in out
-    assert _next(out).startswith(_SWAPPED)
+    step, lead = (
+        _next(out),
+        (
+            "run on loom.code_test_facets the lightweight UPDATE loom.code_test_facets_pre_rebuild "
+            "took; run again the lightweight UPDATE loom.code_test_facets took; "
+        ),
+    )
+    assert step.startswith(lead) and step[len(lead) :].startswith(_SWAPPED)
+
+
+def test_a_swap_stop_on_a_table_with_steps_names_no_run_of_them_again(
+    tmp_path: Path, capsys: Any
+) -> None:
+    """The run that stops after its exchange already ran the steps, reading the old table:
+    its next step names the delete for the live table and not the `--yes` that would run
+    them again, which would write back from the old table the rows the delete removes."""
+    ch = _ErasedAtExchange(
+        [(_ERASED, 1)],
+        [],
+        live="edges",
+        cols=EDGES_COLS,
+        edges=_table(tr.Layout("k", ""), 5),
+    )
+    assert tool.main([*_stepped(tmp_path), "--yes"], ch=ch) == tool.TOUCHED
+    step = _next(capsys.readouterr().out)
+    assert step.startswith(f"run `ALTER TABLE loom.edges {_RAN}`{_AGAIN}")
+    assert "--table edges --yes`" not in step and "--table edges --rollback --yes`" in step
 
 
 def test_a_swap_whose_names_check_fails_still_names_the_delete_it_missed(
@@ -1014,8 +1047,9 @@ def test_a_run_stopped_after_its_exchange_finishes_with_the_steps(
     assert "pass --yes to run them" in capsys.readouterr().out
     assert tool.main([*argv, "--yes"], ch=ch) == tool.OK
     assert ch.commands == [STEP_AFTER_SWAP]
+    # This run ran them: its next step does not name them again.
     step = _next(capsys.readouterr().out)
-    assert "`python -P -m scripts.ops.table_rebuild --table edges --yes`" in step
+    assert "--table edges --yes`" not in step
     # without steps the swapped table has nothing left to do
     ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(OLD, 5))
     assert _run(ch, "--yes") == tool.OK and ch.commands == []
@@ -1029,7 +1063,9 @@ def test_a_run_stopped_after_its_exchange_names_the_delete_the_old_table_alone_t
     """A run stopped after its exchange, as during the steps' run reading the old table,
     never reached its check of the exchange: the run that finds the table swapped makes it,
     after the steps, for a delete the old table took since the new layout's creation and
-    the live table did not. One from before that creation is not compared."""
+    the live table did not. One from before that creation is not compared. Once it ran the
+    steps, which read the old table after every delete the live table took since that
+    creation, it names those too, and not the `--yes` it just ran."""
     if stepped:
         live, argv = "edges", _stepped(tmp_path)
         layouts = (tr.Layout("k, author", ""), tr.Layout("k", ""))
@@ -1042,11 +1078,15 @@ def test_a_run_stopped_after_its_exchange_names_the_delete_the_old_table_alone_t
         argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
         ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
     ch.t[f"{live}_pre_rebuild"]["mutations"] = [(_ERASED, 1), ("(DELETE WHERE org = 'x')", 1, 1)]
+    ch.t[live]["mutations"] = [(_ERASED_AGAIN, 1), ("(DELETE WHERE org = 'y')", 1, 1)]
     assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED
     assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
     out = capsys.readouterr().out
     assert f"1 delete(s) or update(s) reached loom.{live}_pre_rebuild after the" in out
-    assert re.findall(r"run `([^`]+)`", _next(out)) == [f"ALTER TABLE loom.{live} {_RAN}"]
+    named = [_RAN, tool.mutation_body(_ERASED_AGAIN)] if stepped else [_RAN]
+    step = _next(out)
+    assert re.findall(r"run `([^`]+)`", step) == [f"ALTER TABLE loom.{live} {b}" for b in named]
+    assert f"--table {live} --yes`" not in step
 
 
 def test_a_table_with_no_version_column_is_refused(tmp_path: Path) -> None:
@@ -1316,6 +1356,13 @@ def test_a_rollback_whose_copy_still_holds_a_newer_key_keeps_it(capsys: Any) -> 
     out = capsys.readouterr().out
     assert "still holds 1 key(s) at a newer version" in out and "ROLLED BACK: loom" not in out
     assert "stopped before `ROLLED BACK:`" in _next(out)
+    # Its resume keeps the override this run was given, after the merges start it lacks.
+    ch = _MergesFail(**_rolled_back_tables())
+    ch.newer, ch.newer_stays = [("o", "n", "x")], True
+    assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.POSTCONDITION
+    step = _next(capsys.readouterr().out)
+    assert step.startswith("run `SYSTEM START MERGES loom.code_test_facets`; the rollback stopped")
+    assert f"{_ROLLBACK} --since 3 --history-checked --yes`, before an erasure runs" in step
 
 
 @pytest.mark.parametrize("flags", [[], ["--since", "3"]])
@@ -1343,6 +1390,9 @@ def test_a_rollback_refuses_while_the_two_tables_differ_on_a_column(
     assert step.endswith(
         f"run it on the other first, then {_ROLLBACK}{again} --yes` before an erasure runs"
     )
+    assert _run(ch, "--rollback", *flags, "--history-checked", "--yes") == tool.REFUSED
+    step = _next(capsys.readouterr().out)
+    assert step.endswith(f"{_ROLLBACK}{again} --history-checked --yes` before an erasure runs")
 
 
 _ROLLBACK = "`python -P -m scripts.ops.table_rebuild --table code_test_facets --rollback"
@@ -1457,6 +1507,7 @@ def test_a_delete_stop_keeps_the_override_and_the_merges_start_the_run_knows(
         f"loom.code_test_facets_pre_rebuild {tool.mutation_body(_ERASED_AGAIN)}`"
     )
     assert step.endswith(f"{_ROLLBACK} --since 3 --history-checked --yes` before an erasure runs")
+    assert "MERGES loom.code_test_facets` (a delete" not in step
 
 
 @pytest.mark.parametrize(("again", "code"), [(_ERASED_AGAIN, tool.TOUCHED), (_ERASED, tool.OK)])
@@ -1553,6 +1604,13 @@ _REPLICATED = "ReplicatedReplacingMergeTree"
             "loom.code_test_facets's oldest listed mutation is 0000000003, not 0000000000",
         ),
         ((100, 100), [], {"engine": _REPLICATED}, {}, ""),
+        (
+            (100, 100),
+            [],
+            {},
+            {"meta": "2000-01-01 00:00:09"},
+            "loom.code_test_facets_pre_rebuild was altered after 2000-01-01 00:00:00",
+        ),
     ],
     ids=[
         "new",
@@ -1565,6 +1623,7 @@ _REPLICATED = "ReplicatedReplacingMergeTree"
         "zeroed-since",
         "replicated-start-dropped",
         "replicated-whole",
+        "old-altered-since",
     ],
 )
 def test_a_rollback_refuses_when_the_mutation_history_may_have_dropped_one(
@@ -1616,11 +1675,12 @@ def test_a_history_cut_after_the_exchange_keeps_the_copy_and_names_the_override(
 ) -> None:
     """After the exchange the copy alone holds the rows written since the swap: a history
     that may be cut, at a resume's first check or once more erasures land after a copy back,
-    names keeping the copy and the resume with `--history-checked`."""
+    names keeping the copy and the resume with `--history-checked`, after the merges start a
+    rollback could not make."""
     tables = _rolled_back_tables()
     tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
     tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
-    ch = _CH(**tables)
+    ch = (_MergesFail if at else _CH)(**tables)
     ch.keep = 1 if at == 0 else 2
     ch.mutate_at = at
     flags = ["--since", "3"] if at == 0 else []
@@ -1629,8 +1689,9 @@ def test_a_history_cut_after_the_exchange_keeps_the_copy_and_names_the_override(
     code = tool.REFUSED if at == 0 else tool.TOUCHED
     assert _run(ch, "--rollback", *flags, "--yes") == code
     step = _next(capsys.readouterr().out)
+    start = "run `SYSTEM START MERGES loom.code_test_facets`; " if at else ""
     assert step.startswith(
-        "loom.code_test_facets_pre_rebuild alone holds the rows written since the swap: keep "
+        f"{start}loom.code_test_facets_pre_rebuild alone holds the rows written since the swap: keep "
         "it. Check by hand that each delete since the swap is on both "
         "loom.code_test_facets_pre_rebuild and loom.code_test_facets"
     )

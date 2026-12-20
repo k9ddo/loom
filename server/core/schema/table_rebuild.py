@@ -569,6 +569,7 @@ def guidance(
     settled: bool | None = True,
     rolled_back: bool | None = True,
     since: int | None = None,
+    rollback_flags: str = "",
 ) -> str:
     """The next step from what the three names hold. `live` / `twin` / `pre`: None
     when the name is absent, else whether it holds the target layout; `run` is the
@@ -578,7 +579,7 @@ def guidance(
     tool has none, False when this run stopped before them, None when it is not the run
     that swapped, which alone knows. `rolled_back`, after a rollback's exchange, likewise
     for whether the rollback logged `ROLLED BACK:`, `since` the version its copies back
-    start from. Pure."""
+    start from, `rollback_flags` what its resume takes after `--rollback` besides. Pure."""
     tw, pr = f"loom.{table}{TWIN_SUFFIX}", f"loom.{table}{PRE_SUFFIX}"
     if live is None:
         return f"loom.{table} is absent: inspect {tw} and {pr} by hand before anything else"
@@ -631,8 +632,8 @@ def guidance(
         alone = f"rows written to the new layout since the swap may be only in {pr}"
         v = "<v>" if since is None else since
         resume = (
-            f"`{run} --rollback --since {v} --yes`, before an erasure runs, whose rows it "
-            "would bring back"
+            f"`{run} --rollback --since {v}{rollback_flags} --yes`, before an erasure runs, whose "
+            "rows it would bring back"
         )
         if rolled_back is False:
             return (
