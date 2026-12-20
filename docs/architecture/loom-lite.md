@@ -133,8 +133,11 @@ can stop both when it receives Ctrl-C.
     chooses its provider. A directory Lite has served can hold an LLM saved in Models &
     keys, which its store keeps and a start does not read. Once written, the preset
     chooses one, so a repeated start keeps the file's edits and the model it names. When
-    the variable writes nothing and no local LLM is chosen, the start says so. It names
-    the option, or, with `LOOM_ENV_FILE` naming another file or empty, that setting.
+    the variable writes nothing, the start says so, unless the settings file Lite reads
+    chooses the local provider, as the preset written there does. A local provider
+    chosen in the environment alone is said too: it runs without the preset's other
+    lines. The note names the option, or, with `LOOM_ENV_FILE` naming another file or
+    empty, that setting.
   - **The question.** With neither the option nor the variable, that first start asks,
     on a terminal, while Ollama answers `http://localhost:11434/api/version` and Lite
     reads the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A
@@ -147,9 +150,10 @@ can stop both when it receives Ctrl-C.
   - **The environment's LLM.** A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` the environment
     sets to another LLM wins over `loom.env`. That a name spelled in another letter case
     wins too follows the server's current load order, not a design. With the variable,
-    the start names the variable to unset, then the option to start with. The option
-    refuses (exit 2) ahead of the `LOOM_ENV_FILE` refusal below, since the preset's lines
-    in any file would lose to it.
+    the start names the variable to unset, then the option to start with, or, with
+    `LOOM_ENV_FILE` naming another file or empty, that setting. The option refuses
+    (exit 2) ahead of the `LOOM_ENV_FILE` refusal below, since the preset's lines in any
+    file would lose to it.
   - **Another settings file.** Lite edits only the directory's own file. With
     `LOOM_ENV_FILE` naming another file, or empty, a write the option or the variable
     asks for refuses and prints the lines. The option refuses whatever that file or

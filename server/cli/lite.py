@@ -622,8 +622,6 @@ def _llm_chosen(settings: Any, env_file: str | None) -> bool:
     in the environment or in `env_file`, Lite's settings file. A key there is the user's
     choice of its provider, so it counts, though the server Lite starts misses it: that
     server loads its settings before its dotenv load copies the file's keys."""
-    from dotenv import dotenv_values
-
     from server.core.llm_provider import DEFAULT_MODEL_BY_PROVIDER, KEY_ENV_BY_PROVIDER
 
     if settings.llm_provider_source() != "nothing set":
@@ -632,10 +630,29 @@ def _llm_chosen(settings: Any, env_file: str | None) -> bool:
     # so any other model is one the settings name.
     if settings.llm_model != DEFAULT_MODEL_BY_PROVIDER["fake"]:
         return True
-    # `~` as the user's home: the file they named.
-    path = Path(env_file).expanduser() if env_file else None
-    read = dotenv_values(path) if path and path.is_file() else {}
+    read = _file_values(env_file)
     return any(read.get(key) for key in KEY_ENV_BY_PROVIDER.values())
+
+
+def _file_values(env_file: str | None) -> dict[str, str | None]:
+    """The keys `env_file`, Lite's settings file, sets, as dotenv reads them; empty
+    without one. `~` is the user's home: the file they named."""
+    from dotenv import dotenv_values
+
+    path = Path(env_file).expanduser() if env_file else None
+    return dotenv_values(path) if path and path.is_file() else {}
+
+
+def _file_chooses_local(settings: Any, env_file: str | None) -> bool:
+    """Whether Lite's settings run the local provider that `env_file`, Lite's settings
+    file, chooses, as the preset written there does, edits made since included. One
+    that the environment alone chooses runs without the preset's other lines."""
+    if settings.llm_provider != "local":
+        return False
+    # The settings read a key in any letter case, the later spelling winning.
+    read = {key.upper(): value for key, value in _file_values(env_file).items()}
+    provider = read.get("LOOM_LLM_PROVIDER")
+    return provider is not None and _reads_as_preset("LOOM_LLM_PROVIDER", provider)
 
 
 def _environ(key: str) -> tuple[str, str] | None:
@@ -698,21 +715,25 @@ def _shadowed(names: list[str]) -> tuple[str, str]:
     return why, "it" if one else "them"
 
 
-def _llm_kept(settings: Any, env_file: str | None, data: Path) -> str | None:
+def _llm_kept(settings: Any, env_file: str | None, data: Path, elsewhere: str) -> str | None:
     """Why LOOM_LOCAL_MODELS=ollama and the question leave Lite's LLM as it is, said with
     the fix; None while they may write it. A directory Lite has served (every start
     leaves metadata/) can hold an LLM saved in Models & keys, which its store keeps and a
-    start does not read."""
+    start does not read. `elsewhere` is said when Lite's settings come from a file it
+    does not write: in place of the option's fix, which refuses there, and after the
+    environment's LLM, which wins over that file too."""
     if names := _llm_shadowing():
         why, them = _shadowed(names)  # the option refuses until it is unset
+        if elsewhere:
+            return f"{why} (unset {them}); {elsewhere}"
         return f"{why} (unset {them}, then start with the `--local-llm ollama` option)"
     if _llm_chosen(settings, env_file):
-        return (
+        return elsewhere or (
             f"the environment or {SETTINGS_FILE} chooses an LLM (the `--local-llm ollama` "
             "option writes the local-LLM preset over it)"
         )
     if (data / "metadata").is_dir():
-        return (
+        return elsewhere or (
             "Lite has served this directory, which can hold an LLM saved in Models & keys "
             "(the `--local-llm ollama` option writes the local-LLM preset)"
         )
@@ -816,10 +837,10 @@ def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | No
             else str(target)
         )
         elsewhere = f"{where}, and Lite writes the local-LLM preset only into {own}"
-    if not flag and (kept := _llm_kept(settings, named, data)):
-        # Quiet once a local LLM is chosen, as after the preset's own write.
-        if choice and settings.llm_provider != "local":
-            print(f"! LOOM_LOCAL_MODELS=ollama writes nothing: {elsewhere or kept}")
+    if not flag and (kept := _llm_kept(settings, named, data, elsewhere)):
+        # Quiet once the settings file chooses the local LLM, as after the preset's write.
+        if choice and not _file_chooses_local(settings, named):
+            print(f"! LOOM_LOCAL_MODELS=ollama writes nothing: {kept}")
         return False
     if elsewhere:
         if not choice:

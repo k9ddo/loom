@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 from dotenv import dotenv_values
+from loom import lite as sdk_lite
 
 from server.cli import app, lite, local_llm_preset
 from server.core.hosts import is_loopback_host
@@ -459,6 +460,58 @@ def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
         "! LOOM_LOCAL_MODELS=ollama writes nothing: the environment or loom.env chooses an LLM "
         "(the `--local-llm ollama` option writes the local-LLM preset over it)\n"
     ) in out
+
+
+def _sdk_adds(monkeypatch: pytest.MonkeyPatch, data: Path) -> dict[str, str]:
+    """What `loom.lite.start(local_llm="ollama")` adds to the application's environment
+    for the Lite it starts on `data`, read from a start whose Lite exits at once."""
+    envs: list[dict[str, str]] = []
+
+    class Exited:
+        returncode = 1
+
+        def poll(self) -> int:
+            return 1
+
+    def popen(argv: list[str], **kwargs: Any) -> Exited:
+        envs.append(kwargs["env"])
+        return Exited()
+
+    monkeypatch.setattr(sdk_lite, "command", lambda: ["clickhouse-loom-lite"])
+    monkeypatch.setattr(sdk_lite.subprocess, "Popen", popen)
+    monkeypatch.setattr(sdk_lite.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError):
+        sdk_lite.start(data, local_llm="ollama")
+    return {k: v for k, v in envs[0].items() if os.environ.get(k) != v}
+
+
+@pytest.mark.parametrize("how", ["variable", "sdk"])
+def test_a_local_provider_only_the_environment_chooses_is_said(
+    monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str], how: str
+) -> None:
+    """A bare LOOM_LLM_PROVIDER=local in Lite's environment chooses an LLM, so the variable
+    and the SDK's `local_llm` write nothing on a new directory, and the start says so: that
+    LLM runs without the preset's other lines (the hosted request timeout, the conflict
+    resolver and entity tagging on). Fails when the note is quiet whenever the provider is
+    local, rather than once loom.env chooses it."""
+    monkeypatch.setenv("LOOM_LLM_PROVIDER", "local")
+    env = _sdk_adds(monkeypatch, data) if how == "sdk" else {"LOOM_LOCAL_MODELS": "ollama"}
+    assert env == {"LOOM_LOCAL_MODELS": "ollama"}
+    started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
+    assert code == 0 and len(started) == 2
+    assert not (data / lite.SETTINGS_FILE).exists()
+    assert (
+        "! LOOM_LOCAL_MODELS=ollama writes nothing: the environment or loom.env chooses an LLM "
+        "(the `--local-llm ollama` option writes the local-LLM preset over it)\n"
+    ) in capsys.readouterr().out
+    # The option writes the preset under that provider, which reads as the preset's own;
+    # then loom.env chooses the local LLM, and a repeated start says nothing.
+    _lite(monkeypatch, data, health=[None, _UP], local_llm="ollama")
+    assert _settings_file(data) == LITE_PRESET
+    capsys.readouterr()
+    started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
+    assert code == 0 and len(started) == 2
+    assert "writes nothing" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -1008,12 +1061,18 @@ def test_a_settings_file_lite_does_not_own_is_never_written(
         started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
         assert (len(started), code) == (2, 0)
     # The note names the file Lite reads, not loom.env, and not the option, which would
-    # refuse as well.
+    # refuse as well; after the shell's LLM, which wins over every settings file.
     out = capsys.readouterr().out
     where = f"LOOM_ENV_FILE names {other}" if named else "LOOM_ENV_FILE is empty"
+    shell = (
+        ""
+        if named
+        else "LOOM_LLM_PROVIDER in Lite's environment wins over every settings file, so the "
+        "local-LLM preset would not choose the LLM (unset it); "
+    )
     assert (
-        f"! LOOM_LOCAL_MODELS=ollama writes nothing: {where}, and Lite writes the local-LLM "
-        f"preset only into {data / lite.SETTINGS_FILE}\n"
+        f"! LOOM_LOCAL_MODELS=ollama writes nothing: {shell}{where}, and Lite writes the "
+        f"local-LLM preset only into {data / lite.SETTINGS_FILE}\n"
     ) in out
     assert "--local-llm" not in out and lite.SETTINGS_FILE + " chooses" not in out
     # With the lines set where the refusal says, the option still refuses, and a start

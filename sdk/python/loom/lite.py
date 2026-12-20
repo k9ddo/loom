@@ -152,8 +152,9 @@ def start(
     application's environment or in Lite's settings file (that `loom.env`, or the file
     `LOOM_ENV_FILE` names). A key alone chooses its provider, so with one in the
     application's environment the preset writes nothing and extraction runs on that
-    provider. On a directory Lite has served it writes nothing either, and with no local
-    LLM chosen it says so in `lite.log`. With `LOOM_ENV_FILE` naming another file or empty,
+    provider. On a directory Lite has served it writes nothing either. When it writes
+    nothing, `lite.log` says so, unless Lite's settings file chooses the local provider,
+    as the preset written there does. With `LOOM_ENV_FILE` naming another file or empty,
     that first start writes nothing either: Lite exits, and `lite.log` gives the lines
     to set in that file or in the application's environment.
     "off" leaves the preset out; a Lite already serving keeps its settings.
