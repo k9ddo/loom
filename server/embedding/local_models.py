@@ -220,10 +220,12 @@ PINNED: dict[str, PinnedModel] = {
         },
         max_input_tokens=512,
         query_prefix="query: ",
-        # Measured loaded at about 2.0 GB on an Arm server and on an x86 one, and at about
-        # 85 MB more for each stream embedding a text of about 510 tokens on x86 (81 MB a
-        # text in a batch on Arm): the larger of each.
-        footprint=Footprint(loaded=2_000_000_000, stream=85_000_000),
+        # Measured in a backfill worker process on Arm, the process this sizes: 2.09 GB
+        # once loaded and up to 3.10 GB with 8 one-thread streams embedding 512-token
+        # chunks, about 106 MB a stream. A bare process holds about 2.0 GB loaded, on x86
+        # as on Arm, and its streams add 82 to 88 MB each. So a stream counts 110 MB, and
+        # the load that peak less 8 such streams, rounded up.
+        footprint=Footprint(loaded=2_250_000_000, stream=110_000_000),
         # A batch of 16 texts near the input limit holds over a gigabyte of activations
         # beside the model.
         serial_batches=True,

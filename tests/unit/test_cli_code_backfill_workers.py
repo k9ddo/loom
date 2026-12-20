@@ -857,17 +857,18 @@ def test_a_run_that_names_no_count_is_sized_from_the_host_and_its_files(
     ("cpus", "free_gib", "embedding", "reused"),
     [
         (32, 60, 4, 8),  # a copy for every worker the CPUs give
-        (32, 12, 4, 5),  # 12.9 GB less 32 streams' 2.7 GB holds five 2 GB copies
-        (32, 8, 2, 2),  # 8.6 GB less 2.7 GB holds two
-        (32, 6, 1, 1),  # 6.4 GB less 2.7 GB holds one
+        (32, 12, 4, 4),  # 12.9 GB less 32 streams' 3.5 GB holds four 2.25 GB copies
+        (32, 9, 2, 2),  # 9.7 GB less 3.5 GB holds two (three at 85 MB a stream)
+        (32, 8, 2, 2),  # 8.6 GB less 3.5 GB holds two
+        (32, 6, 1, 1),  # 6.4 GB less 3.5 GB holds one
         (32, 2, 1, 1),  # not even the streams fit: the command's own process
-        (8, 6, 1, 2),  # 6.4 GB less 8 streams' 0.7 GB holds two
+        (8, 6, 1, 2),  # 6.4 GB less 8 streams' 0.9 GB holds two
     ],
 )
 def test_a_model_too_large_for_a_worker_s_gib_has_a_copy_for_each_worker_in_free_memory(
     monkeypatch: pytest.MonkeyPatch, cpus: int, free_gib: int, embedding: int, reused: int
 ) -> None:
-    """`local:arctic-m-v2` holds about 2 GB loaded and about 85 MB more for each stream
+    """`local:arctic-m-v2` counts 2.25 GB loaded and 110 MB more for each stream
     embedding a long text. The run's streams are one per CPU whatever its worker count,
     and each worker that embeds a chunk loads its own copy, whether the run embeds most of
     its chunks or few."""

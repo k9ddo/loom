@@ -203,7 +203,7 @@ def sized(files: int, *, hosted: bool, model: PinnedModel | None, reused: bool) 
     one inference at a time on every CPU the process has, and each worker would hold
     another copy of the model and of one budget's activations (about 2.6 GB for
     `local:qwen3-0.6b`) where one GiB is counted. A model whose process outgrows that
-    GiB on streams (`PinnedModel.footprint`, about 2 GB loaded for `local:arctic-m-v2`)
+    GiB on streams (`PinnedModel.footprint`, 2.25 GB loaded for `local:arctic-m-v2`)
     has no more workers than the memory still free holds a copy for each, beside the
     activations of one stream per CPU: the workers share the CPUs' streams, so the run
     holds those whatever its count."""
