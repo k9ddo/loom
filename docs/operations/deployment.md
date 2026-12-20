@@ -1145,14 +1145,14 @@ the square of the input.
   search's query shares the CPUs with the child's document inferences. On 4 Arm CPUs,
   with one server process and the workers child each embedding a long text in windows
   of 90% of the input limit with `local:qwen3-0.6b` (4 threads each, so 8 ONNX threads
-  on the 4 CPUs), a search took 3.3 to 5 s. Sent one at a time, up to 4 of 30 searches
-  failed at the 2.5 s bound, each after 5.1 to 5.16 s, and the slowest answer took
-  5.35 s; at a bound of 4 s none failed, the slowest answering after 4.95 s. Sent one a
-  second, each queued behind the ones before it on the query thread: up to 29 of 30
-  failed at 2.5 s, the slowest after 5.16 s, and up to 28 of 30 at 4 s and at 5 s. To
-  keep that pod's searches within the bound, set `workers.enabled` to move the workers
-  to pods of their own, give the web pods more CPUs, or, where searches arrive one at a
-  time, raise `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`.
+  on the 4 CPUs), a search sent one at a time took 3.3 to 4.95 s at a bound of 4 s, and
+  none of 30 failed. At the 2.5 s bound up to 4 of 30 failed, each after 5.1 to 5.16 s,
+  and the slowest answer took 5.35 s. Sent one a second, each queued behind the ones
+  before it on the query thread: up to 29 of 30 failed at 2.5 s, the slowest after
+  5.16 s, and up to 28 of 30 at 4 s and at 5 s. To keep that pod's searches within the
+  bound, set `workers.enabled` to move the workers to pods of their own, give the web
+  pods more CPUs, or, where searches arrive one at a time, raise
+  `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`.
 - **Legs that cut a search's query.** Every leg that embeds a search's query cuts it the
   same way, inside that bound or not: `memory.search` and `knowledge.search`, the memory,
   knowledge, conversations and profile sections of `loom_search`, `context.pack` and
