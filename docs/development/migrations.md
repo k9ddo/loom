@@ -244,8 +244,7 @@ steps, while `system.mutations` may have dropped a delete the live table took si
 swap, which the steps would undo; `--history-checked` runs it once those are checked by
 hand from the query log. Another ALTER since the swap moves that time with no column
 difference: the `next:` line names the time the check read from, and one later than the
-exchange time asks for the same check by hand and, with steps, the run again after them of
-each delete the live table took between the two times.
+exchange time asks for the same check by hand.
 A `--yes` run that exited 6 made the check: run the statements its `next:` line names
 instead.
 `--rollback` copies back the rows of the new layout at or above the old table's newest

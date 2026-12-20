@@ -1075,8 +1075,9 @@ def test_a_run_stopped_after_its_exchange_names_the_delete_the_old_table_alone_t
     never reached its check of the exchange: the run that finds the table swapped makes it,
     after the steps, for a delete the old table took since the new layout's creation and
     the live table did not. One from before that creation is not compared. Once it ran the
-    steps, which read the old table after every delete the live table took since that
-    creation, it names those too, and not the `--yes` it just ran."""
+    steps, which read the old table after every delete the live table took, it names each
+    of those, as `system.mutations` lists them from the new layout's creation, and not the
+    `--yes` it just ran."""
     if stepped:
         live, argv = "edges", _stepped(tmp_path)
         layouts = (tr.Layout("k, author", ""), tr.Layout("k", ""))
@@ -1089,12 +1090,15 @@ def test_a_run_stopped_after_its_exchange_names_the_delete_the_old_table_alone_t
         argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
         ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
     ch.t[f"{live}_pre_rebuild"]["mutations"] = [(_ERASED, 1), ("(DELETE WHERE org = 'x')", 1, 1)]
+    # The live table's second is older than the time the check reads from, as after an ALTER
+    # moved it: named too once the steps ran.
     ch.t[live]["mutations"] = [(_ERASED_AGAIN, 1), ("(DELETE WHERE org = 'y')", 1, 1)]
     assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED
     assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
     out = capsys.readouterr().out
     assert f"1 delete(s) or update(s) reached loom.{live}_pre_rebuild after the" in out
-    named = [_RAN, tool.mutation_body(_ERASED_AGAIN)] if stepped else [_RAN]
+    live_deletes = [tool.mutation_body(_ERASED_AGAIN), "DELETE WHERE org = 'y'"]
+    named = [_RAN, *live_deletes] if stepped else [_RAN]
     step = _next(out)
     assert re.findall(r"run `([^`]+)`", step) == [f"ALTER TABLE loom.{live} {b}" for b in named]
     assert f"--table {live} --yes`" not in step
@@ -1124,23 +1128,15 @@ def _checked_by_hand(live: str) -> str:
     )
 
 
-def _moved(live: str, steps: bool = False, created: str = "2000-01-01 00:00:00") -> str:
+def _moved(live: str, created: str = "2000-01-01 00:00:00") -> str:
     """The check by hand a resume names for an ALTER that changed no column, which moves the
-    time its check reads from unseen; with steps, the run again after them, unless the
-    `system.mutations` step names it."""
-    text = (
+    time its check of the old table reads from unseen."""
+    return (
         f"if {created}, loom.{live}'s metadata time, from which the check after the swap reads, "
         "is later than the exchange time on the swapping run's `swap:` line, an ALTER moved it: "
         f"check by hand that each delete or update since {_CHECKS_FROM} is on both loom.{live} "
-        f"and loom.{live}_pre_rebuild ({tool._QUERY_LOG}; run on one what it lacks)"
+        f"and loom.{live}_pre_rebuild ({tool._QUERY_LOG}; run on one what it lacks); "
     )
-    if steps:
-        text += (
-            f", and after the steps' run, run again on loom.{live} each delete or update it took "
-            f"from that exchange time to {created}, which ran before the rows the steps brought "
-            f"({tool._QUERY_LOG}){tool._AGAIN}"
-        )
-    return text + "; "
 
 
 def _rerun_live(live: str) -> str:
@@ -1229,9 +1225,9 @@ def test_a_resume_names_the_time_its_check_reads_from_for_an_alter_it_cannot_see
 ) -> None:
     """An ALTER that changes no column, as an index, moves the metadata time the check after
     the swap reads from without a refusal: the next step names that time, to set against the
-    exchange time on the swapping run's `swap:` line, with the check by hand when it is later,
-    and, with steps, the run again after them of each delete the live table took between the
-    two, whose rows the steps brought back."""
+    exchange time on the swapping run's `swap:` line, with the check by hand of the old table
+    when it is later. With steps, a delete the live table took before that time is still
+    named after them: its listing starts at the new layout's creation."""
     if stepped:
         ch, argv = _swapped_edges(tmp_path)
         live = "edges"
@@ -1241,11 +1237,16 @@ def test_a_resume_names_the_time_its_check_reads_from_for_an_alter_it_cannot_see
         ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
     altered = "2000-01-01 00:00:09"
     ch.t[live]["meta"] = altered  # ALTER ... ADD INDEX since the swap
-    assert tool.main([*argv, "--yes"], ch=ch) == tool.OK
+    ch.t[live]["mutations"] = [("(DELETE WHERE org = 'y')", 1, 1)]  # between the two
+    code = tool.main([*argv, "--yes"], ch=ch)
+    assert code == (tool.TOUCHED if stepped else tool.OK)
     assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
     step = _next(capsys.readouterr().out)
-    left = "" if stepped else _rerun_live(live)
-    assert step.startswith(_moved(live, stepped, altered) + left + "swapped: ")
+    if stepped:
+        ran = f"run `ALTER TABLE loom.{live} DELETE WHERE org = 'y'`{tool._AGAIN}; "
+        assert step.startswith(ran + _moved(live, altered) + "swapped: ")
+    else:
+        assert step.startswith(_moved(live, altered) + _rerun_live(live) + "swapped: ")
 
 
 def test_an_altered_swapped_table_s_steps_name_the_deletes_they_undid_then_the_checks_by_hand(

@@ -777,18 +777,18 @@ Upgrading to the first release after 1.4 does not roll: it is
    A run interrupted after its exchange, before the check, leaves it to `--yes` again,
    which compares the old table from the new layout's metadata time: its creation, unless
    an ALTER since the swap moved it. On a table with steps it runs them again and names
-   each delete the live table took since that time too. It refuses when the two tables
-   differ on a column, as after an ALTER that added, dropped or changed one, or, with
-   steps, while `system.mutations` may have dropped one of the live table's deletes;
-   `--history-checked` then runs it once those are checked by hand, from the times on the
-   swapping run's `swap:` line (the server's, with the date), as its `next:` line says.
-   Another ALTER since the swap (an index, a setting, a TTL, a column's comment) moves that
-   time with no column difference, and the run does not refuse: its `next:` line names the
-   time it read from, and when that is later than the exchange time on the `swap:` line,
-   check by hand that each delete or update since the time that line says its checks cover
-   from is on both tables, and on a table with steps run again after them each delete or
-   update the live table took between the two times. On a table without steps, run again by hand each delete the live table
-   took between that exchange time and the interruption.
+   each delete the live table took since its creation too, which its `system.mutations`
+   listing starts at. It refuses when the two tables differ on a column, as after an ALTER
+   that added, dropped or changed one, or, with steps, while `system.mutations` may have
+   dropped one of the live table's deletes; `--history-checked` then runs it once those are
+   checked by hand, from the times on the swapping run's `swap:` line (the server's, with
+   the date), as its `next:` line says. Another ALTER since the swap (an index, a setting,
+   a TTL, a column's comment) moves that time with no column difference, and the run does
+   not refuse: its `next:` line names the time it read from, and when that is later than
+   the exchange time on the `swap:` line, check by hand that each delete or update since
+   the time that line says its checks cover from is on both tables. On a table without
+   steps, run again by hand each delete the live table took between that exchange time and
+   the interruption.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
