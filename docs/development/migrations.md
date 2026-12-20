@@ -241,22 +241,23 @@ run it before `--drop-pre-rebuild`. Without steps, also run again by hand each d
 live table took between the exchange time on the run's `swap:` line and the interruption.
 
 The check reads from the new layout's metadata time, so it refuses when the two tables
-differ on a column, as after an ALTER that added, dropped or changed one, while the old
-table's listing may have dropped a delete since the new layout's creation, as the rollback
-checks, and, before the steps, while `system.mutations` may have dropped a delete the live
-table took since the swap, which the steps would undo. `--history-checked` runs it: after
-a column difference or an old-table cut once the old table's deletes are checked by hand
-from the query log, and with a cut listing on the understanding that each live delete its
-`next:` line does not name is run again by hand after it; a listing cut while the steps
-run stops the run (exit 6) with that step. Another ALTER since the swap moves the new
-layout's metadata time with no column difference: the `next:` line names the time the
-check read from, and one later than the exchange time asks for the same check by hand.
+differ on a column, as after an ALTER that added, dropped or changed one; while the old
+table's listing may have dropped a delete since that time, as the rollback checks; and,
+before the steps, while `system.mutations` may have dropped a delete the live table took
+since the swap, which the steps would undo. `--history-checked` runs it: after a column
+difference or an old-table cut once the old table's deletes are checked by hand from the
+query log, and with a cut live listing on the understanding that each live delete its
+`next:` line does not name is run again by hand after it. A listing cut while the steps
+run stops the run (exit 6): the live table's with that step, the old table's with its
+check by hand first. Another ALTER since the swap moves the new layout's metadata time
+with no column difference: the `next:` line names the time the check read from, and one
+later than the exchange time asks for the same check by hand.
 
-With a cut listing, on a table with steps or without, a delete the old table took that the
-live table's listing does not name is named to run only if the query log shows the live
-table took no such statement, with the same condition and, for an erasure step, the same
-saga's tag, unless the old table had not finished it when the steps began, which brought
-its rows back.
+With a cut live listing, on a table with steps or without, a delete the old table took
+that the live table's listing does not name is named to run only if the query log shows
+the live table took no such statement, with the same condition and, for an erasure step,
+the same saga's tag, unless the old table had not finished it when the steps began, which
+brought its rows back.
 
 `--rollback` copies back the rows of the new layout at or above the old table's newest
 version at its exchange, which its `rollback:` line names. It then copies back each old

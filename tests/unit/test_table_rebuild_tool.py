@@ -898,28 +898,32 @@ def test_a_swap_whose_live_listing_may_be_cut_names_what_to_check_by_hand(
     assert step.index(named) < step.index(late)
 
 
-def test_the_swap_reads_the_live_listing_before_it_checks_it_for_a_cut(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+class _CutAfterRead(_ErasedAtExchange):
+    """The live table's listing gains a finished mutation right after the swap's read of
+    what it took since the exchange, its last read of that listing."""
+
+    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Result:
+        result = super().query(sql, parameters, settings)
+        since = sql.startswith("SELECT command, is_done FROM") and "create_time >=" in sql
+        swapped = f"{self.live}_pre_rebuild" in self.t
+        if since and swapped and (parameters or {}).get("t") == self.live:
+            self.t[self.live]["mutations"].append(("(MATERIALIZE INDEX j)", 1))
+        return result
+
+
+def test_a_live_listing_cut_after_its_last_read_is_named_as_cut(capsys: Any) -> None:
     """A listing checked for a cut before it is read could drop a delete between the two:
-    the check follows the last read of the live table's listing."""
-    calls: list[tuple[str, str]] = []
-    read, cut = tool.Rebuild.data_mutations, tool.Rebuild.history_cut
-
-    def reading(job: tool.Rebuild, name: str, *args: Any) -> Any:
-        calls.append(("read", name))
-        return read(job, name, *args)
-
-    def checking(job: tool.Rebuild, name: str, *args: Any) -> str:
-        calls.append(("cut", name))
-        return cut(job, name, *args)
-
-    monkeypatch.setattr(tool.Rebuild, "data_mutations", reading)
-    monkeypatch.setattr(tool.Rebuild, "history_cut", checking)
-    ch = _ErasedAtExchange([], [(_ERASED_THERE, 1)], code_test_facets=_table(OLD, 5))
+    one that reaches the limit it keeps right after the swap's last read of it is named as
+    cut, with the run again by hand."""
+    ch = _CutAfterRead([], [(_ERASED_THERE, 1)], code_test_facets=_table(OLD, 5))
+    ch.keep = 2
     assert _run(ch, "--yes") == tool.TOUCHED
-    live = [what for what, name in calls if name == "code_test_facets"]
-    assert live[-3:] == ["read", "read", "cut"]
+    out = capsys.readouterr().out
+    assert (
+        "loom.code_test_facets's listing may not name each delete or update it took since the "
+        "exchange: loom.code_test_facets lists 2 finished mutation(s)"
+    ) in out
+    assert "`system.mutations` may have dropped a delete or update loom.code_test_facets" in out
 
 
 def test_a_resume_whose_old_table_listing_may_be_cut_asks_for_the_check_by_hand(
@@ -940,12 +944,51 @@ def test_a_resume_whose_old_table_listing_may_be_cut_asks_for_the_check_by_hand(
     assert f"REFUSED: loom.{live}_pre_rebuild lists 1 finished mutation(s)" in out
     assert f"--table {live} --history-checked --yes`" in _next(out)
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
-    assert _next(capsys.readouterr().out).startswith(
-        f"loom.{live}_pre_rebuild's listing may not name each delete it took: check by hand "
-        "that each delete or update since the time the swapping run's `swap:` line says"
-    )
+    out = capsys.readouterr().out
+    assert f"loom.{live}_pre_rebuild lists no delete the live table lacks" in out
+    assert _next(out).startswith(_old_cut(live))
     ch.t[f"{live}_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1, 1)]
     assert tool.main([*argv, "--yes"], ch=ch) == tool.OK
+    assert f"loom.{live}_pre_rebuild took no delete" in capsys.readouterr().out
+    # Altered after the new layout's metadata time, it may have lost one a setting dropped.
+    ch.t[f"{live}_pre_rebuild"]["meta"] = "2000-01-01 00:00:09"
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.REFUSED
+    out = capsys.readouterr().out
+    assert f"REFUSED: loom.{live}_pre_rebuild was altered after 2000-01-01 00:00:00" in out
+    assert f"--table {live} --history-checked --yes`" in _next(out)
+
+
+def _old_cut(live: str) -> str:
+    return (
+        f"loom.{live}_pre_rebuild's listing may not name each delete it took: check by hand "
+        f"that each delete or update since {_CHECKS_FROM} is on both loom.{live} and "
+        f"loom.{live}_pre_rebuild ({tool._QUERY_LOG}; run on one what it lacks); "
+    )
+
+
+def test_an_old_table_listing_cut_while_the_steps_run_stops_the_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """The resume checks the old table's listing for a cut before the steps and again
+    after its read, which follows them: one that reaches the limit it keeps meanwhile (a
+    restart starts its stopped merges) stops the run (exit 6), the check by hand first."""
+    ch, argv = _swapped_edges(tmp_path)
+    ch.keep = 2
+    ch.t["edges"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]  # below the limit: whole
+    ch.t["edges_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
+    real = tool.Rebuild.steps_after_swap
+
+    def steps(job: tool.Rebuild) -> int:
+        code = real(job)
+        ch.t["edges_pre_rebuild"]["mutations"].append(("(MATERIALIZE INDEX j)", 1))
+        return code
+
+    monkeypatch.setattr(tool.Rebuild, "steps_after_swap", steps)
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED
+    assert ch.commands == [STEP_AFTER_SWAP]
+    out = capsys.readouterr().out
+    assert "STOPPED: loom.edges_pre_rebuild lists 2 finished mutation(s)" in out
+    assert _next(out).startswith(_old_cut("edges") + "swapped: ")
 
 
 def test_a_delete_the_old_table_finishes_while_the_steps_run_is_named_to_run(
@@ -1424,9 +1467,10 @@ def test_a_cut_live_listing_names_an_old_table_s_delete_only_if_the_live_table_l
         live = "code_test_facets"
         argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
         ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
-        # The old table lists as many finished mutations as it keeps, so its own listing
-        # may be cut too: checked by hand.
-        flags = ["--yes", "--history-checked"]
+        # The old table keeps more than it lists, so its own listing is whole, and without
+        # steps the live table's cut asks for no flag.
+        ch.t[f"{live}_pre_rebuild"]["engine_full"] = f"{_KEEPS}100"
+        flags = ["--yes"]
     finished = "(DELETE WHERE org = 'x')"
     # The old table's merges stop at the exchange: the purge stays unfinished there.
     ch.t[f"{live}_pre_rebuild"]["mutations"] = [(_ERASED, 0), (finished, 1)]
@@ -2217,6 +2261,33 @@ def test_a_rollback_refuses_when_the_mutation_history_may_have_dropped_one(
     listed = on_old and not on_old[0][2:]  # a delete on the old table alone, since the bound
     code = tool.REFUSED if listed else tool.OK
     assert _run(ch, "--rollback", "--history-checked", "--yes") == code
+
+
+class _CutAfterFirstRead(_CH):
+    """The new layout's listing gains a finished mutation right after its first read."""
+
+    added = False
+
+    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Result:
+        result = super().query(sql, parameters, settings)
+        listing = sql.startswith("SELECT command, is_done FROM")
+        if listing and (parameters or {}).get("t") == "code_test_facets" and not self.added:
+            self.added = True
+            self.t["code_test_facets"]["mutations"].append(("(MATERIALIZE INDEX j)", 1))
+        return result
+
+
+def test_a_rollback_checks_the_listings_for_a_cut_after_reading_them(capsys: Any) -> None:
+    """A listing checked for a cut before it is read could drop a delete between the two:
+    a new layout that reaches the limit it keeps right after the rollback's first read of
+    it refuses at that first check, before any change."""
+    tables = _rolled_back_tables()
+    tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
+    ch = _CutAfterFirstRead(**tables)
+    ch.keep = 2
+    assert _run(ch, "--rollback", "--yes") == tool.REFUSED and _writes(ch) == []
+    assert "loom.code_test_facets lists 2 finished mutation(s)" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("at", [0, 1], ids=["resumed", "after-a-copy"])

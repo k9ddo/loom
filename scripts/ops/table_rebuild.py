@@ -81,35 +81,42 @@ still going, so check no other run is live first (the plan prints when the twin
 was created). A run stopped after its exchange and before both of its
 `post-swap delta rows:` lines may leave rows written in the seconds around the
 exchange in the old table alone: roll it back, drop the new-layout copy, and
-run again. A run interrupted after both lines and before its check leaves the
-steps' last run and the check of step 6 undone: `--yes` again finds the table
-swapped, runs the steps, reading the old table (a repeat writes rows the engine
-collapses), and names each delete the old table took since the new layout's
-creation and the live table did not, and each delete the live table took (its
-`system.mutations` listing starts at that creation), since each ran before the
-rows those steps brought. It reads from the new layout's metadata time, which
-an ALTER since the swap moves: it refuses when the two tables differ on a
-column, as after an ALTER that added, dropped or changed one, or, with steps,
-while `system.mutations` may have dropped a delete of the live table's, or
-while the old table's listing may have dropped one since the new layout's
-creation, as the rollback checks; `--history-checked` runs it, after a column
-difference or an old-table cut once the old table's deletes are checked by hand
-from the times on the swapping run's `swap:` line, and with a cut listing on
-the understanding that each live delete its `next:` line does not name is run
-again by hand after it, as that line says; a listing cut while the steps run
-stops the run (exit 6) with the same step. With a cut listing, on a table with
-steps or without, a delete the old table took that the live table's listing
-does not name is named to run only if the query log shows the live table took
-no such statement, unless the old table had not finished it when the steps
-began, which brought its rows back. On a table without steps it checks the old
-table alone: run again on the live table each delete it took between the
-exchange time on the swapping run's `swap:` line and the interruption. Another
-ALTER since the swap (an index, a setting, a TTL, a column's comment) moves the
-new layout's metadata time with no column difference: its `next:` line names
-the time it read from, and when that is later than the exchange time on the
-`swap:` line, check by hand that each delete or update since the time that line
-says its checks cover from is on both tables. A `--yes` run that exited 6 made
-the check: the statements its `next:` line names finish it, not `--yes`.
+run again.
+
+A run interrupted after both lines and before its check leaves the steps' last
+run and the check of step 6 undone: `--yes` again finds the table swapped, runs
+the steps, reading the old table (a repeat writes rows the engine collapses),
+and names each delete the old table took since the new layout's metadata time
+(its creation, unless an ALTER since the swap moved it) and the live table did
+not, and each delete the live table took (its `system.mutations` listing starts
+at that creation), since each ran before the rows those steps brought. On a
+table without steps it checks the old table alone: run again on the live table
+each delete it took between the exchange time on the swapping run's `swap:`
+line and the interruption. A `--yes` run that exited 6 made the check: the
+statements its `next:` line names finish it, not `--yes`.
+
+The resume refuses when the two tables differ on a column, as after an ALTER
+that added, dropped or changed one; while the old table's listing may have
+dropped a delete since the new layout's metadata time, as the rollback checks;
+or, with steps, while `system.mutations` may have dropped a delete of the live
+table's. `--history-checked` runs it: after a column difference or an old-table
+cut once the old table's deletes are checked by hand from the times on the
+swapping run's `swap:` line, and with a cut live listing on the understanding
+that each live delete its `next:` line does not name is run again by hand after
+it, as that line says. A listing cut while the steps run stops the run (exit
+6): the live table's with the same step, the old table's with its check by hand
+first.
+
+With a cut live listing, on a table with steps or without, a delete the old
+table took that the live table's listing does not name is named to run only if
+the query log shows the live table took no such statement, unless the old table
+had not finished it when the steps began, which brought its rows back.
+
+Another ALTER since the swap (an index, a setting, a TTL, a column's comment)
+moves the new layout's metadata time with no column difference: its `next:`
+line names the time it read from, and when that is later than the exchange time
+on the `swap:` line, check by hand that each delete or update since the time
+that line says its checks cover from is on both tables.
 
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
@@ -431,7 +438,8 @@ class Rebuild:
         # What a run that finds the table swapped leaves to check or run by hand, the run again
         # of the live table's deletes without steps once the check is made, and the flag its
         # `--yes` then takes (`swapped_before`).
-        self.by_hand, self.rerun_live, self.forward_flags = "", "", ""
+        self.hand: list[str] = []
+        self.rerun_live, self.forward_flags = "", ""
         self.twin_uuid = ""
         self.live_meta: Any = None
         self.next_step = ""  # the summary's next step, where a refusal decides it
@@ -648,6 +656,9 @@ class Rebuild:
         update since, which `system.mutations` does not list."""
         row = self.table_row(new)
         bound = row[2] if row else None
+        on_new = self.data_mutations(new)
+        on_old = self.data_mutations(old, bound)
+        # Checked after the reads: below the count then, each listing read was whole.
         if not self.a.history_checked and (
             why := self.history_cut(new) or self.history_cut(old, bound)
         ):
@@ -664,8 +675,6 @@ class Rebuild:
                 "backup taken before the upgrade"
             )
             return why
-        on_new = self.data_mutations(new)
-        on_old = self.data_mutations(old, bound)
         new_k, old_k = {k for _, k, _ in on_new}, {k for _, k, _ in on_old}
         to_old = list(dict.fromkeys(b for b, k, _ in on_new if k not in old_k))
         to_new = list(dict.fromkeys(b for b, k, _ in on_old if k not in new_k))
@@ -847,7 +856,7 @@ class Rebuild:
         left = not self.a.rollback and not (self.checked and (self.steps_done or not self.steps))
         return (
             self.started_merges()
-            + self.by_hand
+            + "".join(f"{h}; " for h in self.hand)
             # Until the check is made the guidance names the run again after its `--yes`.
             + ("" if left else self.rerun_live)
             + tr.guidance(
@@ -1009,6 +1018,7 @@ class Rebuild:
         live_patches: set[str] | None = None,
         live_all: bool = False,
         named_cut: bool = False,
+        old_check: str = "",
     ) -> int:
         """After an exchange, each delete or update to run on the live table, named as the
         stop (exit 6): one the old table took from `since` on and the live table did not,
@@ -1026,7 +1036,9 @@ class Rebuild:
         `named_cut` says the next step names them already. An org deletion since the
         swap reaches both tables under a tag of its own on each, so it is named too; a purge
         whose scope one table lacks sends that table nothing, so its statement for the other
-        removes nothing more."""
+        removes nothing more. With `old_check`, a resume whose check before the steps found the
+        old table's listing whole checks it again after reading it: a cut since stops the run,
+        with that check by hand first."""
         live = self.data_mutations(self.t)
         meanwhile = []
         if live_all:
@@ -1040,6 +1052,7 @@ class Rebuild:
         # Each statement and whether the old table finished it: mutations finish in order, so
         # the last of one run twice says whether its rows are still there.
         lacking = {b: done for b, k, done in self.data_mutations(self.pre, since) if k not in keys}
+        old_cut = self.history_cut(self.pre, since) if old_check else ""
         brought = bool(self.steps) and self.steps_done
         missed = [
             b
@@ -1086,6 +1099,10 @@ class Rebuild:
                 f"loom.{self.t}'s listing may not name each delete or update it took since the "
                 f"exchange: {late}"
             )
+        if old_cut:
+            why.append(old_cut)
+            # Whole before the steps, it left only the check on a condition (`swapped_before`).
+            self.hand[0] = old_check
         if not why:
             return OK
         steps = [f"run `ALTER TABLE loom.{self.t} {b}`" for b in run]
@@ -1126,7 +1143,7 @@ class Rebuild:
         differ on a column), `system.mutations` may have dropped one of the live table's
         (`history_cut`, with steps) or the old table's listing one of its own since that time,
         until `--history-checked` says the operator checks those by hand; what is left to check
-        or run by hand goes first in the next step (`by_hand`), counted from the times on the
+        or run by hand goes first in the next step (`hand`), counted from the times on the
         swapping run's `swap:` line, as does, without steps and once the guidance no longer
         names the `--yes` that makes the check, the run again of each delete the live table took
         before the rows the post-swap copies brought (`rerun_live`)."""
@@ -1149,19 +1166,19 @@ class Rebuild:
             f"loom.{self.t} and loom.{self.pre} ({_QUERY_LOG}; run on one what it lacks)"
         )
         if diff:
-            moved = (
+            first = (
                 f"an ALTER since the swap moved loom.{self.t}'s metadata time, from which the "
                 f"check after the swap reads: {check}"
             )
         elif old_cut:
-            moved = f"loom.{self.pre}'s listing may not name each delete it took: {check}"
+            first = self.old_cut_check(check)
         else:
             # An ALTER that changed no column (an index, a setting) moves it too, unseen here.
-            moved = (
+            first = (
                 f"if {created}, loom.{self.t}'s metadata time, from which the check after the "
                 f"swap reads, is later than {_EXCHANGED_AT}, an ALTER moved it: {check}"
             )
-        hand = [moved]
+        hand = [first]
         # The live table's deletes come from its whole listing, which only a cut leaves short.
         if cut:
             hand.append(
@@ -1176,7 +1193,7 @@ class Rebuild:
                 f"loom.{self.t} each delete or update it took from {_EXCHANGED_AT} until then, "
                 f"which ran before the rows the post-swap copies brought ({_QUERY_LOG}){_AGAIN}; "
             )
-        self.by_hand = "".join(f"{h}; " for h in hand)
+        self.hand = hand
         if flagged:
             self.forward_flags = " --history-checked"
         if (cut or diff or old_cut) and not self.a.history_checked:
@@ -1191,10 +1208,21 @@ class Rebuild:
             return code
         # The steps just read the old table, after every delete the live table took since its
         # creation, which an ALTER does not move.
-        if code := self.missed_at_exchange(created, live_all=self.steps_done, named_cut=bool(cut)):
+        if code := self.missed_at_exchange(
+            created,
+            live_all=self.steps_done,
+            named_cut=bool(cut),
+            old_check=self.old_cut_check(check) if not (diff or old_cut) else "",
+        ):
             return code
-        log(f"on the target layout; loom.{self.pre} took no delete the live table lacks")
+        # A listing that may be cut names what it kept, not each delete the table took.
+        took = "lists" if old_cut else "took"
+        log(f"on the target layout; loom.{self.pre} {took} no delete the live table lacks")
         return OK
+
+    def old_cut_check(self, check: str) -> str:
+        """The check by hand a resume names first once the old table's listing may be cut."""
+        return f"loom.{self.pre}'s listing may not name each delete it took: {check}"
 
     def steps_after_swap(self) -> int:
         """The steps' run after the swap, which a run interrupted after its exchange left
@@ -1420,9 +1448,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="with --rollback: each delete or update since the time the swapping run's "
         "`swap:` line says its checks cover from was checked by hand to be on both tables; "
-        "with --yes on a swapped table: those its column refusal names were checked by hand "
-        "to be on both tables, and the live table's deletes `system.mutations` may have "
-        "dropped will be run again by hand after the steps",
+        "with --yes on a swapped table: those its column refusal or the old table's cut "
+        "listing names were checked by hand to be on both tables, and the live table's "
+        "deletes `system.mutations` may have dropped will be run again by hand after the steps",
     )
     ap.add_argument("--restart", action="store_true", help="drop a twin left by an earlier run")
     ap.add_argument("--batch-rows", type=int, default=500_000)

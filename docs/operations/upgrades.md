@@ -792,20 +792,20 @@ Upgrading to the first release after 1.4 does not roll: it is
    `swap:` line and the interruption.
 
    The resume refuses when the two tables differ on a column, as after an ALTER that
-   added, dropped or changed one, or, with steps, while `system.mutations` may have
-   dropped one of the live table's deletes, or while the old table's listing may have
-   dropped one since the new layout's creation, as the rollback checks.
+   added, dropped or changed one; while the old table's listing may have dropped a delete
+   since the new layout's metadata time, as the rollback checks; or, with steps, while
+   `system.mutations` may have dropped one of the live table's deletes.
    `--history-checked` then runs it: after a column difference or an old-table cut once
    the old table's deletes are checked by hand, from the times on the swapping run's
-   `swap:` line (the server's, with the date), and with a cut listing on the understanding
-   that each live delete its `next:` line does not name is run again by hand after it, as
-   that line says. A listing cut while the steps run stops the run (exit 6) with the same
-   step.
+   `swap:` line (the server's, with the date), and with a cut live listing on the
+   understanding that each live delete its `next:` line does not name is run again by hand
+   after it, as that line says. A listing cut while the steps run stops the run (exit 6):
+   the live table's with the same step, the old table's with its check by hand first.
 
-   With a cut listing, on a table with steps or without, a delete the old table took that
-   the live table's listing does not name is named to run only if the query log shows the
-   live table took no such statement (the same condition: an erasure step's carries the
-   same `erasure:<saga>:` tag with a digest of its own, and a lightweight one reads
+   With a cut live listing, on a table with steps or without, a delete the old table took
+   that the live table's listing does not name is named to run only if the query log shows
+   the live table took no such statement (the same condition: an erasure step's carries
+   the same `erasure:<saga>:` tag with a digest of its own, and a lightweight one reads
    `DELETE FROM`), unless the old table had not finished it when the steps began, which
    brought its rows back.
 
