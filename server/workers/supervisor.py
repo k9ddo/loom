@@ -290,7 +290,8 @@ class WorkerSupervisor:
         force. A configuration applied at runtime calls it (`provider_runtime`). Under
         `none`, it is what zeroes a held worker in a wait (its interval, a failure hold, a
         failed-leg retry), since its look at the setting (`_hold_back`) publishes nothing.
-        A pass already running publishes 0 at its end (`_exported_streak`)."""
+        A pass already running publishes 0 if it ends while `none` still holds
+        (`_exported_streak`)."""
         for spec in self._workers:
             if held_for_llm(spec.needs_llm):
                 _publish_streak(spec.name, 0)

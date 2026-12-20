@@ -517,10 +517,9 @@ trajectory replay, is judged like every fact. The record is written through
 
 On a deployment with `LOOM_MEMORY_EXTRACT_SESSION_CAPTURES=false` or
 `LOOM_LLM_PROVIDER=none` no extractor is asked for the record, and on any deployment the
-extractor may leave none. When the capture's
-client named the definitions the change is in (the `definitions` of its `changed_files`),
-the record is then stated from them, at most six files and four names of each, and from
-the commands that passed:
+extractor may leave none. When the capture's client named the definitions the change is in
+(the `definitions` of its `changed_files`), the record is then stated from them, at most
+six files and four names of each, and from the commands that passed:
 
 ```text
 Fixed in `parse_header` and `Parser` in http/parse.py. Tests passed after the change:

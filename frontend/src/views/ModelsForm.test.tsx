@@ -89,6 +89,24 @@ describe("Models & keys", () => {
       "It runs on LOOM_CONFLICT_RESOLVER_MODEL, which this form does not set, and needs that model's provider key.",
     );
     cleanup();
+    // A page that holds a saved LLM over the environment's no-LLM mode says it at load.
+    render(
+      <ModelsForm
+        status={{
+          ...status,
+          source: "dashboard",
+          llm_provider: "openai",
+          llm_model: "gpt-test",
+          environment_llm_provider: "none",
+        }}
+        onValidate={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(resolver)).toBeInTheDocument();
+    choose("LLM provider", "No LLM (server environment)");
+    expect(screen.queryByText(resolver)).toBeNull();
+    cleanup();
     // Over any other environment the switch keeps its startup answer.
     render(
       <ModelsForm

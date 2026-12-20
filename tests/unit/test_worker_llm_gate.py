@@ -10,8 +10,9 @@
   its first look comes within that wait, offset by its name. A held worker exports no
   failure streak, since it runs no pass that could end one, from the moment `none` takes
   effect: the process that applies it publishes the zero for the workers it supervises,
-  also one asleep in a failure hold, and a pass that ends after it publishes 0 and waits
-  the held wait in place of its interval, failed-leg retry or failure hold.
+  also one asleep in a failure hold, and a pass that ends while `none` still holds
+  publishes 0 and waits the held wait in place of its interval, failed-leg retry or
+  failure hold.
 - `workers.status` reads such a switched-on worker as not effective, with
   `disabled_reason` `llm_disabled`.
 """
