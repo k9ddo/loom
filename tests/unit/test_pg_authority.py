@@ -1315,7 +1315,9 @@ async def test_postgres_never_takes_over_a_clickhouse_that_holds_memory(
     from server.core.pg_profile import _require_authority
 
     _configure(monkeypatch, "postgres")
-    with pytest.raises(AuthorityMismatch, match="already holds memory.*deployment move --to-postgres"):
+    with pytest.raises(
+        AuthorityMismatch, match="already holds memory.*deployment move --to-postgres"
+    ):
         await _require_authority(_AuthorityCH(None, holds_memory=True))
     assert "row" not in authority
 

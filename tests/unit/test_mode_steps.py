@@ -700,7 +700,7 @@ def test_an_instance_transfer_refuses_at_its_entry_while_a_step_is_open(
     args = argparse.Namespace(
         orgs=["acme"], namespaces=None, out=bundle, bundle=bundle, map=None, dry_run=True
     )
-    cmd = instance._cmd_export if command == "export" else instance._cmd_import
+    cmd = instance._cmd_export if command == "export" else instance.cmd_import
     with pytest.raises(_ch.ModeStepsOpen, match=pg_grants.STEP):
         cmd(args)
     assert ran == []

@@ -219,9 +219,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await boot.require_clickhouse_ready()
     ch = get_client()
     await ch.connect()
-    # What /v1/health/ready checks; each answers not-ready until its state loads.
-    boot.register_readiness_checks(ch)
-    await boot.refuse_moved_away(ch)
+    await boot.after_connect(ch)
 
     # Apply pending migrations on every boot, in the server's own lifespan, so
     # the migrations the server runs match the migrations its code expects.
