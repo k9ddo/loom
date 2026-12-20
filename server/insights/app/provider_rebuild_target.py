@@ -44,8 +44,8 @@ class RebuildEmbedder:
         document: Fetch,
         query: Fetch,
         counter: TokenCounter,
-        search: Fetch | None = None,
         *,
+        search: Fetch | None = None,
         root: str = "",
     ) -> None:
         self.model_name, self.dim, self.root = model, dim, root
@@ -140,4 +140,4 @@ def rebuild_target(
         search = local._embed_search_raw
     else:
         raise ValueError("Unsupported rebuild provider")
-    return RebuildEmbedder(model, dim, document, query, target, search, root=root)
+    return RebuildEmbedder(model, dim, document, query, target, search=search, root=root)
