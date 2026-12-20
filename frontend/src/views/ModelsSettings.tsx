@@ -133,8 +133,9 @@ export function ModelsSettings() {
                 Remove dashboard overrides and use this server's startup environment? If the embedding space changes,
                 Loom must rebuild before switching. This does not reload a changed .env file.
               </p>
-              {/* The reset puts none in force at once: the queue then replays a waiting window unextracted. */}
-              {status.environment_llm_provider === "none" && (
+              {/* The reset puts none in force at once over a saved LLM: the queue then replays a waiting
+                  window unextracted. With none already in force, only the embedder can change. */}
+              {status.environment_llm_provider === "none" && status.llm_provider !== "none" && (
                 <p className="mt-2">
                   This server's environment sets LOOM_LLM_PROVIDER=none: once applied, extraction, entity tagging,
                   conflict resolution and answer synthesis turn off, and extraction windows still waiting are stored
@@ -280,25 +281,6 @@ export function ModelsSettings() {
         <>
           {saved && (
             <Alert role="status" state="success" size="small" text="Saved. Loom is using the new configuration." />
-          )}
-          {status.source === "environment" && status.llm_provider === "none" && (
-            <Alert
-              role="status"
-              state="info"
-              size="medium"
-              text={
-                <>
-                  <strong>No server-side LLM (LOOM_LLM_PROVIDER=none)</strong>
-                  <p>
-                    Extraction, entity tagging, conflict resolution and answer synthesis are off; search, the code index
-                    and the dashboard work. Saving a configuration here turns on extraction, entity tagging and answer
-                    synthesis with the LLM you choose. Unless LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED is set, a save also
-                    turns on conflict resolution, which runs on LOOM_CONFLICT_RESOLVER_MODEL (Models & keys does not set
-                    it) and needs that model's provider key.
-                  </p>
-                </>
-              }
-            />
           )}
           <ModelsForm
             key={status.version}

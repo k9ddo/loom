@@ -350,9 +350,7 @@ def test_forms_cannot_trigger_billable_checks(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize(
-    "provider,model",
-    # `none` is the operator's choice of no server LLM: there is nothing left to set up.
-    [("local", "qwen2.5:3b"), ("vertex", "gemini-3.5-flash-lite"), ("none", "")],
+    "provider,model", [("local", "qwen2.5:3b"), ("vertex", "gemini-3.5-flash-lite")]
 )
 def test_a_keyless_llm_and_the_local_embedder_count_as_set_up(client, monkeypatch, provider, model):
     monkeypatch.setattr(

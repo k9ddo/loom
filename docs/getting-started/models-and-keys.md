@@ -106,7 +106,8 @@ For a host outside loopback, list the host with a reason in
 The deployment's inference gateway rules still apply. A local Ask AI keeps using
 `LOOM_LOCAL_LLM_BASE_URL`. As in the [installer preset](#a-model-server-on-your-machine-no-api-key),
 capture verification stays off unless you name verification models under **Advanced
-models per job**. Choosing a model here leaves the conflict resolver's switch alone.
+models per job**. Choosing a model here leaves the conflict resolver's switch alone,
+except over [`LOOM_LLM_PROVIDER=none`](#no-server-side-llm).
 
 The dashboard's embedding choices are the hosted providers and the local models
 (`local`, `local:bge-base`, `local:minilm`), which run on the server with no key. The
@@ -532,12 +533,14 @@ Set it only once every server replica runs a build that takes it: an older build
 to start with it. Let the extraction queue drain before the switch: a deferred window
 still pending when `none` takes effect is stored without extraction, and an LLM configured
 later does not extract it (`loom memory extractions` prints `0 waiting` for a drained
-namespace). The same holds for **Use environment configuration** in Models & keys over an
-environment that sets `none`: the reset puts `none` in force at once, so its confirmation
-names `LOOM_LLM_PROVIDER=none` and asks you to let the queue drain before you confirm it.
+namespace). The same holds in Models & keys over an environment that sets `none` while a
+saved LLM is in force: **Use environment configuration**, and a save with **LLM provider** on
+**No LLM (server environment)**, put `none` back in force at once, so the reset's
+confirmation and the form ask you to let the queue drain first.
 
-To turn the LLM jobs on later, save a configuration in Models & keys, or set a provider and
-restart. Unless `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` is set, a save also turns on the
+In Models & keys, **LLM provider** reads **No LLM (server environment)** while `none` is in
+force, and a save that keeps it changes only the embedder. To turn the LLM jobs on later,
+choose an LLM there and save, or set a provider and restart. Unless `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` is set, a save also turns on the
 conflict resolver, as a start with that LLM would, and writes are marked for it at once.
 The resolver does not run on the LLM you save: its model is `LOOM_CONFLICT_RESOLVER_MODEL`
 (`gpt-6.1-sol`, OpenAI, by default), which Models & keys does not set. With that model's

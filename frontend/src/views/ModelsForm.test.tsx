@@ -77,6 +77,30 @@ describe("Models & keys", () => {
     expect(onSave.mock.calls[0][0].embedding.provider).toBe("local");
   });
 
+  it("says a saved LLM over the environment's no-LLM mode turns on conflict resolution", () => {
+    const resolver = /saving an LLM over the server's LOOM_LLM_PROVIDER=none also turns on conflict resolution/;
+    render(
+      <ModelsForm status={{ ...status, llm_provider: "none", llm_model: "" }} onValidate={vi.fn()} onSave={vi.fn()} />,
+    );
+    // Keeping the environment's no-LLM mode changes only the embedder.
+    expect(screen.queryByText(resolver)).toBeNull();
+    choose("LLM provider", "OpenAI");
+    expect(screen.getByText(resolver)).toHaveTextContent(
+      "It runs on LOOM_CONFLICT_RESOLVER_MODEL, which this form does not set, and needs that model's provider key.",
+    );
+    cleanup();
+    // Over any other environment the switch keeps its startup answer.
+    render(
+      <ModelsForm
+        status={{ ...status, llm_provider: "local", llm_model: "custom:3b" }}
+        onValidate={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+    choose("LLM provider", "OpenAI");
+    expect(screen.queryByText(resolver)).toBeNull();
+  });
+
   it("saves a local server without sending the endpoint to a hosted provider", async () => {
     const onSave = vi.fn();
     render(

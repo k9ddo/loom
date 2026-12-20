@@ -207,14 +207,16 @@ async def test_none_applied_while_a_worker_waits_at_the_model_gate_runs_no_pass(
     assert ch.inserts == []
 
 
+@pytest.mark.parametrize("back_to_none", ["reset", "embedding_only_save"])
 async def test_a_reset_to_a_none_environment_zeroes_the_streak_of_a_worker_in_its_failure_hold(
-    ch: _FakeCH, monkeypatch: pytest.MonkeyPatch
+    ch: _FakeCH, monkeypatch: pytest.MonkeyPatch, back_to_none: str
 ) -> None:
     """A weekly worker whose passes failed waits its interval in a failure hold
     (`failure_hold_seconds`). The process that applies a configuration putting `none` in
     force publishes its zero streak at once, for the workers it supervises that `none`
     holds and for no other, so `LoomWorkerFailing` stops when `ops.incidents` and
-    `ops.health` drop the worker."""
+    `ops.health` drop the worker. A reset to the environment puts `none` back in force,
+    and so does a saved configuration that omits the LLM and keeps the environment's."""
     from server.insights.api.models_provider_setup import ProviderSetupInput
     from server.insights.app import provider_runtime as runtime
     from server.observability import metrics_gauges
@@ -269,7 +271,15 @@ async def test_a_reset_to_a_none_environment_zeroes_the_streak_of_a_worker_in_it
         # The boot stagger, then three failed passes, each held the interval.
         assert slept[1:] == [WEEK, WEEK, WEEK] and not task.done()
         assert metrics_gauges.worker_consecutive_failures()["code_summary"] == 3
-        runtime.apply_environment_configuration()  # "Use environment configuration"
+        if back_to_none == "reset":
+            runtime.apply_environment_configuration()  # "Use environment configuration"
+        else:  # "No LLM (server environment)"
+            runtime.apply_configuration(
+                ProviderSetupInput.model_validate(
+                    {"embedding": {"provider": "local", "model": "local"}}
+                )
+            )
+        assert loaded.llm_provider == "none"
         assert metrics_gauges.worker_consecutive_failures() == {
             "code_summary": 0,
             "embedding_worker": 4,

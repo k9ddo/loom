@@ -262,6 +262,31 @@ def test_over_none_the_inferred_conflict_resolver_follows_the_applied_llm(
     assert registry.worker_meta()["conflict_resolver"]["llm_off"] is True
 
 
+def test_over_none_an_embedding_only_save_keeps_none_and_the_switch_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A configuration that omits the LLM keeps the environment's: after a saved LLM it puts
+    # `none` back in force, as a reset does, and the switch follows it off.
+    from server.settings import Settings
+
+    for var in ("LOOM_LLM_MODEL", "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    loaded = Settings(_env_file=None, llm_provider="none")
+    monkeypatch.setattr(runtime, "settings", loaded)
+    monkeypatch.setattr(registry, "settings", loaded)
+    embedding_only = ProviderSetupInput.model_validate(
+        {"embedding": {"provider": "local", "model": "local"}}
+    )
+    runtime.apply_configuration(embedding_only)
+    assert (loaded.llm_provider, loaded.memory_conflict_resolver_enabled) == ("none", False)
+    assert registry.worker_meta()["conflict_resolver"]["llm_off"] is True
+    runtime.apply_configuration(setup_input())
+    assert (loaded.llm_provider, loaded.memory_conflict_resolver_enabled) == ("anthropic", True)
+    runtime.apply_configuration(embedding_only)
+    assert (loaded.llm_provider, loaded.memory_conflict_resolver_enabled) == ("none", False)
+    assert registry.worker_meta()["conflict_resolver"]["llm_off"] is True
+
+
 @pytest.mark.parametrize(
     ("saved", "model", "keys"),
     [

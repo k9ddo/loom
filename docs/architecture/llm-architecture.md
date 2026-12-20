@@ -963,8 +963,9 @@ as high, and it still copies the entities onto a search row that missed them, ev
 Under `none` the conflict resolver's switch resolves off, and a load that also sets
 `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=true` is refused. Unset, over an environment
 that sets `none`, the switch follows the LLM a Models & keys configuration applies
-(`Settings.follow_llm_configuration`) and goes back with a reset to the environment;
-over any other environment it keeps the answer it had at load. It follows by the load's
+(`Settings.follow_llm_configuration`) and goes back with a reset to the environment or a
+save that keeps the environment's LLM (**No LLM (server environment)**), which leaves
+`none` in force; over any other environment it keeps the answer it had at load. It follows by the load's
 rule, which reads the providers of the LLM and of `LOOM_CONFLICT_RESOLVER_MODEL`
 and no key, and the judge stays that model, which a configuration does not set:
 saving an LLM over `none` marks writes for the resolver from the save on, and they
@@ -982,11 +983,12 @@ problem, also under `LOOM_REQUIRE_REAL_PROVIDERS=true`; `loom doctor` passes its
 `llm_provider` line and says what is off. The dashboard's Ask AI runs on
 `LOOM_ASSISTANT_PROVIDER`, which this setting does not change. A build without `none`
 refuses to load with it, so set it once every replica runs a build that takes it. Let the
-extraction queue drain first, and before a reset to such an environment in Models & keys,
-whose confirmation asks for that drain when `GET /v1/admin/models` reports
-`environment_llm_provider: "none"`: a deferred window still pending when `none` takes
-effect is replayed without extraction and marked done, and an LLM configured later does
-not extract it. `memory.extraction_status` reports `pending: 0` for a namespace whose
+extraction queue drain first, and in Models & keys before a reset to such an environment
+or a save that keeps its LLM while a saved one is in force; the reset's confirmation and
+the form ask for that drain when `GET /v1/admin/models` reports
+`environment_llm_provider: "none"` beside another LLM: a deferred window still pending
+when `none` takes effect is replayed without extraction and marked done, and an LLM
+configured later does not extract it. `memory.extraction_status` reports `pending: 0` for a namespace whose
 queue has drained (`loom memory extractions` prints `0 waiting`).
 
 **Why.** A deployment that does not want the server to call a model (cost, data

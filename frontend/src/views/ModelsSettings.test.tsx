@@ -76,31 +76,6 @@ it("shows the environment-managed Vertex AI model without a dashboard save form"
   expect(screen.queryByRole("button", { name: "Test & apply" })).toBeNull();
 });
 
-it("says an environment with LOOM_LLM_PROVIDER=none runs no server-side LLM job, above the form that sets one", async () => {
-  vi.mocked(getModelStatus).mockResolvedValue({
-    ...status,
-    source: "environment",
-    llm_provider: "none",
-    llm_model: "",
-  });
-  render(<ModelsSettings />);
-  const title = await screen.findByText("No server-side LLM (LOOM_LLM_PROVIDER=none)");
-  expect(screen.getByRole("button", { name: "Test & apply" })).toBeInTheDocument();
-  expect(
-    screen.getByText(
-      /a save also turns on conflict resolution, which runs on LOOM_CONFLICT_RESOLVER_MODEL \(Models & keys does not set it\) and needs that model's provider key\./,
-    ),
-  ).toBeInTheDocument();
-  const alert = title.closest('[role="status"]');
-  expect(alert).not.toBeNull();
-  expect(await axeViolations(alert as Element)).toEqual([]);
-  cleanup();
-  vi.mocked(getModelStatus).mockResolvedValue({ ...status, source: "environment" });
-  render(<ModelsSettings />);
-  await screen.findByRole("button", { name: "Test & apply" });
-  expect(screen.queryByText("No server-side LLM (LOOM_LLM_PROVIDER=none)")).toBeNull();
-});
-
 describe("Environment configuration reset", () => {
   it("confirms intent and sends the exact displayed revision", async () => {
     vi.mocked(resetModelConfiguration).mockImplementation(async () => {
@@ -120,10 +95,14 @@ describe("Environment configuration reset", () => {
     expect(screen.queryByRole("button", { name: "Use environment configuration" })).toBeNull();
   });
 
-  it("names none and the drain step only when the environment runs no server LLM", async () => {
-    const confirmation = async (environment: ModelStatus["environment_llm_provider"]) => {
+  it("names none and the drain step only when the reset puts none in force", async () => {
+    const confirmation = async (environment: ModelStatus["environment_llm_provider"], llm = status.llm_provider) => {
       cleanup();
-      vi.mocked(getModelStatus).mockResolvedValue({ ...status, environment_llm_provider: environment });
+      vi.mocked(getModelStatus).mockResolvedValue({
+        ...status,
+        environment_llm_provider: environment,
+        llm_provider: llm,
+      });
       render(<ModelsSettings />);
       fireEvent.click(await screen.findByRole("button", { name: "Use environment configuration" }));
       return screen.getByText(/Remove dashboard overrides/).parentElement as HTMLElement;
@@ -140,6 +119,8 @@ describe("Environment configuration reset", () => {
     for (const environment of ["openai", undefined]) {
       expect(await confirmation(environment)).not.toHaveTextContent(/LOOM_LLM_PROVIDER|drain/);
     }
+    // An embedding-only save over none: none is in force already, and the reset changes only the embedder.
+    expect(await confirmation("none", "none")).not.toHaveTextContent(/LOOM_LLM_PROVIDER|drain/);
     expect(resetModelConfiguration).not.toHaveBeenCalled();
   });
 
