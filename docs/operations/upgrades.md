@@ -782,8 +782,8 @@ Upgrading to the first release after 1.4 does not roll: it is
    vectors beside the `search_document` vectors a build with them writes, until each row
    is written again. Search still compares them: both requests name the same model and
    width, so both kinds are in one space, compared at a slightly different similarity
-   (rule 579). To re-embed them as documents, save the same model in Admin › Models
-   under another ID that names it, at the same width: with or without the `bedrock:`
+   (rule 579). To re-embed them as documents, save the same model in Settings › Models &
+   keys under another ID that names it, at the same width: with or without the `bedrock:`
    routing prefix, or as its inference profile. The saved model is the embedding's
    identity, so that save queues a rebuild, which re-embeds every stored vector through
    Bedrock. A save of the same settings queues none, and `loom reembed` rewrites only
