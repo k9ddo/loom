@@ -2059,6 +2059,23 @@ def require_embedder() -> None:
         _refuse_embedder(refused)
 
 
+async def load_model_configuration() -> None:
+    """Install the model configuration that serves (`load_active_configuration`), then
+    refuse an embedder that cannot embed with it (`require_embedder`). The server's
+    lifespan and the workers child run it before they take or follow the workers lease."""
+    from server.insights.app.provider_runtime import load_active_configuration
+
+    await load_active_configuration()
+    require_embedder()
+
+
+def start_configuration_refresh() -> asyncio.Task[None]:
+    """Every process re-reads the saved model configuration on a timer (`refresh_loop`)."""
+    from server.insights.app.provider_runtime import refresh_loop
+
+    return asyncio.create_task(refresh_loop(), name="provider-configuration-refresh")
+
+
 def build_embedder() -> None:
     """Build the process's embedder before the startup heap freeze: it lives until exit, and
     the local one imports its inference runtime as it is built. On a failure its next use

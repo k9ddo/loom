@@ -304,17 +304,16 @@ def test_an_embedding_call_names_the_saved_configuration_its_process_applied(
 
 def test_the_lifespan_checks_the_embedder_before_it_enrolls_and_once_the_saved_keys_load() -> None:
     """The environment's embedder once ClickHouse is connected, before Postgres, the
-    migrations and the participant enrollment; the served one after
-    load_active_configuration (the first point the saved keys are installed), before this
-    process takes the workers lease or starts anything that serves."""
+    migrations and the participant enrollment; the served one in load_model_configuration,
+    once the saved keys are installed (the workers child's test pins its order), before
+    this process takes the workers lease or starts anything that serves."""
     wanted = [
         "ch.connect",
         "boot.require_environment_embedder",
         "boot.start_postgres",
         "boot.run_fenced_boot_migrations",
         "register_process",
-        "load_active_configuration",
-        "boot.require_embedder",
+        "boot.load_model_configuration",
         "emitter.start",
         "_leader.decide_supervisor",
         "boot.build_embedder",

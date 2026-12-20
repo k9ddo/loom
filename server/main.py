@@ -279,10 +279,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     from server.core.background import register_buffer_drainer
 
     register_buffer_drainer("boot-writes", boot.drain_writes)
-    from server.insights.app.provider_runtime import load_active_configuration, refresh_loop
-
-    await load_active_configuration()
-    boot.require_embedder()  # the saved keys are installed; before the workers lease
+    await boot.load_model_configuration()
 
     emitter = get_emitter()
     await emitter.start()
@@ -360,7 +357,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         track(lease_loop)
 
     await boot.probe_providers(ch)
-    track(asyncio.create_task(refresh_loop(), name="provider-configuration-refresh"))
+    track(boot.start_configuration_refresh())
     # The hidden-text capability snapshot; with no extractor configured it holds none.
     track(asyncio.create_task(capabilities_refresh_loop(), name="extractor-capabilities"))
     # SIGTERM: not ready first, the port closes LOOM_SHUTDOWN_READY_DELAY_S later.

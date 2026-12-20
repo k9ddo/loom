@@ -46,7 +46,6 @@ async def _start_services(ch: Any) -> list[asyncio.Task[None]]:
     from server.core.background import register_buffer_drainer
     from server.core.ch import query_tag, set_query_tag
     from server.core.model_work_gate import get_model_work_gate
-    from server.insights.app.provider_runtime import load_active_configuration, refresh_loop
     from server.live.app import egress_hosts
     from server.observability import get_emitter
     from server.tracker.app import registry_sources
@@ -60,15 +59,14 @@ async def _start_services(ch: Any) -> list[asyncio.Task[None]]:
     # `with`, not set_query_tag: the supervisor and the shutdown run in this context after.
     with query_tag("boot.workers_child"):
         register_buffer_drainer("boot-writes", boot.drain_writes)
-        await load_active_configuration()
-        boot.require_embedder()  # as the lifespan does, once the saved keys are installed
+        await boot.load_model_configuration()
         await get_emitter().start()
         await registry_sources.refresh_db_sources(force=True, ch=ch)
         if not get_model_work_gate().closed:
             await boot.calibrate_similarity_gates()
         track = retirement.get_gate().track
         tasks = [
-            track(asyncio.create_task(refresh_loop(), name="provider-configuration-refresh")),
+            track(boot.start_configuration_refresh()),
             track(asyncio.create_task(_trackers(), name="loom-tracker-sources-refresh")),
             track(await repo_registry.start_refresher(ch)),
             # The live source re-check vets the hosts the org's approved specs list.
