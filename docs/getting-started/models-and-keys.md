@@ -41,10 +41,10 @@ model set at all, a server uses the catalog's fake embedder (`fake-ngram-3072`);
 not skip embedding.
 
 A hosted embedder whose key is missing refuses to start, and its log line names the key;
-a hosted LLM whose key is missing falls back to the fake LLM. Check
-`fake_embedding`, `fake_llm`, `providers_degraded` and `problems` in `/v1/health`, then
-save and retrieve a test fact and try an answer. An invalid key or inaccessible model can
-still cause provider calls to fail; a running server is not proof of working model access.
+a hosted LLM whose key is missing falls back to the fake LLM. Check `fake_embedding`,
+`fake_llm`, `providers_degraded` and `problems` in `/v1/health`, then save and retrieve a
+test fact and try an answer. An invalid key or inaccessible model can still cause
+provider calls to fail; a running server is not proof of working model access.
 Use `LOOM_REQUIRE_REAL_PROVIDERS=true` in environment-based deployments to make a fake
 provider or a keyless LLM a degraded-health condition.
 

@@ -965,26 +965,24 @@ in.
   conflicted memory rows of the namespace (one `conflicts.list` with
   `count_only`), with the review queue's link; and an operator gap the
   `GET /v1/health` answer reports, an `unavailable:` line with the operator's
-  fix: `extraction_queue_enabled: false` (session search over extracted
-  turns), else `fake_embedding: true` (session search by meaning, whose cause
-  and fix `loom doctor` names), each also
-  a `session search` line of the client check; and, with
-  capture review, the memories waiting for review (one `memory.proposals`
-  with `count_only`), or, once per token, why capture review is unavailable
-  in the namespace. Each is
-  printed at most once a week per server, org and namespace, and the
-  conflicts line sooner when the count rose; a count back at zero starts
-  over. Then the person's open user-correction offers (one
-  `memory.user_corrections.list` with `offers_only`, at most 1.5 s, with user
-  corrections counted: **loom-session-start, user corrections**, below), each a
-  line that asks the agent to ask the person whether to pin it, followed by one
-  line naming `memory.user_corrections.accept` and `.decline`; an offer's line
-  is printed when the offer first appears, again only when its count of
-  sessions rose and its last print is a week old, and at the next start after
-  `memory.user_corrections.undecline` reopened it (its `reopened_at` makes it a
-  new item); one counted in "Also waiting" brings no such line. The notice, the first due by priority: a start
-  that could keep no record of a session continuing an off-the-record one, at
-  every such start;
+  fix: `extraction_queue_enabled: false` (session search over extracted turns),
+  else `fake_embedding: true` (session search by meaning, whose cause and fix
+  `loom doctor` names), each also a `session search` line of the client check;
+  and, with capture review, the memories waiting for review (one
+  `memory.proposals` with `count_only`), or, once per token, why capture review
+  is unavailable in the namespace. Each is printed at most once a week per
+  server, org and namespace, and the conflicts line sooner when the count rose;
+  a count back at zero starts over. Then the person's open user-correction
+  offers (one `memory.user_corrections.list` with `offers_only`, at most 1.5 s,
+  with user corrections counted: **loom-session-start, user corrections**,
+  below), each a line that asks the agent to ask the person whether to pin it,
+  followed by one line naming `memory.user_corrections.accept` and `.decline`;
+  an offer's line is printed when the offer first appears, again only when its
+  count of sessions rose and its last print is a week old, and at the next start
+  after `memory.user_corrections.undecline` reopened it (its `reopened_at` makes
+  it a new item); one counted in "Also waiting" brings no such line. The notice,
+  the first due by priority: a start that could keep no record of a session
+  continuing an off-the-record one, at every such start;
   a shared namespace that
   records everyone's sessions (`namespace.get` answers recording on and
   `own: false`), with how a member deletes their own, once on this machine

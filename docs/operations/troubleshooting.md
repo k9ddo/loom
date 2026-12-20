@@ -275,8 +275,8 @@ lists the checks that prove a call reached the intended provider.
   model, the environment's where no configuration saved in Settings → Models & keys is
   active and the saved configuration's where one is. Where only the environment names a
   `local` model, it is a WARN while a saved configuration serves, when the doctor's
-  `LOOM_JWT_SECRET` does not open that configuration, when it cannot read which
-  serves, naming what stopped the read, or while the gateway check refuses the saved
+  `LOOM_JWT_SECRET` does not open that configuration, when it cannot read which serves,
+  naming what stopped the read, or while the gateway check refuses the saved
   configuration (`problem:model_configuration_refused`). It stays a FAIL in each of these
   cases when a search rerank default names `builtin:local`, as the server refuses that
   default before it reads any saved configuration.

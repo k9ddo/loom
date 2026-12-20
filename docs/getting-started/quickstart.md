@@ -305,9 +305,9 @@ covers recovery if a later edit prevents startup.
 To use the environment on one server, replace the provider lines in `~/.loom/.env`
 (released stack) or `.env` (checkout). A key alone leaves the stock providers in use.
 Keep `LOOM_JWT_SECRET` and the existing `LOOM_EMBEDDING_DIM` (384 in a stock `.env`).
-The model below accepts 384 and 3072. To change width
-when local MergeTree tables already hold vectors, use **Settings → Models & keys**
-to [rebuild the tables](./models-and-keys.md).
+The model below accepts 384 and 3072. To change width when local MergeTree tables
+already hold vectors, use **Settings → Models & keys** to [rebuild the
+tables](./models-and-keys.md).
 
 ```dotenv
 LOOM_EMBEDDING_PROVIDER=openai

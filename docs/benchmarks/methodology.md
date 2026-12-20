@@ -988,9 +988,9 @@ read per-category results and the stable-only pair.
 ## Fake providers make scores meaningless
 
 CI runs `LOOM_EMBEDDING_MODEL=fake-ngram-1024` and `LOOM_LLM_PROVIDER=fake`; the stock
-`.env` of a checkout and of the released stack embeds with `local` and keeps
-the fake LLM. The fake embedder (`server/embedding/fake.py`) hashes character
-trigrams into buckets, so similarity tracks spelling, not meaning. The fake LLM
+`.env` of a checkout and of the released stack embeds with `local` and keeps the fake
+LLM. The fake embedder (`server/embedding/fake.py`) hashes character trigrams into
+buckets, so similarity tracks spelling, not meaning. The fake LLM
 (`server/llm/fake.py`) returns shaped JSON keyed off an anchor phrase, so pipelines run
 without extracting anything real. Under them:
 
@@ -1003,8 +1003,8 @@ A green gate on fake embeddings is worse than no gate: it reports safety that wa
 measured. So `make bench-quality-gate` and `make bench-code-intel` are not in CI
 (enforcing them needs a paid provider secret), and CI runs only the pure scoring code
 (`pytest bench`) and the gate functions' unit tests (`quality.gate`: the boundary passes,
-0/0 fails). Set `LOOM_REQUIRE_REAL_PROVIDERS=true` on a bench server so a fake
-provider or a key-less LLM makes `/v1/health` report `degraded` before you spend a run.
+0/0 fails). Set `LOOM_REQUIRE_REAL_PROVIDERS=true` on a bench server so a fake provider
+or a key-less LLM makes `/v1/health` report `degraded` before you spend a run.
 
 ## Reproducibility controls
 

@@ -1052,8 +1052,7 @@ keep the fake LLM.
   `LOOM_JWT_SECRET`; a warn when only the environment's embedder lacks one while a saved
   configuration serves, when the doctor cannot open that configuration or read which
   serves, or while the gateway check refuses the saved configuration. An LLM without its
-  key falls
-  back to the fake client and reports `llm_key_missing`, a warn that
+  key falls back to the fake client and reports `llm_key_missing`, a warn that
   `LOOM_REQUIRE_REAL_PROVIDERS=true` makes an error (`/v1/health` then reads
   `status: degraded`). A `compatible` embedding endpoint takes `LOOM_EMBEDDING_API_KEY`
   only if it asks for one.

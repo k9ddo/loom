@@ -143,8 +143,8 @@ To start a Loom server, follow the [quickstart](getting-started/quickstart.md).
 The install runs a fake embedder: its `.env` (`.env` in a checkout, or `~/.loom/.env`)
 names `fake-ngram-*`, whose vectors make retrieval meaningless. Switch its embedder, which
 re-embeds what is stored ([Models and keys](getting-started/models-and-keys.md)); a fresh
-install, from the released stack or a checkout, embeds with a local model already. A hosted embedder
-retrieves better on paraphrase-heavy questions
+install, from the released stack or a checkout, embeds with a local model already. A
+hosted embedder retrieves better on paraphrase-heavy questions
 ([providers](operations/deployment.md#providers)).
 
 ### Why does `memory.search` say `abstain` instead of returning something?
