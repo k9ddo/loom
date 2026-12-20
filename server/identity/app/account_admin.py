@@ -685,13 +685,13 @@ async def create_bot(
     may_name: Admit | None = None,
 ) -> None:
     """Save `bot`, over the one of its name when `replace` (or a disabled one), and end the
-    tokens the one it replaces holds; SaveUnfinished for a failure from the save on but
-    machines.Moved, which the save raises having written nothing, and which a caller tells
-    apart by type, not by the failure's own. `admitted`, the orgs
-    `admit_bot_move` admitted (the host CLI passes none), is checked under the bot's lock
-    against the org of the bot saved under the name: GrantBusyError (retry) when a replace
-    moved it to another org since. `may_name` says whether a refusal may name a trust of
-    an org the create does not act in (`_shown`)."""
+    tokens the one it replaces holds. A failure from the save on raises SaveUnfinished,
+    which a caller tells apart by type, not by the failure's own, except machines.Moved,
+    which the save raises having written nothing. `admitted`, the orgs `admit_bot_move`
+    admitted (the host CLI passes none), is checked under the bot's lock against the org
+    of the bot saved under the name: GrantBusyError (retry) when a replace moved it to
+    another org since. `may_name` says whether a refusal may name a trust of an org the
+    create does not act in (`_shown`)."""
     from server.core.ch import get_client
 
     name = bot["name"]
@@ -728,12 +728,11 @@ async def _save_checked(
 ) -> machines.Machine | None:
     """Save `bot` under the claims its checks need, and return the bot of its name it
     replaces, active or disabled. SaveUnfinished for a failure once the save began, but
-    machines.Moved, raised as itself, as the save wrote nothing. The
-    save runs to its end within the claims, so a cancellation cannot hide that it landed,
-    and the change's bound running out once it answered is no failure. A cancellation once
-    it answered, or a save that raised (it may have landed), is finished here, failing
-    closed: the old tokens cut off whatever the save did, the rows written for a save that
-    answered."""
+    machines.Moved, raised as itself, as the save wrote nothing. The save runs to its end
+    within the claims, so a cancellation cannot hide that it landed, and the change's
+    bound running out once it answered is no failure. A cancellation once it answered, or
+    a save that raised (it may have landed), is finished here, failing closed: the old
+    tokens cut off whatever the save did, the rows written for a save that answered."""
     from server.identity.store import namespaces
 
     name, org = bot["name"], bot["org"]

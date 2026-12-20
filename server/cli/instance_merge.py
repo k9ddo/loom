@@ -6,7 +6,8 @@ stores this host reaches, a running deployment's servers, or a bundle an export 
 The dry run fetches the source's bundle into a work directory, writes the map the
 `--org` renames give, and plans the import here, as `loom instance import` plans it.
 `--apply` with the plan's digest writes that plan from the bundle the dry run fetched,
-then removes the bundle: a second fetch is a later bundle, whose plan nobody reviewed."""
+then removes a bundle it fetched: a second fetch is a later bundle, whose plan nobody
+reviewed."""
 
 from __future__ import annotations
 
@@ -228,12 +229,15 @@ def merged_map(src: Source, given: str) -> str:
 
 def run_merge(args: argparse.Namespace) -> int:
     src = source_of(args)
+    work = args.work.expanduser().resolve()
+    if args.map and args.map.expanduser().resolve() == work / MAP:
+        # the dry run writes its own map there, and the apply removes it
+        raise MergeRefused(f"--map: {work / MAP} is the map the merge writes: keep yours elsewhere")
     try:
         given = args.map.read_text() if args.map else ""
     except OSError as e:
         raise MergeRefused(f"--map: {e}") from None
     map_text = merged_map(src, given)
-    work = args.work.expanduser().resolve()
     if args.dry_run:
         bundle = _prepare(src, work, map_text, args.from_token_file)
     else:
@@ -249,16 +253,14 @@ def run_merge(args: argparse.Namespace) -> int:
 
 def _prepare(src: Source, work: Path, map_text: str, token_file: Path | None) -> Path:
     """Fetch the source's bundle into `work` and write the map and state beside it."""
+    fetched = src.kind != "bundle"
+    bundle = work / BUNDLE if fetched else Path(src.where)
+    if not fetched:  # before `work` changes: a refused run keeps the last dry run
+        _bundle_orgs(src, bundle)
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     clear(work)
-    fetched = src.kind != "bundle"
-    if not fetched:
-        bundle = Path(src.where)
-        _bundle_orgs(src, bundle)
-    else:
-        bundle = work / BUNDLE
-        if bundle.exists():
-            raise MergeRefused(f"{bundle} is not a merge's: remove it, or pass another --work")
+    if fetched and bundle.exists():
+        raise MergeRefused(f"{bundle} is not a merge's: remove it, or pass another --work")
     try:
         if fetched:
             fetch(src, bundle, token_file)
@@ -307,17 +309,25 @@ def _prepared(src: Source, work: Path, map_text: str) -> Path:
 
 def clear(work: Path) -> None:
     """Remove what a merge wrote in `work` (the bundle holds password hashes), and `work`
-    once nothing else is in it."""
-    if (work / STATE).exists():
-        _discard(work, fetched=True)
+    once nothing else is in it. The bundle goes only when the state file names a source
+    the merge fetched: `--from-bundle` may name the operator's own `work/bundle`."""
+    try:
+        held = json.loads((work / STATE).read_text())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        held = None  # whose bundle sits beside it is unknown, so it stays
+    source = held.get("source") if isinstance(held, dict) else None
+    _discard(work, fetched=isinstance(source, str) and not source.startswith("bundle:"))
 
 
 def _discard(work: Path, *, fetched: bool) -> None:
-    """Remove the merge's files from `work`, the bundle when the merge fetched it there,
-    and `work` once nothing else is in it."""
+    """Remove the merge's files from `work`, the bundle and its download when the merge
+    fetched it there, and `work` once nothing else is in it."""
     if fetched:
         shutil.rmtree(work / BUNDLE, ignore_errors=True)
-    for name in (_TAR, MAP, STATE):
+        (work / _TAR).unlink(missing_ok=True)
+    for name in (MAP, STATE):
         (work / name).unlink(missing_ok=True)
     with suppress(OSError):  # it holds files of the operator's own
         work.rmdir()

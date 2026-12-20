@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ _AT = datetime(2026, 1, 1)
 _LATER = datetime(2026, 6, 1)
 _OA = revocation.CUTOFF_PREFIX + revocation.ORG_ADMIN_PREFIX
 _TOKEN = "0123456789abcdef0123456789abcdef"
+_UUID = "0123456789ab4def8123456789abcdef"  # an undashed UUID, version 4
 
 
 def _row(key: str, cutoff: datetime | None = None, **kw: object) -> ar.Row:
@@ -68,15 +70,20 @@ def test_the_absorb_copies_the_revocations_that_name_its_orgs_or_bots(
     assert ar.verdict(_row(key, cutoff), ["acme"], ["acme-ci"]) is want
 
 
-def test_a_key_of_a_token_id_s_form_that_never_lapses_is_taken_as_a_subject() -> None:
-    """Loom revokes a token id until the token's own expiry, and a subject revoked with no
-    expiry never lapses. An issuer may give a person 32 hex characters (an undashed UUID),
-    so such a key that never lapses refuses as a person's outright revocation does."""
+def test_a_token_id_revoked_for_good_that_reads_as_an_undashed_uuid_refuses() -> None:
+    """Loom's token ids and an issuer's undashed-UUID subjects share a form, and the row
+    records no kind. A key revoked for good that reads as an undashed UUID may be a person
+    revoked for good, so it refuses as a person's outright revocation does; any other key
+    of the form, and one that lapses, is copied as a token id."""
     forever = revocation.revocation_expiry(None)
-    assert ar.verdict(_row(_TOKEN, expires_at=forever), ["acme"], []) is None
-    assert ar.verdict(_row(_TOKEN), ["acme"], []) is True
+    assert ar.verdict(_row(_UUID, expires_at=forever), ["acme"], []) is None
+    assert ar.verdict(_row(_UUID), ["acme"], []) is True
+    assert ar.verdict(_row(_TOKEN, expires_at=forever), ["acme"], []) is True
     # A cutoff of such a subject ends only tokens issued before it, and is copied.
-    assert ar.verdict(_row(_TOKEN, _AT, expires_at=forever), ["acme"], []) is True
+    assert ar.verdict(_row(_UUID, _AT, expires_at=forever), ["acme"], []) is True
+    why = ar.refusal([_row(_UUID, expires_at=forever)], ["acme"], [], [])
+    assert why is not None and "32 hex characters may be a person's subject" in why
+    assert all(ar.UUID_FORM.fullmatch(uuid.uuid4().hex) for _ in range(100))
 
 
 def test_an_org_admin_removal_is_carried_for_every_org_its_key_can_name() -> None:

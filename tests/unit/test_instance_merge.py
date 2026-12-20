@@ -318,11 +318,87 @@ def test_the_work_directory_keeps_the_operator_s_own_files(tmp_path: Path) -> No
     work = tmp_path / "work"
     work.mkdir()
     (work / "notes.txt").write_text("mine")
-    (work / merge.STATE).write_text("{}")
+    (work / merge.STATE).write_text(json.dumps({"source": "url:https://src"}))
     (work / merge.MAP).write_text("")
     (work / merge.BUNDLE).mkdir()
+    (work / "bundle.tar").write_bytes(b"part")
     merge.clear(work)
     assert sorted(p.name for p in work.iterdir()) == ["notes.txt"]
+
+
+@pytest.mark.parametrize("state", ['{"source": "bundle:/b"}', "{}", "[]", "not json"])
+def test_a_bundle_no_state_file_names_as_fetched_stays(tmp_path: Path, state: str) -> None:
+    """The bundle and its download go only when the state file names a source the merge
+    fetched: one of `--from-bundle`, or a state file that names none, leaves them."""
+    work = tmp_path / "work"
+    (work / merge.BUNDLE).mkdir(parents=True)
+    (work / "bundle.tar").write_bytes(b"mine")
+    (work / merge.STATE).write_text(state)
+    (work / merge.MAP).write_text("")
+    merge.clear(work)
+    assert sorted(p.name for p in work.iterdir()) == [merge.BUNDLE, "bundle.tar"]
+
+
+def test_an_operator_s_bundle_in_the_work_directory_outlasts_the_dry_runs_and_the_apply(
+    tmp_path: Path, imports: _Imports
+) -> None:
+    """`--from-bundle` may name `work/bundle`: neither a dry run run again nor the apply
+    removes it, nor a `bundle.tar` of the operator's beside it."""
+    work = tmp_path / "work"
+    bundle = work / merge.BUNDLE
+    bundle.mkdir(parents=True)
+    (bundle / "manifest.json").write_text("{}")
+    (work / "bundle.tar").write_bytes(b"mine")
+    flags = ["--from-bundle", str(bundle), "--work", str(work)]
+    assert merge.run_merge(_parse(*flags)) == 0
+    assert merge.run_merge(_parse(*flags)) == 0
+    assert merge.run_merge(_parse(*flags, "--apply", "--expect-plan", "0" * 16)) == 0
+    assert sorted(p.name for p in work.iterdir()) == [merge.BUNDLE, "bundle.tar"]
+    assert (bundle / "manifest.json").exists()
+    assert len(imports.calls) == 3
+
+
+def test_a_refused_bundle_dry_run_leaves_the_work_directory_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bundle's --org refusal comes before the work directory changes: a first run
+    leaves no directory behind, and a later one keeps the last dry run for its apply."""
+    from server.cli import instance_bundle
+
+    carried = type("Opened", (), {"manifest": {"orgs": ["acme"]}})()
+    monkeypatch.setattr(instance_bundle.Bundle, "open", staticmethod(lambda path: carried))
+    monkeypatch.setattr(merge, "_import", _Imports())
+    bundle, work = tmp_path / "b", tmp_path / "work"
+    bundle.mkdir()
+    flags = ["--from-bundle", str(bundle), "--work", str(work)]
+    with pytest.raises(merge.MergeRefused, match="carries no org globex"):
+        merge.run_merge(_parse(*flags, "--org", "globex"))
+    assert not work.exists()
+    assert merge.run_merge(_parse(*flags)) == 0
+    kept = (work / merge.STATE).read_text()
+    with pytest.raises(merge.MergeRefused, match="carries no org globex"):
+        merge.run_merge(_parse(*flags, "--org", "globex"))
+    assert (work / merge.STATE).read_text() == kept
+    assert merge.run_merge(_parse(*flags, "--apply", "--expect-plan", "0" * 16)) == 0
+
+
+def test_a_map_file_where_the_merge_writes_its_own_is_refused(
+    tmp_path: Path, imports: _Imports
+) -> None:
+    """The dry run writes its map at `work/map.yaml` and the apply removes it, so an
+    operator's map there would be rewritten, then lost."""
+    bundle, work = tmp_path / "b", tmp_path / "work"
+    bundle.mkdir()
+    work.mkdir()
+    (work / merge.MAP).write_text("orgs:\n  acme: beta\n")
+    with pytest.raises(merge.MergeRefused, match="is the map the merge writes"):
+        merge.run_merge(
+            _parse(
+                "--from-bundle", str(bundle), "--map", str(work / merge.MAP), "--work", str(work)
+            )
+        )
+    assert (work / merge.MAP).read_text() == "orgs:\n  acme: beta\n"
+    assert imports.calls == []
 
 
 def test_a_bundle_merge_names_every_org_the_bundle_carries_or_none(

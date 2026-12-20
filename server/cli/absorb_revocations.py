@@ -12,12 +12,14 @@ the source revoked reaches the orgs here. Of the rest:
   issuer both deployments trust signs tokens that verify here too;
 - an `sa:` subject of no bot the absorb carries is a token the source minted, or a bot this
   deployment keeps under that name for another org, so it stays behind;
-- a token id of `jwt.new_jti`'s form that lapses is copied: it is random, so it revokes
-  nothing else here, and an org's own issuer may mint ids of that form. Loom revokes a
-  token id until the token's own expiry, so a key of that form that never lapses
-  (`revocation.never_lapses`, a subject revoked with no expiry) is taken as a subject: an
-  issuer may give a person 32 hex characters (an undashed UUID). One an operator revoked
-  until a given time is copied, and lapses then;
+- a token id of `jwt.new_jti`'s form is copied: it is random, so it revokes nothing else
+  here, and an org's own issuer may mint ids of that form. An issuer may also give a
+  person a subject of that form, an undashed UUID, so a key that reads as one
+  (`UUID_FORM`) and never lapses (`revocation.never_lapses`), as a person revoked for good
+  does, refuses as below. The row records no kind: one random token id in eight reads as
+  an undashed UUID, so a token id the source revoked for good may refuse too, and
+  revoking it here settles it. Such a key revoked until a given time is copied, and the
+  copy lapses then;
 - any other outright revocation (a person's subject, another issuer's token id) refuses the
   absorb until this deployment revokes the same subject outright (`refusal`). The person
   would sign in here again, and a copy would revoke the subject in every org of this
@@ -46,6 +48,9 @@ from server.core import ch, ch_params, governance_journal
 
 # `jwt.new_jti`'s token ids: 128 random bits as 32 hex characters.
 TOKEN_ID = re.compile(r"[0-9a-f]{32}")
+# An undashed UUID (RFC 9562): its version digit and its variant's first hex digit. An
+# issuer may give a person such a subject; one random token id in eight reads as one.
+UUID_FORM = re.compile(r"[0-9a-f]{12}[1-8][0-9a-f]{3}[89ab][0-9a-f]{15}")
 _CH_COLUMNS = (
     "jti",
     "issued_before",
@@ -92,7 +97,8 @@ def verdict(row: Row, orgs: Collection[str], bots: Collection[str]) -> bool | No
         return bot in bots
     if row.issued_before is not None:
         return True
-    if TOKEN_ID.fullmatch(row.key) and not revocation.never_lapses({"expires_at": row.expires_at}):
+    for_good = revocation.never_lapses({"expires_at": row.expires_at})
+    if TOKEN_ID.fullmatch(row.key) and not (for_good and UUID_FORM.fullmatch(row.key)):
         return True
     return None
 
@@ -136,6 +142,11 @@ def refusal(
     )
     if not any(revocation.never_lapses({"expires_at": r.expires_at}) for r in owed):
         why += ", or wait until the source's revocations lapse"
+    if any(TOKEN_ID.fullmatch(n) for n in names):
+        why += (
+            ". A name of 32 hex characters may be a person's subject or a token id the "
+            "source revoked for good; revoking it here settles either"
+        )
     return why
 
 

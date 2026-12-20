@@ -11,6 +11,7 @@ deployment's; each is dropped after."""
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -24,6 +25,7 @@ from server.cli import consolidate_ch as cc
 
 ORGS = ["acme"]
 _TOKEN = "0123456789abcdef0123456789abcdef"
+_UUID = "0123456789ab4def8123456789abcdef"  # an undashed UUID, version 4
 
 
 @pytest.fixture
@@ -127,23 +129,33 @@ def test_a_person_the_source_revoked_outright_refuses_until_revoked_here(
     ch_client: Any, databases: tuple[str, str]
 ) -> None:
     there, here = databases
+    # Revoked for good: a token id, and a key that reads as an undashed UUID, which may be
+    # a person's subject.
+    for_good = math.ceil((revocation.revocation_expiry(None) - datetime.now()).total_seconds())
+    hours = for_good // 3600 + 1
     _revoke(
         ch_client,
         there,
         ("ann@a.example", False, 24, "", 1),
         (revocation.SCIM_PREFIX + "cy@a.example", False, 24, "", 1),
         ("acme/user:u-1", False, 24, "", 1),
+        (_TOKEN, False, hours, "", 1),
+        (_UUID, False, hours, "", 1),
     )
     why = ar.ch_refusal(ch_client, there, ch_client, here, ORGS)
     assert why is not None and "'ann@a.example'" in why and "'cy@a.example'" in why
+    assert repr(_UUID) in why and _TOKEN not in why
     # The token gates match a key exactly, so a revocation here in another case admits it.
     _revoke(
         ch_client, here, ("Ann@a.example", False, 24, "", 1), ("cy@a.example", False, 24, "", 1)
     )
     why = ar.ch_refusal(ch_client, there, ch_client, here, ORGS)
     assert why is not None and "'ann@a.example'" in why and "'cy@a.example'" not in why
-    _revoke(ch_client, here, ("ann@a.example", False, 24, "", 1))
+    _revoke(ch_client, here, ("ann@a.example", False, 24, "", 1), (_UUID, False, hours, "", 1))
     assert ar.ch_refusal(ch_client, there, ch_client, here, ORGS) is None
+    ar.carry_ch(ch_client, there, ch_client, here, ORGS, [])
+    rows = {r.key: r for r in ar.ch_rows(ch_client, here)}
+    assert revocation.never_lapses({"expires_at": rows[_TOKEN].expires_at})
 
 
 def test_more_token_ids_than_one_parameter_carries_land(

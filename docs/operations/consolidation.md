@@ -38,7 +38,8 @@ target, with the target's settings. It fetches the source's bundle into a work
 directory (`./loom-merge` unless `--work` names another), plans the import, and prints
 the plan and its digest, writing nothing. Run it again with `--apply --expect-plan
 <digest>` to write that plan from the bundle the dry run fetched; the command then
-removes the bundle, which holds password hashes, and the map it wrote.
+removes the bundle it fetched, which holds password hashes, and the map it wrote. A
+`--from-bundle` directory stays where it is, in the work directory too.
 
 | Source                                      | Flags                               | Exported by                                                                                                                                                       |
 | ------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -66,7 +67,7 @@ to that deployment's type.
   of only the orgs to bring. `--namespace` brings only the namespaces it names.
 - **The map.** `--map FILE` adds namespace and subject rules ([the map](#the-map)), and
   the `--org` renames are added to it; a map entry that lands the same org elsewhere is
-  refused. The plan refuses a name the target already holds and names the map entry
+  refused, as is a `FILE` at the work directory's `map.yaml`, which the merge writes. The plan refuses a name the target already holds and names the map entry
   that settles it.
 - **Settings.** The exporting child reads none of the target's `LOOM_` settings: Lite's
   come from its data directory, and `--from-env` names the one file the child reads,
@@ -190,6 +191,8 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   subject, until this deployment revokes each one too, spelled as the refusal names it
   (`loom revoke-token --subject <subject>`, which revokes them in every org here). When
   each of the team's revocations lapses, the refusal says that waiting for them works too.
+  A token id revoked for good that reads as an undashed UUID, which an issuer may give a
+  person as a subject, is refused as a person is; revoking it here settles it either way.
 - **What stays behind.** Tokens and sign-in sessions, which the source's keys signed:
   people sign in here again, and agents and bots take new tokens here. A bot whose name
   another org's bot holds here, or one that wields `platform_admin`, stays behind. Under
