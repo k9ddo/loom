@@ -27,6 +27,7 @@ import logging
 import math
 import sys
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -1875,6 +1876,48 @@ async def test_a_failed_inference_whose_callers_all_left_is_not_kept(
     assert isinstance(flight.future.exception(), RuntimeError)
     assert await e.embed("where is the config") == [1.0, 0.0]
     assert len(queries) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_caller_that_takes_a_kept_vector_does_not_extend_its_stay(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A vector kept for a cancelled caller stays one bound from when that caller left. A
+    caller of the org that takes it meanwhile does not restart that bound, so repeated
+    callers cannot keep it past the query cache's own limits."""
+    from server.embedding import _cache as query_cache
+
+    e, queries = _held_query
+    bound = 0.8
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", bound)
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        _as_org("acme")
+        gone = asyncio.create_task(e.embed("where is the config"))
+        await _until(lambda: len(queries) == 2, "the query is on the lane")
+        flight = e._lane_flights[("acme", "q: where is the config")]
+        gone.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await gone
+    finally:
+        _HeldQuery.release.set()
+    assert await blocker == [1.0, 0.0]
+    await _until(flight.future.done, "the cancelled caller's inference ends")
+    assert e._lane_flights[("acme", "q: where is the config")] is flight
+    left = flight.left  # when the cancelled caller left
+
+    async def search_at(since_left: float) -> list[float]:
+        await asyncio.sleep(max(0.0, left + since_left - time.monotonic()))
+        query_cache._cache.clear()
+        _as_org("acme")
+        return await e.embed("where is the config")
+
+    assert await search_at(bound - 0.5) == [1.0, 0.0]
+    assert len(queries) == 2, "the caller took the kept vector"
+    assert await search_at(bound + 0.1) == [1.0, 0.0]
+    assert len(queries) == 3, "the kept vector left a bound after its own caller"
 
 
 @pytest.mark.asyncio

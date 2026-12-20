@@ -243,8 +243,8 @@ class LocalEmbedder:
             if self.query_lane_tokens is not None
             else None
         )
-        # The query-lane inferences in flight (`_on_query_lane`), by org and text sent,
-        # under `_lane_guard`.
+        # The query-lane inferences in flight, and those ended with their vector kept for
+        # callers that left (`_on_query_lane`), by org and text sent, under `_lane_guard`.
         self._lane_flights: dict[tuple[str, str], _LaneFlight] = {}
         self._lane_guard = threading.Lock()
         self._tok: _Tokenizer | None = None
@@ -532,9 +532,9 @@ class LocalEmbedder:
         has passed, and a caller that comes after that starts another. One that ends with
         all its callers gone keeps its vector, which no query cache holds, while the last
         of them still counts: a retry that reaches the lane meanwhile, or another caller of
-        the org that sends the same text, takes it, and the first call of a request after
-        that drops it. A failure raises in every caller waiting on it, is not kept, and the
-        next call sends the text again.
+        the org that sends the same text, takes it, and the first query a request sends to
+        the lane after that drops it. A failure raises in every caller waiting on it, is not
+        kept, and the next call sends the text again.
 
         Keyed by org as the query cache and its flights are, so a search's time never tells
         one org of another's query; a call with no org (a worker, a rebuild) shares none,
@@ -592,7 +592,8 @@ class LocalEmbedder:
     def _drop_kept(self, rejoin: float) -> None:
         """Drops the query-lane vectors kept for callers that left (`_on_query_lane`) once
         the last of them has been gone longer than `rejoin`, under `_lane_guard`: the map
-        holds the inferences in flight and those kept for one search bound."""
+        holds the inferences in flight and those kept for at least one search bound, until
+        the next query a request sends to the lane."""
         now = time.monotonic()
         for key, flight in list(self._lane_flights.items()):
             if flight.future.done() and not flight.waiters and now - flight.left > rejoin:
