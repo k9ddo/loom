@@ -727,13 +727,16 @@ async def test_a_reply_starved_by_thinking_and_its_re_send_are_both_booked(
     assert span.attrs["gen_ai.usage.input_tokens"] == 120_000
 
 
+_MESSAGES = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("no_retry_wait")
 @pytest.mark.parametrize(
     "failure",
     [
         httpx.ConnectError("connection reset"),
-        httpx.Response(529, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")),
+        httpx.Response(529, request=_MESSAGES),
     ],
     ids=["transport", "status"],
 )
@@ -760,33 +763,39 @@ async def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("no_retry_wait")
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "counted"),
     [
-        None,
-        httpx.ConnectError("connection reset"),
-        httpx.Response(529, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")),
+        (None, False),
+        (httpx.ConnectError("connection reset"), False),
+        (httpx.Response(529, request=_MESSAGES), False),
+        (httpx.Response(529, request=_MESSAGES), True),
     ],
-    ids=["unretried", "transport", "status"],
+    ids=["unretried", "transport", "status", "status-after-a-count"],
 )
 async def test_a_re_send_cut_again_teaches_nothing_also_when_retried(
-    monkeypatch: pytest.MonkeyPatch, keyed, failure: object
+    monkeypatch: pytest.MonkeyPatch, keyed, failure: object, counted: bool
 ) -> None:
     """A re-send that fails is retried as the re-send: its reply, starved again with no
     thinking count, ends the call and leaves the reserve the first cut taught, as an
-    unretried re-send's does."""
+    unretried re-send's does. After a first cut that reported 10 thinking tokens, that
+    reserve is 20; a retry read as a first send would raise it to the floor's."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
-    starved = _thought("", 10, stop="max_tokens")
-    del starved["usage"]["output_tokens_details"]
-    stub = _Replies([_Response(starved), *([failure] if failure else []), _Response(starved)])
+    first = _thought("", 10, stop="max_tokens")
+    again = _thought("", 10, stop="max_tokens")
+    del again["usage"]["output_tokens_details"]
+    if not counted:
+        del first["usage"]["output_tokens_details"]
+    stub = _Replies([_Response(first), *([failure] if failure else []), _Response(again)])
     monkeypatch.setattr(anthropic_mod, "_http_client", lambda: stub)
 
     result = await AnthropicLLMClient(model="claude-thinker").complete("", "q", max_tokens=10)
 
     assert [c["max_tokens"] for c in stub.calls] == [10, 16394, *([16394] if failure else [])]
     assert (result.text, result.stop_reason) == ("", "max_tokens")
-    assert traits.traits("claude-thinker").reserve == 2 * traits.STARVED_FLOOR
+    taught = 10 if counted else traits.STARVED_FLOOR
+    assert traits.traits("claude-thinker").reserve == 2 * taught
 
 
 @pytest.mark.asyncio
@@ -827,9 +836,6 @@ async def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(
     assert (result.tokens_in, result.tokens_out) == (150, 10 + 30 + 63)
     learned = traits.traits("claude-thinker")
     assert (learned.reserve, learned.max_output) == (2 * 60, 8192)
-
-
-_MESSAGES = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
 
 
 @pytest.mark.asyncio
