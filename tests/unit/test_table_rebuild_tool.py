@@ -465,6 +465,7 @@ class _CH:
         self.by_update = False
         self.copied_back = 0
         self.uuids = iter(f"u{i}" for i in range(100))
+        self.clock: Any = iter(())  # the times `SELECT now()` answers, then the default
         # The server's `finished_mutations_to_keep`, for a MergeTree and a replicated table.
         self.keep, self.replicated_keep = 100, 100
         self.erased = _ERASED  # what `mutate_at` lands on the live table
@@ -528,7 +529,7 @@ class _CH:
         if "WHERE toUInt64(`" in sql and ">=" not in sql:  # the rows written since a pass
             return _Result([(0,)])
         if sql == "SELECT now()":
-            return _Result([("2000-01-01 00:00:00",)])
+            return _Result([(next(self.clock, "2000-01-01 00:00:00"),)])
         table = sql.split("FROM loom.", 1)[1].split()[0].rstrip(")")
         rows = self.t[table]["rows"]
         if "GROUP BY _part" in sql:  # a part, and one more for each step run on the table
@@ -654,11 +655,18 @@ def test_replicated_twin_matches_the_preview(capsys: Any) -> None:
 
 def test_a_confirmed_rebuild_copies_swaps_and_checks_the_result(capsys: Any) -> None:
     ch = _CH(code_test_facets=_table(OLD, 5))
+    ch.clock = iter(f"2000-01-01 00:00:0{i}" for i in range(1, 10))
     assert _run(ch, "--yes") == tool.OK
-    # The times a resume counts what it asks to check by hand from, dated, before the exchange.
+    # The times a resume counts what it asks to check by hand from, dated, before the
+    # exchange: the run's first read of the time, and its last before the exchange.
     out = capsys.readouterr().out
-    swap = "swap: at 2000-01-01 00:00:00 on the server's clock; the checks cover from 2000-01-01"
-    assert swap in out and out.index(swap) < out.index("EXCHANGED: loom.code_test_facets")
+    last = ch.queries.count("SELECT now()")
+    swap = (
+        f"swap: exchange at 2000-01-01 00:00:0{last} on the server's clock; checks cover from "
+        "2000-01-01 00:00:01\n"
+    )
+    assert last > 1 and swap in out
+    assert out.index(swap) < out.index("EXCHANGED: loom.code_test_facets")
     assert ch.t["code_test_facets"]["layout"] == NEW and ch.t["code_test_facets"]["rows"] == 5
     assert ch.t["code_test_facets_pre_rebuild"]["layout"] == OLD
     assert "code_test_facets_rebuild" not in ch.t
@@ -1095,20 +1103,24 @@ def test_a_run_stopped_after_its_exchange_names_the_delete_the_old_table_alone_t
 # What a run that finds `edges` swapped leaves to run by hand once the steps' run may undo
 # a delete `system.mutations` no longer names.
 _STEPS_BY_HAND = (
-    "`system.mutations` may not name each delete or update loom.edges took since the time on "
-    "the swapping run's `swap:` line, which ran before the rows the steps' run with "
+    "`system.mutations` may not name each delete or update loom.edges took since the exchange "
+    "time on the swapping run's `swap:` line, which ran before the rows the steps' run with "
     "`--history-checked` brings: after it, run again on loom.edges each one the `next:` line of "
     f"that run does not name ({tool._QUERY_LOG}){tool._AGAIN}; "
 )
+
+
+# The time a check by hand counts from: the swapping run's start, before its last check.
+_CHECKS_FROM = "the time the swapping run's `swap:` line says its checks cover from"
 
 
 def _checked_by_hand(live: str) -> str:
     """The check by hand a resume asks for after an ALTER that changed one of `live`'s columns."""
     return (
         f"an ALTER since the swap moved loom.{live}'s metadata time, from which the check after "
-        f"the swap reads: check by hand that each delete or update loom.{live}_pre_rebuild took "
-        "from the time the swapping run's `swap:` line says its checks cover is on "
-        f"loom.{live} ({tool._QUERY_LOG}; run there what it lacks); "
+        f"the swap reads: check by hand that each delete or update since {_CHECKS_FROM} is on "
+        f"both loom.{live} and loom.{live}_pre_rebuild ({tool._QUERY_LOG}; run on one what it "
+        "lacks); "
     )
 
 
@@ -1116,8 +1128,8 @@ def _rerun_live(live: str) -> str:
     """The run again by hand a swapped table without steps leaves once its check is made."""
     return (
         "if the swapping run was interrupted before its check, run again on "
-        f"loom.{live} each delete or update it took from the time on the swapping run's `swap:` "
-        "line until then, which ran before the rows the post-swap copies brought "
+        f"loom.{live} each delete or update it took from the exchange time on the swapping run's "
+        "`swap:` line until then, which ran before the rows the post-swap copies brought "
         f"({tool._QUERY_LOG}){tool._AGAIN}; "
     )
 
@@ -1125,8 +1137,8 @@ def _rerun_live(live: str) -> str:
 def _then_rerun(live: str) -> str:
     """The guidance's run again by hand after the `--yes` that makes the check, without steps."""
     return (
-        f"then run again on loom.{live} each delete or update it took from the time on that "
-        "run's `swap:` line to the interruption, before the rows the post-swap copies brought"
+        f"then run again on loom.{live} each delete or update it took from the exchange time on "
+        "that run's `swap:` line to the interruption, before the rows the post-swap copies brought"
     )
 
 
@@ -1188,6 +1200,21 @@ def test_a_resume_after_an_alter_of_the_live_table_asks_for_the_check_by_hand(
     left = _STEPS_BY_HAND if stepped else _rerun_live(live)
     assert step.startswith(_checked_by_hand(live) + left + "swapped: ")
     assert "then run again" not in step and "--yes`, which" not in step
+
+
+def test_a_resume_logs_the_time_its_check_reads_from(capsys: Any) -> None:
+    """An ALTER that changes no column, as an index, moves the metadata time the check after
+    the swap reads from without a refusal: the run logs that time, for the operator to set
+    against the exchange time on the swapping run's `swap:` line."""
+    live = "code_test_facets"
+    ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
+    ch.t[live]["meta"] = "2000-01-01 00:00:09"  # ALTER ... ADD INDEX since the swap
+    assert _run(ch, "--yes") == tool.OK and ch.commands == []
+    assert (
+        f"check: from 2000-01-01 00:00:09, loom.{live}'s metadata time; one later than the "
+        "exchange time on the swapping run's `swap:` line was moved by an ALTER: then check by "
+        f"hand that each delete or update since {_CHECKS_FROM} is on both tables\n"
+    ) in capsys.readouterr().out
 
 
 def test_an_altered_swapped_table_s_steps_name_the_deletes_they_undid_then_the_checks_by_hand(
@@ -1644,8 +1671,8 @@ def test_a_rollback_refuses_while_the_two_tables_differ_on_a_column(
     # asks for the check by hand and the rollback with `--history-checked`.
     assert step.endswith(
         "run it on the other first. An ALTER moves a table's metadata time, from which the "
-        "rollback compares the old table's deletes, so then check by hand that each delete "
-        "since the swap is on both loom.code_test_facets"
+        "rollback compares the old table's deletes, so then check by hand that each delete or "
+        f"update since {_CHECKS_FROM} is on both loom.code_test_facets"
         + (
             "_pre_rebuild and loom.code_test_facets"
             if flags
@@ -1834,7 +1861,10 @@ def test_a_delete_on_the_old_table_alone_runs_on_the_new_layout_and_after_an_exc
     )
 
 
-_CHECK = "Check by hand that each delete since the swap is on both loom.code_test_facets and "
+_CHECK = (
+    f"Check by hand that each delete or update since {_CHECKS_FROM} is on both "
+    "loom.code_test_facets and "
+)
 
 
 _KEEPS = "ReplacingMergeTree SETTINGS finished_mutations_to_keep = "
@@ -1968,7 +1998,7 @@ def test_a_history_cut_after_the_exchange_keeps_the_copy_and_names_the_override(
     start = "run `SYSTEM START MERGES loom.code_test_facets`; " if at else ""
     assert step.startswith(
         f"{start}loom.code_test_facets_pre_rebuild alone holds the rows written since the swap: keep "
-        "it. Check by hand that each delete since the swap is on both "
+        f"it. Check by hand that each delete or update since {_CHECKS_FROM} is on both "
         "loom.code_test_facets_pre_rebuild and loom.code_test_facets"
     )
     assert f"{_ROLLBACK} --since 3 --history-checked --yes`" in step

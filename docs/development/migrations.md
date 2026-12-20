@@ -237,12 +237,14 @@ written around the exchange in the rollback copy alone: roll it back instead. A 
 interrupted after both lines, before its check, is finished by the same command with
 `--yes`, which makes the check and, with steps, first runs them reading the rollback copy;
 run it before `--drop-pre-rebuild`. Without steps, also run again by hand each delete the
-live table took between the run's `swap:` line and the interruption. The check reads from
-the new layout's metadata time, so it refuses when the two tables differ on a column, as
-after an ALTER that added, dropped or changed one, and, before the steps, while
-`system.mutations` may have dropped a delete the live table took since the swap, which the
-steps would undo; `--history-checked` runs it once those are checked by hand from the
-query log, as it does after any other ALTER since the swap.
+live table took between the exchange time on the run's `swap:` line and the interruption.
+The check reads from the new layout's metadata time, so it refuses when the two tables
+differ on a column, as after an ALTER that added, dropped or changed one, and, before the
+steps, while `system.mutations` may have dropped a delete the live table took since the
+swap, which the steps would undo; `--history-checked` runs it once those are checked by
+hand from the query log. Another ALTER since the swap moves that time with no column
+difference: the run logs the time it reads from, and one later than the exchange time asks
+for the same check by hand.
 A `--yes` run that exited 6 made the check: run the statements its `next:` line names
 instead.
 `--rollback` copies back the rows of the new layout at or above the old table's newest
@@ -268,7 +270,8 @@ the other or still runs on the new layout, and names the statements to run; one 
 saga's delete on both tables reads as one. It refuses too when `system.mutations` may have
 dropped one it needs (a table keeps its last `finished_mutations_to_keep` finished
 mutations, and raising the setting does not bring back one a lower value dropped), until
-`--history-checked` says each delete since the swap was checked by hand. A rebuild stops
+`--history-checked` says each delete since the time the swapping run's `swap:` line says
+its checks cover from was checked by hand. A rebuild stops
 after its swap (exit 6) when its old table took a delete after the run's last check that
 the live table did not, or the live table took one from the exchange on, before the
 post-swap copies and steps brought rows from the old table.

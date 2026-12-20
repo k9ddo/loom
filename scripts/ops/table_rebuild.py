@@ -87,12 +87,15 @@ layout's metadata time, which an ALTER since the swap moves: it refuses when the
 two tables differ on a column, as after an ALTER that added, dropped or changed
 one, or, with steps, while `system.mutations` may have dropped a delete of the
 live table's; `--history-checked` runs it once those are checked by hand, from
-the times on the swapping run's `swap:` line, as its `next:` line says. After
-another ALTER since the swap (an index, a setting, a TTL), make those checks and
-pass `--history-checked` too. On a table without steps it checks the old table
-alone: run again on the live table each delete it took between that line and the
-interruption. A `--yes` run that exited 6 made the check: the statements its
-`next:` line names finish it, not `--yes`.
+the times on the swapping run's `swap:` line, as its `next:` line says. Another
+ALTER since the swap (an index, a setting, a TTL, a column's comment) moves that
+time with no column difference: the run logs the time it reads from, and when
+that is later than the exchange time on the `swap:` line, check by hand that each
+delete or update since the time that line says its checks cover from is on both
+tables. On a table without steps it checks the old table alone: run again on the
+live table each delete it took between that exchange time and the interruption.
+A `--yes` run that exited 6 made the check: the statements its `next:` line
+names finish it, not `--yes`.
 
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
@@ -124,9 +127,11 @@ a new layout whose setting changed since its creation (raising it does not
 bring back what a lower value dropped), a Replicated one whose oldest listed
 mutation id is not 0000000000 (one dropped or killed), or an old table altered
 since that creation, which a setting lowered and raised again leaves.
-`--history-checked` says each delete since the swap was checked by hand
-(`system.query_log` lists them while its TTL keeps them, each node its own: on
-a cluster read `clusterAllReplicas('<cluster>', system.query_log)`), and a
+`--history-checked` says each delete since the time the swapping run's `swap:`
+line says its checks cover from was checked by hand to be on both tables
+(`system.query_log` lists them while its TTL keeps them, each under the name its
+table had when it ran, which the exchange swapped, and each node its own: on a
+cluster read `clusterAllReplicas('<cluster>', system.query_log)`), and a
 resume its `next:` line names keeps it. Its first check refuses
 (exit 3) and a later one stops it (exit 6), its `next:` line naming the
 statements to run (once it has exchanged, a delete on the old table again too,
@@ -285,9 +290,14 @@ _AGAIN = (
 # Where a statement is found that `system.mutations` dropped, or never lists (a lightweight
 # update).
 _QUERY_LOG = (
-    "`system.query_log` lists the statements each table took while its TTL keeps them; on a "
-    "cluster read `clusterAllReplicas('<cluster>', system.query_log)`"
+    "`system.query_log` lists the statements while its TTL keeps them, each under the name "
+    "its table had when it ran, which the exchange swapped; on a cluster read "
+    "`clusterAllReplicas('<cluster>', system.query_log)`"
 )
+# The times a check by hand counts from, on the swapping run's `swap:` line (`swap`): a delete
+# the old table took between that run's last check and its exchange reached it alone.
+_CHECKS_FROM = "the time the swapping run's `swap:` line says its checks cover from"
+_EXCHANGED_AT = "the exchange time on the swapping run's `swap:` line"
 
 
 def mutation_body(command: str) -> str:
@@ -627,8 +637,9 @@ class Rebuild:
                 else ""
             )
             self.next_step = (
-                f"{self.started_merges()}{kept}Check by hand that each delete since the swap is "
-                f"on both loom.{new} and loom.{old} ({_QUERY_LOG}; run on one what it lacks), "
+                f"{self.started_merges()}{kept}Check by hand that each delete or update since "
+                f"{_CHECKS_FROM} is on both loom.{new} and loom.{old} ({_QUERY_LOG}; run on one "
+                "what it lacks), "
                 f"then {self.resume(since, exchanged, history_checked=True)}; or restore a "
                 "backup taken before the upgrade"
             )
@@ -957,7 +968,7 @@ class Rebuild:
         # What the live table takes from the exchange on reaches only the parts it holds then.
         exchange_time, twin_patches = self.q("SELECT now()")[0][0], self.patch_parts(self.twin)
         # On the server's clock, with the date: what a resume asks to check by hand counts from it.
-        log(f"swap: at {exchange_time} on the server's clock; the checks cover from {started}")
+        log(f"swap: exchange at {exchange_time} on the server's clock; checks cover from {started}")
         # Set before the exchange: a signal held over it is raised as the pair ends.
         self.settled = False
         tr.swap_in(self.ch, self.t)
@@ -1056,7 +1067,7 @@ class Rebuild:
             return OK
         row = self.table_row(self.t)
         created = row[2] if row else None
-        since = "the time on the swapping run's `swap:` line"
+        since = _EXCHANGED_AT
         diff = tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre))
         cut = self.history_cut(self.t) if self.steps else ""
         hand = []
@@ -1065,9 +1076,9 @@ class Rebuild:
             # the old table alone, and one on both tables is no difference.
             hand.append(
                 f"an ALTER since the swap moved loom.{self.t}'s metadata time, from which the "
-                f"check after the swap reads: check by hand that each delete or update "
-                f"loom.{self.pre} took from the time the swapping run's `swap:` line says its "
-                f"checks cover is on loom.{self.t} ({_QUERY_LOG}; run there what it lacks)"
+                f"check after the swap reads: check by hand that each delete or update since "
+                f"{_CHECKS_FROM} is on both loom.{self.t} and loom.{self.pre} ({_QUERY_LOG}; "
+                "run on one what it lacks)"
             )
         if self.steps and (diff or cut or self.a.history_checked):
             hand.append(
@@ -1089,6 +1100,12 @@ class Rebuild:
             what = f"loom.{self.t} and loom.{self.pre} differ on columns {diff}" if diff else cut
             log(f"REFUSED: {what}: the check after the swap may miss a delete since the exchange")
             return REFUSED
+        # An ALTER that changed no column moves that time too, which the log alone shows.
+        log(
+            f"check: from {created}, loom.{self.t}'s metadata time; one later than "
+            f"{_EXCHANGED_AT} was moved by an ALTER: then check by hand that each delete or "
+            f"update since {_CHECKS_FROM} is on both tables"
+        )
         if self.steps and (code := self.steps_after_swap()):
             return code
         # The steps just read the old table, after every delete the live table took since.
@@ -1159,9 +1176,9 @@ class Rebuild:
                 "code_chunks from 1.4), restore a backup taken before the upgrade instead: what "
                 "that file wrote is not on the copy. After an ALTER of your own, run it on the "
                 "other first. An ALTER moves a table's metadata time, from which the rollback "
-                "compares the old table's deletes, so then check by hand that each delete since "
-                f"the swap is on both loom.{new} and loom.{old_name} ({_QUERY_LOG}; run on one "
-                f"what it lacks), and run "
+                "compares the old table's deletes, so then check by hand that each delete or "
+                f"update since {_CHECKS_FROM} is on both loom.{new} and loom.{old_name} "
+                f"({_QUERY_LOG}; run on one what it lacks), and run "
                 f"{self.resume(self.a.since, exchanged, history_checked=True)} before an erasure "
                 "runs"
             )
@@ -1313,11 +1330,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument(
         "--history-checked",
         action="store_true",
-        help="with --rollback: each delete since the swap was checked by hand to be on both "
-        "tables; with --yes on a swapped table: what its refusal names to check or run again "
-        "by hand is done or will be, after the steps where there are some: the old table's "
-        "deletes after an ALTER that changed a column, the live table's deletes "
-        "`system.mutations` may have dropped",
+        help="with --rollback: each delete or update since the time the swapping run's "
+        "`swap:` line says its checks cover from was checked by hand to be on both tables; "
+        "with --yes on a swapped table: those its column refusal names were checked by hand "
+        "to be on both tables, and the live table's deletes `system.mutations` may have "
+        "dropped will be run again by hand after the steps",
     )
     ap.add_argument("--restart", action="store_true", help="drop a twin left by an earlier run")
     ap.add_argument("--batch-rows", type=int, default=500_000)

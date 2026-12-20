@@ -751,15 +751,16 @@ Upgrading to the first release after 1.4 does not roll: it is
    dropped, when a Replicated new layout's oldest listed mutation id is not `0000000000`
    (one dropped or killed), and when the old table was altered since that creation, as a
    setting lowered and raised again leaves it. Check by hand that each erasure since the
-   swap reached both tables (`system.query_log` lists the statements each took while its
-   TTL keeps them, each node its own: on a cluster read
-   `clusterAllReplicas('<cluster>', system.query_log)`), then run the command its `next:`
-   line names with `--history-checked`, which a resume it names later keeps, or restore a
-   backup taken before the upgrade; after its exchange keep the rollback copy, which alone
-   holds the rows written since the swap. Otherwise its first check refuses (exit 3), on a
-   `--since` resume too, and a later one stops it (exit 6). Its `next:` line names the
-   `ALTER TABLE` statements to run (once it has exchanged, a delete on the live table
-   again too, for the rows a copy back wrote after it), the wait for the new layout's
+   time the swapping run's `swap:` line says its checks cover from reached both tables
+   (`system.query_log` lists the statements while its TTL keeps them, each under the name
+   its table had when it ran, which the exchange swapped, and each node its own: on a
+   cluster read `clusterAllReplicas('<cluster>', system.query_log)`), then run the command
+   its `next:` line names with `--history-checked`, which a resume it names later keeps, or
+   restore a backup taken before the upgrade; after its exchange keep the rollback copy,
+   which alone holds the rows written since the swap. Otherwise its first check refuses
+   (exit 3), on a `--since` resume too, and a later one stops it (exit 6). Its `next:` line
+   names the `ALTER TABLE` statements to run (once it has exchanged, a delete on the live
+   table again too, for the rows a copy back wrote after it), the wait for the new layout's
    mutations, and the command to run then. A statement on the old layout's copy is
    accepted while its merges are stopped and runs once the rollback starts them; a
    rollback that could not start them exits 7 and names the `SYSTEM START MERGES` to run
@@ -781,9 +782,12 @@ Upgrading to the first release after 1.4 does not roll: it is
    steps, while `system.mutations` may have dropped one of the live table's deletes;
    `--history-checked` then runs it once those are checked by hand, from the times on the
    swapping run's `swap:` line (the server's, with the date), as its `next:` line says.
-   After another ALTER since the swap (an index, a setting, a TTL), make those checks and
-   pass `--history-checked` too. On a table without steps, run again by hand each delete
-   the live table took between that line and the interruption.
+   Another ALTER since the swap (an index, a setting, a TTL, a column's comment) moves that
+   time with no column difference, and the run does not refuse: it logs the time it reads
+   from, and when that is later than the exchange time on the `swap:` line, check by hand
+   that each delete or update since the time that line says its checks cover from is on
+   both tables. On a table without steps, run again by hand each delete the live table
+   took between that exchange time and the interruption.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by
