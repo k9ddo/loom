@@ -11778,7 +11778,32 @@ in ClickHouse as before.
      check N's readers against both shapes; the mixed-version gate does not check this
      rule.
 
-560. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+560. **`search.query`'s literal filters, with `contains` in place of `phrase`**
+     (`contains`, `contains_whole`, `match`, `uri_prefix`, `literal` and
+     `min_similarity` on `search.query`, `literal` on `knowledge.search`; no migration;
+     nothing stored). N applies the filters in the knowledge section and `contains` in the
+     conversation section, and reports the other sections skipped as `filtered_out`. N-1
+     answers as though the new fields were not sent: it serves every section unfiltered
+     and names them in `ignored_args`, on which the Python, TypeScript, Go, Ruby and Rust
+     SDKs raise their not-applied error for `contains`, `contains_whole`, `match` and
+     `uri_prefix` (`APPLIED_FIELDS`); the Java and .NET SDKs return the rows as served.
+     N-1 also ranks without the literal leg and applies the deployment's similarity
+     floor, naming `literal` and `min_similarity` there, which no SDK raises on: they
+     change the order and the floor, not which text a hit holds. `phrase` is gone from N,
+     which serves a call that sends it without it and names it in `ignored_args` with
+     `did_you_mean` `contains`, while N-1 still lists the conversation turns that hold it.
+     So while both builds serve, a call with `phrase` answers its conversation section
+     filtered on N-1 and unfiltered on N, and one with `contains` the other way round; the
+     op is experimental and the release notes name the break. A `page` call N-1 answered
+     under a literal filter, which it ignored, reads on N with the memory section skipped.
+     A `knowledge.search` cursor's digest holds `literal` only when it is not `off`, so
+     each build refuses with `CURSOR_FILTERS_CHANGED` the cursor the other issued under
+     `literal: "auto"`, while a request without it pages across both. After a rollback
+     N-1 ignores the fields again and reads `phrase`. `tests/unit/test_loom_search_literal.py`
+     and `tests/unit/test_knowledge_literal_leg.py` check N's side, and the mixed-version
+     gate checks the filters and `phrase` across both builds (`literal_filters_across`).
+
+561. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `306_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
      Postgres migration `131_absorb_copies.sql`; the transfer kind `absorb`; the op
