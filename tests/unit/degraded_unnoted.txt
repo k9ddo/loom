@@ -332,8 +332,7 @@ server/llm/cache.py::wrap_scoped::1                                             
 server/llm/fallback.py::FallbackLLMClient.complete::1                                  full_answer_fallback  # the secondary model answers in full; complete notes fallback_model_answered once it has
 server/llm/fallback.py::FallbackLLMClient.complete::2                                  telemetry  # the fallback metric; the answer and its note stand
 server/llm/identity.py::_kept_read::1                                                  full_answer_fallback  # the kept copy names the same identity; both change only on re-registration
-server/llm/openai.py::learn_from_refusal::1                                            noted_by_caller  # False sends the 400 on: OpenAILLMClient._read raises it in _raise_for_status
-server/llm/openai.py::resend_starved::1                                                noted_by_caller  # False leaves the 400 to learn_from_refusal, which sends it on
+server/llm/openai.py::_error_body::1                                                   noted_by_caller  # None sends the 400 on: OpenAILLMClient._read raises it in _raise_for_status
 server/memory/app/amend.py::_mirror_start::1                                           write
 server/memory/app/apply.py::_mirror::1                                                 write
 server/memory/app/apply.py::apply_one::1                                               write

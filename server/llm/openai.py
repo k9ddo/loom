@@ -129,13 +129,21 @@ def effort_for(model: str, wanted: str = "") -> str:
     return wanted or floor
 
 
+def _error_body(r: httpx.Response) -> Any:
+    """The decoded body of a 400, which the refusal readers learn from; None for any
+    other status or a body that is not JSON."""
+    if r.status_code != 400:
+        return None
+    try:
+        return r.json()
+    except Exception:  # noqa: BLE001 — an undecodable 400 teaches nothing; the caller raises it
+        return None
+
+
 def learn_from_refusal(wire: Wire, model: str, r: httpx.Response, payload: dict[str, Any]) -> bool:
     """Whether a 400 taught something about the model (the call is then re-sent)."""
-    if r.status_code != 400:
-        return False
-    try:
-        body = r.json()
-    except Exception:  # noqa: BLE001 — an undecodable body is not a refusal
+    body = _error_body(r)
+    if body is None:
         return False
     if traits.learn_output_limit(model, body):
         return True
@@ -168,13 +176,8 @@ def resend_starved(
     that returns None, because `payload` already had the room. The rule is in
     server/llm/traits.py."""
     cap_field = wire.cap_field(payload)
-    if r.status_code != 400 or cap_field is None:
-        return False
-    try:
-        body = r.json()
-    except Exception:  # noqa: BLE001 — an undecodable body is not a refusal
-        return False
-    if not traits.starved_error(body):
+    body = _error_body(r)
+    if cap_field is None or body is None or not traits.starved_error(body):
         return False
     traits.note_starved(model, 0, reasoned=True)
     room = traits.starved_cap(model, cap, int(payload[cap_field]))
