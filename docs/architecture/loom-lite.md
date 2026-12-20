@@ -133,15 +133,14 @@ can stop both when it receives Ctrl-C.
     chooses its provider. A directory Lite has served can hold an LLM saved in Models &
     keys, which its store keeps and a start does not read. Once written, the preset
     chooses one, so a repeated start keeps the file's edits and the model it names. When
-    the variable writes nothing, the start says so, unless the local provider runs
-    with the preset's lines: every preset key is set, whatever its value, in the
-    environment or in the settings file Lite reads, and the `LOOM_LLM_PROVIDER` that
-    wins (the environment's, else the file's) reads as `local`. The preset written into
-    the file sets them all, and so do the lines set in the environment where Lite says
-    to set them when `LOOM_ENV_FILE` is empty. A bare `LOOM_LLM_PROVIDER=local`, in the
-    environment or in that file, gets the note: that provider runs without the preset's
-    other lines. The note names the option, or, with `LOOM_ENV_FILE` naming another
-    file or empty, that setting.
+    the variable writes nothing, the start says so, unless the local provider runs with
+    the preset's lines: every preset key is set, whatever its value, in the environment
+    or in the settings file Lite reads. The preset written into the file sets them all,
+    and so do the lines set in the environment where Lite says to set them when
+    `LOOM_ENV_FILE` is empty. A bare `LOOM_LLM_PROVIDER=local`, in the environment or in
+    that file, gets the note: that provider runs without the preset's other lines. The
+    note names the option, or, with `LOOM_ENV_FILE` naming another file or empty, that
+    setting.
   - **The question.** With neither the option nor the variable, that first start asks,
     on a terminal, while Ollama answers `http://localhost:11434/api/version` and Lite
     reads the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A
@@ -152,12 +151,12 @@ can stop both when it receives Ctrl-C.
     every start would ask again. Nor is a start with `--stop-on-stdin-close`, whose
     standard input is its caller's stop request, even on a terminal.
   - **The environment's LLM.** A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` the environment
-    sets to another LLM wins over `loom.env`. That a name spelled in another letter case
-    wins too follows the server's current load order, not a design. With the variable,
-    the start names the variable to unset, then the option to start with, or, with
-    `LOOM_ENV_FILE` naming another file or empty, that setting. The option refuses
-    (exit 2) ahead of the `LOOM_ENV_FILE` refusal below, since the preset's lines in any
-    file would lose to it.
+    sets to another LLM wins over `loom.env`, also when its name is spelled in another
+    letter case: the server loads its settings before it copies `loom.env` into its
+    environment. With the variable, the start names the variable to unset, then the
+    option to start with, or, with `LOOM_ENV_FILE` naming another file or empty, that
+    setting. The option refuses (exit 2) ahead of the `LOOM_ENV_FILE` refusal below,
+    since the preset's lines in any file would lose to it.
   - **Another settings file.** Lite edits only the directory's own file. With
     `LOOM_ENV_FILE` naming another file, or empty, a write the option or the variable
     asks for refuses and prints the lines. The option refuses whatever that file or

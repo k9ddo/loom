@@ -562,13 +562,12 @@ option. A directory Lite has served can hold an LLM saved in Models & keys, whic
 start does not read, so there the variable and `local_llm` write nothing. When they
 write nothing, Lite prints a note naming the `--local-llm ollama` option, or
 `LOOM_ENV_FILE` when that names another file or is empty (in `lite.log` for a Lite the
-SDK starts), unless every line of the preset is set, with its value or one you edited,
-in Lite's environment or in the settings file Lite reads, and the `LOOM_LLM_PROVIDER`
-that wins (the environment's, else the file's) reads as `local`. The preset written
-into `loom.env` sets them all, and so do the lines you set in the environment where
-Lite says to set them when `LOOM_ENV_FILE` is empty. A bare `LOOM_LLM_PROVIDER=local`,
-in the environment or in that file, gets the note: that provider runs without the
-preset's other lines. Since Lite's environment wins over `loom.env`, a
+SDK starts), unless Lite runs the local provider and every line of the preset is set,
+with its value or one you edited, in Lite's environment or in the settings file Lite
+reads. The preset written into `loom.env` sets them all, and so do the lines you set in
+the environment where Lite says to set them when `LOOM_ENV_FILE` is empty. A bare
+`LOOM_LLM_PROVIDER=local`, in the environment or in that file, gets the note: that
+provider runs without the preset's other lines. Since Lite's environment wins over `loom.env`, a
 `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` set there to another LLM stops a start given the
 option with exit 2, and the variable writes nothing; both then name that variable to
 unset, and the variable's note says to start with the option after, or names

@@ -397,6 +397,8 @@ def test_ephemeral_refuses_another_local_llm_before_it_starts_anything(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     started = _ephemeral(monkeypatch)
+    # Its scratch directory would be made here, so an empty directory shows none was.
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     with pytest.raises(ValueError, match="local_llm takes 'ollama' or 'off'"):
         with lite.ephemeral(local_llm="llama"):  # type: ignore[arg-type]
             pass
