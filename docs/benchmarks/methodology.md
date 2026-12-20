@@ -988,8 +988,8 @@ read per-category results and the stable-only pair.
 ## Fake providers make scores meaningless
 
 CI runs `LOOM_EMBEDDING_MODEL=fake-ngram-1024` and `LOOM_LLM_PROVIDER=fake`; the stock
-`.env` of a checkout and of the released stack embeds with `local` and keeps the fake
-LLM. The fake embedder (`server/embedding/fake.py`) hashes character
+`.env` of a checkout and of the released stack embeds with `local` and keeps
+the fake LLM. The fake embedder (`server/embedding/fake.py`) hashes character
 trigrams into buckets, so similarity tracks spelling, not meaning. The fake LLM
 (`server/llm/fake.py`) returns shaped JSON keyed off an anchor phrase, so pipelines run
 without extracting anything real. Under them:
