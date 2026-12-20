@@ -325,8 +325,8 @@ async def save(
     m: Machine, *, by: str, active: bool, ch: Any = None, replaces: str | None = None
 ) -> None:
     """Save bot `m`. Under Postgres, `replaces` is the org of the row of its name the caller
-    read, which the save may delete, and Moved when another org holds the name (an absorb
-    landed it since); ClickHouse keys a bot by its name alone."""
+    read, which the save may delete, and it raises Moved when another org holds the name
+    (an absorb landed it since); ClickHouse keys a bot by its name alone."""
     row = {
         **m,
         "platform_admin": int(m.get("platform_admin", False)),

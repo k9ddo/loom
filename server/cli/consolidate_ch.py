@@ -53,7 +53,8 @@ BOTS = "machine_identities"
 IDENTITY_LAST: tuple[str, ...] = (
     # A bot's roles are on its own row (`ns_roles`) and it needs no org directory entry
     # to mint a token, so a bot copied early would reach the orgs' content still landing.
-    # First, right after the read of the names other orgs' bots hold here (`absorb_all`).
+    # First, after the read of the names other orgs' bots hold here and `Absorb.commit`,
+    # which runs between that read and this copy (`absorb_all`).
     BOTS,
     "service_accounts",
     "principal_groups",
@@ -357,9 +358,9 @@ def absorb_all(a: Absorb) -> AbsorbReport:
 
     def before_identity() -> None:
         if BOTS in names:
-            # Read right before the bot copy, and once for it and `commit`: a name another
-            # org's bot took here since an earlier read would otherwise be copied over,
-            # under the newest row the name keeps.
+            # Read once for the bot copy and `commit`, which runs between this read and the
+            # bot copy: a name another org's bot took here since an earlier read would
+            # otherwise be copied over, under the newest row the name keeps.
             a.held = held_bots(dst, a.target.database, a.orgs)
             a.filters[BOTS] = bot_filter(a.source.database, a.orgs, a.held)
         if a.commit is not None:

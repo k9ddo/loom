@@ -1,17 +1,18 @@
 """An absorb's Postgres copy between two databases of the test's own (LOOM_PG_DSN), each
-migrated from empty: a repository token, a document source's credential and webhook secret
-and a push source's secret land sealed under this deployment's root, a source's crawl
-approval is cleared, the org's repositories are marked changed under this deployment's
-sequence, a machine identity whose name another org holds here stays behind, one
-another org saved here while the copy ran refuses its commit, and a save that waited on the
-copy refuses a name the copy brought; the org's grants, groups with their members and collection tree land in this deployment's heads as
-the source held them, revoked, pending and deleted rows too, and so do its corrections; the token revocations of the
-org and its bots land past this deployment's revocation counter; a value
-the source's root does not open refuses the copy and leaves nothing of it; a run that
-finds a copy an earlier run committed takes it while the source matches what the copy
-recorded, whatever this deployment wrote since, and refuses, deleting nothing on either
-side, once the source wrote since; and rows of the org that no absorb copy wrote refuse
-(`server/cli/consolidate_pg.py`, `absorb_postgres`)."""
+migrated from empty: a repository token, a document source's credential and webhook
+secret and a push source's secret land sealed under this deployment's root, a source's
+crawl approval is cleared, the org's repositories are marked changed under this
+deployment's sequence, a machine identity whose name another org holds here stays
+behind, one another org saved here while the copy ran refuses its commit, and a save
+that waited on the copy refuses a name the copy brought; the org's grants, groups with
+their members and collection tree land in this deployment's heads as the source held
+them, revoked, pending and deleted rows too, and so do its corrections; the token
+revocations of the org and its bots land past this deployment's revocation counter; a
+value the source's root does not open refuses the copy and leaves nothing of it; a run
+that finds a copy an earlier run committed takes it while the source matches what the
+copy recorded, whatever this deployment wrote since, and refuses, deleting nothing on
+either side, once the source wrote since; and rows of the org that no absorb copy wrote
+refuse (`server/cli/consolidate_pg.py`, `absorb_postgres`)."""
 
 from __future__ import annotations
 

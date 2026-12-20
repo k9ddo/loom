@@ -191,8 +191,8 @@ migrate` would refuse a database that records no authority yet.
   and a sum of `hashtextextended` over its row's text, rendered in fixed session forms on
   both sides.
 - Not copied: the migration ledger (the target's own), the process leases and heartbeats
-  (`instances`, `cell_heartbeats`), and the cell tables, which a deployment that is not a cell leaves empty (the move refuses
-  one that is not empty).
+  (`instances`, `cell_heartbeats`), and the cell tables, which a deployment that is not a
+  cell leaves empty (the move refuses one that is not empty).
 
 ## The switch to Postgres
 
@@ -236,13 +236,13 @@ instead of replacing:
 
 - **Which tables.** Every table with an `org` column the live schema has, read from
   `system.columns`, as an org's erasure reads them, except `NOT_CARRIED`: the move's own
-  records, leases and claims of the source's processes, caches, request replays,
-  sign-in sessions, the governance outbox and the grants to SQL users. A grant names a
-  ClickHouse user, which this deployment's ClickHouse may hold under the same name for
-  someone else, so the operator grants each again here. The outbox's records of removals serve
-  restores of the source's own backups and are read in its commit order: a back-dated row
-  would land behind this deployment's reads, and a restore here holds none of the orgs'
-  rows from before the absorb. A KeeperMap table holds only leases and is skipped.
+  records, leases and claims of the source's processes, caches, request replays, sign-in
+  sessions, the governance outbox and the grants to SQL users. A grant names a ClickHouse
+  user, which this deployment's ClickHouse may hold under the same name for someone else,
+  so the operator grants each again here. The outbox's records of removals serve restores
+  of the source's own backups and are read in its commit order: a back-dated row would
+  land behind this deployment's reads, and a restore here holds none of the orgs' rows
+  from before the absorb. A KeeperMap table holds only leases and is skipped.
 - **Appending.** The orgs are new here (`held_orgs` refuses one this deployment holds),
   so their rows collide with none: ids are random, every content key starts with `org`,
   and accounts are rows of their org. Each source partition's rows of the orgs are read
@@ -301,20 +301,19 @@ instead of replacing:
   without the source's secret leaves those values out, and its unit's record says so
   (`UNSEALED`): a later pass with the secret copies the unit again until the Postgres copy
   commits; from then on the orgs are served here, so the unit keeps how it was copied and
-  the pass names its table, whose credentials are set again here. A bot is
-  keyed by name across the deployment, so one is copied only under a name no other org's
-  bot holds here, and never one that wields platform_admin, which reaches every org, each
-  judged by the version of it a read with `FINAL` keeps on the source: an older version of
-  a bot since made an admin, or moved to another org, stays behind too. A held document
-  value's key (`knowledge_held_items.match_hmac`) is an HMAC under the source's hold key,
-  and the placeholders in the copied text and the row's ids derive from it, so the rows
-  land as the source wrote them, the value sealed again: a later write of the same value
-  here is keyed under this deployment's hold key, does not meet the source's decision on
-  it (released or purged), and holds it again. Values derived
-  from the org's name (person tags, personal collection names, suppression hashes,
-  `audit_log.row_hash`) stay valid because the org keeps its name; renaming an org on the
-  way in would have to recompute each of them, so a rename goes through
-  `loom instance merge`.
+  the pass names its table, whose credentials are set again here. A bot is keyed by name
+  across the deployment, so one is copied only under a name no other org's bot holds here,
+  and never one that wields platform_admin, which reaches every org, each judged by the
+  version of it a read with `FINAL` keeps on the source: an older version of a bot since
+  made an admin, or moved to another org, stays behind too. A held document value's key
+  (`knowledge_held_items.match_hmac`) is an HMAC under the source's hold key, and the
+  placeholders in the copied text and the row's ids derive from it, so the rows land as
+  the source wrote them, the value sealed again: a later write of the same value here is
+  keyed under this deployment's hold key, does not meet the source's decision on it
+  (released or purged), and holds it again. Values derived from the org's name (person
+  tags, personal collection names, suppression hashes, `audit_log.row_hash`) stay valid
+  because the org keeps its name; renaming an org on the way in would have to recompute
+  each of them, so a rename goes through `loom instance merge`.
 - **Passes and the cutover.** Each attached partition is recorded in `move_partitions`
   under the absorb's id with the source's part set and a digest of the run's orgs. The id
   is `*` for a run that brings every org the source holds, whether it names them or not,
@@ -384,32 +383,31 @@ instead of replacing:
   or holds other orgs (`consolidate_ch.Diverged`). Rows of the orgs here with no such row
   refuse the copy: no absorb copy wrote them. A ClickHouse unit recorded before the commit
   whose source parts changed stands while the orgs' rows read as its record keeps them,
-  read with FINAL where the engine's merges collapse rows: a merge, and the org `''`
-  marks a stopped source's refreshable views still append each minute, leave them so. That
-  read hashes each aggregate state by its result (`move_ch.row_hash`), which no merge order
-  changes. A `uniqCombined` sketch may read the same after a row folds in, and
-  `quantiles` and `quantilesTDigest`, which sample, are left out, so each table that
-  stores one also stores a column every write to it raises (a `count`, a version
-  watermark, a document count, the SLI roll-up's `requests`), and no table those views
-  append to sums a float (`tests/unit/test_deployment_move.py`).
-  Once they read otherwise, it stands while the source took no write there: a TTL
-  deletion changes them but raises no part's block number or mutation version
-  (`Partition.mark`, kept in the unit's record), so the unit is recorded again as it
-  reads; one the source wrote to refuses alike. In a table a refreshable view appends
-  to, its views raise the marks with org `''` rows each minute, stopped or not, so a unit
-  whose orgs' rows only fell in number, as a TTL deletes them, stands whatever its marks;
-  one whose rows grew or changed in place took a write of the orgs and diverged. A unit of an identity or
-  originals table no run recorded (the run stopped before it) lands beside what this
-  deployment wrote of the orgs since the commit, such as the link a sign-in here writes:
-  nothing here is deleted, and a staged partition is attached unless every row of it is
-  here already (a run that stopped between its attach and its record). A content unit no
-  run recorded refuses: the run that committed copied every content unit before it. The
-  row also refuses a pass while the source serves. This deployment's own workers write the
-  orgs' vector index and postings state (`chunk_vector_state`) from the chunks the
-  ClickHouse passes landed, before the copy and after it (`WORKER_STATE`): the copy writes
-  the source's row over theirs where both hold its key, as it matches the ClickHouse rows
-  the passes copied, keeps the rest, and the finding of rows here does not read that
-  table.
+  read with FINAL where the engine's merges collapse rows: a merge, and the org `''` marks
+  a stopped source's refreshable views still append each minute, leave them so. That read
+  hashes each aggregate state by its result (`move_ch.row_hash`), which no merge order
+  changes. A `uniqCombined` sketch may read the same after a row folds in, and `quantiles`
+  and `quantilesTDigest`, which sample, are left out, so each table that stores one also
+  stores a column every write to it raises (a `count`, a version watermark, a document
+  count, the SLI roll-up's `requests`), and no table those views append to sums a float
+  (`tests/unit/test_deployment_move.py`). Once they read otherwise, it stands while the
+  source took no write there: a TTL deletion changes them but raises no part's block
+  number or mutation version (`Partition.mark`, kept in the unit's record), so the unit is
+  recorded again as it reads; one the source wrote to refuses alike. In a table a
+  refreshable view appends to, its views raise the marks with org `''` rows each minute,
+  stopped or not, so a unit whose orgs' rows only fell in number, as a TTL deletes them,
+  stands whatever its marks; one whose rows grew or changed in place took a write of the
+  orgs and diverged. A unit of an identity or originals table no run recorded (the run
+  stopped before it) lands beside what this deployment wrote of the orgs since the commit,
+  such as the link a sign-in here writes: nothing here is deleted, and a staged partition
+  is attached unless every row of it is here already (a run that stopped between its
+  attach and its record). A content unit no run recorded refuses: the run that committed
+  copied every content unit before it. The row also refuses a pass while the source
+  serves. This deployment's own workers write the orgs' vector index and postings state
+  (`chunk_vector_state`) from the chunks the ClickHouse passes landed, before the copy and
+  after it (`WORKER_STATE`): the copy writes the source's row over theirs where both hold
+  its key, as it matches the ClickHouse rows the passes copied, keeps the rest, and the
+  finding of rows here does not read that table.
 - **Which Postgres tables.** Every Postgres org table has one class, checked against the
   erasure's list: carried, each sealed value sealed again under this deployment's root
   (the registry's columns, and those of the repository and document-source registries,
@@ -493,23 +491,24 @@ instead of replacing:
   revocation copy take one read of the names other orgs' bots hold here
   (`consolidate_ch.Absorb.held`), so both leave out the same source bots. An org admin
   removal counts for every org its key starts with, as an org name kept from before the
-  DNS-label rule may hold `/`. A key this deployment revokes already keeps both revocations: outright when
-  either is, else the later cutoff, and the later expiry. A lapsed row here is replaced by
-  the source's under a version past it, so its outright revocation or later cutoff does not
-  come back. A cutoff that names neither is copied: it ends only tokens issued before it,
-  in every org here, and an issuer both deployments trust signs tokens that verify here
-  too. A token id of Loom's form is copied when it lapses, as it revokes nothing else here
-  and an org's own issuer may mint one: Loom revokes a token id until the token's own
-  expiry, so a key of that form that never lapses, a subject revoked with no expiry, is
-  taken as a subject (an issuer may give a person an undashed UUID) and refuses as below;
-  one an operator revoked until a given time is copied, and lapses then. Both copies leave
-  their reason and revoker behind, as this deployment's org admins list such rows. An `sa:` subject of no bot the absorb carries is
-  a token the source minted or another org's bot here, so it stays behind. A subject
-  revoked outright that names no org (a person, by an operator or by SCIM, or another
-  issuer's token id) spans the source deployment: every pass refuses, naming each such
-  subject, until this deployment revokes it outright too, in the same case, as the token
-  gates match a key exactly; that revokes it in every org here. A copy would make that
-  decision for this deployment's other orgs, and leaving the row behind would let the
+  DNS-label rule may hold `/`. A key this deployment revokes already keeps both
+  revocations: outright when either is, else the later cutoff, and the later expiry. A
+  lapsed row here is replaced by the source's under a version past it, so its outright
+  revocation or later cutoff does not come back. A cutoff that names neither is copied: it
+  ends only tokens issued before it, in every org here, and an issuer both deployments
+  trust signs tokens that verify here too. A token id of Loom's form is copied when it
+  lapses, as it revokes nothing else here and an org's own issuer may mint one: Loom
+  revokes a token id until the token's own expiry, so a key of that form that never
+  lapses, a subject revoked with no expiry, is taken as a subject (an issuer may give a
+  person an undashed UUID) and refuses as below; one an operator revoked until a given
+  time is copied, and lapses then. Both copies leave their reason and revoker behind, as
+  this deployment's org admins list such rows. An `sa:` subject of no bot the absorb
+  carries is a token the source minted or another org's bot here, so it stays behind. A
+  subject revoked outright that names no org (a person, by an operator or by SCIM, or
+  another issuer's token id) spans the source deployment: every pass refuses, naming each
+  such subject, until this deployment revokes it outright too, in the same case, as the
+  token gates match a key exactly; that revokes it in every org here. A copy would make
+  that decision for this deployment's other orgs, and leaving the row behind would let the
   person sign in here again. The refusal offers waiting for the source's revocations to
   lapse only when each of them does.
 
