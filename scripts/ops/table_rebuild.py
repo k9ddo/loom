@@ -424,6 +424,7 @@ class Rebuild:
     def __init__(self, ch: Any, args: argparse.Namespace) -> None:
         self.ch, self.a = ch, args
         self.t = args.table
+        self.run_line = f"python -P -m scripts.ops.table_rebuild --table {self.t}"
         self.twin, self.pre = self.t + tr.TWIN_SUFFIX, self.t + tr.PRE_SUFFIX
         self.file, self.stmt = tr.find_target(self.t, Path(args.migrations_dir))
         self.steps = tr.find_steps(self.t, self.file, Path(args.migrations_dir))
@@ -755,7 +756,7 @@ class Rebuild:
         `--history-checked` when this run was given it or the step asks for it."""
         flags = f" --since {since}" if exchanged else ""
         flags += " --history-checked" if history_checked or self.a.history_checked else ""
-        return f"`python -P -m scripts.ops.table_rebuild --table {self.t} --rollback{flags} --yes`"
+        return f"`{self.run_line} --rollback{flags} --yes`"
 
     def started_merges(self) -> str:
         """The start of the live table's merges, which a rollback could not start, as the
@@ -889,7 +890,7 @@ class Rebuild:
             + ("" if left else self.rerun_live)
             + tr.guidance(
                 self.t,
-                f"python -P -m scripts.ops.table_rebuild --table {self.t}",
+                self.run_line,
                 None if live is None else live == self.target,
                 None if twin is None else twin == self.target,
                 None if pre is None else pre == self.target,

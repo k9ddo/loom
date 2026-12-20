@@ -56,9 +56,10 @@ def otel_table(name: str) -> str:
     return f"{quote(otel_database())}.{name}"
 
 
-def quote(name: str) -> str:
-    """A database name as SQL spells it: bare when it is a plain identifier."""
-    return name if _PLAIN.fullmatch(name) else f"`{name}`"
+def quote(name: str, mark: str = "`") -> str:
+    """A database name as SQL spells it: bare when it is a plain identifier, else between
+    `mark`s (a double quote where the text around it uses backticks)."""
+    return name if _PLAIN.fullmatch(name) else f"{mark}{name}{mark}"
 
 
 def physical(db: str) -> str:

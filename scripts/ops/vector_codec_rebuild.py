@@ -444,7 +444,7 @@ def tied_failure(table: str, n: int) -> str:
     return (
         f"GATE FAILED: {n} key(s) of loom.{table} hold more than one row at their newest "
         "version, and FINAL can keep a different one of them in the twin; no swap. Inside the "
-        f"window run OPTIMIZE TABLE loom.{table} FINAL, then rerun with --restart"
+        f"window run OPTIMIZE TABLE {tr.statement_db()}.{table} FINAL, then rerun with --restart"
     )
 
 

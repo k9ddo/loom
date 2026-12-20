@@ -66,15 +66,6 @@ TWIN_SUFFIX = "_rebuild"
 PRE_SUFFIX = "_pre_rebuild"  # the old table after the tool's swap, kept for rollback
 
 
-def statement_db() -> str:
-    """The configured database as a statement the tools print for the operator names it:
-    bare when it is a plain identifier, else in double quotes, since the line that prints
-    a statement wraps it in backticks. The tools' own statements say `loom.`, which their
-    client maps there."""
-    name = ch_names.database()
-    return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) else f'"{name}"'
-
-
 TOOL = "scripts/ops/table_rebuild.py"
 
 _DIRECTIVE_RE = re.compile(
@@ -99,6 +90,14 @@ class Layout:
 
     sorting_key: str
     partition_key: str
+
+
+def statement_db() -> str:
+    """The configured database as a statement the tools print for the operator names it:
+    bare when it is a plain identifier, else in double quotes, since the line that prints
+    a statement wraps it in backticks. The tools' own statements say `loom.`, which their
+    client maps there."""
+    return ch_names.quote(ch_names.database(), mark='"')
 
 
 def declared_tables(sql: str) -> list[str]:

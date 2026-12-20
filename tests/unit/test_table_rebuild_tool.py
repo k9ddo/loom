@@ -188,9 +188,10 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
         pauses.append(s)
         ch.command(*_erasure_step(_gone(erasure.run_lightweight_delete, "e"), saga="s1"))
 
-    monkeypatch.setattr(tool.time, "sleep", erased_meanwhile)
     argv = ["--table", "e", "--settle-s", "0", "--migrations-dir", str(mig), "--rollback"]
-    assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED and pauses == [0]
+    with monkeypatch.context() as m:
+        m.setattr(tool.time, "sleep", erased_meanwhile)
+        assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED and pauses == [0]
     out = capsys.readouterr().out
     assert "1 delete(s) or update(s) ran on loom.e and not on loom.e_pre_rebuild" in out
 
@@ -213,7 +214,6 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
         for t, s in zip(("e_pre_rebuild", "e"), statements, strict=True)
     ] == [True, True]
     assert step.endswith("--table e --rollback --since 1 --yes` before an erasure runs")
-    monkeypatch.undo()
     for statement in statements:  # done before the resume, as the step's wait asks
         ch.command(f"{statement} SETTINGS mutations_sync = 2")
     assert tool.main([*argv, "--since", "1", "--yes"], ch=ch) == tool.OK
@@ -2089,14 +2089,13 @@ def test_the_statements_a_next_step_names_name_the_configured_database(
         "run `SYSTEM START MERGES loom_b.code_test_facets`; then "
     )
     # A swap that missed a delete the old table took names it for the live table.
-    monkeypatch.setattr(tool.Rebuild, "check_swapped", lambda job: tool.POSTCONDITION)
     ch = _ErasedAtExchange([(_ERASED, 1)], [], code_test_facets=_table(OLD, 5))
-    assert _run(ch, "--yes") == tool.POSTCONDITION
+    with monkeypatch.context() as m:
+        m.setattr(tool.Rebuild, "check_swapped", lambda job: tool.POSTCONDITION)
+        assert _run(ch, "--yes") == tool.POSTCONDITION
     assert _next(capsys.readouterr().out).startswith(
         f"run `ALTER TABLE loom_b.code_test_facets {_RAN}`"
     )
-    monkeypatch.undo()
-    monkeypatch.setattr(settings, "ch_database", "loom_b")
     # A resume whose live listing may be cut asks for each delete the live table may lack.
     ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(OLD, 5))
     ch.t["code_test_facets_pre_rebuild"]["engine_full"] = f"{_KEEPS}100"

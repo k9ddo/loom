@@ -416,6 +416,11 @@ def test_the_statements_a_next_step_names_name_the_configured_database(
     assert _run(ch, "--yes") == tr.GATE_FAILED
     step = json.loads(capsys.readouterr().out.rsplit("summary ", 1)[1])["next"]
     assert "run DROP TABLE loom_b.memory_chunks_rebuild SYNC" in step
+    # Keys tied at their newest version name the merge that settles them.
+    ch = _CH(memory_chunks=_live())
+    ch.cons_first, ch.cons, ch.tied = [], (1, 0, 0), 2
+    assert _run(ch, "--yes") == tr.GATE_FAILED
+    assert "OPTIMIZE TABLE loom_b.memory_chunks FINAL" in capsys.readouterr().out
 
 
 def test_a_twin_older_than_a_plain_live_table_is_a_leftover() -> None:
