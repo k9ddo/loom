@@ -1372,9 +1372,7 @@ class Rebuild:
         if self.merges_failed:
             # A delete the old table took while its merges were stopped runs only once they
             # start: until then its rows stay readable.
-            self.next_step = (
-                f"run `SYSTEM START MERGES loom.{self.t}`, then {self.resume(since, True)}"
-            )
+            self.next_step = f"{self.started_merges()}then {self.resume(since, True)}"
             log(
                 f"POSTCONDITION FAILED: the merges of loom.{self.t} did not start "
                 f"({self.merges_failed})"

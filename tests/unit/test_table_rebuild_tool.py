@@ -2085,7 +2085,7 @@ def test_a_rollback_whose_merges_did_not_start_fails_and_names_the_start(capsys:
     out = capsys.readouterr().out
     assert "ROLLED BACK:" not in out
     assert "the merges of loom.code_test_facets did not start (Code: 999." in out
-    start = "run `SYSTEM START MERGES loom.code_test_facets`, then "
+    start = "run `SYSTEM START MERGES loom.code_test_facets`; then "
     assert _next(out) == f"{start}{_ROLLBACK} --since 3 --yes`"
     ch.fail = False
     assert _run(ch, "--rollback", "--since", "3", "--yes") == tool.OK
