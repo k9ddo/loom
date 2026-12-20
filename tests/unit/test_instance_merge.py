@@ -422,7 +422,7 @@ def test_a_bundle_an_earlier_dry_run_fetched_may_be_named_with_from_bundle(
 
 
 @pytest.mark.usefixtures("lite_here")
-def test_a_refused_fetch_keeps_the_last_dry_run(
+def test_a_stray_bundle_refusal_keeps_the_last_dry_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imports: _Imports
 ) -> None:
     """A fetch refused by a bundle the last dry run's record names as the operator's leaves

@@ -255,7 +255,8 @@ def _prepare(src: Source, work: Path, map_text: str, token_file: Path | None) ->
     """Fetch the source's bundle into `work` and write the map and state beside it."""
     fetched = src.kind != "bundle"
     bundle = work / BUNDLE if fetched else Path(src.where)
-    # The refusals come before `work` changes: a refused run keeps the last dry run.
+    # These refusals come before `work` changes, so they keep the last dry run; the fetch
+    # replaces it.
     if not fetched:
         _bundle_orgs(src, bundle)
     elif not _last_fetched(work):  # else the clear removes the last fetch's files

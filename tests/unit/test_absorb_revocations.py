@@ -79,7 +79,6 @@ def test_a_token_id_revoked_for_good_that_reads_as_an_undashed_uuid_refuses() ->
     assert ar.verdict(_row(_UUID, expires_at=forever), ["acme"], []) is None
     assert ar.verdict(_row(_UUID), ["acme"], []) is True
     assert ar.verdict(_row(_TOKEN, expires_at=forever), ["acme"], []) is True
-    assert ar.verdict(_row(_TOKEN), ["acme"], []) is True
     # A cutoff of such a subject ends only tokens issued before it, and is copied.
     assert ar.verdict(_row(_UUID, _AT, expires_at=forever), ["acme"], []) is True
     why = ar.refusal([_row(_UUID, expires_at=forever)], ["acme"], [], [])

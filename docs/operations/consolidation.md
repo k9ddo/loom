@@ -8,8 +8,9 @@ lands orgs into ones that exist here, or under other names, and leaves their his
 behind; it runs the export and import below in one command.
 
 `loom instance export` writes one deployment's orgs into a bundle, and `loom instance
-import` lands the bundle in another deployment, by a plan the operator reviews first. Run both with the CLI where each deployment's servers
-run, with their settings, or ask the servers to run them
+import` lands the bundle in another deployment, by a plan the operator reviews first.
+Run both with the CLI where each deployment's servers run, with their settings, or ask
+the servers to run them
 ([from the dashboard, the API or the SDK](#from-the-dashboard-the-api-or-the-sdk)). To
 move a whole deployment onto other stores, see
 [moving a deployment to other stores](deployment-moves.md) instead.
@@ -68,8 +69,9 @@ to that deployment's type.
   of only the orgs to bring. `--namespace` brings only the namespaces it names.
 - **The map.** `--map FILE` adds namespace and subject rules ([the map](#the-map)), and
   the `--org` renames are added to it; a map entry that lands the same org elsewhere is
-  refused, as is a `FILE` at the work directory's `map.yaml`, which the merge writes. The plan refuses a name the target already holds and names the map entry
-  that settles it.
+  refused, as is a `FILE` at the work directory's `map.yaml`, which the merge writes.
+  The plan refuses a name the target already holds and names the map entry that
+  settles it.
 - **Settings.** The exporting child reads none of the target's `LOOM_` settings: Lite's
   come from its data directory, and `--from-env` names the one file the child reads,
   which holds the settings the source's servers run with.
@@ -82,10 +84,10 @@ to that deployment's type.
   with `clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI).
 - **The review.** `--apply` refuses a work directory whose dry run fetched from another
   source, or selected other orgs or another map, and the import refuses a plan whose
-  digest changed since. A dry run fetches the bundle again, replacing the one it kept,
-  and refuses before the fetch a `bundle` or `bundle.tar` in the work directory that the
-  last dry run's record does not name as fetched (a download a stopped run left
-  included); an apply that stopped part way resumes from the same bundle when run again
+  digest changed since. A dry run fetches the bundle again, replacing the one it kept.
+  It refuses before the fetch a `bundle` or `bundle.tar` in the work directory unless
+  the last dry run fetched its source there, such as a download a stopped run left. An
+  apply that stopped part way resumes from the same bundle when run again
   ([running it again](#running-it-again)).
 
 To merge several installations, run the command once for each. What a merge brings and
@@ -196,8 +198,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   each of the team's revocations lapses, the refusal says that waiting for them works too.
   A token id revoked for good that reads as an undashed UUID, which an issuer may give a
   person as a subject, is refused as a person is; revoking it here settles it either way.
-  A person's subject of 32 hex characters is copied as a token id, and revokes the person
-  in every org here, when it was revoked until a given time (until then) or is no UUID.
+  A person's subject of 32 lowercase hex characters is copied as a token id, and revokes
+  the person in every org here, when it was revoked until a given time (until then) or
+  is no UUID.
 - **What stays behind.** Tokens and sign-in sessions, which the source's keys signed:
   people sign in here again, and agents and bots take new tokens here. A bot whose name
   another org's bot holds here, or one that wields `platform_admin`, stays behind. Under
