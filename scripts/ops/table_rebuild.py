@@ -151,19 +151,20 @@ mutation id is not 0000000000 (one dropped or killed), or an old table altered
 since that creation, which a setting lowered and raised again leaves.
 `--history-checked` says each delete since the time the swapping run's `swap:`
 line says its checks cover from was checked by hand to be on both tables
-(`system.query_log` lists them while its TTL keeps them, each under the name its
-table had when it ran, which the exchange swapped, and each node its own: on a
-cluster read `clusterAllReplicas('<cluster>', system.query_log)`), and a
-resume its `next:` line names keeps it. Its first check refuses
+(`system.query_log` lists them while its TTL keeps them, each under the name
+its table had when it ran, which the exchange swapped, and each node its own:
+on a cluster read `clusterAllReplicas('<cluster>', system.query_log)`), and a
+resume its `next:` line names keeps it. The rollback's first check refuses
 (exit 3) and a later one stops it (exit 6), its `next:` line naming the
 statements to run (once it has exchanged, a delete on the old table again too,
 for the rows a copy back wrote after it), the wait on the new layout, and the
 same command again, with `--since` once it has exchanged. A lightweight update
 shows only as a patch part the live table gains after the run starts, so a
-resume does not see one from before it started. A
-rollback whose `SYSTEM START MERGES` failed copies back and exits 7: a delete
-the old table took while its merges were stopped runs only once they start, so
-a later stop's `next:` line names that start first.
+resume does not see one from before it started. A rollback whose
+`SYSTEM START MERGES` failed copies back and exits 7: a delete the old table
+took while its merges were stopped runs only once they start, so a later
+stop's `next:` line names that start first.
+
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
 long enough. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or `--abort-file`) stops
 the run between batches before the swap; the twin is left for inspection and
