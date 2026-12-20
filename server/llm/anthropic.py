@@ -344,7 +344,8 @@ class AnthropicLLMClient:
         re-sent once with room, unless its request already had as much as a re-send gets
         (traits.starved_cap). A retry after a failed re-send sends the re-send again, and
         its reply is read as the re-send's: cut again, it ends the call. A 400 rebuilds the
-        request at the first send's cap, so a retry it rebuilds is read as a first send."""
+        request at a first send's cap, the caller's plus the learned reserve, so a retry it
+        rebuilds is read as a first send."""
         from server.settings import settings
 
         client = _http_client()
@@ -368,7 +369,7 @@ class AnthropicLLMClient:
                     if refused == _SCHEMA_REJECTED:
                         schema = None  # the directive still names it
                     payload = _payload(self.model, system, user, max_tokens, temperature, schema)
-                    # At the first send's cap, without the re-send's room.
+                    # At a first send's cap, without the re-send's room.
                     resent = False
                     r = await _post(client, self.model, key, payload, who)
                 _raise_for_status(r, "anthropic:messages")

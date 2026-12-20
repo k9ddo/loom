@@ -534,14 +534,15 @@ traits once per model per process:
   that already carried the whole ceiling is not re-sent. A re-sent reply cut again ends
   the call and teaches only the reasoning count it reports, also when a retry after a
   failed re-send reads it. A 400 that teaches the retry a trait, such as the model's
-  output limit, rebuilds it at the first send's cap, without the re-send's room: it is
-  read as a first send, so a cut reply to it is re-sent under the same rule. When the cut
-  reply reports no reasoning tokens but showed reasoning (a block it opened with
-  `<think>`, a `reasoning` or `reasoning_content` field, a Responses reasoning item,
-  thinking blocks), it is taken to have spent the whole cap it was sent with, as is a 400
-  that says the cap ran out before the reply finished: the reserve becomes twice that cap
-  (at least 2,048 tokens), so each such cut doubles the room up to the ceiling. A reply
-  cut with nothing to show, such as a run of whitespace, is re-sent but teaches nothing.
+  output limit, rebuilds it at a first send's cap, the caller's cap plus the learned
+  reserve, without the re-send's room: it is read as a first send, so a cut reply to it
+  is re-sent under the same rule. When the cut reply reports no reasoning tokens but
+  showed reasoning (a block it opened with `<think>`, a `reasoning` or
+  `reasoning_content` field, a Responses reasoning item, thinking blocks), it is taken to
+  have spent the whole cap it was sent with, as is a 400 that says the cap ran out before
+  the reply finished: the reserve becomes twice that cap (at least 2,048 tokens), so each
+  such cut doubles the room up to the ceiling. A reply cut with nothing to show, such as a
+  run of whitespace, is re-sent but teaches nothing.
 
 On a local server the lowest effort, `none`, is the thinking switch, on the servers and
 versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)

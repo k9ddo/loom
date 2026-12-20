@@ -580,8 +580,9 @@ def test_a_re_send_cut_again_teaches_nothing_also_when_retried(monkeypatch, fail
 @pytest.mark.usefixtures("no_retry_wait")
 def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(monkeypatch) -> None:
     """The retry of a failed re-send learns the model's output limit from a 400 and is
-    rebuilt at the first send's cap (100 plus the reserve the cut taught), so it no longer
-    carries the re-send's room: cut, it is re-sent at the room left under that limit."""
+    rebuilt at a first send's cap (100 plus the reserve the cut taught), so it no longer
+    carries the re-send's room: cut, it is re-sent at the room left under that limit, and
+    the cut reply's count sets the reserve."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
@@ -602,6 +603,8 @@ def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(monkeypatch) -
     assert [s["max_tokens"] for s in sent] == [100, 16484, 16484, 100 + 2 * 100, 8192]
     assert (result.text, result.stop_reason) == ("ok", "stop")
     assert (result.tokens_in, result.tokens_out) == (120, 407)
+    learned = traits.traits("a-thinking-model")
+    assert (learned.reserve, learned.max_output) == (2 * 300, 8192)
 
 
 def test_a_starved_reply_whose_re_send_is_refused_is_still_booked(monkeypatch) -> None:

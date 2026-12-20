@@ -22,10 +22,10 @@ are learned from provider responses, once per model:
   request carried, unless that request already had as much; the re-sent reply's
   count then sets the model's reserve, and cut again it teaches nothing more, also
   when a retry after a failed re-send reads it. A retry that a 400 below rebuilds
-  goes out at the first send's cap and is read as a first send. A starved reply
-  that reports no count but showed reasoning (a block it opened with `<think>`, a
-  reasoning field or item, thinking blocks) is taken to have spent its whole cap,
-  as a starved 400 below is; one that showed none teaches nothing.
+  goes out at a first send's cap (`output_cap`) and is read as a first send. A
+  starved reply that reports no count but showed reasoning (a block it opened with
+  `<think>`, a reasoning field or item, thinking blocks) is taken to have spent its
+  whole cap, as a starved 400 below is; one that showed none teaches nothing.
 * **Starved by an error.** Some endpoints answer a cap spent on reasoning with a
   400 ("could not finish the message because max_tokens …") instead of a
   `length` stop; it is handled like a starved reply: re-sent with room.

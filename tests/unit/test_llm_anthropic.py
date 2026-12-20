@@ -794,8 +794,9 @@ async def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(
     monkeypatch: pytest.MonkeyPatch, keyed
 ) -> None:
     """The retry of a failed re-send learns the model's output limit from a 400 and is
-    rebuilt at the first send's cap (10 plus the reserve the cut taught), so it no longer
-    carries the re-send's room: starved, it is re-sent at the room left under that limit."""
+    rebuilt at a first send's cap (10 plus the reserve the cut taught), so it no longer
+    carries the re-send's room: starved, it is re-sent at the room left under that limit,
+    and the re-sent reply's count sets the reserve."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
@@ -823,6 +824,8 @@ async def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(
     assert [c["max_tokens"] for c in stub.calls] == [10, 16394, 16394, 10 + 2 * 10, 8192]
     assert (result.text, result.stop_reason) == ("yes", "end_turn")
     assert (result.tokens_in, result.tokens_out) == (150, 10 + 30 + 63)
+    learned = traits.traits("claude-thinker")
+    assert (learned.reserve, learned.max_output) == (2 * 60, 8192)
 
 
 _MESSAGES = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
