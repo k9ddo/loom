@@ -1,10 +1,11 @@
-"""`deployment.status`, its ladder of shapes, and `loom lite --move`."""
+"""`deployment.status`, its ladder of shapes, and the Lite move's command."""
 
 from __future__ import annotations
 
 import argparse
 import shlex
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from server.core.errors import AuthInsufficientError
 from server.identity.api.models_deployment import DeploymentStatusInput
 from server.identity.app import deployment_status as ds
 from server.identity.domain import deployment_shapes as shapes
+from server.settings import Settings
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -44,8 +46,8 @@ def test_the_settings_give_the_shape(storage: str, authority: str, shape: str) -
 def test_each_move_open_goes_up_or_sideways_with_a_command_the_cli_takes(
     shape: str, path: str
 ) -> None:
-    """A Lite directory moves with the Lite package's command, `loom lite` (which a pipx or
-    uv install of Loom Lite alone puts on PATH), on the directory it serves."""
+    """A Lite directory moves with the Lite package's command, `clickhouse-loom-lite` (which
+    a pipx or uv install of Loom Lite alone puts on PATH), on the directory it serves."""
     moves = shapes.next_moves(shape, f" --path {shlex.quote(path)}" if path else "")
     assert moves
     parser = _parser()
@@ -190,6 +192,31 @@ async def test_with_auth_on_a_token_that_does_not_wield_platform_admin_is_refuse
         await ds.handle_deployment_status(DeploymentStatusInput())
     monkeypatch.setattr(ds.authz, "is_platform_admin", lambda auth: True)
     assert (await ds.handle_deployment_status(DeploymentStatusInput())).shape == shapes.POSTGRES
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("default", [True, False])
+async def test_a_lite_status_shows_moves_that_run_on_the_directory_it_serves(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, default: bool
+) -> None:
+    """A Lite directory other than the default is named with `--path` in each move the
+    status shows, so the move runs on the directory the status reports."""
+    _Fakes(monkeypatch)
+    monkeypatch.setattr(type(ds.settings), "auth_actually_required", lambda self: False)
+    monkeypatch.setattr(ds.pg, "enabled", lambda: False)
+    monkeypatch.setattr(ds.settings, "storage", "chdb")
+    monkeypatch.setattr(ds.settings, "storage_authority", "clickhouse")
+    here = Settings.model_fields["chdb_path"].default if default else str(tmp_path / "team lite")
+    monkeypatch.setattr(ds.settings, "chdb_path", here)
+    out = await ds.handle_deployment_status(DeploymentStatusInput())
+    assert out.shape == shapes.LITE and out.clickhouse.address == here
+    assert out.next_moves
+    parser = _parser()
+    for m in out.next_moves:
+        argv = shlex.split(m.command)
+        assert argv[0] == "clickhouse-loom-lite"
+        args = parser.parse_args(["lite", *argv[1:]])
+        assert args.path == (None if default else here)
 
 
 @pytest.mark.parametrize(

@@ -58,11 +58,11 @@ Python 3.12 or 3.13, and at least 4 GiB, are the design's floor. Platforms and b
 
 ## Moving to the full server
 
-Stop Lite, then move its whole data directory onto a ClickHouse server with `loom lite --move`, under Lite's own settings and key. Every row moves, the code index included. It is a dry run until `--apply`, and `--to-postgres DSN` moves straight to ClickHouse with the Postgres memory authority:
+Stop Lite, then move its whole data directory onto a ClickHouse server with `clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI), under Lite's own settings and key. Every row moves, the code index included. It is a dry run until `--apply`, and `--to-postgres DSN` moves straight to ClickHouse with the Postgres memory authority:
 
 ```bash
 LOOM_MOVE_CH_PASSWORD=... \
-  loom lite --move --to-clickhouse https://default@abc123.us-east-1.aws.clickhouse.cloud --apply
+  clickhouse-loom-lite --move --to-clickhouse https://default@abc123.us-east-1.aws.clickhouse.cloud --apply
 ```
 
-At the end the move prints the settings that start Loom on the target in place of Lite's ([moving a deployment](../operations/deployment-moves.md#loom-lite-to-a-clickhouse-server)). To join a deployment that already serves other teams, move onto that deployment's type first, then merge the moved one in there. Deployments merge only within one type, so `loom lite --export --out DIR`, which writes Lite's orgs into a bundle, is for another Loom Lite ([moving orgs into another deployment](../operations/consolidation.md)).
+At the end the move prints the settings that start Loom on the target in place of Lite's ([moving a deployment](../operations/deployment-moves.md#loom-lite-to-a-clickhouse-server)). To join a deployment that already serves other teams, move onto that deployment's type first, then merge the moved one in there. Deployments merge only within one type, so `clickhouse-loom-lite --export --out DIR`, which writes Lite's orgs into a bundle, is for another Loom Lite ([moving orgs into another deployment](../operations/consolidation.md)).

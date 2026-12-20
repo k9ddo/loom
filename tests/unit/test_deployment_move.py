@@ -1298,6 +1298,16 @@ def test_the_settings_after_a_move_name_the_release_the_source_takes(
     assert moved_away.lite_flags("~/.loom/lite") == ""
 
 
+def test_a_lite_directory_on_windows_is_named_in_double_quotes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """cmd.exe passes single quotes through as part of an argument, so on Windows a
+    directory with a space in its name is named in double quotes."""
+    data = tmp_path / "team lite"
+    monkeypatch.setattr(moved_away.sys, "platform", "win32")
+    assert moved_away.lite_flags(str(data)) == f' --path "{data}"'
+
+
 def test_a_rerun_after_the_target_recorded_the_move_writes_the_source_s_record_alone(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

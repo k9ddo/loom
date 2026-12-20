@@ -15,7 +15,14 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from server.identity.domain.deployment_shapes import CLICKHOUSE, LITE, POSTGRES, RANK
+from server.identity.domain.deployment_shapes import (
+    CLICKHOUSE,
+    LITE,
+    LITE_COMMAND,
+    POSTGRES,
+    RANK,
+    named,
+)
 
 _NUMBER = re.compile(r"\d+")
 # An absorb into a deployment on ClickHouse and Postgres that names no source Postgres.
@@ -27,8 +34,8 @@ NAME_THE_POSTGRES = (
 SHAPE_NAMES = {LITE: "Loom Lite", CLICKHOUSE: "ClickHouse", POSTGRES: "ClickHouse and Postgres"}
 # The command that moves a deployment of the first type up to the second, run on it.
 MOVES = {
-    (LITE, CLICKHOUSE): "loom lite --move --to-clickhouse URL",
-    (LITE, POSTGRES): "loom lite --move --to-clickhouse URL --to-postgres DSN",
+    (LITE, CLICKHOUSE): f"{LITE_COMMAND} --move --to-clickhouse URL",
+    (LITE, POSTGRES): f"{LITE_COMMAND} --move --to-clickhouse URL --to-postgres DSN",
     (CLICKHOUSE, POSTGRES): "loom deployment move --to-postgres DSN",
 }
 
@@ -127,11 +134,11 @@ def shape_refusal(source: str, here: str) -> str | None:
     )
     if RANK.get(source, -1) < RANK[here]:
         return (
-            f"{head}. Move the source to {us} first (`{MOVES[source, here]}`, run on the "
+            f"{head}. Move the source to {us} first ({named(MOVES[source, here])}, run on the "
             "source; docs/operations/deployment-moves.md), then bring it in"
         )
     return (
         f"{head}. No move goes back down from {them}: move this deployment to {them} first "
-        f"(`{MOVES[here, source]}`; docs/operations/deployment-moves.md), then bring the "
+        f"({named(MOVES[here, source])}; docs/operations/deployment-moves.md), then bring the "
         "source in"
     )

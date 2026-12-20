@@ -9,6 +9,8 @@ went, until `loom deployment move --release-source` (`clickhouse-loom-lite --mov
 from __future__ import annotations
 
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +32,11 @@ def lite_flags(path: str) -> str:
     command run without it acts on, else ''."""
     here = Path(path).expanduser().resolve()
     default = Path(Settings.model_fields["chdb_path"].default).expanduser().resolve()
-    return "" if here == default else f" --path {shlex.quote(str(here))}"
+    if here == default:
+        return ""
+    # cmd.exe passes single quotes through: a Windows path takes its double quotes.
+    quote = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
+    return f" --path {quote([str(here)])}"
 
 
 def lite_release(path: str) -> str:

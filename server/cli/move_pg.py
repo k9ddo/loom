@@ -98,7 +98,7 @@ async def connected_pair(
     first: str, second: str, *, password: str | None = None
 ) -> AsyncIterator[tuple[Any, Any]]:
     """Two connections of the copy's own (`password` for the first), each closed whatever
-    fails: the second's connect, or the first's close."""
+    fails: the second's connect, the work, or either close."""
     async with contextlib.AsyncExitStack() as stack:
         a = await connect(first, password=password)
         stack.push_async_callback(a.close)

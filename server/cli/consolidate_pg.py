@@ -604,9 +604,8 @@ async def absorb_postgres(
     relocation: absorb_objects.Relocation | None = None,
 ) -> PgAbsorbReport:
     report = PgAbsorbReport()
-    src = await move_pg.connect(source_dsn, password=source_password)
-    dst = await move_pg.connect(target_dsn)
-    try:
+    pair = move_pg.connected_pair(source_dsn, target_dsn, password=source_password)
+    async with pair as (src, dst):
         source, target = await move_pg.inventory(src), await move_pg.inventory(dst)
         names = sorted(n for n in CARRIED if n in source)
         sealed = sealed_columns()
@@ -669,9 +668,6 @@ async def absorb_postgres(
                 report.revocations = await absorb_revocations_pg.carry(src, dst, orgs, bots)
         finally:
             await dst.execute(_PARTITION_UNLOCK)
-    finally:
-        await src.close()
-        await dst.close()
     return report
 
 

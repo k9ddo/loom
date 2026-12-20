@@ -72,7 +72,8 @@ def test_a_lite_directory_is_refused_on_a_server_deployment_before_its_export(
 
     monkeypatch.setattr(settings, "storage_authority", authority)
     with pytest.raises(
-        merge.MergeRefused, match=r"Move the source to .* first \(`loom lite --move"
+        merge.MergeRefused,
+        match=r"Move the source to .* first \(`clickhouse-loom-lite --move .*\(`loom lite --move",
     ):
         merge.source_of(_parse("--from-lite", "l"))
 

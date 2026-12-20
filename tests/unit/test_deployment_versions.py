@@ -77,11 +77,15 @@ def test_a_source_of_another_version_says_which_side_upgrades() -> None:
     [
         (CLICKHOUSE, CLICKHOUSE, None),
         (POSTGRES, POSTGRES, None),
-        (LITE, CLICKHOUSE, "`loom lite --move --to-clickhouse URL`"),
-        (LITE, POSTGRES, "`loom lite --move --to-clickhouse URL --to-postgres DSN`"),
+        (LITE, CLICKHOUSE, "`clickhouse-loom-lite --move --to-clickhouse URL` (`loom lite --move"),
+        (LITE, POSTGRES, "`clickhouse-loom-lite --move --to-clickhouse URL --to-postgres DSN`"),
         (CLICKHOUSE, POSTGRES, "Move the source to ClickHouse and Postgres first"),
         (POSTGRES, CLICKHOUSE, "move this deployment to ClickHouse and Postgres first"),
-        (CLICKHOUSE, LITE, "move this deployment to ClickHouse first (`loom lite --move"),
+        (
+            CLICKHOUSE,
+            LITE,
+            "move this deployment to ClickHouse first (`clickhouse-loom-lite --move",
+        ),
         (LITE, LITE, None),
     ],
 )
@@ -171,7 +175,7 @@ def test_an_import_takes_a_bundle_of_this_type_and_version_and_names_what_differ
         instance_import.check_source_version({"deployment_id": "d1", "authority": "clickhouse"})
     with pytest.raises(TransferRefused, match="older Loom version than this deployment"):
         instance_import.check_source_version(_source(migrations={"clickhouse": REPO[:-1]}))
-    with pytest.raises(TransferRefused, match="`loom lite --move --to-clickhouse URL`"):
+    with pytest.raises(TransferRefused, match="`clickhouse-loom-lite --move --to-clickhouse URL`"):
         instance_import.check_source_version(_source(shape=LITE))
 
 

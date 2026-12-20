@@ -52,12 +52,18 @@ async def deployment_status(moves_limit: int) -> DeploymentStatusOutput:
         moves=[DeploymentMove(**row) for row in await store.recent(moves_limit, ch=ch)],
         next_moves=[
             DeploymentNextMove(to_shape=m.to_shape, what=m.what, command=m.command)
-            for m in shapes.next_moves(shape, moved_away.lite_flags(settings.chdb_path))
+            for m in _next_moves(shape)
         ],
         bring_in=[
             DeploymentBringIn(what=b.what, command=b.command) for b in shapes.bring_in(shape)
         ],
     )
+
+
+def _next_moves(shape: str) -> list[shapes.NextMove]:
+    """The moves open to this deployment; a Lite one's name the directory it serves."""
+    lite = moved_away.lite_flags(settings.chdb_path) if shape == shapes.LITE else ""
+    return shapes.next_moves(shape, lite)
 
 
 async def _clickhouse(shape: str) -> DeploymentStore:

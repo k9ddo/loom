@@ -37,7 +37,7 @@ from server.identity.api.models_instance import (
     TransferListInput,
     TransferListOutput,
 )
-from server.identity.domain import absorb_source, deployment_versions
+from server.identity.domain import absorb_source, deployment_shapes, deployment_versions
 from server.identity.domain.deployment_shapes import CLICKHOUSE, POSTGRES
 from server.identity.domain.instance_map import load_map, named_orgs, org_refusal, quoted
 from server.identity.store import instance_transfers as store
@@ -252,7 +252,7 @@ async def handle_absorb(inp: InstanceAbsorbInput) -> Transfer:
     if settings.storage == "chdb":
         raise ValidationError(
             "an absorb runs on a deployment that serves from a ClickHouse server: move this "
-            "one first (`loom lite --move`)"
+            f"one first ({deployment_shapes.named(f'{deployment_shapes.LITE_COMMAND} --move')})"
         )
     if settings.cell:
         raise ValidationError("a cell of a cells deployment places orgs with `loom cell`")
