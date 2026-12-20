@@ -7,7 +7,8 @@ replaced by the kept database.
 A defect these fail on: a reset that deletes a posting or a chunk itself, one that
 writes another slot or more than one row, one accepted with no namespace or for a
 namespace that holds nothing, a statistics rebuild that asks for a reset, a second
-writer of the `terms_reset` slot, and a status that writes.
+writer of the `terms_reset` slot, a status that writes, and a command that builds the
+embedder, which refuses without its key, to read the served model's label.
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ import argparse
 import asyncio
 import re
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -60,7 +60,7 @@ def _connected(monkeypatch: pytest.MonkeyPatch, ch: Any) -> list[dict[str, Any]]
         return asyncio.run(body(ch))
 
     monkeypatch.setattr(ops, "run_connected", run)
-    monkeypatch.setattr("server.embedding.get_embedder", lambda: SimpleNamespace(model_name="m"))
+    monkeypatch.setattr("server.embedding.embedder.served_model_label", lambda _name: "m")
     return declared
 
 
@@ -181,6 +181,45 @@ def test_status_prints_a_line_a_namespace_and_writes_nothing(
     assert ops._cmd_lexical_postings_status(args) == 0
     assert capsys.readouterr().out == "o/absent holds no document chunk and no postings\n"
     assert ch.sent[-1][0] == store.POSTINGS and _written(ch) == []
+
+
+@pytest.mark.parametrize("command", ["lexical-postings-status", "lexical-postings-reset"])
+def test_both_commands_read_the_served_label_without_the_embedder_s_key(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """Neither command embeds: each reads the postings under the served model's label,
+    not its embedder, so each runs where building the embedder refuses for a missing
+    key."""
+    from server.embedding import embedder
+    from server.settings import settings
+
+    def refused() -> Any:
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+
+    read: list[str] = []
+
+    async def postings(_org: str, _namespace: str | None, *, model: str, ch: Any) -> list[Any]:
+        read.append(model)
+        return [{"namespace": "n"}]
+
+    async def request_terms_reset(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(embedder, "get_embedder", refused)
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(ops, "run_connected", lambda body, **_declared: asyncio.run(body(None)))
+    monkeypatch.setattr(store, "postings", postings)
+    monkeypatch.setattr(store, "request_terms_reset", request_terms_reset)
+    monkeypatch.setattr(ops, "_postings_line", lambda org, row: f"{org}/{row['namespace']}")
+    run = {
+        "lexical-postings-status": ops._cmd_lexical_postings_status,
+        "lexical-postings-reset": ops._cmd_lexical_postings_reset,
+    }[command]
+    args = _args(command)
+    args.namespace = "n"
+    assert run(args) == 0
+    assert read == ["text-embedding-3-large"]
 
 
 def test_a_checked_namespace_prints_its_last_check() -> None:

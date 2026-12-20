@@ -46,6 +46,37 @@ def test_the_journal_covers_a_window_that_starts_at_or_after_every_floors_throug
     assert asyncio.run(restore_reconcile.covers(AFTER)) is covered
 
 
+def test_the_stubs_take_the_served_label_without_the_embedder_s_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The republication embeds nothing: its stubs carry the served model's label, read
+    without building its embedder, so a reconcile runs where building it refuses for a
+    missing key."""
+    from server.embedding import embedder
+
+    def refused() -> Any:
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+
+    async def lacks() -> datetime | None:
+        return None
+
+    sent: list[tuple[bool, str]] = []
+
+    async def republish(
+        _ch: Any, _after: datetime, *, every_head: bool, model: str
+    ) -> restore_backlog.Republished:
+        sent.append((every_head, model))
+        return restore_backlog.Republished(0, 0)
+
+    monkeypatch.setattr(embedder, "get_embedder", refused)
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(pg_journal, "lacks_through", lacks)
+    monkeypatch.setattr(restore_backlog, "republish", republish)
+    assert asyncio.run(restore_reconcile.republish(AFTER, None)) == (0, 0)
+    assert sent == [(False, "text-embedding-3-large")]
+
+
 class _Recorded:
     """A ClickHouse client that records each statement it sends."""
 

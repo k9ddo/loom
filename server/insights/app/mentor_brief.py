@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from server.core.ch import get_client
-from server.embedding import get_embedder
+from server.embedding.embedder import served_model_label
 from server.identity.app.registration import namespace_retention_days
 from server.insights.api.models_mentor import (
     MentorAdoption,
@@ -231,8 +231,9 @@ async def _usage_evidence(org: str, namespace: str, agent: str, window_seconds: 
     who = (org, namespace, agent, window_seconds)
 
     async def indexed() -> int:
-        # The embedder is resolved inside the read, so a failure is this rung's alone.
-        model = get_embedder().model_name
+        # The served model's label, read here without building its embedder, so a failure
+        # is this rung's alone.
+        model = served_model_label(settings.embedding_model)
         return await mentor_store.indexed_writes(*who, model=model, ch=ch)
 
     # Each read with the step name `skipped` reports it under, in the order they are listed.

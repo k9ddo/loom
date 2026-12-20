@@ -39,12 +39,13 @@ async def covers(after: datetime) -> bool:
 async def republish(after: datetime, ch: Any) -> restore_backlog.Republished:
     """Republish in bulk what a ClickHouse restored to `after` plus the margin may lack
     (`restore_backlog.republish`): the journal's rows of the window, and every head when
-    the journal does not cover it. Its stubs are written under the served embedder's
-    model, which the embedding worker fills."""
-    from server.embedding import get_embedder
+    the journal does not cover it. Its stubs are written under the served model's label,
+    read without building its embedder, and the embedding worker fills them."""
+    from server.embedding.embedder import served_model_label
+    from server.settings import settings
 
     every_head = not await covers(after)
-    model = get_embedder().model_name
+    model = served_model_label(settings.embedding_model)
     return await restore_backlog.republish(ch, after, every_head=every_head, model=model)
 
 

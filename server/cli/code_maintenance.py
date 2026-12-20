@@ -222,13 +222,15 @@ async def _reembed(args: argparse.Namespace) -> int:
     from server.code.app.index.reembed_model import reembed_namespace
     from server.code.store.index import CodeRepo
     from server.core.ch import get_client
-    from server.embedding.embedder import get_embedder, get_secondary_embedder
+    from server.embedding.embedder import get_secondary_embedder, served_model_label
+    from server.settings import settings
 
     # Before declaring the org: an unknown --embedding-model records nothing.
     embedder = get_secondary_embedder(args.embedding_model)
     await connect_code_plane(get_client(), args)
     org, ns = _identity(args)
-    source = args.source_model or get_embedder().model_name
+    # The served model's label, not its embedder: only the second model embeds here.
+    source = args.source_model or served_model_label(settings.embedding_model)
     print(
         f"re-embedding {org}/{ns} {source!r} -> {embedder.model_name!r} ({embedder.dim}-d)"
         + (f" under {args.prefix!r}" if args.prefix else "")
@@ -266,11 +268,13 @@ async def _vector_twin(args: argparse.Namespace) -> int:
     from server.code.domain.index.repos import configured_repos
     from server.code.store.index.prefix_twin import fill_twin, is_prefix_twin
     from server.core.ch import get_client
-    from server.embedding.embedder import get_embedder
+    from server.embedding.embedder import served_model_label
+    from server.settings import settings
 
     label = args.embedding_model
     if not label:
-        twins = prefix_twins_for(get_embedder().model_name)
+        # The served model's label, not its embedder: the fill copies rows and embeds none.
+        twins = prefix_twins_for(served_model_label(settings.embedding_model))
         if not twins:
             print("no prefix twin of the served model in LOOM_CODE_VECTOR_TABLES")
             return 2
