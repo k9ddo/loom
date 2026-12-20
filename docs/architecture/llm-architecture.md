@@ -531,13 +531,15 @@ traits once per model per process:
   `LOOM_LLM_HIDDEN_REASONING_RESERVE_MAX`), added to every caller's cap. A reply that hit
   the cap with no visible text is re-sent once at the caller's cap plus that ceiling,
   whatever reserve the cut request carried, so no request asks for more; a cut request
-  that already carried the whole ceiling is not re-sent. When the cut reply reports no
-  reasoning tokens but showed reasoning (a block it opened with `<think>`, a `reasoning`
-  or `reasoning_content` field, a Responses reasoning item, thinking blocks), it is taken
-  to have spent the whole cap it was sent with, as is a 400 that says the cap ran out
-  before the reply finished: the reserve becomes twice that cap (at least 2,048 tokens),
-  so each such cut doubles the room up to the ceiling. A reply cut with nothing to show,
-  such as a run of whitespace, is re-sent but teaches nothing.
+  that already carried the whole ceiling is not re-sent. A re-sent reply cut again ends
+  the call and teaches only the reasoning count it reports, also when a retry after a
+  failed re-send reads it. When the cut reply reports no reasoning tokens but showed
+  reasoning (a block it opened with `<think>`, a `reasoning` or `reasoning_content`
+  field, a Responses reasoning item, thinking blocks), it is taken to have spent the
+  whole cap it was sent with, as is a 400 that says the cap ran out before the reply
+  finished: the reserve becomes twice that cap (at least 2,048 tokens), so each such cut
+  doubles the room up to the ceiling. A reply cut with nothing to show, such as a run of
+  whitespace, is re-sent but teaches nothing.
 
 On a local server the lowest effort, `none`, is the thinking switch, on the servers and
 versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)

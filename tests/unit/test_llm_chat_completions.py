@@ -551,6 +551,31 @@ def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(monkeypatch, f
     assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 80, 107)
 
 
+@pytest.mark.usefixtures("no_retry_wait")
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        httpx.ConnectError("connection reset"),
+        httpx.Response(503, request=httpx.Request("POST", "http://localhost/chat/completions")),
+    ],
+    ids=["unretried", "transport", "status"],
+)
+def test_a_re_send_cut_again_teaches_nothing_also_when_retried(monkeypatch, failure) -> None:
+    """A re-send that fails is retried as the re-send: its reply, cut again with no
+    count, ends the call and leaves the reserve the first cut taught, as an unretried
+    re-send's does."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
+    cut = _Resp(200, _content("<think>The user wants the facts. First, the", "length", _NO_COUNT))
+    replies = [cut, *([failure] if failure else []), cut]
+    sent, (result,) = _complete_results("a-thinking-model", monkeypatch, replies)
+    assert [s["max_tokens"] for s in sent] == [100, 16484, *([16484] if failure else [])]
+    assert (result.text, result.stop_reason) == ("", "length")
+    assert traits.traits("a-thinking-model").reserve == 2 * traits.STARVED_FLOOR
+
+
 def test_a_starved_reply_whose_re_send_is_refused_is_still_booked(monkeypatch) -> None:
     """The call raises the refusal, and the starved reply it was billed for is one ledger
     entry and the span's usage and cost."""

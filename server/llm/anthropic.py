@@ -342,7 +342,8 @@ class AnthropicLLMClient:
         is added to `billed` as it is read. Within an attempt, a 400 that names what the
         model refused re-sends the call without it, and a reply that thinking starved is
         re-sent once with room, unless its request already had as much as a re-send gets
-        (traits.starved_cap)."""
+        (traits.starved_cap). A retry after a failed re-send sends the re-send again, and
+        its reply is read as the re-send's: cut again, it ends the call."""
         from server.settings import settings
 
         client = _http_client()
@@ -350,7 +351,9 @@ class AnthropicLLMClient:
         root = settings.anthropic_base_url.rstrip("/")
         key = await gateway.bearer(self._api_key, root)  # an outage is the provider's
         # `billed` lives outside the retries: a reply read before a retried failure was
-        # billed too, and is booked once.
+        # billed too, and is booked once. So does `resent`: a retry of the re-send is
+        # still the re-send, whose reply teaches only the count it reports.
+        resent = False
         async for attempt in retrying(self.provider):
             with attempt:
                 gen.note_attempt()
@@ -367,7 +370,7 @@ class AnthropicLLMClient:
                 _raise_for_status(r, "anthropic:messages")
                 data: dict[str, Any] = r.json()
                 billed.add(_usage(data, _asked_one_hour(payload)))
-                if not _thinking_starved(data):
+                if resent or not _thinking_starved(data):
                     traits.note_hidden(self.model, _thinking_tokens(data))
                     return data
                 # A thinking-starved reply carries thinking blocks: it showed reasoning.
@@ -377,6 +380,7 @@ class AnthropicLLMClient:
                 if room is not None:
                     # Thinking used the whole cap: once more with room.
                     payload["max_tokens"] = room
+                    resent = True
                     r = await _post(client, self.model, key, payload, who)
                     _raise_for_status(r, "anthropic:messages")
                     data = r.json()

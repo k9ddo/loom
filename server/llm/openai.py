@@ -386,7 +386,8 @@ class OpenAILLMClient:
         `billed` as it is read. Within an attempt, a 400 that teaches the model's traits
         re-sends the call without what it refused, and a reply that reasoning starved is
         re-sent once with room, unless its request already had as much as a re-send gets
-        (traits.starved_cap)."""
+        (traits.starved_cap). A retry after a failed re-send sends the re-send again, and
+        its reply is read as the re-send's: cut again, it ends the call."""
         client = _http_client()
         wire, model = self._wire, self.model
         url = f"{self._root().rstrip('/')}{wire.path}"
@@ -397,7 +398,9 @@ class OpenAILLMClient:
         }
         payload = wire.payload(model, call)
         # `billed` lives outside the retries: a reply read before a retried failure was
-        # billed too, and is booked once.
+        # billed too, and is booked once. So does `resent`: a retry of the re-send is
+        # still the re-send, whose reply teaches only the count it reports.
+        resent = False
         async for attempt in retrying(self.provider):
             with attempt:
                 gen.note_attempt()
@@ -411,7 +414,7 @@ class OpenAILLMClient:
                 reply = self._read(url, r)
                 billed.add(reply.usage)
                 cap_field = wire.cap_field(payload)
-                if not (reply.starved and cap_field):
+                if resent or not (reply.starved and cap_field):
                     traits.note_hidden(model, reply.hidden)
                     return reply
                 sent = int(payload[cap_field])
@@ -420,6 +423,7 @@ class OpenAILLMClient:
                 if room is not None:
                     # Reasoning spent the whole cap: once more with room.
                     payload[cap_field] = room
+                    resent = True
                     r = await _post(client, url, headers, payload)
                     reply = self._read(url, r)
                     billed.add(reply.usage)

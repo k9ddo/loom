@@ -755,6 +755,38 @@ async def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(
     assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 100, 73)
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_retry_wait")
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        httpx.ConnectError("connection reset"),
+        httpx.Response(529, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages")),
+    ],
+    ids=["unretried", "transport", "status"],
+)
+async def test_a_re_send_cut_again_teaches_nothing_also_when_retried(
+    monkeypatch: pytest.MonkeyPatch, keyed, failure: object
+) -> None:
+    """A re-send that fails is retried as the re-send: its reply, starved again with no
+    thinking count, ends the call and leaves the reserve the first cut taught, as an
+    unretried re-send's does."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
+    starved = _thought("", 10, stop="max_tokens")
+    del starved["usage"]["output_tokens_details"]
+    stub = _Replies([_Response(starved), *([failure] if failure else []), _Response(starved)])
+    monkeypatch.setattr(anthropic_mod, "_http_client", lambda: stub)
+
+    result = await AnthropicLLMClient(model="claude-thinker").complete("", "q", max_tokens=10)
+
+    assert [c["max_tokens"] for c in stub.calls] == [10, 16394, *([16394] if failure else [])]
+    assert (result.text, result.stop_reason) == ("", "max_tokens")
+    assert traits.traits("claude-thinker").reserve == 2 * traits.STARVED_FLOOR
+
+
 _MESSAGES = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
 
 
