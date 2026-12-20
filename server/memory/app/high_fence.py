@@ -20,12 +20,13 @@ from server.core import pg
 from server.core.error_summary import error_summary
 from server.core.errors import LoomServerError
 from server.core.shielded import shielded
-from server.embedding import get_embedder
+from server.embedding.embedder import served_model_label
 from server.memory.app.drops import record_drop
 from server.memory.app.set_chunks import tombstone_set_chunks
 from server.memory.store import pg_memory
 from server.memory.store.lifecycle import finish_followups
 from server.memory.store.rows import IdentityKey
+from server.settings import settings
 
 log = logging.getLogger(__name__)
 
@@ -140,7 +141,9 @@ async def fence_high(items: list[tuple[IdentityKey, int]], *, ch: Any = None) ->
         return
 
     async def finish() -> None:
-        await memory_repo.fence_vectors(items, model=get_embedder().model_name, ch=ch)
+        # The served model's label, not its embedder: a fence embeds nothing.
+        model = served_model_label(settings.embedding_model)
+        await memory_repo.fence_vectors(items, model=model, ch=ch)
         await tombstone_chunks_of([key for key, _version in items], ch=ch)
         await recheck_live_vectors([key for key, _version in items], ch=ch)
 

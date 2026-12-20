@@ -18,14 +18,16 @@ async def queue_written(rows: Sequence[Mapping[str, Any]], *, ch: Any) -> None:
     leaves with no live embedding row and, among the memories created in its window, one
     whose served row holds another text (`find_memories_without_embedding_rows`)."""
     import server.memory.store as memory_repo
-    from server.embedding import get_embedder
+    from server.embedding.embedder import served_model_label
+    from server.settings import settings
 
     if not rows:
         return
     try:
         await memory_repo.queue_for_embedding(
             [memory_repo.identity_key(r) for r in rows],
-            embedding_model=get_embedder().model_name,
+            # The served model's label, not its embedder: the worker embeds.
+            embedding_model=served_model_label(settings.embedding_model),
             ch=ch,
         )
     except Exception as e:  # noqa: BLE001 — the memory rows are stored; the write must not fail

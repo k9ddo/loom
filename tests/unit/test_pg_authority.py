@@ -2343,11 +2343,8 @@ async def test_delivery_queues_the_rows_it_publishes_without_a_vector(
     async def owed(keys: Any) -> set[Any]:
         return {k for k in keys if k[-1] == "copied"}
 
-    class _Embedder:
-        model_name = "served-model"
-
     monkeypatch.setattr("server.core.ch.get_client", lambda: object())
-    monkeypatch.setattr("server.embedding.get_embedder", lambda: _Embedder())
+    monkeypatch.setattr("server.embedding.embedder.served_model_label", lambda _n: "served-model")
     monkeypatch.setattr("server.memory.store.queue_for_embedding", queue)
     monkeypatch.setattr(pg_publish, "publish_rows", publish_rows)
     monkeypatch.setattr(pg_publish, "held_document_keys", nothing_held)
@@ -4902,27 +4899,28 @@ async def test_a_cancelled_pass_releases_what_it_had_not_started(
 def test_a_claim_builds_its_document_from_the_vectors_its_writer_staged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A lane embeds nothing: a claim with vectors staged under the embedder's model is
-    sent with them and its writer's resolver mark; any other is sent as a stub for the
-    embedding worker, owing the resolver its judgement. Each document carries the row's
-    concepts, temporal anchor and mention time, as its writer's did; the embedder's model
-    is read once a build, and not at all for none."""
-    import server.embedding
+    """A lane embeds nothing and builds no embedder: a claim with vectors staged under the
+    served model's label is sent with them and its writer's resolver mark; any other is
+    sent as a stub for the embedding worker, owing the resolver its judgement. Each
+    document carries the row's concepts, temporal anchor and mention time, as its writer's
+    did; the served label is read once a build, and not at all for none."""
+    from server.embedding import embedder
     from server.memory.app import pg_delivery
     from server.memory.store.conflict_resolver import OWED_MARK
     from server.settings import settings
 
-    async def embed_many(texts: list[str]) -> list[list[float]]:
-        raise AssertionError("a lane embeds nothing")
+    def get_embedder() -> Any:
+        raise AssertionError("a lane builds no embedder")
 
-    embedder = SimpleNamespace(model_name="m", dim=4, embed_many=embed_many)
     reads: list[str] = []
 
-    def get_embedder() -> Any:
-        reads.append("embedder")
-        return embedder
+    def served_model_label(name: str) -> str:
+        reads.append(name)
+        return "m"
 
-    monkeypatch.setattr(server.embedding, "get_embedder", get_embedder)
+    monkeypatch.setattr(embedder, "get_embedder", get_embedder)
+    monkeypatch.setattr("server.embedding.get_embedder", get_embedder)
+    monkeypatch.setattr(embedder, "served_model_label", served_model_label)
     monkeypatch.setattr(settings, "memory_conflict_resolver_enabled", True)
     mark = datetime(2026, 1, 1, tzinfo=UTC)
     said = {
@@ -4946,7 +4944,7 @@ def test_a_claim_builds_its_document_from_the_vectors_its_writer_staged(
     ]
     assert pg_delivery._search_documents([]) == [] and reads == []
     docs = pg_delivery._search_documents(claims)
-    assert reads == ["embedder"]
+    assert reads == [settings.embedding_model]
     assert docs[0]["embedding"] == [0.25] * 4 and docs[0]["memory_key_embedding"] == [0.75] * 4
     assert docs[0]["conflict_checked_at"] == mark
     assert [d["embedding_dim"] for d in docs[1:]] == [0, 0]

@@ -48,12 +48,13 @@ log = logging.getLogger(__name__)
 
 def _search_documents(claims: list[Claimed], *, stub: bool = False) -> list[dict[str, Any]]:
     """The search documents of these claims (`search_document`); `stub`: each with no
-    vector, whatever its writer staged."""
-    from server.embedding import get_embedder
+    vector, whatever its writer staged. The model is the served one's label, read without
+    building its embedder: a delivery embeds nothing."""
+    from server.embedding.embedder import served_model_label
 
     if not claims:
         return []
-    model = get_embedder().model_name
+    model = served_model_label(settings.embedding_model)
     return [search_document(c.row, None if stub else c.staged, model) for c in claims]
 
 

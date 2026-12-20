@@ -361,3 +361,31 @@ async def test_no_key_and_no_live_head_write_nothing(stored: _Store) -> None:
     assert await _queue([]) == []
     assert await _queue(["gone"]) == []
     assert stored.inserted == []
+
+
+@pytest.mark.asyncio
+async def test_a_written_row_is_queued_under_the_served_label_without_the_embedder_s_key(
+    stored: _Store, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The queue embeds nothing: its stubs take the served model's label, read without
+    building its embedder, so a command that writes rows queues them where building the
+    embedder refuses for a missing key, rather than logging that it could not."""
+    from server.embedding import embedder
+    from server.memory.app.embed_queue import queue_written
+    from server.settings import settings
+
+    def refused() -> Any:
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+
+    monkeypatch.setattr(embedder, "get_embedder", refused)
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    stored.heads = [_mirror("a", "a" * 64, 300)]
+
+    with caplog.at_level("WARNING", logger="server.memory.app.embed_queue"):
+        await queue_written([stored.heads[0]], ch=object())
+
+    assert [(q["memory_key"], q["embedding_model"]) for q in stored.inserted] == [
+        ("a", "text-embedding-3-large")
+    ]
+    assert caplog.text == ""

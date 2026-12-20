@@ -638,7 +638,6 @@ async def test_high_fence_finishes_all_stores_under_repeated_cancellation(
         finally:
             await high_fence.fence_high([(identity_key(_row()), _row().version)])
 
-    monkeypatch.setattr(high_fence, "get_embedder", lambda: SimpleNamespace(model_name="m"))
     monkeypatch.setattr(store, "fence_vectors", vectors)
     monkeypatch.setattr(high_fence, "tombstone_chunks_of", chunks)
     monkeypatch.setattr(high_fence, "recheck_live_vectors", recheck)
@@ -651,6 +650,37 @@ async def test_high_fence_finishes_all_stores_under_repeated_cancellation(
         await task
     assert caught.value is original
     assert completed == ["vectors", "chunks", "recheck"]
+
+
+async def test_high_fence_retires_the_served_label_s_vectors_without_the_embedder_s_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fence embeds nothing: it retires the vectors under the served model's label,
+    read without building its embedder, so `loom sensitivity-sweep` fences a high memory
+    where building the embedder refuses for a missing key."""
+    from server.embedding import embedder
+    from server.memory.app import high_fence
+    from server.settings import settings
+
+    def refused() -> Any:
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+
+    fenced: list[str] = []
+
+    async def vectors(_items: Any, *, model: str, ch: Any = None) -> None:
+        fenced.append(model)
+
+    async def nothing(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr(embedder, "get_embedder", refused)
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(store, "fence_vectors", vectors)
+    monkeypatch.setattr(high_fence, "tombstone_chunks_of", nothing)
+    monkeypatch.setattr(high_fence, "recheck_live_vectors", nothing)
+    await high_fence.fence_high([(identity_key(_row()), _row().version)])
+    assert fenced == ["text-embedding-3-large"]
 
 
 def _publishing(monkeypatch, *, refused: BaseException | None = None) -> list[str]:
