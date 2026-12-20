@@ -155,6 +155,16 @@ with lite.ephemeral() as url:
     time.sleep(120)
 """
 
+# An application that holds an ephemeral Lite on the local LLM and never leaves the block.
+_LOCAL_APPLICATION = """
+import sys, time
+from loom import lite
+
+lite.command = lambda: [sys.executable, *sys.argv[1:3]]
+with lite.ephemeral(local_llm="ollama") as url:
+    time.sleep(120)
+"""
+
 # What `uvx` is to Lite: a process that starts the command and waits for it.
 _LAUNCHER = """
 import subprocess, sys
@@ -645,5 +655,38 @@ def test_an_ephemeral_lite_stops_when_the_application_holding_it_is_killed(
         if forks:
             # Still running. The cleanup stops it, and checks that it did.
             assert _runs(forked)
+    finally:
+        _end(holder)
+
+
+def test_an_ephemeral_lite_on_the_local_llm_takes_the_preset_for_that_run_alone(
+    tmp_path: Path,
+) -> None:
+    """`loom.lite.ephemeral(local_llm="ollama")`: the preset is written into the directory
+    Lite made, its server reads it there, and it goes with the directory."""
+    from dotenv import dotenv_values
+
+    from server.cli.local_llm_preset import LITE_BASE_URL, preset
+
+    run = _Run(tmp_path)
+    del run.env["LOOM_ENV_FILE"]  # Lite writes the preset into its own directory's file
+    application = run.script("application", _LOCAL_APPLICATION)
+    holder = run.start([application, *run.lite])
+    try:
+        ready = run.until("Lite did not serve", lambda: list(run.tmp.glob("*/ready.json")), holder)
+        known = _serving(ready[0])
+        (data,) = run.directories()
+        assert data == Path(known["path"]) and _answers(known["url"])
+        settings_file = data.resolve() / "loom.env"
+        assert dotenv_values(settings_file) == preset(LITE_BASE_URL)
+        (output,) = run.tmp.glob("loom-lite-sdk-*/lite.log")
+        # The banner ends with a flush, after the ready file is written.
+        said = run.until("no banner", lambda: "Ctrl-C" in (t := output.read_text()) and t, holder)
+        assert f"  Written to {settings_file}\n" in said
+        assert f"Settings:   {settings_file} (read at start)" in said
+        holder.kill()
+        holder.wait()
+        run.until("Lite outlived the application", lambda: not run.directories())
+        assert not ready[0].exists() and list(run.home.iterdir()) == []
     finally:
         _end(holder)

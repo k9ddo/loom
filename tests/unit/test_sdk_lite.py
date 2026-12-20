@@ -375,6 +375,34 @@ def test_ephemeral_on_a_named_port_asks_lite_for_it(monkeypatch: pytest.MonkeyPa
         assert started[0].argv[3:5] == ["--port", "7790"]
 
 
+@pytest.mark.parametrize("local_llm", [None, "ollama", "off"])
+def test_ephemeral_passes_local_llm_as_lites_option(
+    monkeypatch: pytest.MonkeyPatch, local_llm: Any
+) -> None:
+    """The option, not `start`'s LOOM_LOCAL_MODELS: its directory is new each time, so
+    the preset applies to that Lite alone. None leaves the environment's choice."""
+    started = _ephemeral(monkeypatch)
+    envs: list[Any] = []
+    popen = lite.subprocess.Popen
+    monkeypatch.setattr(
+        lite.subprocess, "Popen", lambda argv, **kw: envs.append(kw.get("env")) or popen(argv, **kw)
+    )
+    with lite.ephemeral(local_llm=local_llm):
+        (proc,) = started
+    assert proc.argv[7:] == ([] if local_llm is None else ["--local-llm", local_llm])
+    assert envs == [None]
+
+
+def test_ephemeral_refuses_another_local_llm_before_it_starts_anything(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    started = _ephemeral(monkeypatch)
+    with pytest.raises(ValueError, match="local_llm takes 'ollama' or 'off'"):
+        with lite.ephemeral(local_llm="llama"):  # type: ignore[arg-type]
+            pass
+    assert started == [] and list(tmp_path.iterdir()) == []
+
+
 def test_ephemeral_stops_lite_when_its_block_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     started = _ephemeral(monkeypatch)
     with pytest.raises(ZeroDivisionError), lite.ephemeral():

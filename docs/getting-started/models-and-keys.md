@@ -577,6 +577,7 @@ ephemeral start (`--ephemeral`) or a start with `--stop-on-stdin-close`.
 An ephemeral start serves a new temporary directory, so `--local-llm ollama`, or
 `LOOM_LOCAL_MODELS=ollama` with no LLM chosen, writes the preset into that directory:
 it applies to that run alone and is removed with the directory.
+`loom.lite.ephemeral(local_llm="ollama")` in the Python SDK passes the option.
 
 Lite's server runs on the machine, so its preset sets
 `LOOM_LOCAL_LLM_BASE_URL=http://localhost:11434/v1` and adds no

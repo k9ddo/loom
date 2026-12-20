@@ -336,6 +336,11 @@ application holds and in a session of its own:
   still holds Lite's output file open.
 - A Lite that fails while the block runs is a `RuntimeWarning` as the block ends,
   with the end of Lite's output.
+- `local_llm="ollama"` runs Lite with `--local-llm ollama`, so the preset applies to
+  that Lite alone, over a provider key in the environment. `loom.lite.start` sets
+  `LOOM_LOCAL_MODELS` instead, which keeps a kept directory's edits; a new directory
+  has none to keep. While the environment sets `LOOM_ENV_FILE` or names another LLM,
+  Lite exits with 2, and `ephemeral()` raises `RuntimeError` with Lite's output.
 - `uvx` runs the Lite of the SDK's release, and the newest published Lite for a
   candidate SDK. A Lite older than these flags, whether `uvx` ran it or
   `clickhouse-loom-lite` is installed, refuses `--ephemeral`, and

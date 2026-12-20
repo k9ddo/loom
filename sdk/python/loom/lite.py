@@ -127,6 +127,11 @@ def command() -> list[str]:
     )
 
 
+def _check_local_llm(local_llm: object) -> None:
+    if local_llm not in (None, "ollama", "off"):
+        raise ValueError(f"local_llm takes 'ollama' or 'off', not {local_llm!r}")
+
+
 def start(
     path: str | os.PathLike[str] | None = None,
     *,
@@ -160,8 +165,7 @@ def start(
     installed `clickhouse-loom-lite`, or the newest published one, which `uvx` runs for
     a candidate SDK) serves a port it does not name, so the call ends at `timeout_s`.
     That Lite stays up and holds the directory: stop its process before the next start."""
-    if local_llm not in (None, "ollama", "off"):
-        raise ValueError(f"local_llm takes 'ollama' or 'off', not {local_llm!r}")
+    _check_local_llm(local_llm)
     # None passes the application's environment on as it is. A started Lite has no
     # terminal, so it never asks.
     env = None if local_llm is None else {**os.environ, "LOOM_LOCAL_MODELS": local_llm}
@@ -239,7 +243,12 @@ def _stop(proc: subprocess.Popen[bytes]) -> None:
 
 
 @contextmanager
-def ephemeral(*, port: int = 0, timeout_s: float = 600.0) -> Iterator[str]:
+def ephemeral(
+    *,
+    port: int = 0,
+    timeout_s: float = 600.0,
+    local_llm: Literal["ollama", "off"] | None = None,
+) -> Iterator[str]:
     """The URL of a Loom Lite that keeps nothing, for a test or a one-off run: it serves
     a new temporary directory on a free port (or `port`), and leaving the block stops
     it, which removes the directory. It stops the same way when this process ends
@@ -247,15 +256,23 @@ def ephemeral(*, port: int = 0, timeout_s: float = 600.0) -> Iterator[str]:
     process's own temporary directory, which holds Lite's output, then stays. Two of
     them run side by side.
 
-    It reads no `loom.env`: its settings come from the environment, and it sends no
-    adoption report unless `LOOM_ADOPTION_TELEMETRY_ENABLED` is set. The local embedding
-    model stays in the directory every Lite shares (`LOOM_LOCAL_EMBEDDING_MODEL_DIR`,
-    by default `~/.loom/models`), so only the first start on a machine downloads it.
+    Its settings come from the environment, and it sends no adoption report unless
+    `LOOM_ADOPTION_TELEMETRY_ENABLED` is set. `local_llm` is Lite's `--local-llm`
+    option: "ollama" writes the local-LLM preset into the new directory, so that Lite's
+    model jobs run on the Ollama of this machine, over a provider key in the
+    environment. Lite exits instead (RuntimeError) while the environment sets
+    `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` to another LLM, or sets `LOOM_ENV_FILE`.
+    "off" leaves the preset out; None leaves it to `LOOM_LOCAL_MODELS` in the
+    environment. The local embedding model stays in the directory every Lite shares
+    (`LOOM_LOCAL_EMBEDDING_MODEL_DIR`, by default `~/.loom/models`), so only the first
+    start on a machine downloads it.
     Raises RuntimeError when Lite exits instead of serving (one from an older release,
     as under `start`, refuses `--ephemeral`) and TimeoutError past `timeout_s`, each
     with the end of Lite's output. A Lite that fails during the block is a
     RuntimeWarning with the end of its output as the block ends. A process forked from
-    the block that leaves it stops nothing and removes nothing."""
+    the block that leaves it stops nothing and removes nothing. Raises ValueError for
+    any other `local_llm`, before anything starts."""
+    _check_local_llm(local_llm)
     owner = os.getpid()
     scratch = tempfile.mkdtemp(prefix="loom-lite-sdk-")
     ready, log = Path(scratch, "ready.json"), Path(scratch, LOG_FILE)
@@ -263,6 +280,10 @@ def ephemeral(*, port: int = 0, timeout_s: float = 600.0) -> Iterator[str]:
     try:
         argv = [*command(), "--ephemeral", "--stop-on-stdin-close"]
         argv += ["--port", str(port), "--ready-file", str(ready)]
+        if local_llm is not None:
+            # The option, not `start`'s LOOM_LOCAL_MODELS: a new directory at every start
+            # has no edits for a later start to keep, and the option says why it refuses.
+            argv += ["--local-llm", local_llm]
         with log.open("ab") as out:
             proc = subprocess.Popen(
                 argv,
