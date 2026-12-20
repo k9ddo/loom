@@ -1108,10 +1108,8 @@ the square of the input.
   So a search cuts its query to 96 tokens, its instruction (20 tokens) included, which
   leaves about 60 English words, and runs it on a second thread beside that inference,
   sharing the process's threads with it: a search does not wait behind a document that
-  any request of the process sends. A search's retry after its bound takes the vector of
-  the query its cancelled try left running or queued instead of queueing a second one,
-  and a query whose callers have all been gone for one bound when its turn comes does
-  not run. In a bare process the query adds under 0.05 GB to the 0.9 GB above.
+  any request of the process sends. In a bare process the query adds under 0.05 GB to
+  the 0.9 GB above.
 - **A query's time beside a long text.** Beside a 2048-token text at 4 threads, a query
   of 30 tokens took 0.6 to 1.1 s and one of 96 tokens 1.0 to 1.5 s (2.0 s at 2 threads,
   and 2.1 s at 1 thread with a core to itself, as long as with no text beside it), where
@@ -1132,7 +1130,8 @@ the square of the input.
   (`LOOM_WEB_WORKERS` divides the container's CPUs between its processes) or more
   replicas. A retry after the bound takes the vector of the inference its cancelled try
   queued: it waits for the queries ahead of that inference and for the inference
-  itself, not for a second one behind it. In the chart's default
+  itself, not for a second one behind it, and a query whose callers have all been gone
+  for one bound when its turn comes does not run. In the chart's default
   (`workers.enabled: false`) the web pod that leads the workers runs the workers child
   beside its server processes, each process with its own session on the pod's CPUs, so a
   search's query shares the CPUs with the child's document inferences. On 4 Arm CPUs,
