@@ -99,21 +99,12 @@ OPTIONAL_KEY_ENVS: dict[str, tuple[str, ...]] = {"compatible": KEY_NAMES["compat
 class EmbedderKeyMissing(ProviderRefusedError):
     """The served embedding model's provider needs a key this process does not have, so
     nothing is sent and nothing embeds until the key is set. Answered as PROVIDER_REFUSED:
-    only an operator's fix ends it. Where this process applied a configuration saved in
-    Settings → Models & keys, the message names it with the cause and fix `loom doctor`
-    prints (`saved_embedder_refusal`): the environment's key does not replace one it saves
-    empty. The boot refuses with it too (`boot.embedder_refusal`)."""
+    only an operator's fix ends it. `message` is the raise site's (`key_missing_message`),
+    which names the configuration saved in Settings → Models & keys that serves, where one
+    does. The boot refuses with it too (`boot.embedder_refusal`)."""
 
-    def __init__(self, model: str, provider: str) -> None:
-        super().__init__(
-            saved_embedder_refusal()
-            or f"{missing_key_reason(model, KEY_ENVS[provider])}, which is not set. Set it "
-            "in the server's environment or in Settings → Models & keys, or choose an "
-            "embedder that needs no key: LOOM_EMBEDDING_MODEL=local (bge-small on CPU, 384 "
-            "dimensions, the local-embedder extra), or fake-ngram-<dim> for tests.",
-            provider=provider,
-            model=model,
-        )
+    def __init__(self, model: str, provider: str, message: str) -> None:
+        super().__init__(message, provider=provider, model=model)
 
 
 def embedder_is_fake() -> bool:
@@ -208,13 +199,14 @@ def saved_embedder(model: str, provider: str, held: Mapping[str, bool]) -> Saved
 
 def applied_saved_embedder() -> SavedEmbedder | None:
     """The embedder of the configuration saved in Settings → Models & keys that this
-    process applied (`provider_runtime.apply_configuration`, which marks the settings'
-    source `dashboard`), graded over the keys it installed and then the environment's;
-    None where the environment's settings serve, and for a model name no provider serves.
-    The boot refusal, the per-call refusal (`EmbedderKeyMissing`), the health problem and
-    the session line name that configuration from it (`saved_embedder_gap`), as the
+    process applied (`provider_runtime.apply_configuration`, which marks the embedding
+    settings as the saved configuration's: `settings.dashboard_embedding()`, with an LLM in
+    it or without one), graded over the keys it installed and then the environment's; None
+    where the environment's settings serve, and for a model name no provider serves. The
+    boot refusal, the per-call refusal (`EmbedderKeyMissing`), the health problem and the
+    session line name that configuration from it (`saved_embedder_gap`), as the
     environment's key does not replace one it saves empty."""
-    if settings.llm_provider_source() != "dashboard":
+    if not settings.dashboard_embedding():
         return None
     model = settings.embedding_model
     try:
@@ -262,15 +254,30 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
     return None
 
 
-def saved_embedder_refusal() -> str | None:
-    """What this process refuses with where the embedder of the saved configuration it
-    applied (`applied_saved_embedder`) cannot embed: `saved_embedder_gap`'s cause and fix,
-    as one message. `EmbedderKeyMissing` and the boot's refusal of the local embedder
-    without its package (`boot.embedder_refusal`) print it; None otherwise."""
-    if (saved := applied_saved_embedder()) is None or (gap := saved_embedder_gap(saved)) is None:
+def saved_embedder_refusal(saved: SavedEmbedder | None) -> str | None:
+    """What a process refuses with where `saved`, the embedder of the saved configuration
+    that serves, cannot embed: `saved_embedder_gap`'s cause and fix, as one message.
+    `EmbedderKeyMissing` (`key_missing_message`) and the boot's refusal of the local
+    embedder without its package (`boot.embedder_refusal`) print it; None where `saved` is
+    None or embeds."""
+    if saved is None or (gap := saved_embedder_gap(saved)) is None:
         return None
     _, cause, fix = gap
     return f"{cause[:1].upper()}{cause[1:]}. {fix}"
+
+
+def key_missing_message(model: str, keys: tuple[str, ...], saved: SavedEmbedder | None) -> str:
+    """What `EmbedderKeyMissing` says for `model`, whose provider reads one of `keys` and
+    finds none: where `saved`, the embedder of the saved configuration that serves, cannot
+    embed, its cause and fix (`saved_embedder_refusal`), as the environment's key does not
+    replace one it saves empty; otherwise the environment's variable and the embedders that
+    need no key. Each raise site passes the saved embedder it grades."""
+    return saved_embedder_refusal(saved) or (
+        f"{missing_key_reason(model, keys)}, which is not set. Set it in the server's "
+        "environment or in Settings → Models & keys, or choose an embedder that needs no "
+        "key: LOOM_EMBEDDING_MODEL=local (bge-small on CPU, 384 dimensions, the "
+        "local-embedder extra), or fake-ngram-<dim> for tests."
+    )
 
 
 # How to replace the fake embedder: the `fake_embedder` problem and the session-search
@@ -355,8 +362,10 @@ def served_model_label(name: str) -> str:
 def _served(name: str) -> Embedder:
     name = served_model_label(name)
     provider = provider_for(name)
-    if missing_keys(provider):
-        raise EmbedderKeyMissing(name, provider)
+    if keys := missing_keys(provider):
+        raise EmbedderKeyMissing(
+            name, provider, key_missing_message(name, keys, applied_saved_embedder())
+        )
     if provider == "fake":
         from server.embedding.fake import FakeNGramEmbedder
 

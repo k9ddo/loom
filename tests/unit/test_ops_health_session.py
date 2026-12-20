@@ -212,26 +212,27 @@ def test_ops_health_reports_an_embedder_that_cannot_embed_with_its_problems_fix(
     assert "sets LOOM_EMBEDDING_MODEL" not in check.detail + check.repair
 
 
+@pytest.mark.parametrize("llm", [True, False], ids=["with-llm", "embedding-only"])
 def test_ops_health_names_the_saved_configuration_its_server_applied(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, apply_saved_configuration: Callable[..., None], llm: bool
 ) -> None:
-    """A server that applied a saved configuration (its settings' source `dashboard`) whose
+    """A server that applied a saved configuration, with an LLM or without one, whose
     embedder cannot embed names that configuration on the line, with the fix of the problem
     `/v1/health` gives it: where it saves the key empty, the environment's key does not
     replace it. Fails when `ops.health` grades the served settings as if the environment
-    had set them."""
+    had set them, and in its embedding-only case with a saved configuration told apart by
+    the LLM's source."""
     import server.core.ch as ch_module
-    from server.core.provider_keys import install_provider_keys
     from server.embedding.embedder import applied_saved_embedder
 
     monkeypatch.setattr(settings, "extraction_queue_enabled", True)
-    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
-    monkeypatch.setattr(settings, "embedding_provider", "")
-    # What `apply_configuration` marks; setattr's undo would delete a private attribute.
-    monkeypatch.setitem(settings.__pydantic_private__, "_llm_provider_source", "dashboard")
     monkeypatch.setattr("server.llm.gateway.keyless", lambda: False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env-not-real")
-    install_provider_keys({"openai": ""})
+    apply_saved_configuration(
+        {"provider": "openai", "model": "text-embedding-3-large", "dimensions": 3072},
+        {"openai": ""},
+        llm=llm,
+    )
     monkeypatch.setattr(ch_module, "get_client", lambda: _OpsCH())
 
     out = asyncio.run(ops_mod.handle_ops_health(OpsHealthInput(org="o")))

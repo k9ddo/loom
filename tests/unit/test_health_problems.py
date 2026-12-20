@@ -1116,23 +1116,27 @@ def test_a_local_embedder_without_fastembed_is_degraded_with_no_semantic_embedde
     assert lacking["severity"] == "error"
 
 
+@pytest.mark.parametrize("llm", [True, False], ids=["with-llm", "embedding-only"])
 def test_a_saved_configuration_that_saves_its_key_empty_is_named_on_health(
-    health_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    health_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    apply_saved_configuration: Callable[..., None],
+    llm: bool,
 ) -> None:
-    """A server that applied a saved configuration (its settings' source `dashboard`)
-    names that configuration, with the fix `loom doctor` prints: the environment's key does
-    not replace one it saves empty, so setting it there would change nothing. Fails with
-    the problem graded as if the environment had set the served embedder."""
-    from server.core.provider_keys import install_provider_keys
+    """A server that applied a saved configuration, with an LLM or without one, names that
+    configuration, with the fix `loom doctor` prints: the environment's key does not
+    replace one it saves empty, so setting it there would change nothing. Fails with the
+    problem graded as if the environment had set the served embedder, and in its
+    embedding-only case with a saved configuration told apart by the LLM's source."""
     from server.embedding.embedder import KeysMissing, SavedEmbedder, saved_embedder_gap
-    from server.settings import settings
 
-    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
-    # What `apply_configuration` marks; setattr's undo would delete a private attribute.
-    monkeypatch.setitem(settings.__pydantic_private__, "_llm_provider_source", "dashboard")
     monkeypatch.setattr("server.embedding.embedder.gateway.keyless", lambda: False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env-not-real")
-    install_provider_keys({"openai": ""})
+    apply_saved_configuration(
+        {"provider": "openai", "model": "text-embedding-3-large", "dimensions": 3072},
+        {"openai": ""},
+        llm=llm,
+    )
     body = health_client.get("/v1/health").json()
     [missing] = [p for p in body["problems"] if p["code"] == "embedder_key_missing"]
     gap = saved_embedder_gap(

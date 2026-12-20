@@ -194,7 +194,7 @@ def test_both_commands_read_the_served_label_without_the_embedder_s_key(
     from server.settings import settings
 
     def refused() -> Any:
-        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai", "no key")
 
     read: list[str] = []
 

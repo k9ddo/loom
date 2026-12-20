@@ -6903,6 +6903,12 @@ class ProviderSettings(ModelSettings):
         """The evidence behind `llm_provider`, for logs."""
         return self._llm_provider_source
 
+    def dashboard_embedding(self) -> bool:
+        """True while a configuration saved in Settings → Models & keys sets the embedding
+        settings (`provider_runtime.apply_configuration`), with an LLM or without one: an
+        embedding-only save keeps the environment's LLM and its source."""
+        return self._dashboard_embedding
+
     # Reasoning effort sent to OpenAI models. "" = the lowest the model accepts
     # (learned from its refusals, see server/llm/traits.py); set to pin one value
     # for every call, raised to that lowest; a refused pin above it sends no effort.

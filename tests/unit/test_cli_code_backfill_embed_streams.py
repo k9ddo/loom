@@ -97,7 +97,7 @@ def test_a_run_that_only_indexes_labels_its_rows_without_the_embedder_s_key(
     _harness(monkeypatch, tmp_path, ["a.py"])
 
     def refused() -> Any:
-        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai", "no key")
 
     labels: list[str] = []
     held = code_backfill._held_batch

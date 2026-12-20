@@ -55,7 +55,7 @@ def test_the_stubs_take_the_served_label_without_the_embedder_s_key(
     from server.embedding import embedder
 
     def refused() -> Any:
-        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai", "no key")
 
     async def lacks() -> datetime | None:
         return None

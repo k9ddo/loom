@@ -24,7 +24,12 @@ if TYPE_CHECKING:
     from server.core.cell_probe import Listener
     from server.core.leases import Lease
     from server.core.mode_steps import Split, Step
-    from server.embedding.embedder import EmbedderKeyMissing
+    from server.embedding.embedder import (
+        EmbedderKeyMissing,
+        KeysMissing,
+        LocalExtraMissing,
+        SavedEmbedder,
+    )
     from server.erasure.domain.scopes import Unfinished
 
 # What a process that skipped the boot step is serving without — the pending migration files
@@ -1977,33 +1982,51 @@ def embedder_refusal() -> EmbedderKeyMissing | LocalEmbedderRefused | None:
     key this process lacks (`EmbedderKeyMissing`; an OpenAI model behind a keyless
     inference gateway needs none), or the local embedder without the `fastembed` package
     of the local-embedder extra (`LocalEmbedderRefused`). Where a saved configuration is
-    applied, either names it (`saved_embedder_refusal`). None when it can, and for a model
+    applied (`applied_saved_embedder`), either names it. None when it can, and for a model
     name no provider serves, which is left to its build, raising on each use."""
     from server.embedding.embedder import (
-        LOCAL_EXTRA_FIX,
-        EmbedderKeyMissing,
-        KeysMissing,
-        LocalExtraMissing,
+        applied_saved_embedder,
         cannot_embed,
-        local_extra_missing_reason,
         provider_for,
-        saved_embedder_refusal,
         served_model_label,
     )
 
     model = settings.embedding_model
     try:
-        label = served_model_label(model)
-        provider = provider_for(label)
+        provider = provider_for(served_model_label(model))
     except ValueError:
         return None
-    reason = cannot_embed(provider)
+    return _refusal(model, provider, cannot_embed(provider), applied_saved_embedder())
+
+
+def _refusal(
+    model: str,
+    provider: str,
+    reason: KeysMissing | LocalExtraMissing | None,
+    saved: SavedEmbedder | None,
+) -> EmbedderKeyMissing | LocalEmbedderRefused | None:
+    """The refusal of `model` from `provider`, which cannot embed for `reason`: worded for
+    `saved`, the embedder of the saved configuration that serves, where it cannot embed
+    (`saved_embedder_refusal`), and for the environment's settings otherwise. A model whose
+    key is missing is its stored label too: `served_model_label` changes only a fake or
+    local model's name."""
+    from server.embedding.embedder import (
+        LOCAL_EXTRA_FIX,
+        EmbedderKeyMissing,
+        KeysMissing,
+        LocalExtraMissing,
+        key_missing_message,
+        local_extra_missing_reason,
+        saved_embedder_refusal,
+    )
+
     if isinstance(reason, KeysMissing):
-        # What building the served model raises, naming its stored label.
-        return EmbedderKeyMissing(label, provider)
+        # What building the served model raises.
+        return EmbedderKeyMissing(model, provider, key_missing_message(model, reason.keys, saved))
     if isinstance(reason, LocalExtraMissing):
         return LocalEmbedderRefused(
-            saved_embedder_refusal() or f"{local_extra_missing_reason(model)}. {LOCAL_EXTRA_FIX}"
+            saved_embedder_refusal(saved)
+            or f"{local_extra_missing_reason(model)}. {LOCAL_EXTRA_FIX}"
         )
     return None
 

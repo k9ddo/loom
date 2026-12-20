@@ -1004,7 +1004,7 @@ def _drift_problems(settings: Any, state: HealthState) -> list[Problem]:
     if not state.config_drift:
         return []
     # An embedding-only save also takes precedence over what the CLI publishes.
-    if state.refused_configuration or settings._dashboard_embedding:
+    if state.refused_configuration or settings.dashboard_embedding():
         single = (
             "On one server, restore the published environment and recreate the container. "
             "Change the saved model in Settings → Models & keys. If the gateway refused "

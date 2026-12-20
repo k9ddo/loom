@@ -406,22 +406,26 @@ def test_loom_reembed_without_the_embedders_key_prints_one_line_and_exits_2(
     assert "target embedder" not in captured.out
 
 
+@pytest.mark.parametrize("llm", [True, False], ids=["with-llm", "embedding-only"])
 def test_loom_reembed_names_a_saved_configuration_that_saves_its_key_empty(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    apply_saved_configuration: Callable[..., None],
+    llm: bool,
 ) -> None:
-    """Where the loaded configuration saved in Settings → Models & keys saves the
-    embedder's key empty, the environment's key does not replace it: `loom reembed` exits
-    2 naming that configuration, with the fix `loom doctor` prints, never "set it in the
-    server's environment". Fails with the refusal worded as if the environment had set the
-    served embedder."""
+    """Where the loaded configuration saved in Settings → Models & keys, with an LLM or
+    without one, saves the embedder's key empty, the environment's key does not replace
+    it: `loom reembed` exits 2 naming that configuration, with the fix `loom doctor`
+    prints, never "set it in the server's environment". Fails with the refusal worded as
+    if the environment had set the served embedder."""
     from server.cli import app as cli_app
-    from server.core.provider_keys import install_provider_keys
 
     def load() -> None:
-        # What `load_active_configuration` applies for such a configuration;
-        # setattr's undo would delete the private attribute.
-        monkeypatch.setitem(settings.__pydantic_private__, "_llm_provider_source", "dashboard")
-        install_provider_keys({"openai": ""})
+        apply_saved_configuration(
+            {"provider": "openai", "model": "text-embedding-3-large", "dimensions": 3072},
+            {"openai": ""},
+            llm=llm,
+        )
 
     _stub_loom_reembed(monkeypatch, load)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env-not-real")

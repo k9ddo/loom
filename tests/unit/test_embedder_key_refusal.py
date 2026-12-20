@@ -145,32 +145,16 @@ def test_the_local_embedder_without_fastembed_refuses_naming_the_extra(
     assert any("fastembed" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
 
 
-@pytest.fixture
-def served(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """One copy of the settings the boot, the provider runtime and the embedder read, so a
-    saved configuration applied to them changes nothing another test sees."""
-    from server.insights.app import provider_runtime
-
-    s = settings.model_copy(deep=True)
-    for module in (boot, embedder, provider_runtime):
-        monkeypatch.setattr(module, "settings", s)
-    monkeypatch.setattr(provider_runtime, "_environment_settings", None)
-    monkeypatch.setattr(provider_runtime, "_refused", "")
-    yield s
-    provider_runtime.llm_client.reset()
-
-
-def _saved_setup(embedding: dict[str, Any], keys: dict[str, str]) -> Any:
-    from server.insights.api.models_provider_setup import ProviderSetupInput
-
-    return ProviderSetupInput.model_validate(
-        {"llm": {"provider": "openai", "model": "gpt-6-luna"}, "embedding": embedding, "keys": keys}
-    )
-
-
 _OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions": 3072}
 
+# A saved configuration with an LLM, and one that saves only the embedder: the dashboard
+# leaves the LLM out where the environment's serves, and that LLM keeps its source.
+_WITH_OR_WITHOUT_LLM = pytest.mark.parametrize(
+    "llm", [True, False], ids=["with-llm", "embedding-only"]
+)
 
+
+@_WITH_OR_WITHOUT_LLM
 @pytest.mark.parametrize(
     ("embedding", "keys", "env_key", "refusal", "cause"),
     [
@@ -210,7 +194,7 @@ _OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions"
     ids=["saved-empty", "held-by-neither", "local-without-fastembed", "local-model-no-fastembed"],
 )
 def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
-    served: Any,
+    apply_saved_configuration: Callable[..., None],
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     fastembed_installed: Callable[[bool], None],
@@ -219,38 +203,43 @@ def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
     env_key: str,
     refusal: type[Exception],
     cause: str,
+    llm: bool,
 ) -> None:
-    """Once a saved configuration is applied, the refusal and its log line name it, with the
-    cause and fix `loom doctor` prints (`saved_embedder_gap`). Where it saves the key empty,
-    the environment's key does not replace it, so "set it in the server's environment"
-    leaves the process refusing. A missing key raises `EmbedderKeyMissing`, as every
-    embedding call does, and the local embedder without its package `LocalEmbedderRefused`,
-    as without a saved configuration. Fails with the refusal built from the served
-    settings as if the environment had set them, or raised as another type."""
-    from server.insights.app import provider_runtime
-
+    """Once a saved configuration is applied, with an LLM or without one, the refusal and
+    its log line name it, with the cause and fix `loom doctor` prints
+    (`saved_embedder_gap`). Where it saves the key empty, the environment's key does not
+    replace it, so "set it in the server's environment" leaves the process refusing. A
+    missing key raises `EmbedderKeyMissing`, as every embedding call does, and the local
+    embedder without its package `LocalEmbedderRefused`, as without a saved configuration.
+    Fails with the refusal built from the served settings as if the environment had set
+    them, or raised as another type, and in its embedding-only cases with a saved
+    configuration told apart by the LLM's source."""
     if env_key:
         monkeypatch.setenv("OPENAI_API_KEY", env_key)
     fastembed_installed(False)
-    provider_runtime.apply_configuration(_saved_setup(embedding, keys))
-    saved = embedder.applied_saved_embedder()
-    assert saved is not None and (gap := embedder.saved_embedder_gap(saved)) is not None
+    apply_saved_configuration(embedding, keys, llm=llm)
     with caplog.at_level(logging.ERROR, logger="server.boot"):
         with pytest.raises(refusal) as refused:
             boot.require_embedder()
     assert type(refused.value) is refusal
     message = str(refused.value)
+    assert message.startswith(f"The configuration saved in Settings → Models & keys {cause}. ")
+    saved = embedder.applied_saved_embedder()
+    assert saved is not None and (gap := embedder.saved_embedder_gap(saved)) is not None
     assert message == f"The configuration saved in Settings → Models & keys {cause}. {gap[2]}"
     assert "LOOM_EMBEDDING_MODEL=" not in message
     (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert record.getMessage() == f"Embedder: {message}"
 
 
-def test_a_saved_configuration_that_holds_its_key_starts(served: Any) -> None:
+@_WITH_OR_WITHOUT_LLM
+def test_a_saved_configuration_that_holds_its_key_starts(
+    apply_saved_configuration: Callable[..., None], llm: bool
+) -> None:
     """Its saved key serves, as the environment holds none."""
     from server.insights.app import provider_runtime
 
-    provider_runtime.apply_configuration(_saved_setup(_OPENAI, {"openai": "sk-saved-not-real"}))
+    apply_saved_configuration(_OPENAI, {"openai": "sk-saved-not-real"}, llm=llm)
     assert embedder.applied_saved_embedder() == embedder.SavedEmbedder(
         "text-embedding-3-large", None
     )
@@ -259,6 +248,7 @@ def test_a_saved_configuration_that_holds_its_key_starts(served: Any) -> None:
     assert embedder.applied_saved_embedder() is None
 
 
+@_WITH_OR_WITHOUT_LLM
 @pytest.mark.parametrize(
     ("keys", "env_key", "cause"),
     [
@@ -278,7 +268,12 @@ def test_a_saved_configuration_that_holds_its_key_starts(served: Any) -> None:
     ids=["saved-empty", "held-by-neither"],
 )
 def test_an_embedding_call_names_the_saved_configuration_its_process_applied(
-    served: Any, monkeypatch: pytest.MonkeyPatch, keys: dict[str, str], env_key: str, cause: str
+    apply_saved_configuration: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    keys: dict[str, str],
+    env_key: str,
+    cause: str,
+    llm: bool,
 ) -> None:
     """A running replica that applied a refreshed saved configuration without the key
     answers each embedding call PROVIDER_REFUSED, and an embedding command (`loom reembed`)
@@ -286,16 +281,15 @@ def test_an_embedding_call_names_the_saved_configuration_its_process_applied(
     configuration: where it saves the key empty, "set it in the server's environment"
     changes nothing. Fails with the refusal worded as if the environment had set the
     served embedder."""
-    from server.insights.app import provider_runtime
-
     if env_key:
         monkeypatch.setenv("OPENAI_API_KEY", env_key)
-    provider_runtime.apply_configuration(_saved_setup(_OPENAI, keys))
-    saved = embedder.applied_saved_embedder()
-    assert saved is not None and (gap := embedder.saved_embedder_gap(saved)) is not None
+    apply_saved_configuration(_OPENAI, keys, llm=llm)
     with pytest.raises(embedder.EmbedderKeyMissing) as refused:
         embedder.get_embedder()
     message = refused.value.message
+    assert message.startswith(f"The configuration saved in Settings → Models & keys {cause}. ")
+    saved = embedder.applied_saved_embedder()
+    assert saved is not None and (gap := embedder.saved_embedder_gap(saved)) is not None
     assert message == f"The configuration saved in Settings → Models & keys {cause}. {gap[2]}"
     assert "LOOM_EMBEDDING_MODEL=" not in message and "which is not set" not in message
     assert refused.value.code == "PROVIDER_REFUSED" and refused.value.status_code == 503

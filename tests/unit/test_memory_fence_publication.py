@@ -663,7 +663,7 @@ async def test_high_fence_retires_the_served_label_s_vectors_without_the_embedde
     from server.settings import settings
 
     def refused() -> Any:
-        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai", "no key")
 
     fenced: list[str] = []
 

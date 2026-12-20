@@ -2108,7 +2108,7 @@ def test_the_indexed_rung_is_counted_under_the_served_label_without_the_embedder
     from server.embedding import embedder
 
     def refused() -> Any:
-        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai", "no key")
 
     monkeypatch.setattr(embedder, "get_embedder", refused)
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")

@@ -375,7 +375,7 @@ async def test_a_written_row_is_queued_under_the_served_label_without_the_embedd
     from server.settings import settings
 
     def refused() -> Any:
-        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai", "no key")
 
     monkeypatch.setattr(embedder, "get_embedder", refused)
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")

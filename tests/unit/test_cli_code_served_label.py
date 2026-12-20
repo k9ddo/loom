@@ -24,7 +24,7 @@ _SERVED = "text-embedding-3-large"
 @pytest.fixture(autouse=True)
 def _served_without_its_key(monkeypatch: pytest.MonkeyPatch):
     def refused() -> Any:
-        raise embedder.EmbedderKeyMissing(_SERVED, "openai")
+        raise embedder.EmbedderKeyMissing(_SERVED, "openai", "no key")
 
     async def _noop(*_a: object, **_k: object) -> None:
         return None
