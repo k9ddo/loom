@@ -195,9 +195,15 @@ A move onto another ClickHouse server or database (`--to-clickhouse`) leaves the
 the [SQL surface](../reference/sql-surface.md) behind: they are ClickHouse users of the
 source's server, which no table holds, so their grants move with the rows while the users
 stay on that server, still reading the source's copy, which no later erasure on the
-target reaches. A move that keeps the ClickHouse (`--to-postgres` alone) leaves them
-reading the live database as before, with nothing to do. Before a move to another
-ClickHouse, `loom sql-access list` on the source names each user
+target reaches. A move that keeps the ClickHouse (`--to-postgres` alone) keeps the
+users, and its `loom migrate` step points their views at the target Postgres, through a
+Postgres role of the surface's own. Loom makes that role there when its own role can
+create roles; otherwise the step reports the surface closed, every user reading no row,
+with the statements an admin runs on the target before `LOOM_SQL_SURFACE_PG_PASSWORD` is
+set to the role's password and `loom migrate` runs again. The move's steps take this
+process's environment, so before it set `LOOM_SQL_SURFACE_PG_HOST` and
+`LOOM_SQL_SURFACE_PG_CA_PEM` for the target Postgres, or unset them. Before a move to
+another ClickHouse, `loom sql-access list` on the source names each user
 with its views. After it, `loom sql-access revoke --user <user>` with the source's
 settings takes the user's grants there and drops the user, also when the target is on
 the same server, and then
