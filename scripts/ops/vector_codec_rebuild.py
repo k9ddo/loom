@@ -1036,11 +1036,11 @@ class VectorRebuild:
     def delta_into(
         self, dst: str, src: str, sel: str, version: str | None, key: list[str], limit_s: float
     ) -> int:
-        """Copy the rows of `src` that `dst` lacks (newer versions, or absent keys); the
-        reads that find them and the INSERT each run under `limit_s` seconds. The rows at
-        `dst`'s highest version are copied again: another key written later at that version
-        is among them, and a row copied twice collapses under the `FINAL` every check reads
-        with. How many rows, those copied again included."""
+        """Copy the rows of `src` that `dst` lacks (the versions at or above `dst`'s highest,
+        or absent keys); the reads that find them and the INSERT each run under `limit_s`
+        seconds. The rows at `dst`'s highest version are copied again: another key written
+        later at that version is among them, and a row copied twice collapses under the
+        `FINAL` every check reads with. How many rows, those copied again included."""
         params: dict[str, Any] | None = None
         if version:
             above = self.q(f"SELECT max({version}) FROM loom.{dst}", max_execution_time=limit_s)[0][

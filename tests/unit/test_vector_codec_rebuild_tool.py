@@ -708,8 +708,8 @@ def test_a_rollback_that_would_lose_a_change_in_the_new_table_refuses(
 ) -> None:
     """--rollback copies back only the versions at or above the old table's highest and
     absent keys, so an erasure tombstone, a lightweight UPDATE or a write on the new table
-    after the swap would be lost: it runs
-    the checks --drop-pre-rebuild runs and exchanges nothing when they find such a change."""
+    after the swap would be lost: it runs the checks --drop-pre-rebuild runs and exchanges
+    nothing when they find such a change."""
     coded = ARRAY.replace("CODEC(NONE)", f"CODEC(Quantized('rabitq', {DIM}, 0))")
     ch = _CH(
         memory_chunks={"ddl": coded, "rows": 5, "uuid": "a"}, memory_chunks_pre_rebuild=_live()
@@ -1745,8 +1745,8 @@ def test_drop_pre_rebuild_after_a_rollback_keeps_a_change_only_the_new_layout_co
     capsys: Any,
 ) -> None:
     """A rollback copies back only the versions at or above the old table's highest and
-    absent keys: a same-version change below that made in the new table stays only in the
-    new-layout copy, which is then not dropped."""
+    absent keys: a change made in the new table at a version below that, which keeps its
+    key and version, stays only in the new-layout copy, which is then not dropped."""
     coded = ARRAY.replace("CODEC(NONE)", f"CODEC(Quantized('rabitq', {DIM}, 0))")
     ch = _CH(
         memory_chunks={"ddl": coded, "rows": 5, "uuid": "a"}, memory_chunks_pre_rebuild=_live()
