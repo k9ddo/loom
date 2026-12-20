@@ -100,14 +100,13 @@ class EmbedderKeyMissing(ProviderRefusedError):
     """The served embedding model's provider needs a key this process does not have, so
     nothing is sent and nothing embeds until the key is set. Answered as PROVIDER_REFUSED:
     only an operator's fix ends it. Where this process applied a configuration saved in
-    Settings → Models & keys (`applied_saved_embedder`), the message names it with the
-    cause and fix `loom doctor` prints (`saved_embedder_refusal`), as the boot refusal
-    does: the environment's key does not replace one it saves empty."""
+    Settings → Models & keys, the message names it with the cause and fix `loom doctor`
+    prints (`saved_embedder_refusal`): the environment's key does not replace one it saves
+    empty. The boot refuses with it too (`boot.embedder_refusal`)."""
 
     def __init__(self, model: str, provider: str) -> None:
-        saved = applied_saved_embedder()
         super().__init__(
-            (saved_embedder_refusal(saved) if saved else None)
+            saved_embedder_refusal()
             or f"{missing_key_reason(model, KEY_ENVS[provider])}, which is not set. Set it "
             "in the server's environment or in Settings → Models & keys, or choose an "
             "embedder that needs no key: LOOM_EMBEDDING_MODEL=local (bge-small on CPU, 384 "
@@ -263,11 +262,12 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
     return None
 
 
-def saved_embedder_refusal(saved: SavedEmbedder) -> str | None:
-    """What a process that applied the saved configuration refuses with where its embedder
-    cannot embed: `saved_embedder_gap`'s cause and fix, as one message. The boot refusal
-    and the per-call refusal (`EmbedderKeyMissing`) print it; None when it embeds."""
-    if (gap := saved_embedder_gap(saved)) is None:
+def saved_embedder_refusal() -> str | None:
+    """What this process refuses with where the embedder of the saved configuration it
+    applied (`applied_saved_embedder`) cannot embed: `saved_embedder_gap`'s cause and fix,
+    as one message. `EmbedderKeyMissing` and the boot's refusal of the local embedder
+    without its package (`boot.embedder_refusal`) print it; None otherwise."""
+    if (saved := applied_saved_embedder()) is None or (gap := saved_embedder_gap(saved)) is None:
         return None
     _, cause, fix = gap
     return f"{cause[:1].upper()}{cause[1:]}. {fix}"

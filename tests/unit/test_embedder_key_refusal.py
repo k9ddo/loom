@@ -172,12 +172,13 @@ _OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions"
 
 
 @pytest.mark.parametrize(
-    ("embedding", "keys", "env_key", "cause"),
+    ("embedding", "keys", "env_key", "refusal", "cause"),
     [
         (
             _OPENAI,
             {"openai": ""},
             "sk-env-not-real",
+            embedder.EmbedderKeyMissing,
             "serves text-embedding-3-large, which needs OPENAI_API_KEY, and that configuration "
             "saves an empty OPENAI_API_KEY, which the environment's does not replace",
         ),
@@ -185,6 +186,7 @@ _OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions"
             _OPENAI,
             {},
             "",
+            embedder.EmbedderKeyMissing,
             "serves text-embedding-3-large, which needs OPENAI_API_KEY, and neither that "
             "configuration nor the environment holds one",
         ),
@@ -192,11 +194,20 @@ _OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions"
             {"provider": "local", "model": "local"},
             {},
             "",
+            boot.EmbedderRefused,
             "serves local, which runs on the local embedder's fastembed package, which this "
             "environment lacks",
         ),
+        (
+            {"provider": "local", "model": "local:bge-base", "dimensions": 768},
+            {},
+            "",
+            boot.EmbedderRefused,
+            "serves local:bge-base, which runs on the local embedder's fastembed package, "
+            "which this environment lacks",
+        ),
     ],
-    ids=["saved-empty", "held-by-neither", "local-without-fastembed"],
+    ids=["saved-empty", "held-by-neither", "local-without-fastembed", "local-model-no-fastembed"],
 )
 def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
     served: Any,
@@ -206,13 +217,16 @@ def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
     embedding: dict[str, Any],
     keys: dict[str, str],
     env_key: str,
+    refusal: type[Exception],
     cause: str,
 ) -> None:
     """Once a saved configuration is applied, the refusal and its log line name it, with the
     cause and fix `loom doctor` prints (`saved_embedder_gap`). Where it saves the key empty,
     the environment's key does not replace it, so "set it in the server's environment"
-    leaves the process refusing. Fails with the refusal built from the served settings as
-    if the environment had set them."""
+    leaves the process refusing. A missing key raises `EmbedderKeyMissing`, as every
+    embedding call does, and the local embedder without its package `EmbedderRefused`,
+    as without a saved configuration. Fails with the refusal built from the served
+    settings as if the environment had set them, or raised as another type."""
     from server.insights.app import provider_runtime
 
     if env_key:
@@ -222,8 +236,9 @@ def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
     saved = embedder.applied_saved_embedder()
     assert saved is not None and (gap := embedder.saved_embedder_gap(saved)) is not None
     with caplog.at_level(logging.ERROR, logger="server.boot"):
-        with pytest.raises(boot.EmbedderRefused) as refused:
+        with pytest.raises(refusal) as refused:
             boot.require_embedder()
+    assert type(refused.value) is refusal
     message = str(refused.value)
     assert message == f"The configuration saved in Settings → Models & keys {cause}. {gap[2]}"
     assert "LOOM_EMBEDDING_MODEL=" not in message

@@ -1974,8 +1974,9 @@ def embedder_refusal() -> Exception | None:
     """Why the configured embedder cannot embed in this process: a provider that needs a
     key this process lacks (`EmbedderKeyMissing`; an OpenAI model behind a keyless
     inference gateway needs none), or the local embedder without the `fastembed` package
-    of the local-embedder extra. None when it can, and for a model name no provider
-    serves, which is left to its build, raising on each use."""
+    of the local-embedder extra (`EmbedderRefused`). Where a saved configuration is
+    applied, either names it (`saved_embedder_refusal`). None when it can, and for a model
+    name no provider serves, which is left to its build, raising on each use."""
     from server.embedding.embedder import (
         LOCAL_EXTRA_FIX,
         EmbedderKeyMissing,
@@ -1984,6 +1985,7 @@ def embedder_refusal() -> Exception | None:
         cannot_embed,
         local_extra_missing_reason,
         provider_for,
+        saved_embedder_refusal,
         served_model_label,
     )
 
@@ -1998,7 +2000,9 @@ def embedder_refusal() -> Exception | None:
         # What building the served model raises, naming its stored label.
         return EmbedderKeyMissing(label, provider)
     if isinstance(reason, LocalExtraMissing):
-        return EmbedderRefused(f"{local_extra_missing_reason(model)}. {LOCAL_EXTRA_FIX}")
+        return EmbedderRefused(
+            saved_embedder_refusal() or f"{local_extra_missing_reason(model)}. {LOCAL_EXTRA_FIX}"
+        )
     return None
 
 
@@ -2038,14 +2042,10 @@ def require_embedder() -> None:
     rather than serve with every embedding call failing. Runs once the saved model
     configuration is loaded, the first point its keys are known. In the server,
     `require_environment_embedder` has refused before enrolling where none is committed.
-    Where a saved configuration is applied, the refusal names it, with the cause and fix
-    `loom doctor` prints (`saved_embedder_gap`): the environment's key does not replace
-    one it saves empty.
 
     Skipped while the gateway check refuses the committed configuration: its keys are
     not installed, model work is held until a replacement is saved, so nothing embeds,
     and the process has to start for the dashboard that saves the replacement."""
-    from server.embedding.embedder import applied_saved_embedder, saved_embedder_refusal
     from server.insights.app.provider_runtime import refused_configuration
 
     if refusal := refused_configuration():
@@ -2055,8 +2055,6 @@ def require_embedder() -> None:
             refusal,
         )
         return
-    if (saved := applied_saved_embedder()) and (message := saved_embedder_refusal(saved)):
-        _refuse_embedder(EmbedderRefused(message))
     if (refused := embedder_refusal()) is not None:
         _refuse_embedder(refused)
 
