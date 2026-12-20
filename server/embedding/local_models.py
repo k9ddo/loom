@@ -55,8 +55,8 @@ class Listing:
 class Footprint:
     """The memory to count for a process embedding with a model, in bytes, from a measured one."""
 
-    # The process with the model loaded, and what it grows to beside its streams while it
-    # embeds.
+    # The process with the model loaded, plus what it grows by while it embeds, its
+    # streams aside.
     loaded: int
     # What each one-thread stream adds while it embeds a text at the input limit.
     stream: int
@@ -91,11 +91,12 @@ class PinnedModel:
     # `max_input_tokens`, and one past the lane takes its turn with the documents. At most
     # `max_input_tokens`. None: no lane, and every query of a budgeted model takes that turn.
     query_lane_tokens: int | None = None
-    # What a process embedding with the model holds, for a model on one-thread streams
-    # whose process outgrows the GiB `loom code backfill` counts for each worker it sizes
-    # (`code_backfill_workers.sized`). None: it fits that GiB, its streams included, or it
-    # has a token budget, and a sized run of it has one worker whatever it holds. Sizing
-    # only: how a process runs the model's batches is `serial_batches`.
+    # The memory to count for a process embedding with the model, from a measured one, for
+    # a model on one-thread streams whose process outgrows the GiB `loom code backfill`
+    # counts for each worker it sizes (`code_backfill_workers.sized`). None: it fits that
+    # GiB, its streams included, or it has a token budget, and a sized run of it has one
+    # worker whatever it holds. Sizing only: how a process runs the model's batches is
+    # `serial_batches`.
     footprint: Footprint | None = None
     # Whether a process runs the model's document batches one at a time, each on every
     # thread it has (`LocalEmbedder`), outside the backfill's one-thread streams: for a

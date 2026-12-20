@@ -202,11 +202,11 @@ def sized(files: int, *, hosted: bool, model: PinnedModel | None, reused: bool) 
     budget per inference (`PinnedModel.max_batch_tokens`): it takes no streams and runs
     one inference at a time on every CPU the process has, and each worker would hold
     another copy of the model and of one budget's activations (about 2.6 GB for
-    `local:qwen3-0.6b`) where one GiB is counted. A model whose process outgrows that
-    GiB on streams (`PinnedModel.footprint`, 2.25 GB a copy for `local:arctic-m-v2`)
-    has no more workers than the memory still free holds a copy for each, beside the
-    activations of one stream per CPU: the workers share the CPUs' streams, so the run
-    holds those whatever its count."""
+    `local:qwen3-0.6b` in a bare process) where one GiB is counted. A model whose
+    process outgrows that GiB on streams (`PinnedModel.footprint`, 2.25 GB a copy for
+    `local:arctic-m-v2`) has no more workers than the memory still free holds a copy for
+    each, beside the activations of one stream per CPU: the workers share the CPUs'
+    streams, so the run holds those whatever its count."""
     from server.core import web_workers
 
     if hosted or (model is not None and model.max_batch_tokens is not None):
