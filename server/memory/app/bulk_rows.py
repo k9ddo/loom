@@ -1026,46 +1026,53 @@ async def _bulk_contextualize(
     line in front of each text and excerpt; the list unchanged when off, over
     the cap, or on any failure. `written`: the contexts an earlier pass of the
     batch wrote, reused and added to."""
-    if pending and bool(input.contextualize):
-        # This call's entries are one document; each embedded text and excerpt gets a
-        # model-written one-line context in front. Fail-open: a missing context leaves that
-        # entry as it was.
-        try:
-            from server.settings import settings as _cx_settings
+    if not pending or not bool(input.contextualize):
+        return pending
+    from server.settings import settings as _cx_settings
 
-            if bool(_cx_settings.memory_bulk_contextualize_allowed) and len(pending) <= int(
-                _cx_settings.memory_bulk_contextualize_max_entries
-            ):
-                from server.llm.client import get_llm_client
-                from server.memory.app import extraction_policy
-                from server.memory.app.chunk_context import contextualize_chunks, prefixed
+    wanted = bool(_cx_settings.memory_bulk_contextualize_allowed) and len(pending) <= int(
+        _cx_settings.memory_bulk_contextualize_max_entries
+    )
+    if not wanted:
+        return pending  # off or over the cap: embedded as sent, with no note
+    if _cx_settings.llm_disabled():
+        from server.observability import degradations
 
-                document = "\n\n".join(excerpt for _, _, excerpt, _ in pending)
-                excerpts = [excerpt for _, _, excerpt, _ in pending]
-                memo_key = (document, *excerpts)
-                if memo_key in written:
-                    contexts = written[memo_key]
-                else:
-                    # An unreadable policy lands in the fail-open below: no context.
-                    policy = await extraction_policy.effective(input.org, input.namespace)
-                    contexts = await contextualize_chunks(
-                        get_llm_client(),
-                        document,
-                        excerpts,
-                        concurrency=int(_cx_settings.memory_bulk_contextualize_concurrency),
-                        operator_policy=policy,
-                    )
-                    written[memo_key] = contexts
-                contextualized = [
-                    (idx, prefixed(cx, embed_text), prefixed(cx, excerpt), key_text)
-                    for (idx, embed_text, excerpt, key_text), cx in zip(
-                        pending, contexts, strict=False
-                    )
-                ]
-                clock.mark("contextualize")
-                return contextualized
-        except Exception as e:  # noqa: BLE001 - the write proceeds without contexts
-            log.warning("bulk_set contextualize skipped (non-fatal): %s", e)
+        # The entries are embedded as sent: no model writes their context line.
+        degradations.partial("llm", "contextualize_skipped", "LOOM_LLM_PROVIDER=none")
+        return pending
+    # This call's entries are one document; each embedded text and excerpt gets a
+    # model-written one-line context in front. Fail-open: a missing context leaves that
+    # entry as it was.
+    try:
+        from server.llm.client import get_llm_client
+        from server.memory.app import extraction_policy
+        from server.memory.app.chunk_context import contextualize_chunks, prefixed
+
+        document = "\n\n".join(excerpt for _, _, excerpt, _ in pending)
+        excerpts = [excerpt for _, _, excerpt, _ in pending]
+        memo_key = (document, *excerpts)
+        if memo_key in written:
+            contexts = written[memo_key]
+        else:
+            # An unreadable policy lands in the fail-open below: no context.
+            policy = await extraction_policy.effective(input.org, input.namespace)
+            contexts = await contextualize_chunks(
+                get_llm_client(),
+                document,
+                excerpts,
+                concurrency=int(_cx_settings.memory_bulk_contextualize_concurrency),
+                operator_policy=policy,
+            )
+            written[memo_key] = contexts
+        contextualized = [
+            (idx, prefixed(cx, embed_text), prefixed(cx, excerpt), key_text)
+            for (idx, embed_text, excerpt, key_text), cx in zip(pending, contexts, strict=False)
+        ]
+        clock.mark("contextualize")
+        return contextualized
+    except Exception as e:  # noqa: BLE001 - the write proceeds without contexts
+        log.warning("bulk_set contextualize skipped (non-fatal): %s", e)
     return pending
 
 

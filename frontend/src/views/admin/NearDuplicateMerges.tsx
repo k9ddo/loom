@@ -22,9 +22,13 @@ import { NO_USER, USER, previewNote } from "../../lib/maintenanceWords";
 import { confirmAction } from "../../components/ConfirmDialog";
 import { mergeAdds } from "../../lib/upstream";
 import { useRestingOn } from "../../lib/useRestingOn";
+import { sharedHealth } from "../../lib/sharedReads";
 import { toast } from "../../components/Toast";
 import { ListState } from "../../components/ui/ListState";
-import { Alert, Loading, Panel, SectionHeading } from "../../components/ui";
+import { Alert, Loading, Panel, SectionHeading, Unavailable } from "../../components/ui";
+
+/** Why a preview is unavailable while the server runs no LLM job. */
+const PREVIEW_NEEDS_LLM = "A preview needs the server's LLM, and LOOM_LLM_PROVIDER=none runs no server-side LLM job.";
 
 /** The server's words while another merge of the same memories holds their claim. */
 const CLAIM_HELD = "another merge of these memories is being applied";
@@ -77,6 +81,14 @@ export function NearDuplicateMerges({ scope, onDone }: { scope: Scope; onDone: (
   const [mergeError, setMergeError] = useState<unknown>(null);
   // The preview in force: an answer to an earlier one, or for another agent or user, is dropped.
   const run = useRef(0);
+  // Whether the health answer says the server runs no LLM job, when memory.consolidate
+  // refuses with LLM_DISABLED: no preview, and no Retry of one. Absent (a server a release
+  // behind) or not read yet, the preview stays offered.
+  const [llmOff, setLlmOff] = useState(false);
+  useAbortableEffect(async (_signal, live) => {
+    const health = await sharedHealth();
+    if (live()) setLlmOff(health?.llm_jobs_enabled === false);
+  }, []);
 
   const discard = () => {
     run.current += 1;
@@ -251,11 +263,20 @@ export function NearDuplicateMerges({ scope, onDone }: { scope: Scope; onDone: (
             disabled={merging}
           />
         </div>
-        <Button type="secondary" htmlType="button" disabled={busy || !agent} onClick={() => void runPreview()}>
-          Preview merges
-        </Button>
+        {/* Not natively disabled while unavailable: the reason stays reachable. */}
+        <Unavailable reason={llmOff ? PREVIEW_NEEDS_LLM : null}>
+          <Button
+            type="secondary"
+            htmlType="button"
+            disabled={!llmOff && (busy || !agent)}
+            onClick={() => void runPreview()}
+          >
+            Preview merges
+          </Button>
+        </Unavailable>
       </div>
       <p className="mt-2 text-xs text-text-muted">{previewNote(CONSOLIDATE_READ, hours, user.trim())}</p>
+      {llmOff && <p className="mt-1 text-xs text-text-muted">{PREVIEW_NEEDS_LLM}</p>}
 
       {previewing && (
         <div className="mt-3">
@@ -263,7 +284,7 @@ export function NearDuplicateMerges({ scope, onDone }: { scope: Scope; onDone: (
           <p className="mt-1 text-xs text-text-muted">One model call for each cluster; this can take minutes.</p>
         </div>
       )}
-      {previewError !== null && (
+      {previewError !== null && !llmOff && (
         <div className="mt-3">
           <ListState kind="error" things="the merge preview" error={previewError} onRetry={() => void runPreview()} />
         </div>

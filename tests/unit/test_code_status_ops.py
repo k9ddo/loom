@@ -1193,6 +1193,33 @@ async def test_index_status_falls_back_to_the_registry_when_the_ledger_is_unavai
 
 
 @pytest.mark.asyncio
+async def test_a_worker_that_waits_for_an_llm_reads_off_under_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Every pass of code_summary is LLM work: under none the supervisor runs none, and the
+    # status says so as workers.status does.
+    from server.code.api.models_status import CodeIndexStatusInput
+    from server.settings import settings
+
+    async def _ledger(days: int = 14):
+        return {}
+
+    monkeypatch.setattr(index_status, "_worker_passes_from_ledger", _ledger)
+    monkeypatch.setattr(settings, "code_summary_enabled", True)
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    with_llm = await index_status.handle_code_index_status(CodeIndexStatusInput())
+    assert with_llm.workers["code_summary"].enabled is True
+    monkeypatch.setattr(settings, "llm_provider", "none")
+    monkeypatch.setattr(settings, "llm_model", "")
+    index_status.reset_repo_status_cache()  # a status is cached for its TTL
+    out = await index_status.handle_code_index_status(CodeIndexStatusInput())
+    assert out.workers["code_summary"].enabled is False
+    # The code workers with no LLM work read as they do with one.
+    others = {n: w.enabled for n, w in out.workers.items() if n != "code_summary"}
+    assert others == {n: w.enabled for n, w in with_llm.workers.items() if n != "code_summary"}
+
+
+@pytest.mark.asyncio
 async def test_a_commit_question_gets_the_compact_answer_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

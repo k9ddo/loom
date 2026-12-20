@@ -1378,8 +1378,9 @@ class KnowledgeSynthesizeOutput(BaseModel):
     truncated: bool = False
     # True when there is no answer to give; `abstain_reason` says why.
     abstain: bool = False
-    # Why it abstained: `budget_capped` (over the cost cap), `no_chunks` (nothing to read),
-    # `needs_clarification`, `ambiguous`, `invalid_plan` (see `clarification`) or `empty_answer`.
+    # Why it abstained: `budget_capped` (over the cost cap), `llm_disabled`
+    # (LOOM_LLM_PROVIDER=none), `no_chunks` (nothing to read), `needs_clarification`,
+    # `ambiguous`, `invalid_plan` (see `clarification`) or `empty_answer`.
     abstain_reason: str = ""
     # ambiguous: the question to ask; invalid_plan: why no plan held; needs_clarification:
     # the dataset to approve (knowledge.dataset_approve); empty otherwise.

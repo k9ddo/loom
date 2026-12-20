@@ -308,6 +308,11 @@ async def _type_drafts(
     accepted_keys: set[str],
 ) -> list[TuneProposal]:
     i = run.inp
+    if settings.llm_disabled():
+        run.skipped.append(
+            "ontology.entity_types: LOOM_LLM_PROVIDER=none runs no server-side LLM job"
+        )
+        return []
     if reads_llm_free():
         run.skipped.append("ontology.entity_types: LOOM_READS_LLM_FREE makes reads LLM-free")
         return []

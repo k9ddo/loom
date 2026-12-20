@@ -3054,7 +3054,8 @@ The To decide tabs, in order:
   each opening its [draft review](#draft-review).
 - **Duplicates**: duplicate memories and documents, with the namespace-wide repairs and,
   for one agent, its near-duplicates. **Preview merges** asks the model for the merged
-  text of each cluster and writes nothing. **Merge selected** then merges the ticked
+  text of each cluster and writes nothing; under `LOOM_LLM_PROVIDER=none` it is unavailable
+  and says why. **Merge selected** then merges the ticked
   clusters as previewed, with no model call, and a cluster whose memories changed since
   the preview is skipped until it is previewed again. The preview of one agent's
   near-duplicates takes a **User**; left empty, it reads the agent's memories that belong

@@ -42,8 +42,8 @@ class SearchContext:
     input: MemorySearchInput
     search_budget: SearchBudget
     embedder: Embedder
-    # No LLM call on this read (`_is_llm_free`): the fast posture, context.pack, or
-    # LOOM_READS_LLM_FREE.
+    # No LLM call on this read (`_is_llm_free`): the fast posture, context.pack,
+    # LOOM_READS_LLM_FREE, or LOOM_LLM_PROVIDER=none.
     llm_free: bool
 
     # --- enrichment / intent signals (settled before any leg runs) ---

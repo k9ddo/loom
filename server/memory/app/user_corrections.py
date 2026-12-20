@@ -47,9 +47,11 @@ _TEXT = ("claim", "instruction", "excerpt")
 
 
 async def _switched_on(org: str, namespace: str) -> bool:
-    """A model reads session captures and the namespace counts user corrections
-    (`counting`, which reads the setting)."""
-    return settings.memory_extract_session_captures and await counting(org, namespace)
+    """A model reads session captures (switched on, and an LLM runs: not under
+    LOOM_LLM_PROVIDER=none) and the namespace counts user corrections (`counting`, which
+    reads the setting)."""
+    read = settings.memory_extract_session_captures and not settings.llm_disabled()
+    return read and await counting(org, namespace)
 
 
 async def counts_now(org: str, namespace: str) -> bool:

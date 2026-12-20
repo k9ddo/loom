@@ -25,6 +25,8 @@ DEFAULT_MODEL_BY_PROVIDER = {
     # A server the operator runs (`local`): a 3B model Ollama pulls in about 2 GB.
     "local": "qwen2.5:3b",
     "fake": "fake-echo-1",
+    # No server-side LLM: every job is off (`Settings.llm_disabled`).
+    "none": "",
 }
 _VERTEX_PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{1,20}")
 _VERTEX_LOCATION = re.compile(r"eu|us|[a-z][a-z0-9-]{1,61}[a-z0-9]")
@@ -57,7 +59,8 @@ def resolve_llm_provider(
     own from `LOOM_EMBEDDING_MODEL`.
 
     Precedence: an explicit `LOOM_LLM_PROVIDER` always wins (so `=fake` stays
-    fake with a key in the environment); else the model name decides
+    fake with a key in the environment, and `none` is only ever explicit: no model
+    name or key infers it); else the model name decides
     (`gpt*`/`o1*`/`o3*`/`o4*`/`chatgpt*` -> openai, `claude*` -> anthropic,
     `fake*` -> fake); else the key that is present decides (OpenAI before Anthropic, matching the
     calibrated default); else fake. An empty model takes the provider's
@@ -84,8 +87,9 @@ def resolve_llm_provider(
 def provider_of(model: str, main_model: str, main_provider: str) -> str:
     """The provider a job's `model` runs on: the deployment's own model on its resolved
     provider (a local server may serve a model whose name looks hosted, `gpt-oss`), any
-    other model on the provider its name names, else the deployment's."""
-    if model == main_model:
+    other model on the provider its name names, else the deployment's. Under `none`
+    every model runs nowhere: a per-job model that names a hosted one is not called."""
+    if main_provider == "none" or model == main_model:
         return main_provider
     return provider_for_model(model, main_provider)
 

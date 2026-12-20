@@ -184,6 +184,7 @@ _SERVER_CODE_CLASSES: dict[str, type[LoomError]] = {
     "HOLDS_UNREADABLE": BackendUnavailable,  # a 503 with no SDK class: mapped by status
     "GRANT_WOULD_DOWNGRADE": PreconditionFailed,
     "READS_LLM_FREE": PreconditionFailed,
+    "LLM_DISABLED": PreconditionFailed,
     "SESSION_PROTECTION_REQUIRED": PreconditionFailed,
     "OVERLOADED": Overloaded,
     "RATE_LIMITED": RateLimited,

@@ -47,6 +47,7 @@ from server.memory.domain.observation_tags import (
 )
 from server.memory.store.inserts import insert_memory_versions
 from server.memory.store.rows import MemoryRow, build_memory_version_row, version_over
+from server.observability import degradations
 
 # A (memory_id, version) pair renders in at most 64 bytes with its ", ".
 _PAIRS_PER_FIELD = FIELD_BYTES // 64
@@ -464,9 +465,16 @@ async def handle_observe_crystallize(
     then writes a new RMT version of each with the READY tag added. Every
     column is mirrored via build_memory_version_row (the RMT
     mirror-every-column discipline) so the collapse keeps the row whole.
+
+    Under LOOM_LLM_PROVIDER=none no worker distills them: nothing is marked, and the
+    answer's `degraded` note says why. The observations stay pending, as recorded.
     """
     import server.memory.store as memory_repo
+    from server.settings import settings
 
+    if settings.llm_disabled():
+        degradations.partial("llm", "crystallize_skipped", "LOOM_LLM_PROVIDER=none")
+        return ObserveCrystallizeOutput(enqueued=0, session_id=input.session_id)
     ch = get_client()
 
     # FINAL collapses the RMT so we read current tag state.

@@ -15,10 +15,10 @@ from server.code.app.search_legs import MODEL_LEG_MIN_MS
 from server.code.app.spans import code_span
 from server.code.domain.units import CodeUnit
 from server.core.errors import ModelCallRefused
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call, reads_llm_free
 from server.llm import customer, endpoint_posture
 from server.llm.traits import is_complete_stop
-from server.memory.domain.rerank_names import BUILTIN_PICK, scored_top
+from server.memory.domain.rerank_names import BUILTIN_OPENAI, BUILTIN_PICK, scored_top
 from server.observability import degradations
 from server.settings import settings
 
@@ -124,7 +124,8 @@ _RERANK_MIN_MS = 500
 def _default_rerank(work: dict[str, Any]) -> tuple[str, int, int]:
     """(endpoint, top, excerpt_chars) of the deployment's default rerank for this
     question's kind, or ("", 0, 0) when none applies or reads are LLM-free (a reranker
-    is a model call, and such a read runs only the one its request names)."""
+    is a model call, and such a read runs only the one its request names). Under
+    LOOM_LLM_PROVIDER=none an LLM default (`builtin:openai`) does not apply either."""
     from server.code.domain.index.question_kind import kind_allowed
 
     endpoint = str(settings.code_search_rerank_default).strip()
@@ -132,6 +133,7 @@ def _default_rerank(work: dict[str, Any]) -> tuple[str, int, int]:
         not endpoint
         or endpoint == BUILTIN_PICK  # only a request names the pick
         or reads_llm_free()
+        or (endpoint.startswith(BUILTIN_OPENAI) and no_llm_call())
         or not kind_allowed(
             str(work.get("question_kind") or "other"),
             settings.code_search_rerank_kinds,
@@ -245,14 +247,14 @@ _PICK_FORMAT: dict[str, Any] = {
 
 def _pick_client(*, issue: bool) -> Any:
     """The client of the deployment's pick model, or None where the pick is off: a query
-    that does not read as a bug report, an LLM-free read, no model named
-    (`code_search_pick_model`), or a model whose provider has no key. Never the fallback
-    model: the confidence word is the named model's."""
+    that does not read as a bug report, an LLM-free read, LOOM_LLM_PROVIDER=none, no
+    model named (`code_search_pick_model`), or a model whose provider has no key. Never
+    the fallback model: the confidence word is the named model's."""
     from server.llm.client import get_llm_client_without_fallback
     from server.llm.fake import FakeLLMClient
 
     model = str(settings.code_search_pick_model).strip()
-    if not issue or not model or reads_llm_free():
+    if not issue or not model or no_llm_call():
         return None
     try:
         client = get_llm_client_without_fallback(model)

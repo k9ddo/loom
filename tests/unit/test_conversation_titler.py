@@ -351,3 +351,31 @@ async def test_a_refusal_keeps_every_key_the_caller_wrote(
     else:
         [written] = writes
         assert json.loads(written["metadata"]) == {**kept, "title_refused": True}
+
+
+@pytest.mark.asyncio
+async def test_none_taking_effect_mid_pass_titles_no_further_thread(monkeypatch) -> None:
+    """A configuration that sets LOOM_LLM_PROVIDER=none applied during the first thread's
+    model call: that title lands from the client the pass built, no further thread is
+    sent to it, and nothing is counted as an error."""
+    import server.llm.client as llmmod
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "llm_model", "gpt-6-luna")
+    candidates = [{**_CAND, "thread_id": f"t{i}"} for i in range(3)]
+    _patch(monkeypatch, StubCH(candidates, _TURNS, None))
+    prompts: list[str] = []
+
+    class _NoneAfterTheCall:
+        async def complete(self, system, user, max_tokens):
+            prompts.append(user)
+            monkeypatch.setattr(settings, "llm_provider", "none")
+            monkeypatch.setattr(settings, "llm_model", "")
+            return _LLMOut()
+
+    monkeypatch.setattr(llmmod, "get_llm_client", lambda: _NoneAfterTheCall())
+    writes = _capture(monkeypatch)
+    res = await run_pass()
+    assert (res.titled, res.errors, len(prompts)) == (1, 0, 1)
+    assert [w["thread_id"] for w in writes] == ["t0"]

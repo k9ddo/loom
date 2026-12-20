@@ -559,7 +559,7 @@ async def test_a_held_tracker_judge_leaves_the_fit_verdict(sent, monkeypatch) ->
     from server.tracker.app import dupcheck_answer
 
     monkeypatch.setattr(settings, "tracker_dupcheck_judge_enabled", True)
-    monkeypatch.setattr(dupcheck_answer, "reads_llm_free", lambda: False)
+    monkeypatch.setattr(dupcheck_answer, "no_llm_call", lambda: False)
     monkeypatch.setattr(llm_client, "get_llm_client_for_model", lambda m: WireLLM(sent, "{}"))
 
     class _Tracker:

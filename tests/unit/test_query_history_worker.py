@@ -197,6 +197,60 @@ async def test_source_stores_the_log_lists_and_sends_the_model_only_the_sql(
     assert sent["note"] == log + (cut if any(capped) else "")
 
 
+@pytest.mark.parametrize("when", ["claim", "after_draft"])
+async def test_none_taking_effect_mid_pass_drafts_no_more_and_notes_no_failure(
+    source: Any, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """A configuration that sets LOOM_LLM_PROVIDER=none applied while a group's claim is
+    read (the draft then refuses), or after a draft: no failure is noted, and the pass
+    takes no further group or source."""
+    from server.llm import client as llm_client
+
+    def none_takes_effect() -> None:
+        monkeypatch.setattr(worker.settings, "llm_provider", "none")
+        monkeypatch.setattr(worker.settings, "llm_model", "")
+        llm_client.reset()
+
+    monkeypatch.setattr(worker.settings, "llm_provider", "openai")
+    monkeypatch.setattr(worker.settings, "llm_model", "gpt-6-luna")
+    other = {**source, "source_id": str(uuid.uuid4())}
+    monkeypatch.setattr(worker.repo, "active_after", AsyncMock(return_value=[source, other]))
+    monkeypatch.setattr(worker, "record_pass", lambda name: nullcontext(SimpleNamespace()))
+    groups = [
+        {"query_hash": i, "template_hash": i, "users": 3, "sql": "SELECT x FROM t", **_LISTS}
+        for i in [1, 2]
+    ]
+    read: list[str] = []
+
+    async def read_groups(row: Any) -> Any:
+        read.append(row["source_id"])
+        return groups
+
+    async def claimed(*args: Any) -> bool:
+        if when == "claim":
+            none_takes_effect()
+        return False
+
+    drafted: list[str] = []
+
+    async def draft(*args: Any, **kwargs: Any) -> str:
+        drafted.append(kwargs["resource_id"])
+        none_takes_effect()
+        return "candidate"
+
+    monkeypatch.setattr(worker, "read_groups", read_groups)
+    monkeypatch.setattr(worker, "already_claimed", claimed)
+    if when == "after_draft":
+        monkeypatch.setattr(worker, "draft", draft)  # else the real one, which refuses
+    result = await worker.run_pass()
+    assert read == [source["source_id"]] and pass_context.current().count == 0
+    if when == "claim":
+        assert result == {"sources": 0, "attempted": 0}
+    else:
+        assert drafted == [f"{source['source_id']}/1/1"]
+        assert result == {"sources": 1, "attempted": 1}
+
+
 async def test_pass_bounds_source_selection_and_starts_no_work_after_its_deadline(
     source: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

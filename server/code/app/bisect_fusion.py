@@ -17,7 +17,7 @@ from typing import Any
 
 from server.core.background import create_deferred_task
 from server.core.errors import ModelEndpointInsecure
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call
 from server.llm import customer, endpoint_posture
 from server.observability import degradations
 from server.settings import settings
@@ -323,8 +323,9 @@ async def rerank_stage(
     window's `extras` ride along, held back unless the model is confident and they share
     evidence. The call is judged by `carried` too, the tracker whose PRs and issue text
     the prompt holds. Any failure keeps the fused order, a call held for its endpoint
-    (`ModelEndpointInsecure`) included, and so do LLM-free reads."""
-    if not (force or weak) or not pool or not text.strip() or reads_llm_free():
+    (`ModelEndpointInsecure`) included, and so do LLM-free reads and
+    LOOM_LLM_PROVIDER=none."""
+    if not (force or weak) or not pool or not text.strip() or no_llm_call():
         return pool, {}
     from server.llm.client import get_llm_client_for_model
 

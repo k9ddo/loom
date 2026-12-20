@@ -1372,6 +1372,15 @@ class ReadsLlmFreeError(LoomServerError):
     status_code = 409
 
 
+class LLMDisabledError(LoomServerError):
+    """409 — the op needs a server-side LLM, which `LOOM_LLM_PROVIDER=none` turns off.
+    Resending never succeeds; an operator who sets an LLM provider ends it. The LLM
+    client factories raise it, so no client exists under `none`."""
+
+    code = "LLM_DISABLED"
+    status_code = 409
+
+
 class GrantWouldDowngradeError(LoomServerError):
     """409 — `grants.create` asked for a role below the subject's current
     active grant on that namespace. The grants table is a
@@ -2091,6 +2100,7 @@ CLASS_BY_CODE: dict[str, tuple[ErrorCategory, bool]] = {
     "EGRESS_REFUSED": ("configuration", False),
     "INTEGRATION_NOT_CONFIGURED": ("configuration", False),
     "MODEL_CALLS_DISABLED": ("configuration", False),
+    "LLM_DISABLED": ("configuration", False),
     "NO_SIGNING_KEY": ("configuration", False),
     # The router's lookup before any cell is registered: a settled answer, not an outage.
     "NO_CELL": ("configuration", False),

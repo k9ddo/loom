@@ -357,8 +357,11 @@ async def run_pass(cfg: ConversationTitlerConfig | None = None) -> ConversationT
         stored = {} if pg.enabled() else await conversation_repo.thread_rows(keys)
         for row in candidates:
             # A refused thread is written like a titled one (a model call or a mark), so it
-            # takes a slot.
-            if result.titled + result.refused >= cfg.max_threads_per_pass:
+            # takes a slot. Once LOOM_LLM_PROVIDER=none takes effect the rest wait for an LLM.
+            if (
+                result.titled + result.refused >= cfg.max_threads_per_pass
+                or settings.llm_disabled()
+            ):
                 break
             if not org_registry.takes_work(str(row["org"]), refused):
                 continue

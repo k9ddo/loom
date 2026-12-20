@@ -25,7 +25,7 @@ Mark a session's pending observations ready for extraction into memories (queues
 
 | Output field | Type | Meaning |
 | --- | --- | --- |
-| `enqueued` | `int` | How many observations were marked `crystallize:ready` for the extraction worker; 0 when the session had none pending. |
+| `enqueued` | `int` | How many observations were marked `crystallize:ready` for the extraction worker; 0 when the session had none pending, and under LOOM_LLM_PROVIDER=none, which marks none and leaves them for a crystallize once an LLM is in force. |
 | `session_id` | `str` | The session or conversation the row belongs to; `'-'` for none. |
 
 ## `observe.record`

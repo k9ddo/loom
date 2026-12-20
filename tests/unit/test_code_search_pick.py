@@ -193,7 +193,7 @@ def test_a_query_that_is_not_a_bug_report_is_not_picked() -> None:
 def test_an_llm_free_read_is_not_picked() -> None:
     plain = _search(_picks(), rerank_endpoint="")
     model = _picks(2, 1)
-    with patch.object(cs_rerank, "reads_llm_free", lambda: True):
+    with patch.object(cs_rerank, "no_llm_call", lambda: True):
         result = _search(model, rerank_endpoint="builtin:pick")
     assert model.calls == [] and _same_answer(result, plain)
 

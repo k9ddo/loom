@@ -996,9 +996,10 @@ def _close() -> float:
 def _rerank_endpoint(input: KnowledgeSearchInput) -> str:
     """The reranker this call uses: the request's, else the deployment default; '' for
     none ("none" turns the default off). An LLM-free read reranks only as its request
-    names, and never with the builtin LLM reranker; a default that is not a reranker a
-    request may name (a URL, an unconfigured name, Cohere behind a gateway) is none."""
-    from server.core.llm_free import reads_llm_free
+    names, and never with the builtin LLM reranker, which LOOM_LLM_PROVIDER=none drops
+    too; a default that is not a reranker a request may name (a URL, an unconfigured
+    name, Cohere behind a gateway) is none."""
+    from server.core.llm_free import no_llm_call, reads_llm_free
     from server.memory.domain.rerank_names import BUILTIN_OPENAI, check_rerank_name
 
     endpoint = input.rerank
@@ -1009,7 +1010,7 @@ def _rerank_endpoint(input: KnowledgeSearchInput) -> str:
             if _BAD_DEFAULT_LOGGED.first(settings.knowledge_search_rerank_default):
                 log.warning("knowledge_search_rerank_default is not used: %s", e)
             endpoint = ""
-    if endpoint == "none" or (endpoint.startswith(BUILTIN_OPENAI) and reads_llm_free()):
+    if endpoint == "none" or (endpoint.startswith(BUILTIN_OPENAI) and no_llm_call()):
         return ""
     return endpoint
 

@@ -2,10 +2,15 @@
 
 `LOOM_READS_LLM_FREE` makes every read op (`Operation.read_only`) LLM-free. The
 transports mark the request while they run its handler, and every read path
-that could call a model reads the mark: memory.search through `_is_llm_free`,
-the other planes through `reads_llm_free()`. An op whose purpose is a model's
-answer (an ask's synthesis) refuses with 409 `READS_LLM_FREE` instead of
-answering without one.
+that could call a model reads the mark: memory.search through `_is_llm_free`, the
+other planes' LLM legs through `no_llm_call()` (`namespace.tune` reads its two checks
+apart, to say which one skipped it), and the legs that only embed or call a rerank
+endpoint through `reads_llm_free()`. An op whose purpose is a model's answer (an ask's
+synthesis) refuses with 409 `READS_LLM_FREE` instead of answering without one.
+
+`no_llm_call()` reads the same mark and also holds under `LOOM_LLM_PROVIDER=none`,
+which runs no server-side LLM job but keeps the embedder and the rerank endpoints:
+the LLM legs stop under it, and the legs that only embed or call a rerank endpoint run.
 """
 
 from __future__ import annotations
@@ -24,6 +29,12 @@ _read: ContextVar[bool] = ContextVar("llm_free_read", default=False)
 def reads_llm_free() -> bool:
     """True while serving a read op under `LOOM_READS_LLM_FREE`."""
     return _read.get()
+
+
+def no_llm_call() -> bool:
+    """True where no server-side LLM call may be made: under `LOOM_LLM_PROVIDER=none`,
+    or in a read under `LOOM_READS_LLM_FREE`."""
+    return settings.llm_disabled() or _read.get()
 
 
 @contextmanager

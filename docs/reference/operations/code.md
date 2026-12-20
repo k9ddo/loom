@@ -91,7 +91,7 @@ Ask a QUESTION about this codebase and get a grounded answer with [file:line] ci
 | `note` | `str` | Caller-facing warning about missing retrieval or synthesis. |
 | `coverage` | `Literal['', 'full', 'partial', 'none']` | Synthesis self-assessment, not verified correctness; empty on cached answers. |
 | `citations` | `list[dict[str, Any]]` | The units the answer used (or was shown when none is cited): {path, start_line, end_line, symbol, unit_id} each; the retrieved units when no answer is synthesized. |
-| `source` | `Literal['cached', 'synthesized', 'abstained']` | cached = served from the answer cache \| synthesized = answered now, or with no answer when synthesize=false or the namespace is over its cost cap \| abstained = no grounded answer (`abstain_reason` says why). |
+| `source` | `Literal['cached', 'synthesized', 'abstained']` | cached = served from the answer cache \| synthesized = answered now, or with no answer when synthesize=false, the namespace is over its cost cap or LOOM_LLM_PROVIDER=none (`degraded` names it) \| abstained = no grounded answer… |
 | `cache_similarity` | `float` | Cosine between this question and the served cached question; 0.0 unless source=cached. |
 | `cache` | `str` | What the answer cache did. hit (a cached answer whose key, identifiers and files all matched) \| miss \| stale (the nearest entry's files, prompt version or age invalidated it) \| guarded (the nearest cached question names different… |
 | `cache_saved_ms` | `int` | On a served entry: the synthesis wall (ms) and upstream cost (USD) the entry recorded when it was written, i.e. what this call did not pay. |

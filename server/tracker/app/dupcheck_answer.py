@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from server.core.datetimes import to_naive_utc
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call
 from server.llm import endpoint_posture
 from server.observability import degradations
 from server.settings import settings
@@ -198,7 +198,7 @@ async def judge_uncertain(src: Any, input: Any, run: dict[str, Any], out: Any, f
     on a `duplicate_of` or an empty answer."""
     from server.tracker.app import dup_judge
 
-    if not bool(settings.tracker_dupcheck_judge_enabled) or reads_llm_free():
+    if not bool(settings.tracker_dupcheck_judge_enabled) or no_llm_call():
         return out
     if fit is None or not out.items or out.verdict not in ("related", "duplicate_of"):
         return out

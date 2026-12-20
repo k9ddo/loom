@@ -34,7 +34,7 @@ import time
 from collections.abc import Awaitable
 from typing import Any
 
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call
 from server.observability import degradations
 from server.settings import settings
 
@@ -76,8 +76,9 @@ def llm_legs_off(llm_legs: str | None) -> bool:
     """True when the request (else the deployment) turns the model-backed
     legs off: `none` skips HyDE and a model-named concept expansion; the
     card-derived concept source (`cards:N`) calls no model and stays. Always
-    True while reads are LLM-free (`LOOM_READS_LLM_FREE`)."""
-    if reads_llm_free():
+    True while reads are LLM-free (`LOOM_READS_LLM_FREE`) and under
+    `LOOM_LLM_PROVIDER=none`."""
+    if no_llm_call():
         return True
     mode = str(llm_legs or settings.code_search_llm_legs_default or "auto")
     return mode.strip().lower() == "none"

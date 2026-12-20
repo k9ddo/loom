@@ -95,7 +95,7 @@ def test_health_langfuse_carries_the_score_and_judge_counters(
 ) -> None:
     body = health_client.get("/v1/health?include=langfuse").json()["langfuse"]
     assert {"posted", "failed", "dropped_queue_full", "dropped_breaker_open"} <= set(body["scores"])
-    assert {"judged", "dropped_queue_full"} <= set(body["retrieval_judge"])
+    assert {"judged", "dropped_queue_full", "dropped_llm_disabled"} <= set(body["retrieval_judge"])
     assert "dropped_shutdown" in body["scores"] and "dropped_shutdown" in body["retrieval_judge"]
 
 

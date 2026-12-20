@@ -62,7 +62,7 @@ import httpx
 from server.clients import _http
 from server.core import pg, pg_registry, request_work
 from server.core.errors import EgressRefused, ModelEndpointInsecure
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call
 from server.llm import customer
 from server.llm.json_text import strip_code_fence
 from server.memory.app.log_once import LogOnce
@@ -204,8 +204,8 @@ async def rerank(
         return candidates
 
     if endpoint.startswith(BUILTIN_OPENAI):
-        if reads_llm_free():
-            return candidates  # an LLM reranker; LLM-free reads keep the fused order
+        if no_llm_call():
+            return candidates  # an LLM reranker; with no LLM call allowed, the fused order
         return await _rerank_with_builtin_openai(
             endpoint,
             query,

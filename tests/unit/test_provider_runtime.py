@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -19,6 +20,7 @@ from server.insights.app import provider_runtime as runtime
 from server.insights.domain.provider_rebuild import REBUILD_TABLES
 from server.insights.domain.provider_rebuild_manifest import RebuildManifest, RebuildTablePlan
 from server.observability.problems import HealthState, collect_problems
+from server.workers import registry
 
 
 @pytest.fixture(autouse=True)
@@ -231,6 +233,173 @@ def test_environment_reset_restores_models_and_removes_saved_credentials(monkeyp
     assert after == {name: value for name, value in before.items() if not name.startswith("_")}
     assert provider_key("openai") == "environment-test-key"
     assert saved_key_presence() == {}
+
+
+def test_over_none_the_inferred_conflict_resolver_follows_the_applied_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Resolved off at load from the environment's `none`, the switch follows the LLM a
+    # saved configuration applies, at boot (after the load) as at runtime, and goes back
+    # with a reset to the environment.
+    from server.settings import Settings
+
+    for var in ("LOOM_LLM_MODEL", "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    loaded = Settings(_env_file=None, llm_provider="none")
+    monkeypatch.setattr(runtime, "settings", loaded)
+    monkeypatch.setattr(registry, "settings", loaded)
+    assert loaded.memory_conflict_resolver_enabled is False
+    # The supervisor reads the enabled set when it starts: the worker starts beside `none`
+    # and `needs_llm` holds its passes, so a saved LLM runs them with no restart.
+    assert "conflict_resolver" in registry.enabled_worker_names()
+    assert registry.worker_meta()["conflict_resolver"]["llm_off"] is True
+    runtime.apply_configuration(setup_input())
+    assert (loaded.llm_provider, loaded.memory_conflict_resolver_enabled) == ("anthropic", True)
+    meta = registry.worker_meta()["conflict_resolver"]
+    assert (meta["enabled"], meta["llm_off"]) == (True, False)
+    runtime.apply_environment_configuration()
+    assert (loaded.llm_provider, loaded.memory_conflict_resolver_enabled) == ("none", False)
+    assert registry.worker_meta()["conflict_resolver"]["llm_off"] is True
+
+
+@pytest.mark.parametrize(
+    ("saved", "model", "keys"),
+    [
+        ("anthropic", "claude-test", {"anthropic": "saved-llm-key"}),
+        ("openai", "gpt-test", {"openai": "saved-llm-key"}),
+    ],
+)
+def test_over_none_a_save_resolves_the_switch_as_a_load_of_the_same_llm_would(
+    monkeypatch: pytest.MonkeyPatch, saved: str, model: str, keys: dict[str, str]
+) -> None:
+    # The rule reads the providers of the LLM and of LOOM_CONFLICT_RESOLVER_MODEL, never a
+    # key. Models & keys does not set that model (an OpenAI one by default), so a saved
+    # Anthropic LLM with no OpenAI key turns the switch on as a load of it does: writes
+    # are marked and wait for that key (`conflict_resolver.model_missing`).
+    from server.llm.client import provider_key_missing
+    from server.settings import Settings
+
+    for var in ("LOOM_LLM_MODEL", "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED", "OPENAI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    loaded = Settings(_env_file=None, llm_provider="none")
+    monkeypatch.setattr(runtime, "settings", loaded)
+    runtime.apply_configuration(
+        ProviderSetupInput.model_validate(
+            {
+                "llm": {"provider": saved, "model": model},
+                "embedding": {"provider": "local", "model": "local"},
+                "keys": keys,
+            }
+        )
+    )
+    same_load = Settings(_env_file=None, llm_provider=saved, llm_model=model)
+    assert loaded.memory_conflict_resolver_enabled is True
+    assert same_load.memory_conflict_resolver_enabled is True
+    assert loaded.conflict_resolver_provider() == same_load.conflict_resolver_provider()
+    assert loaded.conflict_resolver_provider() == "openai"
+    assert provider_key_missing("openai") is (saved == "anthropic")
+
+
+def test_over_none_a_save_keeps_the_switch_off_for_a_fake_resolver_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The save follows the load rule both ways: a fake LOOM_CONFLICT_RESOLVER_MODEL keeps
+    # the unset switch off under a saved LLM, as a load of that LLM does.
+    from server.settings import Settings
+
+    for var in ("LOOM_LLM_MODEL", "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LOOM_CONFLICT_RESOLVER_MODEL", "fake-echo-1")
+    loaded = Settings(_env_file=None, llm_provider="none")
+    monkeypatch.setattr(runtime, "settings", loaded)
+    runtime.apply_configuration(setup_input())
+    same_load = Settings(_env_file=None, llm_provider="anthropic", llm_model="claude-test")
+    assert loaded.memory_conflict_resolver_enabled is False
+    assert same_load.memory_conflict_resolver_enabled is False
+
+
+async def test_over_none_a_save_that_leaves_the_switch_off_idles_the_started_resolver(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The worker starts beside `none` while its unset switch waits for an LLM. A saved LLM
+    # with a fake resolver model leaves the switch off and `needs_llm` no longer holds the
+    # passes: each one idles, reading no row and reporting no model unavailable.
+    import server.settings as settings_module
+    from server.memory.app import conflict_resolver as resolver
+    from server.memory.store import conflict_resolver as queue
+    from server.memory.workers import conflict_resolver as worker
+    from server.settings import Settings
+    from server.workers import pass_context
+
+    for var in ("LOOM_LLM_MODEL", "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LOOM_CONFLICT_RESOLVER_MODEL", "fake-echo-1")
+    loaded = Settings(_env_file=None, llm_provider="none")
+    for module in (runtime, registry, worker, resolver, settings_module):
+        monkeypatch.setattr(module, "settings", loaded)
+    assert "conflict_resolver" in registry.enabled_worker_names()
+    runtime.apply_configuration(setup_input())
+    assert loaded.memory_conflict_resolver_enabled is False
+    assert registry.worker_meta()["conflict_resolver"]["llm_off"] is False
+    # What a pass that did not read the switch would report.
+    assert resolver.model_missing() == "no key for fake-echo-1"
+
+    async def read(**kw: object) -> list[object]:
+        raise AssertionError("the queue was read")
+
+    for name in ("queued_namespaces", "owed_rows", "unjudged_conflicted_rows"):
+        monkeypatch.setattr(queue, name, read)
+    monkeypatch.setattr(worker, "_state", worker._State())
+    caplog.set_level(logging.DEBUG, logger=worker.log.name)
+    with pass_context.ensure_pass(worker.NAME) as ctx:
+        out = await worker.run_pass()
+    assert ctx.idle is True
+    assert out == resolver.Counts().as_dict()
+    assert (worker._state.unavailable, worker._state.no_key) == (None, False)
+    assert [r.getMessage() for r in caplog.records if r.name == worker.log.name] == []
+
+
+@pytest.mark.parametrize(("environment_provider", "at_load"), [("fake", False), ("openai", True)])
+def test_over_any_other_environment_the_inferred_switch_keeps_its_load_time_answer(
+    monkeypatch: pytest.MonkeyPatch, environment_provider: str, at_load: bool
+) -> None:
+    # A saved LLM over a `fake` environment does not start the resolver, nor does a
+    # saved `fake` stop it over a real one: only the operator's setting moves it there.
+    from server.settings import Settings
+
+    for var in ("LOOM_LLM_MODEL", "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    loaded = Settings(_env_file=None, llm_provider=environment_provider)
+    monkeypatch.setattr(runtime, "settings", loaded)
+    monkeypatch.setattr(registry, "settings", loaded)
+    assert loaded.memory_conflict_resolver_enabled is at_load
+    assert ("conflict_resolver" in registry.enabled_worker_names()) is at_load
+    saved = setup_input()
+    saved.llm.provider = "openai" if environment_provider == "fake" else "fake"
+    runtime.apply_configuration(saved)
+    assert loaded.memory_conflict_resolver_enabled is at_load
+    runtime.apply_environment_configuration()
+    assert loaded.memory_conflict_resolver_enabled is at_load
+
+
+def test_an_explicit_conflict_resolver_switch_ignores_the_applied_llm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Over `none`, where an unset switch follows the applied LLM, the operator's explicit
+    # `false` stays through a save and a reset.
+    from server.settings import Settings
+
+    for var in ("LOOM_LLM_MODEL", "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    pinned = Settings(_env_file=None, llm_provider="none", memory_conflict_resolver_enabled=False)
+    monkeypatch.setattr(runtime, "settings", pinned)
+    monkeypatch.setattr(registry, "settings", pinned)
+    assert "conflict_resolver" not in registry.enabled_worker_names()
+    runtime.apply_configuration(setup_input())
+    assert (pinned.llm_provider, pinned.memory_conflict_resolver_enabled) == ("anthropic", False)
+    assert "conflict_resolver" not in registry.enabled_worker_names()
+    runtime.apply_environment_configuration()
+    assert (pinned.llm_provider, pinned.memory_conflict_resolver_enabled) == ("none", False)
 
 
 @pytest.mark.asyncio

@@ -4,8 +4,9 @@ Loom records the searches that found nothing a caller could use and groups them,
 day, into knowledge gaps: the questions several people asked that the namespace's memory
 and documents do not answer. An admin reads them with `knowledge.gaps.list` and on the
 Documents page. The **Draft definition** action queues a private candidate from currently eligible
-questions. An admin reviews it before publication; [definition drafts](definition-drafts.md)
-describes the claim, privacy and promotion rules.
+questions; under `LOOM_LLM_PROVIDER=none` it is unavailable and says why. An admin reviews it
+before publication; [definition drafts](definition-drafts.md) describes the claim, privacy and
+promotion rules.
 
 [Governed definitions in search](../concepts/identities-and-namespaces.md#governed-definitions-in-search)
 describes how a published definition is served.

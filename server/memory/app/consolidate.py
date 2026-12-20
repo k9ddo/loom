@@ -22,7 +22,12 @@ from server.core import governance_journal, org_quota, pg
 from server.core.ch_params import fits
 from server.core.datetimes import to_naive_utc_second
 from server.core.error_summary import error_summary
-from server.core.errors import ChecksRequiredError, ValidationError, stored_caller_text
+from server.core.errors import (
+    ChecksRequiredError,
+    LLMDisabledError,
+    ValidationError,
+    stored_caller_text,
+)
 from server.core.hashing import hash_text, sha256_value
 from server.embedding.documents import document_vector
 from server.identity.domain.read_scope import WHOLE_NAMESPACE
@@ -1157,7 +1162,8 @@ async def handle_memory_consolidate(
     Fetch active memories under identity (age >= min_age_seconds), cluster by
     cosine similarity + entity overlap, ask the LLM to merge each cluster of >= 2
     into a canonical key/value, then write the canonical row over its key's head and
-    tombstone the merged-from keys. `dry_run=True` skips the write step.
+    tombstone the merged-from keys. `dry_run=True` skips the write step. 409 LLM_DISABLED
+    under LOOM_LLM_PROVIDER=none, before any read.
     """
     import time as _time
 
@@ -1165,6 +1171,11 @@ async def handle_memory_consolidate(
     from server.embedding import get_embedder
     from server.llm.client import get_llm_client
 
+    if settings.llm_disabled():
+        raise LLMDisabledError(
+            "memory.consolidate merges with the server's LLM, and LOOM_LLM_PROVIDER=none runs "
+            "no server-side LLM job"
+        )
     if input.user_id == "-":
         # A merge reads every session of its user and writes its summary under session '-',
         # so a session_id does not make it private.

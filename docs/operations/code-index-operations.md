@@ -2576,11 +2576,14 @@ has a gold question set; it is never run in CI, whose embedder is fake
   still write the namespace: a live entry lock or `code.refresh` lease on it, or a code
   worker's pass that may have begun before then (an enabled worker with no finished pass
   yet counts), until that pass's deadline; a worker status that cannot be read refuses
-  too. On Loom Lite only the code workers its one process runs count, since no other
-  process opens its data directory. The recovery worker retries the erasure; once it has
-  given up, repeat the request. This is best effort: a statement already sent, or a
-  writer of an older build, can still leave rows, and `verify.residue` then fails the
-  saga so it is repeated.
+  too. A worker held under `LOOM_LLM_PROVIDER=none` (`code_summary`) holds no purge,
+  since no pass of it starts. On Loom Lite only the code workers its one process runs
+  count, since no other process opens its data directory. The recovery worker retries
+  the erasure; once it has given up, repeat the request. This is best effort: a statement
+  already sent, a writer of an older build, or a `code_summary` pass begun before `none`
+  was in force on the process that runs the purge (on a server, also one on a workers
+  pod that has not applied it yet) can still write the namespace, and `verify.residue`
+  then fails the saga so it is repeated.
 
 ## When a tier fails
 

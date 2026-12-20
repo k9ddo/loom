@@ -41,7 +41,9 @@ public roots the other calls of the process need.
 
 Check the result with `GET /v1/health?include=langfuse`: it reports local exporter state
 and, under `scores` and `retrieval_judge`, how many scores were posted, failed or dropped
-(queue full, breaker open). This is not a remote Langfuse readiness probe. The boot log's
+(queue full, breaker open, shutdown). The judge counts apart the searches it drops unjudged
+because `LOOM_LLM_PROVIDER=none` took effect after they were queued
+(`dropped_llm_disabled`). This is not a remote Langfuse readiness probe. The boot log's
 `mode` token includes `langfuse` when both settings are present.
 
 ## Traces

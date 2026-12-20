@@ -54,6 +54,9 @@ def test_a_rows_switches_are_boolean_settings(row: registry._Worker) -> None:
     for switch in (row.enabled, row.also_requires):
         if switch is not None:
             assert switch in _FIELDS and _FIELDS[switch].annotation is bool, switch
+    # A misspelt method would surface only while the flag is off.
+    if row.starts_while is not None:
+        assert row.enabled is not None and callable(getattr(Settings, row.starts_while))
 
 
 @pytest.mark.parametrize("row", _ROWS, ids=[w.name for w in _ROWS])

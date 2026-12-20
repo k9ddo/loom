@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 from server.core import org_registry
+from server.core.errors import LLMDisabledError
 from server.knowledge.app.gaps import erasure_since
 from server.knowledge.store import query_history as repo
 from server.knowledge.store.query_history_remote import read_groups
@@ -65,7 +66,9 @@ async def run_pass() -> dict[str, int]:
     with record_pass("query_history") as rec:
         for source in sources:
             pass_context.check_stop()
-            if time.monotonic() >= deadline:
+            # LOOM_LLM_PROVIDER=none reached mid-pass: no source is taken for drafts no
+            # model will write.
+            if time.monotonic() >= deadline or settings.llm_disabled():
                 break
             pass_context.set_cursor(str(source["source_id"]))
             if not org_registry.takes_work(str(source["org"]), refused):
@@ -78,6 +81,8 @@ async def run_pass() -> dict[str, int]:
                 raise
             except customer.HOLDS:
                 continue
+            except LLMDisabledError:
+                break  # none took effect during a draft: no failure, and no claim was kept
             except Exception as e:  # noqa: BLE001 — one source must not stop the rotation
                 pass_context.note_failure(e, "query-history source")
         rec.outcome = result
@@ -110,7 +115,11 @@ async def _source(source: dict[str, Any], deadline: float) -> int:
     attempted = 0
     for group in groups:
         pass_context.check_stop()
-        if attempted >= settings.knowledge_query_history_max_drafts or time.monotonic() >= deadline:
+        if (
+            attempted >= settings.knowledge_query_history_max_drafts
+            or time.monotonic() >= deadline
+            or settings.llm_disabled()
+        ):
             break
         resource = f"{source['source_id']}/{group['query_hash']}/{group['template_hash']}"
         if await already_claimed(org, namespace, "query_history", resource):
@@ -141,7 +150,7 @@ async def _source(source: dict[str, Any], deadline: float) -> int:
                 still_valid=group_valid,
                 note=note,
             )
-        except customer.HOLDS:
+        except customer.HOLDS + (LLMDisabledError,):
             raise
         except Exception as e:  # noqa: BLE001 — a failed claim never retries its model attempt
             pass_context.note_failure(e, "query-history draft")

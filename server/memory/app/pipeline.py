@@ -268,7 +268,11 @@ async def _step_llm_extract(
     zero facts would make `memory.set_from_messages` answer HTTP 200 with
     `written=[]` — the caller's transcript silently lost, which is the
     exact outcome the extractor's fail-closed contract exists to prevent
-    (see memory/app/extract/).
+    (see memory/app/extract/). Under LOOM_LLM_PROVIDER=none there is no extractor, and
+    the step returns that state on purpose: no extracted fact beyond a session capture's
+    stated fix record (`_session_capture_unread`) and the `extraction_skipped` note, while
+    the handler still keeps the turns as evidence and the write step's passes that read
+    the turns still run.
 
     Config options:
         judge: bool   — override the judge gate (default False on
@@ -280,6 +284,10 @@ async def _step_llm_extract(
     )
     from server.memory.app.extract.prompts import entity_types_block
 
+    if settings.llm_disabled():
+        # No extractor: a session capture is read as with its model calls off.
+        degradations.partial("llm", "extraction_skipped", "LOOM_LLM_PROVIDER=none")
+        return await _session_capture_unread(state) if _is_session_capture(state) else state
     if _is_session_capture(state) and not settings.memory_extract_session_captures:
         return await _session_capture_unread(state)
     judge_enabled = bool(config.get("judge", False))
@@ -468,14 +476,15 @@ def _note_spend(
 
 async def _session_capture_unread(state: WorkflowState) -> WorkflowState:
     """The extract step of a session capture on a deployment that turned its model calls
-    off (`memory_extract_session_captures`): no model reads its turns, so what the user
-    said and what the session worked out are not extracted. Its one extracted fact is
-    the fix record stated from what the client named (`fix_record.written`), when the
-    session's tests passed on a change whose definitions the client named. It is marked
-    as a model's record is (`fix_records.mark`). A record the session already holds does
-    not hold it back, as it does where an extractor is asked (`fix_records.settle`):
-    here that record is a stated one too, and a later capture of the session (a
-    resume) revises it with what the session changed since."""
+    off (`memory_extract_session_captures`), or under LOOM_LLM_PROVIDER=none:
+    no model reads its turns, so what the user said and what the session worked out are
+    not extracted. Its one extracted fact is the fix record stated from what the client
+    named (`fix_record.written`), when the session's tests passed on a change whose
+    definitions the client named. It is marked as a model's record is
+    (`fix_records.mark`). A record the session already holds does not hold it back, as it
+    does where an extractor is asked (`fix_records.settle`): here that record is a stated
+    one too, and a later capture of the session (a resume) revises it with what the
+    session changed since."""
     from server.memory.app import fix_records
     from server.memory.domain import fix_record
 
@@ -835,8 +844,8 @@ def _verify_clients(state: WorkflowState) -> list[Any]:
     cache when it is on. A replayed capture is answered from it unless the primary
     model is shown other stored memories than before."""
     names = [m.strip() for m in str(settings.memory_extract_verify_models).split(",")]
-    if settings.llm_provider == "fake":  # a dev/test stack: no model to ask
-        return []
+    if settings.llm_provider == "fake" or settings.llm_disabled():
+        return []  # a dev/test stack, or LOOM_LLM_PROVIDER=none: no model to ask
     from server.llm.client import get_llm_client_for_model, provider_key_missing
     from server.memory.app.extract import extractor_llm_cache_on
 

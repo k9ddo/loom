@@ -35,7 +35,7 @@ import logging
 import time
 from typing import Any
 
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call
 from server.llm import customer
 from server.observability import capture_consent
 from server.observability.worker_queue import LoopBoundQueue
@@ -59,6 +59,7 @@ _MAX_QUEUE = 200
 _judged = 0
 _dropped = 0
 _dropped_shutdown = 0
+_dropped_llm_disabled = 0
 
 _JUDGE_SYSTEM = """\
 You grade a memory-retrieval system. You are given a user's QUERY and the \
@@ -253,7 +254,7 @@ def submit(
     Synchronous and non-blocking: the caller is inside a request.
     """
     global _dropped
-    if not enabled() or not trace_id or not query or reads_llm_free():
+    if not enabled() or not trace_id or not query or no_llm_call():
         return False
     if not _sampled(trace_id):
         return False
@@ -444,7 +445,13 @@ async def _judge_one(item: dict[str, Any]) -> None:
 
 
 async def _judge_counted(item: dict[str, Any]) -> None:
-    global _judged
+    global _judged, _dropped_llm_disabled
+    if settings.llm_disabled():
+        # Queued before LOOM_LLM_PROVIDER=none took effect, after which `submit` queues
+        # none: dropped unjudged with no client, since every factory refuses under it,
+        # and counted apart from the judged ones.
+        _dropped_llm_disabled += 1
+        return
     await _judge_one(item)
     _judged += 1
 
@@ -474,6 +481,7 @@ def status() -> dict[str, Any]:
         "judged": _judged,
         "dropped_queue_full": _dropped,
         "dropped_shutdown": _dropped_shutdown,
+        "dropped_llm_disabled": _dropped_llm_disabled,
         "worker_running": _q.running(),
     }
 

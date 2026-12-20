@@ -11,6 +11,7 @@ import contextlib
 import dataclasses
 import functools
 import json
+import logging
 import re
 import time
 from collections import Counter
@@ -3004,6 +3005,30 @@ def test_a_deferred_source_shows_why_it_waits(
     world.files = [_file("doc1", DOCS, REV1)]
     asyncio.run(source_sync.run_sync())
     assert (_detail(world)["extract_error"], _detail(world)["pending_extract"]) == (why, 1)
+
+
+@pytest.mark.parametrize("provider", ["none", "openai"])
+def test_mining_with_no_model_warns_only_on_a_fault(
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    provider: str,
+) -> None:
+    # Under LOOM_LLM_PROVIDER=none the queue never empties by the operator's choice: the
+    # line is info, not a warning on every pass. A keyed provider with no key warns.
+    from server.memory.app import decision_extract
+
+    monkeypatch.setattr(source_sync.settings, "llm_provider", provider)
+    monkeypatch.setattr(source_sync.settings, "llm_model", "")
+    # What `no_model_error` answers for each (the world fixture stubs it to "").
+    why = "LOOM_LLM_PROVIDER=none" if provider == "none" else "no key"
+    monkeypatch.setattr(decision_extract, "no_model_error", lambda: why)
+    world.files = [_file("doc1", DOCS, REV1)]
+    with caplog.at_level(logging.INFO, logger="loom.knowledge.source_sync"):
+        asyncio.run(source_sync.run_sync())
+    assert _detail(world)["extract_error"] == "no_model"
+    [line] = [r for r in caplog.records if "no decisions mined" in r.getMessage()]
+    assert line.levelno == (logging.INFO if provider == "none" else logging.WARNING)
 
 
 def test_the_pass_bound_inside_a_turn_is_why_the_rest_wait(

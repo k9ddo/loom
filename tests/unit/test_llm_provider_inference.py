@@ -36,6 +36,8 @@ NONE: dict[str, str] = {}
         ("fake", "", BOTH, ResolvedLLM("fake", "fake-echo-1", "LOOM_LLM_PROVIDER")),
         ("fake", "gpt-4o-mini", OPENAI, ResolvedLLM("fake", "gpt-4o-mini", "LOOM_LLM_PROVIDER")),
         (" OpenAI ", "gpt-5", NONE, ResolvedLLM("openai", "gpt-5", "LOOM_LLM_PROVIDER")),
+        # `none` is only ever explicit, and a key does not override it.
+        ("none", "", BOTH, ResolvedLLM("none", "", "LOOM_LLM_PROVIDER")),
         (
             "vertex",
             "gemini-3.5-flash-lite",
@@ -243,6 +245,67 @@ def test_doctor_passes_explicit_fake(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def test_settings_explicit_none_wins_over_a_key_and_refuses_a_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from server.settings import Settings
+
+    _clear_llm_env(monkeypatch)
+    monkeypatch.setenv("LOOM_LLM_PROVIDER", "none")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    s = Settings(_env_file=None)
+    assert (s.llm_provider, s.llm_model, s.llm_disabled()) == ("none", "", True)
+    assert not s.llm_provider_inferred()
+    # A model beside `none` contradicts it: the load names the variable to unset.
+    monkeypatch.setenv("LOOM_LLM_MODEL", "gpt-6-luna")
+    with pytest.raises(
+        ValueError, match="LOOM_LLM_PROVIDER=none takes no model: unset LOOM_LLM_MODEL"
+    ):
+        Settings(_env_file=None)
+
+
+def test_none_is_never_inferred() -> None:
+    for model in ("none", "none-1"):
+        assert resolve_llm_provider("", model, NONE).provider == "fake"
+    assert resolve_llm_provider("", "", BOTH).provider == "openai"
+
+
+@pytest.mark.parametrize(
+    "model", ["claude-opus-5-5", "gpt-6-luna", "bedrock:anthropic.claude", "vertex:gemini-3", ""]
+)
+def test_under_none_every_job_model_runs_nowhere(model: str) -> None:
+    from server.core.llm_provider import provider_of
+
+    assert provider_of(model, "", "none") == "none"
+    # The rule is none's alone: another provider still routes a named model.
+    assert provider_of("claude-opus-5-5", "gpt-6-luna", "openai") == "anthropic"
+
+
+def test_doctor_passes_none_and_says_what_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    from server.cli.doctor import PASS, _doctor_llm_provider_check
+    from server.settings import Settings
+
+    _clear_llm_env(monkeypatch)
+    for var in ("LOOM_ASSISTANT_PROVIDER", "LOOM_ASSISTANT_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LOOM_LLM_PROVIDER", "none")
+    monkeypatch.setattr("server.settings.settings", Settings(_env_file=None))
+    name, grade, detail = _doctor_llm_provider_check()
+    assert (name, grade) == ("llm_provider", PASS)
+    assert detail.startswith(
+        "none (set by LOOM_LLM_PROVIDER): unless an LLM saved in Models & keys is in force, "
+        "no server-side LLM job runs"
+    )
+    assert detail.endswith("and the per-job model settings are unused")
+    # Ask AI runs on its own provider: the line names it instead of claiming no LLM call.
+    monkeypatch.setenv("LOOM_ASSISTANT_PROVIDER", "local")
+    monkeypatch.setenv("LOOM_ASSISTANT_MODEL", "qwen3:8b")
+    monkeypatch.setattr("server.settings.settings", Settings(_env_file=None))
+    _, grade, detail = _doctor_llm_provider_check()
+    assert grade == PASS
+    assert detail.endswith("; Ask AI still calls qwen3:8b on LOOM_ASSISTANT_PROVIDER=local")
+
+
 def test_settings_reject_an_unknown_explicit_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit provider is never overridden, so a typo must fail at load
     (naming the valid ones), not at the first LLM call."""
@@ -257,7 +320,7 @@ def test_settings_reject_an_unknown_explicit_provider(monkeypatch: pytest.Monkey
         assert known in str(err.value)
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic", "fake", " OpenAI "])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "fake", "none", " OpenAI "])
 def test_settings_accept_every_known_explicit_provider(
     monkeypatch: pytest.MonkeyPatch, provider: str
 ) -> None:

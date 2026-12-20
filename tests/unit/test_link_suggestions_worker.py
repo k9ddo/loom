@@ -3,11 +3,12 @@ an org not active on the cell never read; a job of a namespace over the pass's c
 an org whose model calls are off, ended skipped, and one whose spend cannot be read left
 owed; a job read again before any write, and one erased or taken since the due read left
 alone; a claim read back before the call, and a lost one left alone; a hold leaving the
-job owed with no attempt spent until it ends; an error backing off from the failure until
-the attempts run out, a pass cut mid-call included; one job's error never stopping
-another; at most the pass's concurrency of calls at once; a pass bound inside the job
-lease; one cost event per job run; stale jobs ended, unless erased or moved on since
-their read."""
+job owed with no attempt spent until it ends, and LOOM_LLM_PROVIDER=none taking effect
+mid-pass leaving it owed and due with no attempt spent, and taking no further job; an
+error backing off from the failure until the attempts run out, a pass cut mid-call
+included; one job's error never stopping another; at most the pass's concurrency of calls
+at once; a pass bound inside the job lease; one cost event per job run; stale jobs ended,
+unless erased or moved on since their read."""
 
 from __future__ import annotations
 
@@ -280,6 +281,40 @@ def test_holds_leave_owed_without_attempt(wired: dict[str, Any], hold: type[Exce
     assert (current["state"], current["attempts"]) == ("owed", 0)
     wait = current["lease_until"] - current["updated_at"]
     assert wait == timedelta(seconds=hold_seconds(held))
+
+
+def test_none_taking_effect_mid_pass_leaves_the_jobs_owed_with_no_attempt_spent(
+    wired: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when a job whose call LOOM_LLM_PROVIDER=none refused after its claim spends
+    an attempt, waits a backoff or fails, or when the pass takes another job once none is
+    in force."""
+    from server.llm import client as llm_client
+
+    monkeypatch.setattr(settings, "memory_link_suggestions_concurrency", 1)
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "llm_model", "gpt-6-luna")
+
+    async def run_job(job: Any) -> suggestions.JobOutcome:
+        wired["run"].append(job)
+        # A configuration that sets none is applied after the claim: the call's client
+        # is refused.
+        monkeypatch.setattr(settings, "llm_provider", "none")
+        monkeypatch.setattr(settings, "llm_model", "")
+        llm_client.reset()
+        suggestions._client()
+        raise AssertionError("the factory refuses under none")
+
+    monkeypatch.setattr(suggestions, "run_job", run_job)
+    q = wired["q"]
+    out = run_pass()
+    assert [j.capture_id for j in wired["run"]] == ["c1"]
+    current = q.current("c1")
+    assert (current["state"], current["attempts"]) == ("owed", 0)
+    assert current["lease_until"] == current["updated_at"]  # due again at once
+    # The jobs not taken are left as they were, unclaimed.
+    assert q.written("c2") == [] and q.written("c3") == []
+    assert out == {"done": 0, "skipped": 0, "failed": 0, "suggested": 0, "capped_namespaces": 0}
 
 
 def test_a_refused_call_waits_its_cooldown(wired: dict[str, Any]) -> None:

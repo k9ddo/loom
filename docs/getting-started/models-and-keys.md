@@ -55,6 +55,7 @@ keyless providers a degraded-health condition.
 | AWS role with Bedrock model access             | A permitted Bedrock model or inference profile | Cohere Embed v4 through Bedrock, or another configured embedder. |
 | Google Cloud identity with Vertex AI access    | A permitted Gemini publisher model             | A separately configured embedder.                                |
 | No provider key; a model server on the machine | A local model (`local`)                        | The `local` embedder the image carries.                          |
+| No server-side LLM wanted                      | None ([`none`](#no-server-side-llm))           | Any of the above, or the `local` embedder.                       |
 
 **One OpenAI API key is enough for both roles; an Anthropic key is not required.**
 In Models & keys, choose a hosted LLM and leave the displayed per-job overrides blank
@@ -501,6 +502,52 @@ setting names the same model.
   [evaluation procedure](evaluate.md) to compare named local and hosted candidates on
   your workload.
 
+### No server-side LLM
+
+`LOOM_LLM_PROVIDER=none` runs no server-side LLM job, for a deployment where the coding
+agent is the only model or where the server may not send content to one:
+
+```dotenv
+LOOM_LLM_PROVIDER=none
+# Delete any LOOM_LLM_MODEL line: a model beside none refuses to start.
+```
+
+The embedder stays as configured, and the rerankers that are not an LLM, a namespace's
+`classify_endpoint` and Ask AI on `LOOM_ASSISTANT_PROVIDER` still run. With the bundled
+local embedder and none of those set, the server calls no provider; on a deployment that
+already stores vectors, switching to it changes the vector space and needs a rebuild
+([embedder changes](#environment-changes-on-one-server)).
+
+Search, the code index, captured sessions and the dashboard work. Fact extraction, entity
+tagging, conflict resolution, summaries and generated answers are off:
+`memory.set_from_messages` stores the turns as evidence and extracts no facts, though it
+still writes what needs no model, such as a coding session's fix record and a request to
+forget in the user's own turns (a `record_schema` request keeps only its turns); `memory.ask` returns its evidence with
+`abstain_reason: "llm_disabled"`; and `memory.consolidate` answers 409 `LLM_DISABLED`.
+`/v1/health` reports `llm_jobs_enabled: false` and no fake-LLM problem. A session captured
+under `none` is not extracted later unless it is sent again. Every path, and the workers
+that wait, are listed in the [LLM architecture](../architecture/llm-architecture.md#no-server-side-llm).
+
+Set it only once every server replica runs a build that takes it: an older build refuses
+to start with it. Let the extraction queue drain before the switch: a deferred window
+still pending when `none` takes effect is stored without extraction, and an LLM configured
+later does not extract it (`loom memory extractions` prints `0 waiting` for a drained
+namespace). The same holds for **Use environment configuration** in Models & keys over an
+environment that sets `none`: the reset puts `none` in force at once, so its confirmation
+names `LOOM_LLM_PROVIDER=none` and asks you to let the queue drain before you confirm it.
+
+To turn the LLM jobs on later, save a configuration in Models & keys, or set a provider and
+restart. Unless `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` is set, a save also turns on the
+conflict resolver, as a start with that LLM would, and writes are marked for it at once.
+The resolver does not run on the LLM you save: its model is `LOOM_CONFLICT_RESOLVER_MODEL`
+(`gpt-6.1-sol`, OpenAI, by default), which Models & keys does not set. With that model's
+provider key, in the environment or saved in Models & keys, its worker sends the marked
+memories to that provider within a minute; without it, they stay marked and are judged
+once the key is set. To keep the resolver on the provider you save, set
+`LOOM_CONFLICT_RESOLVER_MODEL` to one of its models, after the check under
+[keep every LLM job on your chosen provider](#keep-every-llm-job-on-your-chosen-provider);
+to keep it off, set `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=false`.
+
 ### Through an inference gateway
 
 Loom can use an inference gateway that serves the OpenAI Responses API (`openai`), the
@@ -943,13 +990,15 @@ your account can call the chosen models.
 Read the response body, not just the HTTP status:
 
 ```bash
-curl -sS "$LOOM_BASE_URL/v1/health" | jq '{status, fake_llm, fake_embedding, providers_degraded, providers, problems}'
+curl -sS "$LOOM_BASE_URL/v1/health" | jq '{status, fake_llm, fake_embedding, llm_jobs_enabled, providers_degraded, providers, problems}'
 ```
 
 The HTTP status checks ClickHouse availability; it does not prove model access.
 `fake_llm` and `fake_embedding` expose configured fakes or missing-key fallbacks.
 They can both be false while a real provider fails: inspect `providers_degraded`, each
 provider's `failing` and `last_error`, and the fixes in `problems`.
+`llm_jobs_enabled` is false only under `LOOM_LLM_PROVIDER=none`, where the server runs
+no server-side LLM job by choice (Ask AI keeps `LOOM_ASSISTANT_PROVIDER`).
 
 Provider outcomes are passive, process-local observations of actual calls; polling
 health makes no model request. No recorded outcome is not proof of working inference.

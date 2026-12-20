@@ -519,6 +519,9 @@ function passOutcome(w: WorkerRow): { outcome?: Record<string, unknown>; asSent?
   return { asSent: w.detail };
 }
 
+/** The reasons a worker is off that its configuration gives: folded under "Show all". */
+const OFF_BY_CONFIG = new Set(["disabled_by_setting", "llm_disabled"]);
+
 /** The badge of a worker that is off, with the server's sentence on why as its tooltip.
  *  Neutral: the text of Click UI's `disabled` badge is under 4.5:1 against its fill. */
 function OffBadge({ w }: { w: WorkerRow }) {
@@ -531,7 +534,9 @@ function OffBadge({ w }: { w: WorkerRow }) {
           ? workerWords.NOT_RUN_IN_THIS_MODE
           : w.disabled_reason === "disabled_by_setting"
             ? "Off in config"
-            : w.disabled_reason || "Disabled"
+            : w.disabled_reason === "llm_disabled"
+              ? "Off: no server LLM"
+              : w.disabled_reason || "Disabled"
       }
     />
   );
@@ -688,9 +693,9 @@ export function WorkersPanel() {
   const folded = allHealthy && !listed;
   const colours = Array.from(new Set((store?.reporters ?? []).filter(Boolean).map(colourOf)));
 
-  // Hide the rows off by a setting or by the mode unless "Show all" is on.
+  // Hide the rows off by configuration (a setting, no server LLM, the mode) unless "Show all" is on.
   const visible = (rows || []).filter(
-    (w) => showAll || w.effective || (w.disabled_reason && w.disabled_reason !== "disabled_by_setting"),
+    (w) => showAll || w.effective || (w.disabled_reason && !OFF_BY_CONFIG.has(w.disabled_reason)),
   );
   const hiddenByConfig = (rows || []).length - visible.length;
 

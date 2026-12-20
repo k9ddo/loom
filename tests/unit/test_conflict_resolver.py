@@ -1987,6 +1987,8 @@ def pass_env(monkeypatch: pytest.MonkeyPatch) -> NS:
     e.missing = None
     monkeypatch.setattr(worker, "_state", worker._State())
     monkeypatch.setattr(resolver, "model_missing", lambda: e.missing)
+    # Each pass reads the switch, which the unit suite's fake LLM resolves off.
+    monkeypatch.setattr(settings, "memory_conflict_resolver_enabled", True)
 
     def _ns(r: dict[str, Any]) -> tuple[str, str]:
         return (r["org"], r["namespace"])
@@ -2404,6 +2406,40 @@ async def test_an_unknown_model_warns_once_and_stops_the_pass(
         out = await pass_env.run()
     assert pass_env.resolved == [] and out["errored"] == 0
     assert sum("unavailable" in r.message for r in caplog.records) == 1
+
+
+async def test_none_taking_effect_mid_pass_leaves_the_rows_owed_with_no_error_or_pause(
+    pass_env: NS, monkeypatch
+) -> None:
+    """A configuration that sets LOOM_LLM_PROVIDER=none applied during the first row's
+    judgement refuses its client: that row and the rows after it stay owed, with no error,
+    attempt, stamp or pause, and no further row is taken."""
+    from server.llm import client as llm_client
+    from server.memory.workers import conflict_resolver as worker
+
+    monkeypatch.setattr(settings, "memory_conflict_resolver_concurrency", 1)
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "llm_model", "gpt-6-luna")
+    pass_env.owed = [_q(memory_key="k1"), _q(memory_key="k2"), _q(memory_key="k3")]
+    resolve = resolver.resolve_row
+    taken: list[str] = []
+
+    async def none_during_the_first(q, **kw):
+        taken.append(q["memory_key"])
+        if q["memory_key"] == "k1":
+            monkeypatch.setattr(settings, "llm_provider", "none")
+            monkeypatch.setattr(settings, "llm_model", "")
+            llm_client.reset()
+            # the row's judgement, as resolve_row makes it: its refusal must reach the
+            # pass as LLMDisabledError, not as a model failure that pauses the worker
+            await resolver.judge(cr.Note("m1", q["memory_key"], "v"), [])
+        return await resolve(q, **kw)
+
+    monkeypatch.setattr(resolver, "resolve_row", none_during_the_first)
+    out = await pass_env.run()
+    assert taken == ["k1"] and pass_env.resolved == [] and pass_env.stamped == []
+    assert out["errored"] == 0
+    assert worker._state.attempts == {} and worker._state.paused_until == 0.0
 
 
 async def test_with_no_key_a_pass_reads_nothing_and_warns_once(pass_env: NS, caplog) -> None:

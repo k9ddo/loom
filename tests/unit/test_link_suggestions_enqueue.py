@@ -22,6 +22,8 @@ from server.observability import degradations
 from server.settings import settings
 
 ORG, NS = "acme", "team"
+# The module's own check, before any fixture stands in for it.
+_MODEL_MISSING = link_suggestions.model_missing
 SCOPE = ReadFilters(scope="own_user", user_id="ana", session_id=None)
 TEXT = "The ledger keeps row ids for every export."
 
@@ -182,6 +184,28 @@ def test_each_gate_writes_no_job_and_counts_why(
         assert wired["metric"] == [(domain.DROP_STAGE, reason)] and not wired["drops"]
     else:
         assert wired["drops"] == [reason] and not wired["metric"]
+
+
+def test_under_llm_provider_none_a_coding_capture_writes_no_job(
+    wired: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when a coding capture with rows writes a job under LOOM_LLM_PROVIDER=none,
+    whose pass could never judge it, or when the check builds the client that `none`
+    refuses to find that out."""
+
+    built: list[int] = []
+
+    def build() -> Any:
+        built.append(1)
+        raise AssertionError("the check built a client")
+
+    monkeypatch.setattr(link_suggestions, "model_missing", _MODEL_MISSING)
+    monkeypatch.setattr(link_suggestions, "_client", build)
+    monkeypatch.setattr(settings, "llm_provider", "none")
+    _enqueue(_state())
+    assert not built
+    assert wired["jobs"] == []
+    assert wired["drops"] == ["no_model"] and not wired["metric"]
 
 
 @pytest.mark.parametrize(

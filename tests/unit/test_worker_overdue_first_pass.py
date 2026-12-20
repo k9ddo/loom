@@ -15,7 +15,9 @@ from server.workers import status_store, supervisor
 
 
 def _spec(name: str = "code_backport_gaps", interval: float = 86400.0) -> SimpleNamespace:
-    return SimpleNamespace(name=name, interval_seconds=interval, first_pass_hook=lambda: None)
+    return SimpleNamespace(
+        name=name, interval_seconds=interval, first_pass_hook=lambda: None, needs_llm=False
+    )
 
 
 def test_label_family_spans_the_colours_and_nothing_else() -> None:

@@ -47,6 +47,7 @@ from server.memory.app.search import pg_validation
 from server.memory.app.webhooks import webhook_tally
 from server.memory.domain.identity_columns import IdentityColumn
 from server.operations.base import Role
+from server.settings import settings
 from server.tasks.app.run import run_tally
 
 log = logging.getLogger(__name__)
@@ -102,7 +103,7 @@ async def _inventory(input: NamespaceInventoryInput) -> NamespaceInventoryOutput
         sections=section_rows,
         populations=population_rows,
         capabilities=[
-            InventoryCapability(name="llm", enabled=not llm_is_fake()),
+            InventoryCapability(name="llm", enabled=not (llm_is_fake() or settings.llm_disabled())),
             InventoryCapability(name="embedder", enabled=not embedder_is_fake()),
         ],
         computed_at=computed_at,

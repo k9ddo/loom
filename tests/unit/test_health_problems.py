@@ -98,6 +98,22 @@ def test_require_real_providers_escalates_fakes_to_error(monkeypatch: pytest.Mon
     assert derive_status(True, problems) == "degraded"
 
 
+def test_no_server_llm_is_no_problem_even_when_real_providers_are_required(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LOOM_LLM_PROVIDER=none is the operator's choice of no server LLM: no fake runs and
+    no key is missing, so nothing is reported, whatever LOOM_REQUIRE_REAL_PROVIDERS says."""
+    s = _settings(
+        monkeypatch,
+        LOOM_EMBEDDING_MODEL="fake-ngram-1024",
+        LOOM_LLM_PROVIDER="none",
+        LOOM_REQUIRE_REAL_PROVIDERS="true",
+    )
+    codes = _codes(collect_problems(s, HealthState(env={})))
+    assert "fake_embedder" in codes  # the embedder still counts
+    assert not [code for code in codes if code.startswith("llm") or code == "fake_llm"]
+
+
 def test_keyed_llm_without_key_is_reported_with_the_key_as_the_fix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -601,7 +617,29 @@ def test_health_carries_problems_and_stays_ok_on_the_stock_stack(
     ):
         assert key in body, key
     assert body["fake_llm"] is True and body["fake_embedding"] is True
+    assert body["llm_jobs_enabled"] is True  # a fake LLM still runs the jobs
     assert body["version"] == __version__
+
+
+def test_health_says_the_llm_jobs_are_off_under_none(
+    health_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-small")
+    monkeypatch.setattr(settings, "embedding_dim", 1536)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk")
+    monkeypatch.setattr(settings, "llm_provider", "none")
+    monkeypatch.setattr(settings, "llm_model", "")
+    monkeypatch.setattr(settings, "require_real_providers", True)
+    body = health_client.get("/v1/health").json()
+    assert (body["llm_provider"], body["llm_jobs_enabled"], body["fake_llm"]) == (
+        "none",
+        False,
+        False,
+    )
+    assert body["providers_degraded"] is False
+    assert not [p for p in body["problems"] if p["code"] in ("fake_llm", "llm_key_missing")]
 
 
 def test_a_clickhouse_outage_answers_503_naming_it_first(

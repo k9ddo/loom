@@ -20,7 +20,7 @@ import httpx
 from server.core import org_registry
 from server.core.ch import set_query_tag
 from server.core.ch_params import fitting
-from server.core.errors import ProviderUnavailableError
+from server.core.errors import LLMDisabledError, ProviderUnavailableError
 from server.core.leases import LeaseUnavailable
 from server.llm import customer
 from server.memory.app import conflict_resolver as resolver
@@ -170,6 +170,8 @@ async def _resolve_one(
             return  # the model, the locks or this namespace's requests fail: the row stays owed
         if not org_registry.takes_work(org, p.inactive):
             return  # its org is not active: the row stays owed
+        if settings.llm_disabled():
+            return  # LOOM_LLM_PROVIDER=none reached mid-pass: the row stays owed
         started = time.monotonic()
         counts = resolver.Counts()
         # Each row's call bills its own namespace, which the cost cap reads. This runs
@@ -193,6 +195,10 @@ async def _resolve_one(
             _HELD.hold([_identity(r)], settings.pg_delivery_lease_seconds)
         except customer.HOLDS as e:
             p.unavailable = p.unavailable or e
+        except LLMDisabledError:
+            # None took effect before the call: the row stays owed, with no error, attempt
+            # or pause.
+            pass
         except (resolver.ModelUnavailable, LeaseUnavailable) as e:
             # The same answer for every row: stop before paying for more calls.
             p.unavailable = p.unavailable or e
@@ -372,10 +378,21 @@ def _note_availability(reason: str | None) -> None:
     _state.unavailable = reason
 
 
+def _idle(p: _Pass, rec: Any) -> dict[str, Any]:
+    pass_context.mark_idle()
+    rec.outcome = outcome = p.counts.as_dict()
+    return outcome
+
+
 async def run_pass() -> dict[str, Any]:
     set_query_tag(f"worker.{NAME}")
     p = _Pass()
     with record_pass(NAME) as rec:
+        # Read every pass: the worker started beside LOOM_LLM_PROVIDER=none keeps running
+        # when a saved LLM leaves the switch off (a fake resolver model), and then reads
+        # no row and reports no model unavailable.
+        if not settings.memory_conflict_resolver_enabled:
+            return _idle(p, rec)
         missing = resolver.model_missing()
         if missing is None and _state.no_key:
             _note_availability(None)  # the key is back, whether or not a row is queued
@@ -383,16 +400,10 @@ async def run_pass() -> dict[str, Any]:
         if missing is not None:
             # Known before any read: the queue is not read for rows no call can judge.
             _note_availability(missing)
-            pass_context.mark_idle()
-            idle: dict[str, Any] = p.counts.as_dict()
-            rec.outcome = idle
-            return idle
+            return _idle(p, rec)
         if time.monotonic() < _state.paused_until:
             # The last pass stopped: the same answer would be paid for again.
-            pass_context.mark_idle()
-            paused: dict[str, Any] = p.counts.as_dict()
-            rec.outcome = paused
-            return paused
+            return _idle(p, rec)
         started = time.monotonic()
         found = False  # any batch of the pass held rows
         while True:

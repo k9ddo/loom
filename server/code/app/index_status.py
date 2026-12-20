@@ -427,7 +427,9 @@ async def _repo_status(cfg: Any, *, state: IndexState | None = None) -> CodeInde
             # text: the ledger's class, or the registry's.
             err = w.get("last_error_kind") or ""
             workers[name] = CodeWorkerStatus(
-                enabled=bool(m.get("enabled", True)),
+                # A worker whose purpose needs an LLM runs no pass under
+                # LOOM_LLM_PROVIDER=none, as `workers.status` reports it.
+                enabled=m["enabled"] and not m["llm_off"],
                 interval_seconds=int(m.get("interval_seconds") or 0),
                 last_run_at=str(w.get("last_run_at") or ""),
                 last_duration_ms=int(w.get("last_duration_ms") or 0),

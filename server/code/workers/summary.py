@@ -28,6 +28,7 @@ from server.code.domain.index.card_selection import (
     twin_rows,
 )
 from server.core import governance_journal, org_registry
+from server.core.errors import LLMDisabledError
 from server.llm import customer
 from server.observability.genai import staged
 from server.settings import settings
@@ -95,7 +96,8 @@ async def _run(result: CodeSummaryResult) -> None:
         # the ones after it. One repository with thousands of owed cards
         # cannot hold the rest back for a week.
         left = cap - result.cards_written
-        if left <= 0:
+        # LOOM_LLM_PROVIDER=none reached mid-pass: no repository is taken.
+        if left <= 0 or settings.llm_disabled():
             break
         share = max(1, -(-left // (len(repos) - i)))
         if await customer.switched_off(cfg.org):
@@ -113,6 +115,8 @@ async def _run(result: CodeSummaryResult) -> None:
                 )
         except customer.HOLDS:
             continue  # a held call is no failure: its cards wait until the org is back
+        except LLMDisabledError:
+            break  # none took effect before the repository's client was built: no failure
         except Exception as e:  # one repository's failed read never skips the rest
             logger.exception("code_summary: %s/%s failed", cfg.org, cfg.namespace)
             result.errors.append(f"{cfg.namespace}: {type(e).__name__}: {e}")
@@ -260,6 +264,27 @@ async def _card_row(
     return row
 
 
+async def _drop_excluded_cards(
+    repo: Any,
+    summaries: dict[str, dict[str, Any]],
+    file_hashes: dict[str, str],
+    excluded: Callable[[str], bool],
+) -> None:
+    """An excluded file's card stays while it describes the file, and goes once the file
+    changes."""
+    from server.code.store.index import CodeRepo
+
+    stale = [
+        CodeRepo.tombstone_of("code_summaries", live)
+        for path, live in summaries.items()
+        if excluded(path)
+        and live.get("summary")
+        and _hash_str(live.get("inputs_hash")) != file_hashes.get(path, "")
+    ]
+    for start in range(0, len(stale), _BATCH):
+        await repo.insert_rows("code_summaries", stale[start : start + _BATCH])
+
+
 async def _summarize_repo(
     org: str,
     ns: str,
@@ -295,16 +320,7 @@ async def _summarize_repo(
         if str(r["scope_type"]) == "file"
     }
     await _dedupe_models(repo, embedder, org, ns, model, summaries, file_hashes, result, excluded)
-    # An excluded file's card stays while it describes the file, and goes once the file changes.
-    stale = [
-        CodeRepo.tombstone_of("code_summaries", live)
-        for path, live in summaries.items()
-        if excluded(path)
-        and live.get("summary")
-        and _hash_str(live.get("inputs_hash")) != file_hashes.get(path, "")
-    ]
-    for start in range(0, len(stale), _BATCH):
-        await repo.insert_rows("code_summaries", stale[start : start + _BATCH])
+    await _drop_excluded_cards(repo, summaries, file_hashes, excluded)
 
     candidates = [
         path
@@ -323,8 +339,13 @@ async def _summarize_repo(
     workers = max(1, int(settings.code_summary_concurrency))
     sem = asyncio.Semaphore(workers)
 
+    def _stop() -> bool:
+        # The cap is reached, or LOOM_LLM_PROVIDER=none took effect mid-repository: no
+        # further file is sent to the model, and only the cards already in flight land.
+        return result.cards_written >= cap or settings.llm_disabled()
+
     async def _one(path: str) -> None:
-        if result.cards_written >= cap:
+        if _stop():
             return
         content_hash = file_hashes.get(path, "")
         live = summaries.get(path)
@@ -344,7 +365,7 @@ async def _summarize_repo(
             result.skipped_unchanged += 1
             return
         async with sem:
-            if result.cards_written >= cap:
+            if _stop():
                 return
             started = time.monotonic()
             cost_accumulator.begin_op()
@@ -365,7 +386,7 @@ async def _summarize_repo(
                     started=started,
                 )
 
-    await _run_cards(candidates, _one, workers, lambda: result.cards_written >= cap)
+    await _run_cards(candidates, _one, workers, _stop)
 
 
 async def _write_card(

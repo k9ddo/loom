@@ -57,7 +57,7 @@ def _doctor_llm_provider_check() -> tuple[str, str, str]:
     the provider is keyed but its key is not in the environment: an inferred
     `openai` from `LOOM_LLM_MODEL=gpt-6-luna` with no OPENAI_API_KEY runs
     extraction on the fake client and yields zero facts. An explicit `fake` is
-    a PASS: the operator chose it.
+    a PASS: the operator chose it, and so is `none`, which runs no server-side LLM job.
     """
     from server.core.llm_provider import KEY_ENV_BY_PROVIDER
     from server.llm.client import provider_key_missing
@@ -71,6 +71,21 @@ def _doctor_llm_provider_check() -> tuple[str, str, str]:
     )
     if provider == "vertex":
         how += ", uses Google Application Default Credentials"
+    if settings.llm_disabled():
+        # Ask AI runs on its own provider, which `none` leaves as it is.
+        assistant = (
+            f"; Ask AI still calls {settings.assistant_model or 'its model'} on "
+            f"LOOM_ASSISTANT_PROVIDER={settings.assistant_provider}"
+            if settings.assistant_provider
+            else ""
+        )
+        return (
+            "llm_provider",
+            PASS,
+            f"none ({how}): unless an LLM saved in Models & keys is in force, no "
+            "server-side LLM job runs; extraction, entity tagging, conflict resolution and "
+            f"answer synthesis are off, and the per-job model settings are unused{assistant}",
+        )
     if provider_key_missing(provider):
         key_env = KEY_ENV_BY_PROVIDER.get(provider, "its API key")
         return (

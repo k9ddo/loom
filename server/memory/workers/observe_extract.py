@@ -22,7 +22,7 @@ from typing import Any, NamedTuple
 
 from server.core import ch_params, org_registry
 from server.core.error_summary import error_summary
-from server.core.errors import BACKEND_NOT_NOW
+from server.core.errors import BACKEND_NOT_NOW, LLMDisabledError
 from server.core.pg import PostgresUnavailableError
 from server.llm import customer
 from server.memory.app.observe_replay import _extract_replay, replay_messages
@@ -347,6 +347,11 @@ async def _distill_session(
     # hash, so the rerun replaces them rather than adding copies.
     context = await _load_session_context(session, ch=get_client_for_context())
     extras = await _distill_extras(session, readable, context=context)
+    if settings.llm_disabled():
+        # LOOM_LLM_PROVIDER=none took effect during the replay, which then extracted
+        # nothing, or before the extras asked for their model: no source is marked done,
+        # so the session is taken again once an LLM is in force.
+        raise LLMDisabledError("LOOM_LLM_PROVIDER=none took effect during the distillation")
 
     # Mark sources DONE from the head as it is now: a key deleted or rewritten during the
     # replay is skipped. The stamp is drawn first so a later write wins.
@@ -531,7 +536,9 @@ async def run_pass(
         # flight that half to finish: a cut session is distilled again from the start.
         stop_at = time.monotonic() + pass_deadline_seconds("observe_extract") / 2
         for session in sessions:
-            if time.monotonic() >= stop_at:
+            # LOOM_LLM_PROVIDER=none reached mid-pass: no session is taken for a model
+            # that will not answer.
+            if time.monotonic() >= stop_at or settings.llm_disabled():
                 break
             if not org_registry.takes_work(str(session["org"]), refused):
                 continue
@@ -553,6 +560,8 @@ async def run_pass(
                 result.observations_consumed += distilled.observations
                 result.events_written += distilled.events
                 result.failures.extend(distilled.extra_failures)
+            except LLMDisabledError:
+                break  # no failure and no wait: no observation is marked done
             except Exception as e:
                 log.exception(
                     "observe_extract failed for %s/%s/%s",

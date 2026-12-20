@@ -305,6 +305,8 @@ def _embedder_problems(settings: Any, state: HealthState) -> list[Problem]:
 
 def _llm_problems(settings: Any, state: HealthState) -> list[Problem]:
     provider = str(settings.llm_provider)
+    if provider == "none":
+        return []  # the operator chose no server LLM: not a fake, and nothing is missing
     if provider == "fake":
         return [
             Problem(

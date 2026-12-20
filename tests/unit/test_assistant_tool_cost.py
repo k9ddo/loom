@@ -454,7 +454,7 @@ def test_builtin_llm_reranking_still_uses_priced_bounded_dispatch(
         monkeypatch.setattr(llm_client, "get_llm_client", lambda: model)
         monkeypatch.setattr(customer, "require", who)
         monkeypatch.setattr(customer, "headers", lambda _: {})
-        monkeypatch.setattr(rerank, "reads_llm_free", lambda: False)
+        monkeypatch.setattr(rerank, "no_llm_call", lambda: False)
         first = rerank.RerankCandidate("one", "ns", "one", "fact", 0.8)
         second = rerank.RerankCandidate("two", "ns", "two", "fact", 0.7)
         async with _http._build(

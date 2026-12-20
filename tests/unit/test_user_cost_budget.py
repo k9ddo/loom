@@ -401,7 +401,7 @@ async def test_code_query_expansion_checks_its_named_users_cap(
     monkeypatch.setattr(handler, "_not_covered_output", lambda *args: None)
     monkeypatch.setattr(handler, "_search_embedder", lambda inp: (None, "fake"))
     monkeypatch.setattr(handler, "_user_recent_dirs", AsyncMock(return_value=[]))
-    monkeypatch.setattr(handler, "reads_llm_free", lambda: False)
+    monkeypatch.setattr(handler, "no_llm_call", lambda: False)
     monkeypatch.setattr(handler, "_budget_allows", lambda *args: True)
     monkeypatch.setattr(handler, "page_plan", retrieve)
     monkeypatch.setattr(answers, "_propose_identifiers", expand)

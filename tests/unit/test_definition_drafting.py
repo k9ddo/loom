@@ -9,6 +9,7 @@ import pytest
 
 from server.core.errors import ValidationError
 from server.llm.client import LLMResult
+from server.llm.client import get_llm_client as _FACTORY
 from server.memory.app import definition_drafts as drafts
 from tests.unit.definition_queue_fake import install
 
@@ -298,6 +299,49 @@ async def test_policy_hold_releases_only_the_unspent_claim_for_retry(state: Any)
         await run(state)
     assert state["row"] is None
     state["hold"] = False
+    await run(state)
+    assert json.loads(state["row"]["proposed_value"])["term"] == "Revenue"
+
+
+async def test_none_taking_effect_after_the_claim_releases_it_for_retry(
+    state: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LOOM_LLM_PROVIDER=none applied between the claim and the model call refuses the
+    client before a generation is sent: the claim is released, as for a policy hold, so
+    the draft runs once an LLM is in force."""
+    from server.core.errors import LLMDisabledError
+    from server.llm import client
+    from server.settings import settings
+
+    model = client.get_llm_client
+    monkeypatch.setattr(client, "get_llm_client", _FACTORY)
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "llm_model", "gpt-6-luna")
+    checks: list[int] = []
+
+    async def valid() -> bool:
+        checks.append(1)
+        if len(checks) == 2:  # the check after the claim, before the model call
+            monkeypatch.setattr(settings, "llm_provider", "none")
+            monkeypatch.setattr(settings, "llm_model", "")
+            client.reset()
+        return True
+
+    with pytest.raises(LLMDisabledError):
+        await drafts.draft(
+            "o",
+            "n",
+            kind="query_history",
+            resource_id="source/hash",
+            evidence={"sql": _SQL},
+            rests_on=dict(_LOG_LISTS),
+            supporters=3,
+            still_valid=valid,
+        )
+    assert state["row"] is None and len(state["deleted"]) == 1
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "llm_model", "gpt-6-luna")
+    monkeypatch.setattr(client, "get_llm_client", model)
     await run(state)
     assert json.loads(state["row"]["proposed_value"])["term"] == "Revenue"
 

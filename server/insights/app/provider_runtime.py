@@ -82,14 +82,29 @@ def _dashboard_fields() -> list[str]:
 settings_overrides.register_source("dashboard", _dashboard_fields)
 
 
+def _follow_llm_configuration(environment_provider: str) -> None:
+    """What follows the LLM an applied configuration puts in force, on every apply path
+    (the saved one, the reset to the environment, each process's refresh): the conflict
+    resolver's unset switch (`Settings.follow_llm_configuration`) and, under
+    LOOM_LLM_PROVIDER=none, a zero failure streak for each worker this process supervises
+    that `none` holds (`WorkerSupervisor.publish_llm_holds`), published at once rather
+    than at the worker's next look at the setting."""
+    from server.workers.supervisor import get_supervisor
+
+    settings.follow_llm_configuration(environment_provider)
+    get_supervisor().publish_llm_holds()
+
+
 def apply_environment_configuration() -> None:
     """Clear dashboard overrides; embedding transitions must already be rebuilt."""
     global _refused
     _refused = ""  # the environment's settings passed the gateway check at load
-    for name, value in environment_settings().items():
+    environment = environment_settings()
+    for name, value in environment.items():
         setattr(settings, name, value)
     settings._dashboard_embedding = False
     settings._dashboard_local_llm_root = ""
+    _follow_llm_configuration(environment["llm_provider"])
     install_provider_keys({})
     llm_client.reset()
     embedder.reset()
@@ -165,6 +180,7 @@ def apply_configuration(setup: ProviderSetupInput) -> None:
     settings.embedding_send_dimensions = setup.embedding.send_dimensions
     settings._dashboard_embedding = True
     settings.require_real_providers = True
+    _follow_llm_configuration(environment["llm_provider"])
     install_provider_keys(
         {provider: secret.get_secret_value() for provider, secret in setup.keys.items()}
     )

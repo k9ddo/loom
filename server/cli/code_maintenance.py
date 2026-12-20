@@ -394,6 +394,13 @@ async def _warm(args: argparse.Namespace) -> int:
     from server.llm.client import get_llm_client, get_llm_client_for_model
     from server.settings import settings
 
+    if settings.llm_disabled():
+        print(
+            "refusing to warm answers: LOOM_LLM_PROVIDER=none runs no server-side LLM job",
+            file=sys.stderr,
+        )
+        return 2
+
     def _load() -> list[str]:
         out: list[str] = []
         with open(args.file, encoding="utf-8") as f:
@@ -597,7 +604,14 @@ async def _describe(args: argparse.Namespace) -> int:
     from server.embedding.embedder import get_embedder
     from server.llm.client import get_llm_client, llm_is_fake
     from server.observability import cost_accumulator
+    from server.settings import settings
 
+    if settings.llm_disabled():
+        print(
+            "refusing to describe: LOOM_LLM_PROVIDER=none runs no server-side LLM job",
+            file=sys.stderr,
+        )
+        return 2
     if llm_is_fake():
         print(
             "refusing to describe with the fake llm (LOOM_LLM_PROVIDER=fake, or its "

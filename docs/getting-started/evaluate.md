@@ -60,7 +60,9 @@ quality.
 Pass only when the new session recalls the fact, the correction replaces the current
 answer, an unrelated question abstains, and the dashboard shows the writer and history.
 The result says nothing about production recall while health reports `fake_embedding` or
-`fake_llm`.
+`fake_llm`. With `llm_jobs_enabled: false` (`LOOM_LLM_PROVIDER=none`) the server extracts no
+facts, so recall rests on stored turns, explicit `memory.set` writes and the few facts a
+capture states without a model.
 
 ## 2. Evaluate your workload
 

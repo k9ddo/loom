@@ -231,7 +231,9 @@ limit needs a higher limit for the container.
 A supervised worker failed three passes in a row; the supervisor logs
 `<worker>: DEGRADED`. A streak counts passes, so an hourly worker fires on its third failed
 pass. A process that loses the workers lease exports a streak of 0 from then on, so the
-new holder's passes decide.
+new holder's passes decide, and a worker held for an LLM under `LOOM_LLM_PROVIDER=none`
+exports 0 from the moment `none` takes effect, whatever wait it is in: it starts no pass,
+and a pass already running exports 0 if it ends while `none` still holds.
 
 First step: `/v1/admin/workers.status` (a platform admin's token) names the worker's last
 pass, the process that ran it and its error
@@ -244,6 +246,13 @@ including the grants to check when a remote replica answers code 497.
 
 A worker failed at least 5 passes in 30 minutes, over half of its passes, without three
 in a row: a frequent worker failing on and off, whose streak keeps resetting.
+
+A worker held for an LLM under `LOOM_LLM_PROVIDER=none` runs no further pass, but its
+failures stay in the 30-minute window, including that of a pass running when `none` took
+effect. The alert fires while they meet its condition and clears at most 30 minutes after
+the last of them. A held worker's streak reads 0, so when failures that meet the condition
+end in 3 or more in a row, this alert fires in place of `LoomWorkerFailing`, though its
+description says "without three in a row".
 
 First step: the worker's passes in `/v1/admin/workers.status` and its log lines, which
 name the errors; an intermittent failure is often a timeout against ClickHouse or

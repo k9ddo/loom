@@ -371,11 +371,17 @@ def no_model_error() -> str:
     decisions pass grounding by construction and would be recorded as the
     document's. That is so when a keyed provider has no key (the client falls back to the
     fake) or when nothing chose a provider (it resolves to `fake`). A provider set to
-    `fake` explicitly, with LOOM_LLM_PROVIDER, runs."""
+    `fake` explicitly, with LOOM_LLM_PROVIDER, runs. Under LOOM_LLM_PROVIDER=none there
+    is no model to read with."""
     from server.llm.client import provider_key_missing
     from server.settings import settings
 
     provider = settings.llm_provider
+    if settings.llm_disabled():
+        return (
+            "LOOM_LLM_PROVIDER=none: no server-side LLM job runs, so decisions are not "
+            "read from documents or pull requests"
+        )
     if provider_key_missing(provider):
         return (
             f"LOOM_LLM_PROVIDER={provider} has no API key set, so the run would read the "

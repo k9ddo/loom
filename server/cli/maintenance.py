@@ -23,8 +23,19 @@ from server.cli._client import (
 def _cmd_period_digest(args: argparse.Namespace) -> int:
     """Write period digests over K consecutive session digests of one namespace."""
     from server.memory.app.period_digest import PeriodDigestConfig, run_period_digest
+    from server.settings import settings
 
     async def _go(ch: Any) -> int:
+        # Read once the configuration in force is applied: an LLM saved in Models & keys
+        # runs over the environment's `none`. A dry run plans the periods with no model; a
+        # write compresses each with one.
+        if not args.dry_run and settings.llm_disabled():
+            print(
+                "refusing to write period digests: "
+                "LOOM_LLM_PROVIDER=none runs no server-side LLM job",
+                file=sys.stderr,
+            )
+            return 2
         cfg = PeriodDigestConfig(
             sessions_per_period=int(args.sessions),
             max_identities_per_pass=int(args.max_identities),

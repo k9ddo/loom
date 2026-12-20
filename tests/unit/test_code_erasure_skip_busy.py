@@ -1,10 +1,11 @@
 """A code namespace being erased, on best effort (`server.code.app.index.erasing`).
 
 The purge refuses, retryably, while work begun before the erasure was recorded may still
-write the namespace, and succeeds once it has ended; a pass that starts after the record
-skips the namespace; a refusal on a worker's pass ends at that pass's deadline even when
-the worker never reports again. CH-free: the ledger, the leases and the worker-status
-rows are fakes, and the purge runs in the scopes its saga binds."""
+write the namespace, and succeeds once it has ended, and a worker held for an LLM holds
+none; a pass that starts after the record skips the namespace; a refusal on a worker's
+pass ends at that pass's deadline even when the worker never reports again. CH-free: the
+ledger, the leases and the worker-status rows are fakes, and the purge runs in the scopes
+its saga binds."""
 
 from __future__ import annotations
 
@@ -195,6 +196,36 @@ async def test_an_enabled_worker_with_no_finished_row_holds_the_purge_to_its_dea
         await _purge(world)
     world.recorded = datetime.now(UTC) - timedelta(seconds=920)  # its deadline is past
     assert await _purge(world) == 7
+
+
+@pytest.mark.parametrize("last_row", [None, "failed"])
+@pytest.mark.parametrize("provider", ["openai", "none"])
+async def test_a_worker_held_for_an_llm_holds_no_purge(
+    world: _World, monkeypatch: pytest.MonkeyPatch, last_row: str | None, provider: str
+) -> None:
+    """`code_summary` enabled under LOOM_LLM_PROVIDER=none waits for an LLM and starts no
+    pass, so neither a missing row nor an old failed one, whose retry would be due at
+    once, holds the purge; with an LLM both do, to the pass deadline."""
+    monkeypatch.setattr(settings, "llm_provider", provider)
+    monkeypatch.setattr(settings, "llm_model", "gpt-6-luna" if provider == "openai" else "")
+    world.enabled = ["code_ingest", "code_summary"]
+    world.ingest_row(world.recorded + timedelta(seconds=20))  # no ingest pass in flight
+    if last_row is not None:
+        world.rows.append(
+            {
+                "worker": "code_summary",
+                "pass_finished": (world.recorded - timedelta(seconds=200)).isoformat(),
+                "status": last_row,
+                "trigger": "interval",
+                "interval_s": float(7 * 24 * 3600),
+                "deadline_s": 900.0,
+            }
+        )
+    if provider == "none":
+        assert await _purge(world) == 7
+    else:
+        with pytest.raises(OverloadedError, match="code_summary pass that began before"):
+            await _purge(world)
 
 
 @pytest.mark.parametrize("manual_row", [False, True])

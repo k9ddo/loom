@@ -57,8 +57,9 @@ async def recheck_all(result: link_pass.PassResult) -> None:
     # each pass starts one repository further on: those last in line are not always last
     start = next(_passes) % max(1, len(repositories))
     repositories = repositories[start:] + repositories[:start]
-    # an even share of the judgements left each; what one leaves goes to the next
-    left = int(settings.memory_code_links_revise_per_pass)
+    # an even share of the judgements left each; what one leaves goes to the next. With no
+    # LLM (LOOM_LLM_PROVIDER=none) none is granted: a changed link stays due for a judge.
+    left = 0 if settings.llm_disabled() else int(settings.memory_code_links_revise_per_pass)
     refused = await org_registry.work_refused()
     for i, (org, cns) in enumerate(repositories):
         rest = len(repositories) - i

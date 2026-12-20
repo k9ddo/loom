@@ -130,6 +130,66 @@ tests:
               summary: The code_ingest worker failed three passes in a row
               description: "The supervisor logs 'code_ingest: DEGRADED' at this streak. /v1/admin/workers.status names its last pass, the process that ran it and its error."
               runbook_url: https://loom.clickhouse.com/docs/operations/alerts#loomworkerfailing
+  # Passes 2 minutes apart: failed, failed, succeeded, then three failed, the last at
+  # 12m. LOOM_LLM_PROVIDER=none then takes effect at 14m: the streak gauge reads 0 and the
+  # held worker runs no further pass.
+  - name: a worker held for an LLM after 5 failures in 6 passes, the last 3 in a row
+    interval: 1m
+    input_series:
+      - series: loom_worker_passes_total{job="loom/loom.loom",instance="web-1",worker="structured_profile",outcome="failure"}
+        values: 0x1 1x1 2x3 3x1 4x1 5x48
+      - series: loom_worker_passes_total{job="loom/loom.loom",instance="web-1",worker="structured_profile",outcome="success"}
+        values: 0x5 1x54
+      - series: loom_worker_consecutive_failures_ratio{job="loom/loom.loom",instance="web-1",worker="structured_profile"}
+        values: 0x1 1x1 2x1 0x1 1x1 2x1 3x1 0x46
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: LoomWorkerFailingOften
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: LoomWorkerFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: loom/loom.loom
+              worker: structured_profile
+            exp_annotations:
+              summary: The structured_profile worker failed three passes in a row
+              description: "The supervisor logs 'structured_profile: DEGRADED' at this streak. /v1/admin/workers.status names its last pass, the process that ran it and its error."
+              runbook_url: https://loom.clickhouse.com/docs/operations/alerts#loomworkerfailing
+      - eval_time: 15m
+        alertname: LoomWorkerFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: LoomWorkerFailingOften
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: loom/loom.loom
+              worker: structured_profile
+            exp_annotations:
+              summary: The structured_profile worker failed more than half its passes in 30 minutes
+              description: At least 5 failed passes in 30 minutes, without three in a row. /v1/admin/workers.status and the worker's log lines name the errors.
+              runbook_url: https://loom.clickhouse.com/docs/operations/alerts#loomworkerfailingoften
+      - eval_time: 30m
+        alertname: LoomWorkerFailingOften
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: loom/loom.loom
+              worker: structured_profile
+            exp_annotations:
+              summary: The structured_profile worker failed more than half its passes in 30 minutes
+              description: At least 5 failed passes in 30 minutes, without three in a row. /v1/admin/workers.status and the worker's log lines name the errors.
+              runbook_url: https://loom.clickhouse.com/docs/operations/alerts#loomworkerfailingoften
+      - eval_time: 30m
+        alertname: LoomWorkerFailing
+        exp_alerts: []
+      # Clear once the failure at 2m has left the window: at 32m the range starts at 2m,
+      # so the sample at 1m is outside it whether the range's start is included or not.
+      - eval_time: 32m
+        alertname: LoomWorkerFailingOften
+        exp_alerts: []
   - name: the verifier five hours behind for 30 minutes
     interval: 1m
     input_series:

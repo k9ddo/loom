@@ -197,3 +197,35 @@ def test_a_count_left_out_grades_the_answer_only_when_the_reach_was_not_read(
     names = ["embedding_stubs", "op_mix", "procedure_plane"]
     assert left_out == [(name, "warn", {"read": read}) for name in names]
     assert out.overall == overall
+
+
+@pytest.mark.parametrize(("provider", "failed"), [("openai", True), ("none", False)])
+def test_a_worker_held_for_an_llm_is_no_failed_worker(
+    monkeypatch: pytest.MonkeyPatch, provider: str, failed: bool
+) -> None:
+    """A reset to an environment that sets LOOM_LLM_PROVIDER=none holds a `needs_llm`
+    worker at once, and the streak its last passes left in this process's registry stays
+    there, since it runs no pass that could end it. The `workers` check leaves it out, as
+    `ops.incidents` does; its row is still served."""
+    import server.core.ch as _ch
+    from server.workers.status import get_registry
+
+    async def no_gaps(ch: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(ops_mod, "session_search_checks", no_gaps)
+    monkeypatch.setattr(_ch, "get_client", lambda: _CH(parts=[], failed=[]))
+    monkeypatch.setattr(settings, "llm_provider", provider)
+    monkeypatch.setattr(settings, "llm_model", "gpt-6-luna" if provider == "openai" else "")
+    registry = get_registry()
+    registry.reset()
+    try:
+        for name in ("structured_profile", "embedding_worker"):
+            registry.record_failure(name, duration_ms=5, exc=RuntimeError("rate limited"))
+        out = asyncio.run(ops_mod.handle_ops_health(OpsHealthInput(org="o")))
+    finally:
+        registry.reset()
+    workers = next(c for c in out.checks if c.name == "workers")
+    expected = [*(["structured_profile"] if failed else []), "embedding_worker"]
+    assert (workers.status, workers.data) == ("warn", {"failed_workers": expected})
+    assert out.worker_status["structured_profile"]["consecutive_failures"] == 1

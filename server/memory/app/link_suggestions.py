@@ -1116,8 +1116,11 @@ def _client() -> LLMClient:
 
 
 def model_missing() -> str | None:
-    """Why no call can be made, known before any read: no key for the model (the client is
-    the fake stand-in). None when a call can be made."""
+    """Why no call can be made, known before any read: LOOM_LLM_PROVIDER=none, where
+    building the client would refuse, or no key for the model (the client is the fake
+    stand-in). None when a call can be made."""
+    if settings.llm_disabled():
+        return "LOOM_LLM_PROVIDER=none"
     if isinstance(_client(), FakeLLMClient):
         return f"no key for {_model()}"
     return None

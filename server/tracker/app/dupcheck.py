@@ -28,7 +28,7 @@ from typing import Any
 
 from server.code.domain.index.repos import registry_unread
 from server.core.datetimes import utc_now
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call
 from server.core.past_time import KindCoverage, todays_coverage
 from server.core.ttl_cache import MISS, TtlCache
 from server.llm import customer
@@ -628,14 +628,14 @@ def _draft_text(input: Any, run: dict[str, Any]) -> tuple[str, str]:
 
 
 async def _rerank_call(input: Any, cands: list[dict[str, Any]]) -> Any:
-    """One model call over `cands`, under its timeout; None on no candidates or
-    while reads are LLM-free."""
+    """One model call over `cands`, under its timeout; None on no candidates, while
+    reads are LLM-free, or under LOOM_LLM_PROVIDER=none."""
     import asyncio as _aio
 
     from server.llm.client import get_llm_client_for_model
     from server.tracker.app import dup_rerank as dr
 
-    if not cands or reads_llm_free():
+    if not cands or no_llm_call():
         return None
     title, body = str(input.title or "").strip(), str(input.body or "").strip()
     model = str(settings.tracker_dupcheck_rerank_model) or None

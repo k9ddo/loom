@@ -677,7 +677,9 @@ flushed, so a pass goes past it by at most the calls already in flight
 row judged, the model and the locks available) is followed at once by the next, for up to
 five minutes of a pass, instead of waiting the interval.
 `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` resolves at load: off when `LOOM_LLM_PROVIDER` or
-the provider of `LOOM_CONFLICT_RESOLVER_MODEL` is `fake`, else on; an explicit value wins.
+the provider of `LOOM_CONFLICT_RESOLVER_MODEL` is `fake` or `none`, else on; an explicit
+value wins. Over `none` a Models & keys configuration resolves it again by the same rule,
+and the judge stays `LOOM_CONFLICT_RESOLVER_MODEL`, which that configuration does not set.
 Without the model's key (one boot warning), writes are still marked, and the judge never
 takes the fake client that stands in for the key: the pass reads nothing, the worker
 warns once (and logs once when the key is back), and the rows stay owed, so they are

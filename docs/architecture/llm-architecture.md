@@ -310,7 +310,8 @@ low.
 
 `resolve_llm_provider` in `server/core/llm_provider.py` picks the provider:
 
-1. An explicit `LOOM_LLM_PROVIDER` is never overridden.
+1. An explicit `LOOM_LLM_PROVIDER` is never overridden. `none`
+   ([no server-side LLM](#no-server-side-llm)) is only ever explicit.
 2. Else from `LOOM_LLM_MODEL`: `bedrock:*` is `bedrock`; `claude*` is `anthropic`; `gpt*`, `o1*`, `o3*`, `o4*`,
    `chatgpt*` are `openai`; `fake*` is `fake`.
 3. Else from the key present: `OPENAI_API_KEY` gives `openai` with `gpt-6-luna`, then
@@ -330,6 +331,7 @@ The stock `.env` pins `LOOM_LLM_PROVIDER=fake`.
 | `bedrock`   | `server/llm/bedrock.py`   | deployment AWS role or SDK credential chain |
 | `local`     | `server/llm/local.py`     | none for a local chat completions server    |
 | `fake`      | `server/llm/fake.py`      | none                                        |
+| `none`      | none: no client is built  | none                                        |
 
 Local jobs use the API root saved in **Models & keys** or, when the LLM follows
 the environment, `LOOM_LOCAL_LLM_BASE_URL`. The exact-prompt cache includes the local
@@ -789,7 +791,8 @@ serve from them. Every fallback is visible:
   `degraded`. The HTTP status stays 200; only a ClickHouse outage is 503.
 
 LLM features on the fake answer from a deterministic echo; some skip themselves (the
-conversation titler).
+conversation titler). `LOOM_LLM_PROVIDER=none` is not a fake: it reports none of these
+problems ([no server-side LLM](#no-server-side-llm)).
 
 ## LLM-driven and deterministic parts
 
@@ -818,7 +821,7 @@ stays deterministic.
 | --------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `memory.set`, `memory.search` core            | No            | —                                                                                                                                                                                                                                                                                                                                                                                      |
 | Conflict and duplicate verdicts               | No, cosine    | `LOOM_CONFLICT_THRESHOLD`                                                                                                                                                                                                                                                                                                                                                              |
-| Conflict resolver (after the write)           | Yes           | `conflict_resolver` worker, `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` (on unless the LLM provider or the resolver model's provider is fake); `LOOM_CONFLICT_RESOLVER_MODEL` (`gpt-6.1-sol`)                                                                                                                                                                                              |
+| Conflict resolver (after the write)           | Yes           | `conflict_resolver` worker, `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` (on unless the LLM provider or the resolver model's provider is fake, or the LLM provider is `none`); `LOOM_CONFLICT_RESOLVER_MODEL` (`gpt-6.1-sol`)                                                                                                                                                               |
 | `memory.set_from_messages` extraction         | Yes           | Always; deferred runs through the `extraction_queue` worker                                                                                                                                                                                                                                                                                                                            |
 | Extraction verifier (coding captures)         | Yes           | `LOOM_MEMORY_EXTRACT_VERIFY_MODELS` (`claude-opus-5-5`; `""` turns it off); fails open                                                                                                                                                                                                                                                                                                 |
 | Link and kind suggestions (coding captures)   | Yes           | `link_suggestions` worker, `LOOM_MEMORY_LINK_SUGGESTIONS_ENABLED` (off by default, and off without a key for `LOOM_MEMORY_LINK_SUGGESTIONS_MODEL`, `gpt-6.1-sol`) and the namespace's `link_suggestions` switch; [link suggestions](../features/memory/link-suggestions.md)                                                                                                            |
@@ -846,8 +849,10 @@ Query embeddings and the explicitly selected rerankers described below can still
 call providers, send query or candidate content and incur charges. The HTTP and MCP
 transports mark each read request (`Operation.read_only`) while its handler runs
 (`server/core/llm_free.py`). Memory search reads this mark through `_is_llm_free`,
-the gate the fast posture and `context.pack` use; the other listed guards use
-`reads_llm_free()`:
+the gate the fast posture and `context.pack` use. Of the other guards, the LLM legs check
+`no_llm_call()`, which reads the same mark and also holds under `LOOM_LLM_PROVIDER=none`;
+the asks' refusal, `memory.brief`, the default and namespace rerankers (which need not be an
+LLM) and `namespace.tune` read `reads_llm_free()`. The steps an LLM-free read skips:
 
 - `memory.search`, `search.query` (the MCP `loom_search` tool), `context.pack` and every read built on
   them: no HyDE, graph triples, retry judge, LLM count intent or verb synonyms. The
@@ -874,6 +879,127 @@ the gate the fast posture and `context.pack` use; the other listed guards use
 
 Writes (`memory.set_from_messages` extraction, the conflict judge, `knowledge.synthesize`, session briefs)
 and the background workers still call models.
+
+### No server-side LLM
+
+`LOOM_LLM_PROVIDER=none` runs no server-side LLM job: the coding agent, or the operator's
+own pipeline, is the only model in the loop. It is never inferred. It takes no model, so
+`LOOM_LLM_MODEL` stays unset (a set one refuses the load, naming the variable), and the
+per-job model settings build no client: `Settings.provider_of` answers `none` for any
+model. The embedding model, and the dashboard's Ask AI on `LOOM_ASSISTANT_PROVIDER`, are
+apart from it. Embeddings, the rerankers that are not an LLM (`builtin:cohere`, an
+endpoint, and `builtin:local`, a cross-encoder in the server process) and a namespace's
+`classify_endpoint` still run. Each but a local embedder and `builtin:local` sends its
+text to the service it names.
+
+The three client factories (`get_llm_client`, `get_llm_client_for_model`,
+`get_llm_client_without_fallback`) raise `LLMDisabledError`, 409 `LLM_DISABLED` (category
+`configuration`, not retried), so a call site that no gate below stops fails closed
+instead of reaching a provider. The gates read `Settings.llm_disabled()` when they run.
+
+| Path                                                                           | Under `none`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `memory.set_from_messages`                                                     | Runs its pipeline with an extract step that asks no model, as a session capture does under `LOOM_MEMORY_EXTRACT_SESSION_CAPTURES=false`; `degraded` names `llm: extraction_skipped (LOOM_LLM_PROVIDER=none)`. What needs no model is written as on any capture: the turns as evidence and chunks, a coding session's stated fix record, a premise fact, a request to forget in the user's turns (`forgotten_keys`) with what the user said instead, and the capture-review expiry. No user correction is counted. A `record_schema` request writes its turns as evidence and nothing else: record mode never runs the pipeline, so a request to forget in its turns retires nothing, as with a model. Never a 409, so a client that sends every session keeps its place. |
+| `defer=true`, the `extraction_queue` worker                                    | Queued and replayed as before; a replay runs the same steps. A window queued under an LLM and still pending when `none` takes effect is replayed that way too, and is not extracted later.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `observe.crystallize`                                                          | 200 with `enqueued: 0` and a `degraded` note. It marks nothing ready, so the session's observations stay pending: once an LLM is in force, `observe_extract` distils them only after the session is crystallized again, or once their text reaches `LOOM_OBSERVE_EXTRACT_BUFFER_CHARS` (0, off, by default). A session already marked ready when `none` took effect stays marked, and `observe_extract` distils it once an LLM is in force.                                                                                                                                                                                                                                                                                                                              |
+| `memory.ask`                                                                   | `source: "retrieval_only"` with its evidence, `abstain_reason: "llm_disabled"` and a `degraded` note; it reads no budget and builds no client.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `memory.brief`                                                                 | Its evidence with `answer: ""` and the same `degraded` note.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `knowledge.synthesize`                                                         | Abstains with `abstain_reason: "llm_disabled"`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `code.ask`                                                                     | A cache hit serves the answer an earlier model wrote (`source: "cached"`, no note), since a cache read calls no model. Its key names the model in `LOOM_CODE_ASK_LLM_MODEL` (`LOOM_LLM_MODEL` is unset), so an entry is served only while that setting names the model that wrote it. On a miss that does not abstain, its units as citations with no answer (`source: "synthesized"`) and a `degraded` note; `no_cache=true` skips the read.                                                                                                                                                                                                                                                                                                                            |
+| `conversation.compact`                                                         | Compacts nothing: `reason: "llm-disabled"`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `memory.consolidate`, `knowledge.gaps.draft`                                   | 409 `LLM_DISABLED` before any read or write. The dashboard offers neither **Preview merges** nor **Draft definition**, and says why.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Reads                                                                          | No HyDE, graph triples, retry judge, LLM count intent, verb synonyms, query expansion, `builtin:openai` or `builtin:pick` rerank, tracker rerank or judge, `code.bisect_candidates` rerank or retrieval-quality judge, as under [LLM-free reads](#llm-free-reads). Unlike there, the spelling-fix and set-expansion embeddings run, and so does a namespace's or a default reranker that is not an LLM.                                                                                                                                                                                                                                                                                                                                                                  |
+| `session.brief_save`, `code.draft_doc`, `memory.bulk_set` with `contextualize` | The deterministic brief and purpose; bulk entries are embedded as sent, with a `degraded` note where contexts would otherwise be written (`LOOM_MEMORY_BULK_CONTEXTUALIZE_ALLOWED` on and the batch within `LOOM_MEMORY_BULK_CONTEXTUALIZE_MAX_ENTRIES`); otherwise with no note, as with an LLM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Decision reads from documents and pull requests, the curator                   | Wait for a model, as on a missing key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `namespace.tune` with `draft_entity_types`                                     | No type drafts; `skipped` names the setting.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| The code index                                                                 | Describes no chunk (`describe skipped: LOOM_LLM_PROVIDER=none`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Memory code links                                                              | A recheck grants no judgement, so a changed link stays due for one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `loom code describe`, `loom code warm`, `loom period-digest --apply`           | Exit 2 unless an LLM saved in Models & keys is in force, read once the command has applied it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+The workers whose purpose needs an LLM carry `needs_llm` on their registry row:
+`conflict_resolver`, `link_suggestions`, `conversation_titler`, `query_history`,
+`profile_consolidation`, `structured_profile`, `reflection_distill`, `observe_extract`
+and `code_summary`. The supervisor runs and records no pass of theirs while the setting
+holds. It reads the setting before a pass and again once the pass is admitted, so
+a worker that waited at the model-work gate while a configuration that sets `none`
+was applied runs no pass either. It reads the setting again after the worker's idle
+interval, else its interval, a second at least and a minute at most, and a pass that
+ends while `none` still holds waits that long in place of its interval, failed-leg
+retry or failure hold, so an LLM configured from the dashboard starts the running ones
+within a minute, without a restart. One held at boot skips its boot stagger, which
+runs up to an interval (a week for `code_summary`): its first look comes within that
+wait, offset by its name so a save does not start them all at once. A step of theirs
+that calls no model waits with them: `link_suggestions` ends no stale job, and the
+steps of `structured_profile`, `profile_consolidation` and `code_summary` that call no
+model wait too. A pass already running when `none` takes effect (a reset that keeps
+the embedding applies it at once, with no drain) takes no further item, since a client
+it built before then still sends. An item already started finishes with that client:
+`conversation_titler` writes the title, `reflection_distill` the label or reflection,
+and `code_summary` the cards in flight. The pass leaves the item whose model step
+was refused as it was: `observe_extract` marks none of its observations done, so the
+session is taken again; `link_suggestions` gives the claimed job its attempt back;
+`structured_profile` puts the user back with no wait; `conflict_resolver` leaves the row
+owed; `profile_consolidation`, `query_history` and `code_summary` record no failure, and
+a definition draft keeps no claim. A code-index purge does not wait on `code_summary`
+while it is held: a card or tombstone that a pass begun before `none` took effect still
+writes to the namespace being erased fails `verify.residue`, and the saga is repeated
+([code-index operations](../operations/code-index-operations.md)). `workers.status`
+reads a switched-on one as `effective: false` with `disabled_reason: "llm_disabled"`.
+A held worker runs no pass that could end the failure streak its last passes
+left, so `ops.incidents` and `ops.health`'s `workers` check leave it out, and its
+`loom.worker.consecutive_failures` reads 0 from the moment `none` takes effect. The
+process that applies the configuration publishes the zero for each worker it supervises
+that `none` holds (`WorkerSupervisor.publish_llm_holds`), whatever wait the worker is
+in: its interval, a failure hold, which can last the whole interval, or a failed-leg
+retry. A held worker's look at the setting publishes nothing, and a pass that ends while
+`none` still holds publishes 0. The supervisor reads the setting for that zero and for
+the held wait when the pass ends, so a pass that `none` reached and that ends after an
+LLM is configured again keeps its streak and waits its own interval. `entity_extractor`
+has no `needs_llm`, since its mirror heal calls no model: under `none` its pass reads
+no candidate and calls no model, so it stamps no sentinel on a row whose value reads
+as high, and it still copies the entities onto a search row that missed them, every
+`LOOM_ENTITY_HEAL_INTERVAL_SECONDS`.
+
+Under `none` the conflict resolver's switch resolves off, and a load that also sets
+`LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=true` is refused. Unset, over an environment
+that sets `none`, the switch follows the LLM a Models & keys configuration applies
+(`Settings.follow_llm_configuration`) and goes back with a reset to the environment;
+over any other environment it keeps the answer it had at load. It follows by the load's
+rule, which reads the providers of the LLM and of `LOOM_CONFLICT_RESOLVER_MODEL`
+and no key, and the judge stays that model, which a configuration does not set:
+saving an LLM over `none` marks writes for the resolver from the save on, and they
+wait, unjudged, for that model's provider key as they would after a start with the
+same LLM. The supervisor reads the switches only when it starts, so it starts the
+`conflict_resolver` worker also while its unset switch waits for an LLM (the row's
+`starts_while`, `Settings.conflict_resolver_waits_for_llm`); `needs_llm` holds its
+passes until the saved LLM is in force, and they run within a minute of the save, with
+no restart. Each pass reads the switch, so a saved LLM that leaves it off (a fake
+`LOOM_CONFLICT_RESOLVER_MODEL`) leaves the started worker idle: it reads no row and
+reports no model unavailable.
+
+`/v1/health` reports `llm_jobs_enabled: false` and no `fake_llm` or `llm_key_missing`
+problem, also under `LOOM_REQUIRE_REAL_PROVIDERS=true`; `loom doctor` passes its
+`llm_provider` line and says what is off. The dashboard's Ask AI runs on
+`LOOM_ASSISTANT_PROVIDER`, which this setting does not change. A build without `none`
+refuses to load with it, so set it once every replica runs a build that takes it. Let the
+extraction queue drain first, and before a reset to such an environment in Models & keys,
+whose confirmation asks for that drain when `GET /v1/admin/models` reports
+`environment_llm_provider: "none"`: a deferred window still pending when `none` takes
+effect is replayed without extraction and marked done, and an LLM configured later does
+not extract it. `memory.extraction_status` reports `pending: 0` for a namespace whose
+queue has drained (`loom memory extractions` prints `0 waiting`).
+
+**Why.** A deployment that does not want the server to call a model (cost, data
+residency, or an agent that already does the reasoning) gets a defined answer from every
+path instead of a fake's echo or a missing-key fallback. The capture and read paths
+degrade to their LLM-free parts and say so, because the clients that send them run
+unattended; only the ops whose whole output is a model's refuse. The factory refusal is
+the backstop that keeps a missed call site from reaching a provider. The cost: entity
+tags, extracted facts, conflict verdicts and synthesized answers do not exist, and windows
+captured or replayed under `none` are not extracted later unless they are sent again. A
+session crystallized under `none` is distilled later only once it is crystallized again
+(or its observations reach the buffer threshold), while one already marked ready when
+`none` took effect is distilled once an LLM is in force.
 
 ## Prompts
 
@@ -971,6 +1097,7 @@ real providers. See [running benchmarks](../benchmarks/running.md).
 | Embedding cache           | `server/embedding/_cache.py`                                                                                                  |
 | Provider retry and guards | `server/embedding/_provider.py`, `server/llm/_retry.py`                                                                       |
 | LLM selection             | `server/core/llm_provider.py` (`resolve_llm_provider`), `server/llm/client.py` (`get_llm_client`, `get_llm_client_for_model`) |
+| No server-side LLM        | `Settings.llm_disabled`, `server/core/llm_free.py` (`no_llm_call`), `server/workers/registry.py` (`needs_llm`)                |
 | Fallback model            | `server/llm/fallback.py` (`FallbackLLMClient`)                                                                                |
 | Response cache            | `server/llm/cache.py` (`CachedLLMClient`)                                                                                     |
 | Calibration               | `server/memory/app/embedder_calibration.py`, `server/memory/workers/recalibration.py`                                         |

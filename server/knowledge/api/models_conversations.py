@@ -821,7 +821,7 @@ class ConversationCompactOutput(BaseModel):
     tokens_in: int = 0
     # Completion tokens of the summary; 0 when no call was made.
     tokens_out: int = 0
-    # Why compacted=False: nothing-to-compact, below-min-to-compact, already-compacted,
-    # summarizer-empty, embed-failed (retry once the embedder answers),
+    # Why not compacted: nothing-to-compact, below-min-to-compact, already-compacted,
+    # llm-disabled, summarizer-empty, embed-failed (retry once the embedder answers),
     # summary-high-sensitivity (do not retry: the same window gets the same summary).
     reason: str = ""

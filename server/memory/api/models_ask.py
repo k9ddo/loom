@@ -306,8 +306,9 @@ class MemoryAskOutput(BaseModel):
     )
     # True when retrieval abstained and no record answered: `answer` is empty.
     abstain: bool = False
-    # Carries the retrieval abstain reason, or "budget_capped" when synthesis
-    # was skipped because the namespace is over its cost cap.
+    # Carries the retrieval abstain reason, "budget_capped" when synthesis
+    # was skipped because the namespace is over its cost cap, or "llm_disabled" when
+    # no server-side LLM job runs (LOOM_LLM_PROVIDER=none) and it answered retrieval_only.
     abstain_reason: str = ""
     # Citations: the memory_keys the answer drew on (all recalled keys in
     # retrieval_only mode).

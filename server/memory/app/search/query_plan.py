@@ -3,7 +3,7 @@ memory.search."""
 
 from __future__ import annotations
 
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call, reads_llm_free
 from server.memory.api.models_search import MemorySearchInput
 
 
@@ -198,9 +198,17 @@ def _is_fast_posture(input: MemorySearchInput) -> bool:
     return input.recipe == "fast" or input.retrieval_budget == "fast"
 
 
-def _is_llm_free(input: MemorySearchInput) -> bool:
-    """True when the read makes no LLM call: under the fast posture, when the
-    caller asked for an LLM-free read (context.pack) whatever its recipe, or
-    while reads are LLM-free (`LOOM_READS_LLM_FREE`). Set expansion reads it too:
-    its phrases call no LLM, but each is another embedding and another leg."""
+def _is_lean_read(input: MemorySearchInput) -> bool:
+    """True when the read spends no model call it can do without, an embedding
+    included: under the fast posture, when the caller asked for an LLM-free read
+    (context.pack) whatever its recipe, or while reads are LLM-free
+    (`LOOM_READS_LLM_FREE`). Set expansion reads it: its phrases call no LLM, but each
+    is another embedding and another leg."""
     return _is_fast_posture(input) or input._llm_free or reads_llm_free()
+
+
+def _is_llm_free(input: MemorySearchInput) -> bool:
+    """True when the read makes no LLM call: a lean read (`_is_lean_read`), or any read
+    where no LLM call may be made (`no_llm_call`: `LOOM_LLM_PROVIDER=none`, which keeps
+    its embedding legs)."""
+    return _is_lean_read(input) or no_llm_call()

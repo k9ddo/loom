@@ -812,8 +812,8 @@ wait is in `.detail["retry_after_s"]` and the `Retry-After` header, which the tr
 retries of an idempotent op honour.
 
 Only `PRECONDITION_FAILED` carries `.current_sha256`. The other 409s that land in
-`PreconditionFailed` (`PINNED_CONFLICT`, `GRANT_WOULD_DOWNGRADE`, `READS_LLM_FREE`)
-are not fixed by resending; match on `.code`.
+`PreconditionFailed` (`PINNED_CONFLICT`, `GRANT_WOULD_DOWNGRADE`, `READS_LLM_FREE`,
+`LLM_DISABLED`) are not fixed by resending; match on `.code`.
 
 `loom` re-exports `LoomError`, `ValidationError`, `AuthInvalid`,
 `AuthInsufficient`, `NotFound`, `PreconditionFailed`, `IdempotentConflict`, `WrongCell`,

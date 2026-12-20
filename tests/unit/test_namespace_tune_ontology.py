@@ -322,6 +322,20 @@ async def test_an_llm_free_read_reads_no_sample_and_calls_no_model(
 
 
 @pytest.mark.asyncio
+async def test_a_server_with_no_llm_reads_no_sample_and_calls_no_model(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "llm_provider", "none")
+    monkeypatch.setattr(settings, "llm_model", "")
+    drafts, out, run = await _drafts(draft_entity_types=True)
+    assert drafts == [] and world.calls == [] and out.model_used is False
+    assert world.typed_with is None
+    assert run.skipped == [
+        "ontology.entity_types: LOOM_LLM_PROVIDER=none runs no server-side LLM job"
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_min_rows_no_reply_can_meet_calls_no_model(world: World) -> None:
     drafts, out, run = await _drafts(min_rows=13, draft_entity_types=True)
     assert drafts == [] and world.calls == [] and out.model_used is False

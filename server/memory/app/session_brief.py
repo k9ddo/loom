@@ -120,9 +120,10 @@ class _Revision:
 
 def _use_llm(inp: Any) -> tuple[bool, Any]:
     """(use the model, client). The fake provider never runs: its echo is
-    not a brief, and the deterministic builder is the honest fallback."""
+    not a brief, and the deterministic builder is the honest fallback. Neither does
+    any model under LOOM_LLM_PROVIDER=none."""
     wanted = inp.use_llm if inp.use_llm is not None else bool(settings.session_brief_llm)
-    if not wanted:
+    if not wanted or settings.llm_disabled():
         return False, None
     from server.llm.client import get_llm_client_for_model
 

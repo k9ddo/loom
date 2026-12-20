@@ -2149,7 +2149,8 @@ async def handle_conversation_compact(input: ConversationCompactInput) -> Conver
     already compacted. A summary that cannot be embedded compacts nothing
     (`reason="embed-failed"`). A turn that reads as high is left out of the
     window and stays live; a summary that reads as high anyway compacts nothing
-    (`reason="summary-high-sensitivity"`).
+    (`reason="summary-high-sensitivity"`). Under LOOM_LLM_PROVIDER=none no model writes
+    a summary, so nothing is read or written (`reason="llm-disabled"`).
     """
     import uuid as _uuid
 
@@ -2157,7 +2158,12 @@ async def handle_conversation_compact(input: ConversationCompactInput) -> Conver
     from server.llm.client import get_llm_client
     from server.memory.app import extraction_policy
     from server.memory.domain.extraction_policy import with_policy
+    from server.settings import settings
 
+    if settings.llm_disabled():
+        return ConversationCompactOutput(
+            compacted=False, messages_summarized=0, reason="llm-disabled"
+        )
     rows = await conversation_repo.live_messages(
         input.org, input.namespace, input.agent, input.thread_id
     )

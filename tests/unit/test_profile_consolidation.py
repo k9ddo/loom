@@ -190,3 +190,55 @@ async def test_a_row_reading_as_high_never_reaches_the_fold_model(
     monkeypatch.setattr(profmod, "write_folded_section", fake_set)
     await run_pass(ProfileConsolidationConfig(model=""))
     assert sent == ["- [2025-09-01] vim"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["facts", "write"])
+async def test_none_taking_effect_mid_pass_folds_no_more_and_records_no_failure(
+    monkeypatch, when
+) -> None:
+    # A configuration that sets none is applied while the first fold reads its facts (its
+    # model step then asks a factory, which refuses), or once that fold is written: no
+    # failure is counted or noted, and the next identity is not taken.
+    import server.llm.client as llmmod
+    import server.memory.app.profile as profmod
+    import server.memory.workers.profile_consolidation as pc
+    from server.settings import settings
+    from server.workers import pass_context
+
+    def none_takes_effect() -> None:
+        monkeypatch.setattr(settings, "llm_provider", "none")
+        monkeypatch.setattr(settings, "llm_model", "")
+        llmmod.reset()
+
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "llm_model", "gpt-6-luna")
+    ch = StubCH(
+        identities=[
+            {"org": "dev", "namespace": "ns", "user_id": "u1", "n": 6},
+            {"org": "dev", "namespace": "ns", "user_id": "u2", "n": 6},
+        ],
+        memories=[{"value": "vim"}],
+    )
+    _patch(monkeypatch, ch, llm=when == "write")
+    read: list[str] = []
+    facts = pc.user_facts
+
+    async def user_facts(**kw):
+        read.append(kw["user_id"])
+        if when == "facts":
+            none_takes_effect()
+        return await facts(**kw)
+
+    async def written(**kw):
+        none_takes_effect()
+
+    monkeypatch.setattr(pc, "user_facts", user_facts)
+    monkeypatch.setattr(profmod, "write_folded_section", written)
+    ctx = pass_context.begin("profile_consolidation")
+    try:
+        res = await run_pass(ProfileConsolidationConfig(model=""))
+    finally:
+        pass_context.clear()
+    assert read == ["u1"]
+    assert (res.profiles_written, res.errors, ctx.count) == (int(when == "write"), 0, 0)

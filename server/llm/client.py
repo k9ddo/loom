@@ -130,10 +130,15 @@ def _build_llm_client(provider: str, model: str, *, fake_label: str, warn: str) 
     A keyed provider (openai / anthropic) with its API key missing falls back
     to the fake client under `fake_label`, logging `warn` where diagnostics are public
     (`_kept` caches such a client only there) — keeps the OSS dev container booting
-    keyless.
+    keyless. `none` builds no client: every factory raises LLMDisabledError, so a call
+    site no gate stops fails closed instead of answering.
     """
     import logging
 
+    if provider == "none":
+        from server.core.errors import LLMDisabledError
+
+        raise LLMDisabledError("LOOM_LLM_PROVIDER=none: no server-side LLM job runs")
     from server.core.diagnostics import public_diagnostics
 
     if provider_key_missing(provider):
@@ -196,7 +201,8 @@ def _fallback_provider() -> str:
 def get_llm_client() -> LLMClient:
     """Returns the LLM client configured by `settings.llm_provider` — which
     `Settings` has already resolved (explicit value, else
-    inferred from the model name, else from the key present, else fake)."""
+    inferred from the model name, else from the key present, else fake).
+    LLMDisabledError under LOOM_LLM_PROVIDER=none."""
     # Import settings dynamically rather than binding it at module level.
     # Several integration tests reload `server.settings` to swap the Settings
     # singleton during an ASGI-in-process flow (test_auth.py); a module-level
@@ -275,6 +281,7 @@ def get_llm_client_for_model(model: str | None) -> LLMClient:
     other. The provider is inferred from the model name (so an opus override
     routes to Anthropic even when the global provider is OpenAI;
     `Settings.provider_of`); key-fallback semantics match `get_llm_client()`.
+    LLMDisabledError under LOOM_LLM_PROVIDER=none, whatever model it names.
     """
     from server.settings import settings
 
@@ -296,13 +303,14 @@ def get_llm_client_without_fallback(model: str, *, reasoning_effort: str = "") -
     """The client for `model` alone, never wrapped in LOOM_LLM_FALLBACK_MODEL: for a
     stage whose thresholds were measured on this model, where another model's answer
     would be acted on as if it were this one's. `reasoning_effort` asks an OpenAI
-    model for that effort (at least); other providers have no such field."""
+    model for that effort (at least); other providers have no such field.
+    LLMDisabledError under LOOM_LLM_PROVIDER=none, a blank `model` included."""
     from server.settings import settings
 
     if not model.strip():
         model = settings.llm_model
 
-    if not model.strip():
+    if not model.strip() and not settings.llm_disabled():
         from server.llm.fake import FakeLLMClient
 
         return FakeLLMClient(model="fake-echo-1")

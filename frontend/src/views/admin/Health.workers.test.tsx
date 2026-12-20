@@ -565,6 +565,26 @@ describe("WorkersPanel state, mode and details", () => {
     await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent(SETTING_OFF));
   });
 
+  it("a worker that waits for a server LLM reads Off: no server LLM, folded under Show all", async () => {
+    const LLM_OFF = "Calls an LLM, and LOOM_LLM_PROVIDER=none runs no server-side LLM job.";
+    await show({
+      embedding_worker: { ...on, state: "healthy" },
+      structured_profile: {
+        enabled: true,
+        effective: false,
+        state: "disabled",
+        disabled_reason: "llm_disabled",
+        disabled_detail: LLM_OFF,
+      },
+    });
+    expect(screen.queryByText("structured_profile")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 disabled worker" }));
+    const status = cells("structured_profile")[1];
+    expect(status).toHaveTextContent(/^StatusOff: no server LLM$/);
+    act(() => within(status).getByRole("note").focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(LLM_OFF);
+  });
+
   it("a disabled row is not dimmed and shows its pass", async () => {
     await show({
       embedding_worker: { ...on, state: "healthy" },

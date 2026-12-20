@@ -46,6 +46,7 @@ from server.memory.domain.trust import subject_of
 from server.memory.store.reads import session_writers
 from server.memory.store.session_outcomes import RunIdentity, insert_outcomes, session_runs
 from server.observability.genai import llm_stage
+from server.settings import settings
 from server.settings.budgets import llm_max_tokens
 
 OUTCOMES = ("unclear", "positive", "negative")
@@ -378,6 +379,8 @@ async def label_sessions(
     writers = await _writers(ch, rows)
     out_rows: list[dict[str, Any]] = []
     for r in rows:
+        if settings.llm_disabled():
+            break  # LOOM_LLM_PROVIDER=none took effect: the rest wait for an LLM
         run = runs.get(_run_identity(r), {})
         try:
             system, user = judge_prompt(
@@ -567,6 +570,8 @@ async def distil_contrasts(
     result.contrast_candidates = len(negatives)
     writers = await _writers(ch, negatives)
     for neg in negatives:
+        if settings.llm_disabled():
+            break  # LOOM_LLM_PROVIDER=none took effect: the rest wait for an LLM
         sid = str(neg.get("session_id") or "")
         try:
             # The pair's LLM call and the reflection's write (which embeds) are

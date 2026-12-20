@@ -115,7 +115,9 @@ to every other read: a search also skips the spelling-fix embedding and runs no
 namespace reranker (a reranker is a model call, so only one the request names runs, and never
 `builtin:openai`), `memory.ask` answers 409 `READS_LLM_FREE` unless it asks with
 `allow_synthesis=false`, and `memory.brief` returns its evidence with no answer
-([LLM-free reads](../../architecture/llm-architecture.md#llm-free-reads)).
+([LLM-free reads](../../architecture/llm-architecture.md#llm-free-reads)). Under
+`LOOM_LLM_PROVIDER=none` a search makes no LLM call either, and keeps its embedding legs
+and any reranker that is not an LLM.
 
 ### Filters and scope
 
@@ -648,6 +650,10 @@ answered:
 | `abstained`      | Retrieval did not support an answer.              |
 | `record`         | Answered from typed records.                      |
 | `precedent`      | Answered from a recorded decision precedent.      |
+
+A server with no server-side LLM (`LOOM_LLM_PROVIDER=none`) answers `retrieval_only` where
+it would synthesize, with `abstain_reason: "llm_disabled"` when the request asked for an
+answer; it reads no budget and calls no model ([no server-side LLM](../../architecture/llm-architecture.md#no-server-side-llm)).
 
 Superseded rows leave synthesis and sentences restating a retired value are masked
 (`superseded_dropped`, `stale_sentences_masked`); `include_superseded=true` keeps them as

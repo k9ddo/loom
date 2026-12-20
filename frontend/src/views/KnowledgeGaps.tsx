@@ -9,9 +9,15 @@ import { draftKnowledgeGap, listKnowledgeGaps, type KnowledgeGap } from "../api/
 import { ApiError } from "../lib/errors";
 import { humanizeError } from "../lib/errorWords";
 import { BusyButton } from "../components/ui/BusyButton";
+import { Unavailable } from "../components/ui/Unavailable";
 import { useMounted } from "../lib/hooks";
 import { useAbortableEffect } from "../lib/hooks";
 import { isOpAbsent } from "../lib/opAbsent";
+import { sharedHealth } from "../lib/sharedReads";
+
+/** Why a gap's draft is unavailable while the server runs no LLM job. */
+const DRAFT_NEEDS_LLM =
+  "Drafting a definition needs the server's LLM, and LOOM_LLM_PROVIDER=none runs no server-side LLM job.";
 
 type State =
   | { kind: "loading" }
@@ -22,6 +28,19 @@ type State =
 
 export function KnowledgeGaps({ org, namespace }: { org: string; namespace: string }) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  // Whether the health answer says the server runs no LLM job, when knowledge.gaps.draft
+  // refuses with LLM_DISABLED: no draft is offered. Absent (a server a release behind) or
+  // not read yet, the draft stays offered. Read once a gap offers a draft.
+  const [llmOff, setLlmOff] = useState(false);
+  const offersDrafts = state.kind === "ready" && state.gaps.length > 0;
+  useAbortableEffect(
+    async (_signal, live) => {
+      if (!offersDrafts) return;
+      const health = await sharedHealth();
+      if (live()) setLlmOff(health?.llm_jobs_enabled === false);
+    },
+    [offersDrafts],
+  );
 
   useAbortableEffect(
     async (signal, live) => {
@@ -64,6 +83,7 @@ export function KnowledgeGaps({ org, namespace }: { org: string; namespace: stri
           Questions several people asked that no memory or document answered appear here, once a day.
         </p>
       )}
+      {offersDrafts && llmOff && <p className="m-0 mt-1 text-xs text-text-muted">{DRAFT_NEEDS_LLM}</p>}
       {state.kind === "ready" && state.gaps.length > 0 && (
         <ul className="m-0 mt-2 list-none space-y-1.5 p-0">
           {state.gaps.map((g) => (
@@ -72,7 +92,13 @@ export function KnowledgeGaps({ org, namespace }: { org: string; namespace: stri
               <span className="text-xs text-text-muted tabular">
                 {g.askers} askers · {g.asks} times · last asked {g.last_at.slice(0, 10)}
               </span>
-              <GapDraftAction key={`${org}/${namespace}/${g.gap_id}`} org={org} namespace={namespace} gap={g} />
+              <GapDraftAction
+                key={`${org}/${namespace}/${g.gap_id}`}
+                org={org}
+                namespace={namespace}
+                gap={g}
+                llmOff={llmOff}
+              />
               {g.samples.length > 0 && (
                 <span className="block truncate text-xs text-text-muted">also: {g.samples.join(" · ")}</span>
               )}
@@ -84,7 +110,17 @@ export function KnowledgeGaps({ org, namespace }: { org: string; namespace: stri
   );
 }
 
-function GapDraftAction({ org, namespace, gap }: { org: string; namespace: string; gap: KnowledgeGap }) {
+function GapDraftAction({
+  org,
+  namespace,
+  gap,
+  llmOff,
+}: {
+  org: string;
+  namespace: string;
+  gap: KnowledgeGap;
+  llmOff: boolean;
+}) {
   const mounted = useMounted();
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState(false);
@@ -104,16 +140,18 @@ function GapDraftAction({ org, namespace, gap }: { org: string; namespace: strin
   }
   return (
     <div className="mt-1 flex flex-wrap items-center gap-2">
-      <BusyButton
-        busy={busy}
-        type="secondary"
-        htmlType="button"
-        aria-label={`Draft definition for ${gap.head}`}
-        onClick={() => void draft()}
-        disabled={queued}
-      >
-        {queued ? "Draft queued" : "Draft definition"}
-      </BusyButton>
+      <Unavailable reason={llmOff && !queued ? DRAFT_NEEDS_LLM : null}>
+        <BusyButton
+          busy={busy}
+          type="secondary"
+          htmlType="button"
+          aria-label={`Draft definition for ${gap.head}`}
+          onClick={() => void draft()}
+          disabled={queued}
+        >
+          {queued ? "Draft queued" : "Draft definition"}
+        </BusyButton>
+      </Unavailable>
       {queued && (
         <span role="status" className="text-xs text-text-muted">
           Review the draft in Review queue → Learnings.

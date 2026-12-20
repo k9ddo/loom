@@ -3353,7 +3353,10 @@ async def _extract_pending(order: list[KnowledgeSource], run: Pass, result: Pass
         return
     stop = ""
     if error := no_model_error():
-        log.warning("knowledge_source_sync: no decisions mined: %s", error)
+        # Under LOOM_LLM_PROVIDER=none the operator chose no model, and the queue never
+        # empties: a warning would repeat on every pass. A missing key is a fault.
+        level = logging.INFO if settings.llm_disabled() else logging.WARNING
+        log.log(level, "knowledge_source_sync: no decisions mined: %s", error)
         stop = "no_model"
     off: frozenset[str] = frozenset()
     try:

@@ -212,6 +212,12 @@ lists the checks that prove a call reached the intended provider.
   fixed when the tables are created, so switching from the fake embedder needs
   `make down-all && make dev`. Rows embedded by the fake embedder need `loom reembed`.
   Set `LOOM_REQUIRE_REAL_PROVIDERS=true` so this reads `status: degraded` next time.
+- **Or:** `/v1/health` shows `llm_jobs_enabled: false`. The server runs under
+  `LOOM_LLM_PROVIDER=none` and runs no server-side LLM job by choice: a capture stores
+  its turns and extracts no facts, and `memory.ask` returns
+  `abstain_reason: "llm_disabled"`. Set a provider
+  ([models and keys](../getting-started/models-and-keys.md)) to turn extraction and
+  answers on.
 
 ### Search quality dropped after an embedder change
 

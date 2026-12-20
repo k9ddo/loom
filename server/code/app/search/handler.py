@@ -41,7 +41,7 @@ from server.code.domain.search_scope import SearchScope
 from server.code.domain.units import remaining_token_budget
 from server.code.store.index import CodeRepo
 from server.core.ch import caller_shaped
-from server.core.llm_free import reads_llm_free
+from server.core.llm_free import no_llm_call
 from server.core.ttl_cache import TtlCache
 from server.identity.domain.read_scope import ReadFilters
 from server.llm import customer, endpoint_posture
@@ -135,7 +135,7 @@ async def _code_search(input: CodeSearchInput) -> CodeSearchOutput:
     expand_calls = 0
     if (
         input.expand
-        and not reads_llm_free()  # an LLM-free read expands no query
+        and not no_llm_call()  # an LLM-free read, or LOOM_LLM_PROVIDER=none, expands no query
         and _budget_allows(budget, "query expansion", MODEL_LEG_MIN_MS)
     ):
         from server.code.app.answers import _propose_identifiers

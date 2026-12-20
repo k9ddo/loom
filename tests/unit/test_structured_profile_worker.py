@@ -227,6 +227,42 @@ async def test_a_slow_pass_stops_taking_users_halfway_to_its_deadline(
 
 
 @pytest.mark.asyncio
+async def test_none_taking_effect_mid_pass_builds_no_more_and_records_no_failure(
+    world: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    settings_override: Callable[..., None],
+) -> None:
+    from server.llm import client as llm_client
+
+    real_build = w.build_profile
+
+    async def build(schema: w.ActiveSchema, user_id: str) -> int | None:
+        if user_id == "u1" and not settings.llm_disabled():
+            # A configuration that sets none is applied during this build: its model
+            # step asks a factory, which refuses. A build under none that makes no model
+            # call (a user with no facts) would write.
+            monkeypatch.setattr(settings, "llm_provider", "none")
+            monkeypatch.setattr(settings, "llm_model", "")
+            llm_client.reset()
+            llm_client.get_llm_client()
+        return await real_build(schema, user_id)
+
+    monkeypatch.setattr(w, "build_profile", build)
+    settings_override(structured_profile_max_users_per_pass=5)
+    ctx = pass_context.begin("structured_profile")
+    result = await w.run_pass(_cfg(("o2", "a")))
+    assert world["built"] == [("o2", "a", "u0")]
+    # No failure, no wait: the refused user goes back with the others, for the next pass.
+    assert (result.errors, ctx.count, w._backoff) == (0, 0, {})
+    assert [b.user_id for b in w._scans[("o2", "a")].behind] == ["u1", "u2", "u3", "u4"]
+
+    # A pass under none takes no user, and the list stays as it is.
+    await w.run_pass(_cfg(("o2", "a")))
+    assert world["built"] == [("o2", "a", "u0")]
+    assert [b.user_id for b in w._scans[("o2", "a")].behind] == ["u1", "u2", "u3", "u4"]
+
+
+@pytest.mark.asyncio
 async def test_a_switched_off_org_is_passed_over(
     world: dict[str, Any], settings_override: Callable[..., None]
 ) -> None:

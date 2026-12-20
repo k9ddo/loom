@@ -39,6 +39,7 @@ from server.workers.registry import (
     FIRST_PASS_DUE_TIMEOUT_SECONDS,
     WorkerSpec,
     enabled_workers,
+    held_for_llm,
 )
 from server.workers.status import get_registry, public_counts_of, set_worker_identity
 
@@ -89,6 +90,16 @@ def _log_waits(ctx: pass_context.PassContext, supervisor_task: asyncio.Task[Any]
         log.warning("%s: pass near its deadline waits in %d more chains", ctx.worker, more)
 
 
+def _arm_deadline(spec: WorkerSpec, ctx: pass_context.PassContext) -> float:
+    """The admitted pass's deadline, read from the live settings: a runtime update reaches
+    the next pass, not this one. The git timeout it is priced at is the one the pass's
+    checkout steps run under (`pass_context.git_fetch_timeout_s`)."""
+    ctx.git_fetch_timeout_s = float(settings.code_git_fetch_timeout_s)
+    deadline = spec.deadline_seconds(ctx.git_fetch_timeout_s)
+    ctx.deadline_at = time.monotonic() + deadline
+    return deadline
+
+
 async def _bounded_pass(spec: WorkerSpec, ctx: pass_context.PassContext, deadline: float) -> None:
     """Run the pass under `deadline` (TimeoutError past it). A pass still running a second
     before the deadline logs where each of its tasks waits."""
@@ -128,7 +139,7 @@ def _report_failure(
         log.warning("%s: SYNC_FAILED", spec.name)
         return
     # The DEGRADED line below is a log; this is the alertable form.
-    _publish_streak(spec.name, streak)
+    _publish_streak(spec.name, _exported_streak(spec, streak))
     _publish_partial(spec.name, ctx.count)
     duration_ms = int((time.monotonic() - started) * 1000)
     if isinstance(exc, TimeoutError):
@@ -273,6 +284,17 @@ class WorkerSupervisor:
         # One that did not drain stays tracked: a restart must not run it twice.
         self._tasks = [t for t in self._tasks if not t.done()]
 
+    def publish_llm_holds(self) -> None:
+        """Publish a zero failure streak for each worker this process supervises that is
+        held for an LLM (`held_for_llm`), and nothing when LOOM_LLM_PROVIDER=none is not in
+        force. A configuration applied at runtime calls it (`provider_runtime`). Under
+        `none`, it is what zeroes a held worker in a wait (its interval, a failure hold, a
+        failed-leg retry), since its look at the setting (`_hold_back`) publishes nothing.
+        A pass already running publishes 0 at its end (`_exported_streak`)."""
+        for spec in self._workers:
+            if held_for_llm(spec.needs_llm):
+                _publish_streak(spec.name, 0)
+
     def status(self) -> list[dict[str, object]]:
         """Snapshot for `/v1/admin/workers.status`. Reads from the existing
         WorkerStatusRegistry to avoid duplicating state."""
@@ -320,17 +342,11 @@ class WorkerSupervisor:
         deadline = spec.deadline_seconds()  # refreshed at each pass's admission
         stagger, state = await _begin_loop(spec)
         if stagger > 0:
-            try:
-                await asyncio.wait_for(self._stopping.wait(), timeout=stagger)
-            except TimeoutError:
-                pass
+            await self._sleep_or_drain(stagger)
 
         while not self._stopping.is_set():
-            if not _lease_fresh(spec):
-                # A holder that missed its renewals (a pause, a stalled
-                # network) starts nothing until it renews: another process
-                # may hold the lease by now. Its lease loop stops or resumes us.
-                await self._sleep_or_drain(_STALE_LEASE_RECHECK_SECONDS)
+            if (held := _hold_back(spec)) is not None:
+                await self._sleep_or_drain(held)
                 continue
             started = time.monotonic()
             # A pass is a paid operation like a request. The
@@ -349,19 +365,23 @@ class WorkerSupervisor:
                 # A pass past its deadline is cancelled and counted as a
                 # failure (TimeoutError).
                 async with get_gate().admit(), get_model_work_gate().admit(wait=True):
-                    # Maintenance waiting consumes neither the pass deadline
-                    # nor its duration/accounting. An admitted pass finishes
-                    # normally; changing models never cancels it mid-write.
-                    started = time.monotonic()
-                    in_pass = True
-                    # The deadline is read here, from the live settings: a
-                    # runtime update reaches the next pass, not this one. The
-                    # git timeout it is priced at is the one the pass's checkout
-                    # steps run under (`pass_context.git_fetch_timeout_s`).
-                    ctx.git_fetch_timeout_s = float(settings.code_git_fetch_timeout_s)
-                    deadline = spec.deadline_seconds(ctx.git_fetch_timeout_s)
-                    ctx.deadline_at = time.monotonic() + deadline
-                    await _bounded_pass(spec, ctx, deadline)
+                    # Read again once admitted: the configuration applied while the
+                    # worker waited at a closed model-work gate may set
+                    # LOOM_LLM_PROVIDER=none, and then no pass runs.
+                    llm_held = held_for_llm(spec.needs_llm)
+                    if not llm_held:
+                        # Maintenance waiting consumes neither the pass deadline
+                        # nor its duration/accounting. An admitted pass finishes
+                        # normally; changing models never cancels it mid-write.
+                        started = time.monotonic()
+                        in_pass = True
+                        deadline = _arm_deadline(spec, ctx)
+                        await _bounded_pass(spec, ctx, deadline)
+                if llm_held:
+                    # Nothing ran, so nothing is recorded; the wait starts once both
+                    # gates are left, so it holds no admission.
+                    await self._sleep_or_drain(_llm_recheck_seconds(spec))
+                    continue
                 in_pass = False
                 failures.ordinary = _after_pass(
                     spec, acc, ctx, state, started=started, streak=failures.ordinary
@@ -370,13 +390,17 @@ class WorkerSupervisor:
                 # A clean pass that found nothing sleeps the
                 # spec's idle interval, one that left work its behind interval;
                 # a pass that did work keeps the interval; one that noted a
-                # failed leg retries sooner on a long-interval worker.
+                # failed leg retries sooner on a long-interval worker; one that
+                # ended held for an LLM waits the held wait.
                 await self._sleep_or_drain(
-                    next_interval_seconds(
+                    _wait_after_pass(
                         spec,
-                        ctx,
-                        partial=bool(ctx.count),
-                        streak=retry_streak,
+                        next_interval_seconds(
+                            spec,
+                            ctx,
+                            partial=bool(ctx.count),
+                            streak=retry_streak,
+                        ),
                     )
                 )
             except ProcessStopping:
@@ -418,8 +442,11 @@ class WorkerSupervisor:
                 # A pass cut at its deadline, or any failed pass
                 # of a worker whose interval is longer than its deadline, waits
                 # the interval — a 1 s backoff would re-run a weekly pass from
-                # its first namespace every few minutes.
-                await self._sleep_or_drain(failure_hold_seconds(spec, exc, backoff))
+                # its first namespace every few minutes. One that failed held for
+                # an LLM waits the held wait; its failure still counts.
+                await self._sleep_or_drain(
+                    _wait_after_pass(spec, failure_hold_seconds(spec, exc, backoff))
+                )
             finally:
                 # Work of this pass still running (a thread, a cut at the
                 # deadline) stops at its next check_stop().
@@ -439,11 +466,61 @@ def _task_name(spec: WorkerSpec) -> str:
 
 
 _STALE_LEASE_RECHECK_SECONDS = 1.0
+# The longest a `needs_llm` worker waits under LOOM_LLM_PROVIDER=none before it reads the
+# setting again: a weekly worker would otherwise start up to a week after an LLM is saved.
+# not a setting: a look reads no statement, so a shorter wait costs nothing worth tuning
+_LLM_DISABLED_RECHECK_SECONDS = 60.0
+# The shortest such wait: some interval settings have no lower bound, and a wait of 0
+# would look again without pause, a busy loop for as long as none holds.
+# not a setting: it only keeps the wait above zero, and a minute bounds it from above
+_LLM_DISABLED_RECHECK_MIN_SECONDS = 1.0
 
 
 def _runs_sharded(spec: WorkerSpec) -> bool:
     """A sharded worker on a workers pod: it runs whether or not this process leads."""
     return leader.runs_shards() and spec.sharded
+
+
+def _hold_back(spec: WorkerSpec) -> float | None:
+    """How long to wait before looking again when no pass may start now, else None. A
+    holder that missed its renewals (a pause, a stalled network) starts nothing until it
+    renews: another process may hold the lease by now, and its lease loop stops or resumes
+    the worker. A worker whose purpose needs an LLM (`needs_llm`) starts no pass while
+    LOOM_LLM_PROVIDER=none: it claims nothing, records no pass and looks again after its
+    idle interval, else its interval, a second at least and a minute at most
+    (`_llm_recheck_seconds`), from boot on (`_begin_loop`), so an LLM configured at
+    runtime starts it within a minute. The process that applies `none` zeroes its streak
+    gauge (`WorkerSupervisor.publish_llm_holds`)."""
+    if not _lease_fresh(spec):
+        return _STALE_LEASE_RECHECK_SECONDS
+    if held_for_llm(spec.needs_llm):
+        return _llm_recheck_seconds(spec)
+    return None
+
+
+def _exported_streak(spec: WorkerSpec, streak: int) -> int:
+    """The failure streak an ended pass of `spec` publishes: `streak`, else 0 once the
+    worker is held for an LLM (`held_for_llm`). A pass admitted before
+    LOOM_LLM_PROVIDER=none took effect (a reset that keeps the embedding applies it with no
+    drain) may end after it."""
+    return 0 if held_for_llm(spec.needs_llm) else streak
+
+
+def _wait_after_pass(spec: WorkerSpec, wait: float) -> float:
+    """How long an ended pass of `spec` holds the loop: `wait` (its interval, retry or
+    failure hold), else the held wait (`_llm_recheck_seconds`) once the worker is held for
+    an LLM (`held_for_llm`). A pass running when LOOM_LLM_PROVIDER=none took effect stops
+    taking work and ends; its interval or failure hold (a week for `code_summary`) would
+    keep an LLM configured meanwhile from starting it, so the loop top looks again within
+    a minute and holds it until one is in force."""
+    return _llm_recheck_seconds(spec) if held_for_llm(spec.needs_llm) else wait
+
+
+def _llm_recheck_seconds(spec: WorkerSpec) -> float:
+    """The wait between a held worker's looks at the setting: its idle interval, else its
+    interval, a second at least and a minute at most."""
+    interval = spec.idle_interval_seconds or spec.interval_seconds
+    return max(_LLM_DISABLED_RECHECK_MIN_SECONDS, min(interval, _LLM_DISABLED_RECHECK_SECONDS))
 
 
 def _lease_fresh(spec: WorkerSpec) -> bool:
@@ -547,14 +624,21 @@ class LoopState:
 async def _begin_loop(spec: WorkerSpec) -> tuple[float, LoopState]:
     """The boot stagger and the loop's initial state.
 
-    Stagger the first pass by a stable hash of the name so the
-    workers do not all query ClickHouse in the boot tick. A worker whose
-    output is missing runs now — the stagger spreads a boot burst, it must not
-    hold a table empty. The resume cursor
-    is read here, once, fail-quiet ('' = start from the beginning)."""
+    Stagger the first pass by a stable hash of the name so the workers do not all query
+    ClickHouse in the boot tick. A worker whose output is missing runs now — the stagger
+    spreads a boot burst, it must not hold a table empty. A worker held for an LLM at boot
+    (`held_for_llm`) looks first within one held wait instead. The resume cursor is read
+    here, once, fail-quiet ('' = start from the beginning)."""
     stagger = first_pass_delay(spec)
     state = LoopState()
-    if stagger > 0 and await first_pass_is_due(spec):
+    if held_for_llm(spec.needs_llm):
+        # It runs no pass at boot, so there is no burst to spread, and the interval's
+        # stagger would hold off an LLM saved meanwhile (a week for code_summary). Its
+        # first look is offset by its name: the held workers keep that phase between
+        # looks, so a save does not start them all in one second.
+        recheck = _llm_recheck_seconds(spec)
+        stagger = float(zlib.crc32(spec.name.encode("utf-8")) % max(1, int(recheck)))
+    elif stagger > 0 and await first_pass_is_due(spec):
         log.info(
             "%s: first pass is due — running now instead of after the %.0fs boot stagger",
             spec.name,
@@ -678,7 +762,7 @@ def _after_pass(
         state=state,
         streak=new_streak,
     )
-    _publish_streak(spec.name, new_streak)
+    _publish_streak(spec.name, _exported_streak(spec, new_streak))
     if partial:
         first = ctx.first()
         log.warning(

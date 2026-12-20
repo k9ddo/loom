@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 
 from server.core.datetimes import as_aware_utc
+from server.core.errors import LLMDisabledError
 from server.knowledge.api.models_gaps import KnowledgeGapsDraftInput, KnowledgeGapsDraftOutput
 from server.knowledge.app import gaps
 from server.knowledge.store import gaps as repo
@@ -110,6 +111,12 @@ async def most_asked(org: str, namespace: str, limit: int) -> tuple[int, list[Bu
 
 
 async def handle_gap_draft(input: KnowledgeGapsDraftInput) -> KnowledgeGapsDraftOutput:
+    if settings.llm_disabled():
+        # The server's LLM writes the draft: refused before the gap is read.
+        raise LLMDisabledError(
+            "knowledge.gaps.draft is written by the server's LLM, and LOOM_LLM_PROVIDER=none "
+            "runs no server-side LLM job"
+        )
     started = int(time.time())
     minimum = settings.knowledge_gaps_min_askers
 

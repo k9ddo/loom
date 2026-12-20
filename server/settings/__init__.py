@@ -276,16 +276,46 @@ class Settings(
     @model_validator(mode="after")
     def _resolve_conflict_resolver(self) -> Settings:
         """Unset, the conflict resolver is on unless the LLM provider or its model's
-        provider is `fake`; an explicit value is never overridden. A missing key does
-        not turn it off: writes are still marked, and the worker judges them once the
-        key is there."""
+        provider is `fake` or `none`; over an environment that sets `none` it follows a
+        Models & keys configuration (`follow_llm_configuration`). An explicit value is
+        never overridden. A missing key does not turn it off: writes are still marked, and
+        the worker judges them once the key is there. Under `none` an explicit true refuses
+        to load: writes would be marked for a judge that never runs."""
         if "memory_conflict_resolver_enabled" not in self.model_fields_set:
-            self.memory_conflict_resolver_enabled = "fake" not in (
-                self.llm_provider,
-                self.conflict_resolver_provider(),
-            )
+            self.memory_conflict_resolver_enabled = self._conflict_resolver_default()
             self._inferred_fields |= {"memory_conflict_resolver_enabled"}
+        elif self.memory_conflict_resolver_enabled and self.llm_disabled():
+            raise ValueError(
+                "LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=true needs an LLM, and "
+                "LOOM_LLM_PROVIDER=none runs no server-side LLM job: unset one of them"
+            )
         return self
+
+    def _conflict_resolver_default(self) -> bool:
+        """The conflict resolver's switch when no source sets it."""
+        return not {"fake", "none"} & {self.llm_provider, self.conflict_resolver_provider()}
+
+    def follow_llm_configuration(self, environment_provider: str) -> None:
+        """Resolve the conflict resolver's switch again, when no source set it and the
+        environment's LLM provider is `none`, for the LLM a Models & keys configuration
+        (or its reset) put in force at runtime, by the load's rule
+        (`_conflict_resolver_default`): it reads the providers of the LLM and of
+        `conflict_resolver_model`, which a configuration does not set, and no key. Resolved
+        only at load, it would stay off under the dashboard's LLM, at every restart too,
+        since the saved configuration is applied after the load, and no setting could turn
+        it on beside `none`. Over any other environment the switch keeps its load-time
+        answer, as an explicit LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED does."""
+        if (
+            environment_provider == "none"
+            and "memory_conflict_resolver_enabled" in self._inferred_fields
+        ):
+            self.memory_conflict_resolver_enabled = self._conflict_resolver_default()
+
+    def conflict_resolver_waits_for_llm(self) -> bool:
+        """Whether the conflict resolver's switch is off only until an LLM is in force: no
+        source set it and LOOM_LLM_PROVIDER=none is, so a saved LLM turns it on
+        (`follow_llm_configuration`)."""
+        return self.llm_disabled() and "memory_conflict_resolver_enabled" in self._inferred_fields
 
     def ch_users_per_statement(self) -> bool:
         """Whether a statement can run as a ClickHouse user other than Loom's own (the

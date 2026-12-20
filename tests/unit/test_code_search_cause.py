@@ -490,7 +490,7 @@ def test_no_pick_model_and_an_llm_free_read_make_no_cause_call() -> None:
     model = _high(_SENTENCE)
     result = _search(model, rerank_endpoint="builtin:pick", pick_model="")
     assert model.calls == model.cause_calls == [] and result.pick_cause == ""
-    with patch.object(cs_rerank, "reads_llm_free", lambda: True):
+    with patch.object(cs_rerank, "no_llm_call", lambda: True):
         result = _search(model, rerank_endpoint="builtin:pick")
     assert model.calls == model.cause_calls == [] and result.pick_cause == ""
 

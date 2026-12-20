@@ -414,8 +414,8 @@ class CodeAskOutput(BaseModel):
     # end_line, symbol, unit_id} each; the retrieved units when no answer is synthesized.
     citations: Annotated[list[dict[str, Any]], CONTENT] = Field(default_factory=list)
     # cached = served from the answer cache | synthesized = answered now, or with no answer
-    # when synthesize=false or the namespace is over its cost cap | abstained = no grounded
-    # answer (`abstain_reason` says why).
+    # when synthesize=false, the namespace is over its cost cap or LOOM_LLM_PROVIDER=none
+    # (`degraded` names it) | abstained = no grounded answer (`abstain_reason` says why).
     source: Literal["cached", "synthesized", "abstained"]
     # Cosine between this question and the served cached question; 0.0 unless source=cached.
     cache_similarity: float = 0.0

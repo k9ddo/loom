@@ -694,9 +694,15 @@ async def run_pass(
 
     with record_pass("entity_extractor") as rec:
         refused = await org_registry.work_refused()
-        # None: a shut cell gate, nothing may be taken. Each row is checked again after
-        # the read: an org suspended since then waits.
-        rows = [] if refused is None else await _next_candidates(cfg, refused)
+        # None: a shut cell gate, nothing may be taken. Under LOOM_LLM_PROVIDER=none no
+        # value goes to a model, so none is read; the heal below calls no model and keeps
+        # its clock. Each row is checked again after the read: an org suspended since
+        # then waits.
+        rows = (
+            []
+            if refused is None or settings.llm_disabled()
+            else await _next_candidates(cfg, refused)
+        )
         rows = [r for r in rows if org_registry.takes_work(r["org"], refused)]
         if not rows:
             # Nothing to extract — the supervisor sleeps the

@@ -69,7 +69,8 @@ async def handle_code_ask(input: CodeAskInput) -> CodeAskOutput:
         embedder = None
 
     llm = None
-    if input.synthesize:
+    llm_off = input.synthesize and settings.llm_disabled()
+    if input.synthesize and not llm_off:
         from server.llm.client import get_llm_client, get_llm_client_for_model
         from server.observability.budget import namespace_over_cap
 
@@ -97,6 +98,10 @@ async def handle_code_ask(input: CodeAskInput) -> CodeAskOutput:
         no_cache=input.no_cache,
         index_head=str(as_of.get("commit") or ""),
     )
+    if llm_off and res.source == "synthesized" and not res.answer:
+        # A cache hit still serves the answer an earlier model wrote, since a cache read
+        # calls none; on a miss the units come back as citations, and the note says why.
+        degradations.partial("llm", "answer_not_synthesized", "LOOM_LLM_PROVIDER=none")
     record_code_ask_cache(
         cache=res.cache,
         saved_ms=res.cache_saved_ms,

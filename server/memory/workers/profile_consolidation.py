@@ -22,6 +22,7 @@ from typing import Any
 from server.core import ch as core_ch
 from server.core import org_registry, pg_registry
 from server.core.ch_params import fitting
+from server.core.errors import LLMDisabledError
 from server.identity.domain.read_scope import WHOLE_NAMESPACE
 from server.llm import client as llm_client
 from server.llm import customer
@@ -171,7 +172,9 @@ async def _fold(
     selections until its hold ends, and the next identity read takes its place."""
     slots = max(1, cfg.max_identities_per_pass)
     for row in identities:
-        if slots <= 0:
+        # LOOM_LLM_PROVIDER=none reached mid-pass: no identity is taken for a fold no
+        # model will write.
+        if slots <= 0 or settings.llm_disabled():
             break
         if not org_registry.takes_work(str(row["org"]), refused):
             continue
@@ -185,6 +188,8 @@ async def _fold(
             _HELD.hold([key], hold_seconds(e))
         except customer.HOLDS:
             return  # a switch gone unread holds every identity: the next pass tries
+        except LLMDisabledError:
+            return  # none took effect during the fold: no failure, the next pass tries
         except Exception as e:
             slots -= 1
             result.errors += 1

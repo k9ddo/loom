@@ -57,8 +57,11 @@ class FakeServer:
         fail: dict[str, tuple[int, dict[str, Any]]] | None = None,
         job: dict[str, Any] | None = None,
         default: tuple[int, dict[str, Any]] | None = None,
+        health: dict[str, Any] | None = None,
     ):
         self.fake_llm = fake_llm
+        # More `/v1/health` fields; a build before `llm_jobs_enabled` sends none.
+        self.health = health or {}
         # What `GET /v1/me/default-namespace` answers a token.
         self.default = default or (200, {"org": "acme", "namespace": "team", "readable": []})
         self.synth = synth or {}
@@ -76,7 +79,12 @@ class FakeServer:
             return self.default
         if "health" in self.fail:
             return self.fail["health"]
-        return 200, {"status": "ok", "fake_llm": self.fake_llm, "llm_model": "gpt-4o-mini"}
+        return 200, {
+            "status": "ok",
+            "fake_llm": self.fake_llm,
+            "llm_model": "gpt-4o-mini",
+            **self.health,
+        }
 
     def post_bytes(
         self, url: str, data: bytes, token: str, timeout: float = 90.0
@@ -245,6 +253,17 @@ def test_demo_search_only_skips_synthesis_without_the_fake_hint(repo: Path, serv
     assert [op for op, _, _ in fake.posts][-1] == "knowledge.search"
     assert "knowledge.synthesize" not in [op for op, _, _ in fake.posts]
     assert "synthesis needs a real LLM" not in capsys.readouterr().out
+
+
+def test_demo_on_a_server_with_no_llm_prints_hits_and_says_why(repo: Path, serve, capsys) -> None:
+    fake = serve(fake_llm=False, health={"llm_jobs_enabled": False, "llm_model": ""})
+    assert demo._cmd_demo(_args()) == 0
+    out = capsys.readouterr().out
+    assert [op for op, _, _ in fake.posts][-1] == "knowledge.search"
+    assert "knowledge.synthesize" not in [op for op, _, _ in fake.posts]
+    assert " llm=none" in out and "Top 3 knowledge hits" in out
+    assert "no server-side LLM job runs (LOOM_LLM_PROVIDER=none): hits only, no answer" in out
+    assert "synthesis needs a real LLM" not in out
 
 
 # ---- errors are actionable ---------------------------------------------------------------------

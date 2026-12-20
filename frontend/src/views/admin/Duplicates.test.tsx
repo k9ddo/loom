@@ -65,6 +65,14 @@ vi.mock("../../api", async (importOriginal) => {
     consolidateApply: vi.fn(),
   };
 });
+// The health answer: none, unless a case says so.
+const health = vi.hoisted(() => ({
+  read: vi.fn(async (): Promise<Record<string, unknown> | null> => null),
+}));
+vi.mock("../../lib/sharedReads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/sharedReads")>()),
+  sharedHealth: health.read,
+}));
 // Every key has 6 memories resting on it.
 vi.mock("../../api/upstream", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/upstream")>()),
@@ -454,12 +462,8 @@ const notReached = (c: api.ConsolidationCluster) => answerOf(c, "skipped", "not_
 const sent = () =>
   vi.mocked(api.consolidateApply).mock.calls.map(([, , clusters]) => clusters.map((c) => c.cluster_hash));
 
-/** The tab with `preview` on screen for the agent `claude-code` and, when `user` is typed, that user. */
-async function previewed(preview: api.ConsolidationPreview, user = "") {
-  vi.mocked(api.consolidateMemories).mockResolvedValue(preview);
-  render(<DuplicatesPanel />);
-  const button = await screen.findByRole("button", { name: "Preview merges" });
-  expect(button).toBeDisabled();
+/** Picks the agent `claude-code` in the merge section. */
+async function pickAgent() {
   await userEvent.click(screen.getByLabelText("Agent"));
   // Click UI's Select items carry no option role.
   const item = await waitFor(() => {
@@ -469,6 +473,15 @@ async function previewed(preview: api.ConsolidationPreview, user = "") {
   });
   expect(document.querySelector('[cui-select-item][data-value="-"]')).toBeNull();
   await userEvent.click(item);
+}
+
+/** The tab with `preview` on screen for the agent `claude-code` and, when `user` is typed, that user. */
+async function previewed(preview: api.ConsolidationPreview, user = "") {
+  vi.mocked(api.consolidateMemories).mockResolvedValue(preview);
+  render(<DuplicatesPanel />);
+  const button = await screen.findByRole("button", { name: "Preview merges" });
+  expect(button).toBeDisabled();
+  await pickAgent();
   if (user) await userEvent.type(screen.getByLabelText("User"), user);
   await userEvent.click(button);
   await waitFor(() => expect(api.consolidateMemories).toHaveBeenCalledWith(scope, "claude-code", user.trim()));
@@ -477,6 +490,9 @@ async function previewed(preview: api.ConsolidationPreview, user = "") {
 /** The note under the agent and the user, for a preview of no user's memories or of `user`'s. */
 const note = (whose: string) =>
   `Previewing reads the newest 200 memories of the agent that belong to ${whose}. Memories written in the last hour are left out. Each cluster found costs one model call. Nothing is written.`;
+
+/** Why a preview is unavailable while the server runs no LLM job. */
+const NO_PREVIEW = "A preview needs the server's LLM, and LOOM_LLM_PROVIDER=none runs no server-side LLM job.";
 
 const box = (key: string) => screen.findByRole("checkbox", { name: `Merge into ${key}` });
 const mergeButton = (n: number) => screen.findByRole("button", { name: `Merge selected (${n})` });
@@ -488,6 +504,31 @@ describe("Near-duplicates to merge", () => {
     vi.mocked(api.consolidateApply)
       .mockReset()
       .mockImplementation(async (_scope, _agent, clusters) => ({ clusters: clusters.map((c) => answerOf(c)) }));
+  });
+
+  it("offers no preview while the server runs no LLM job, and says why", async () => {
+    health.read.mockResolvedValueOnce({ llm_jobs_enabled: false });
+    render(<DuplicatesPanel />);
+    // Said under the controls; the button's description says it too.
+    expect(await screen.findByText(NO_PREVIEW, { selector: "p" })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Preview merges" });
+    // Focusable, so its reason is reachable, and described by it.
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAccessibleDescription(NO_PREVIEW);
+    await pickAgent();
+    await userEvent.click(button);
+    expect(api.consolidateMemories).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["runs LLM jobs", { llm_jobs_enabled: true }],
+    ["does not say", { status: "ok" }],
+  ])("offers the preview when the health answer %s", async (_, answer) => {
+    health.read.mockResolvedValueOnce(answer);
+    await previewed(previewOf(1));
+    expect(await screen.findByText("Lives in city 1.")).toBeInTheDocument();
+    expect(screen.queryByText(NO_PREVIEW)).toBeNull();
   });
 
   it("a preview shows each member's text and the merged text", async () => {

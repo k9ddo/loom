@@ -10,6 +10,7 @@ from server.memory.api.models_search import MemorySearchInput
 from server.memory.app.search import date_window
 from server.memory.app.search.query_plan import (
     _enrichment_parser_gate_active,
+    _is_lean_read,
     _is_llm_free,
     _should_run_query_enrichment,
 )
@@ -70,9 +71,10 @@ async def _resolve_query_enrichment(
 def _collect_set_expansion(input: MemorySearchInput, actual_work: dict[str, Any]) -> list[str]:
     """Phase 6: the set-question instance phrases, de-duplicated — the parser's deterministic
     collective-noun phrases, no model call, which ride the sub-query fusion as extra vector
-    legs. None for an LLM-free read (the fast posture, a pack, or the process-wide switch):
-    each phrase is another embedding call and another leg."""
-    if _is_llm_free(input):
+    legs. None for a lean read (the fast posture, a pack, or the process-wide switch):
+    each phrase is another embedding call and another leg. LOOM_LLM_PROVIDER=none keeps
+    them."""
+    if _is_lean_read(input):
         phrases: list[str] = []
     else:
         phrases = list(dict.fromkeys(_set_expansion.collective_phrases(input.query)))

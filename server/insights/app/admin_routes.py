@@ -257,7 +257,8 @@ async def admin_workers_status(
 ) -> WorkersStatusOutput:
     """Each background worker's configuration, state and most recent pass.
     `outside_mode` names the mode a disabled worker runs under when this process is not
-    in it.
+    in it. A switched-on worker whose purpose needs an LLM reads `effective` false with
+    `disabled_reason` `llm_disabled` while LOOM_LLM_PROVIDER=none.
 
     The union of this process's registry and the latest `loom.worker_status` row per worker
     from ClickHouse, freshest report first — under blue/green the web tier runs no worker, so
@@ -308,9 +309,14 @@ async def admin_workers_status(
         elif mode:
             here = RUNS_UNDER_TEXT[pg.authority()]
             detail = f"Runs only {RUNS_UNDER_TEXT[mode]}; this deployment runs {here}."
+        effective = enabled
+        if enabled and m["llm_off"]:
+            # The supervisor runs no pass while LOOM_LLM_PROVIDER=none (`needs_llm`).
+            effective, reason = False, "llm_disabled"
+            detail = "Calls an LLM, and LOOM_LLM_PROVIDER=none runs no server-side LLM job."
         base: dict[str, object] = {
             "enabled": enabled,
-            "effective": enabled,
+            "effective": effective,
             "interval_seconds": m["interval_seconds"],
             "idle_interval_seconds": m["idle_interval_seconds"],
             "disabled_reason": reason,

@@ -12,6 +12,11 @@ import {
 import { ModelsForm } from "./ModelsForm";
 import { Alert, Loading, Summary } from "../components/ui";
 import { errorLine } from "../lib/errorWords";
+import { forgetShared } from "../lib/sharedReads";
+
+// The health answer says whether the server runs LLM jobs (`llm_jobs_enabled`), which a save or
+// a reset can change: the next page that reads it reads it again.
+const forgetHealth = () => forgetShared("health");
 
 const PHASES: Record<string, string> = {
   drain: "Pausing agent requests",
@@ -128,6 +133,15 @@ export function ModelsSettings() {
                 Remove dashboard overrides and use this server's startup environment? If the embedding space changes,
                 Loom must rebuild before switching. This does not reload a changed .env file.
               </p>
+              {/* The reset puts none in force at once: the queue then replays a waiting window unextracted. */}
+              {status.environment_llm_provider === "none" && (
+                <p className="mt-2">
+                  This server's environment sets LOOM_LLM_PROVIDER=none: once applied, extraction, entity tagging,
+                  conflict resolution and answer synthesis turn off, and extraction windows still waiting are stored
+                  without extraction and not extracted later. Let the extraction queue drain first (
+                  <code className="code-inline">loom memory extractions</code> shows 0 waiting in each namespace).
+                </p>
+              )}
               <div className="mt-3 flex flex-wrap justify-end gap-2">
                 <Button type="secondary" htmlType="button" disabled={resetting} onClick={() => setConfirmReset(false)}>
                   Cancel
@@ -142,6 +156,7 @@ export function ModelsSettings() {
                     setError("");
                     try {
                       await resetModelConfiguration(status.version);
+                      forgetHealth();
                       setConfirmReset(false);
                       setReload((value) => value + 1);
                     } catch (e) {
@@ -266,6 +281,25 @@ export function ModelsSettings() {
           {saved && (
             <Alert role="status" state="success" size="small" text="Saved. Loom is using the new configuration." />
           )}
+          {status.source === "environment" && status.llm_provider === "none" && (
+            <Alert
+              role="status"
+              state="info"
+              size="medium"
+              text={
+                <>
+                  <strong>No server-side LLM (LOOM_LLM_PROVIDER=none)</strong>
+                  <p>
+                    Extraction, entity tagging, conflict resolution and answer synthesis are off; search, the code index
+                    and the dashboard work. Saving a configuration here turns on extraction, entity tagging and answer
+                    synthesis with the LLM you choose. Unless LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED is set, a save also
+                    turns on conflict resolution, which runs on LOOM_CONFLICT_RESOLVER_MODEL (Models & keys does not set
+                    it) and needs that model's provider key.
+                  </p>
+                </>
+              }
+            />
+          )}
           <ModelsForm
             key={status.version}
             status={status}
@@ -275,6 +309,7 @@ export function ModelsSettings() {
             }}
             onSave={async (configuration) => {
               await saveModelConfiguration(configuration);
+              forgetHealth();
               setSaved(true);
               setReload((value) => value + 1);
             }}

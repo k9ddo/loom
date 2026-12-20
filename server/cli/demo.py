@@ -9,8 +9,9 @@ and ask it a question.
   2. ask: `knowledge.synthesize` over that one document — the op that
      synthesizes over knowledge (`memory.ask` reads the memory plane; its
      `source="chunk"` hits are memory chunks, not documents). When
-     `/v1/health` says `fake_llm`, synthesis would only echo, so the demo
-     runs `knowledge.search` instead, prints the top three hits with their
+     `/v1/health` says `fake_llm`, synthesis would only echo, and when it says
+     `llm_jobs_enabled: false` (LOOM_LLM_PROVIDER=none) no model answers, so the
+     demo runs `knowledge.search` instead, prints the top three hits with their
      scores and says what a real answer needs;
   3. print the answer and the evidence rows (file#chunk, section, score,
      excerpt) as a compact table;
@@ -314,10 +315,14 @@ def _resolve_file(args: argparse.Namespace) -> Path | None:
     return None
 
 
-def _print_hits_only(hits: list[dict[str, Any]], question: str, *, fake_llm: bool) -> None:
+def _print_hits_only(
+    hits: list[dict[str, Any]], question: str, *, fake_llm: bool, no_llm: bool = False
+) -> None:
     print(f"\nTop {len(hits)} knowledge hits for {question!r}:")
     print(format_evidence(hits, set()) if hits else "  (no hits)")
-    if fake_llm:
+    if no_llm:
+        print("\n! no server-side LLM job runs (LOOM_LLM_PROVIDER=none): hits only, no answer")
+    elif fake_llm:
         print(f"\n! this stack runs the fake LLM — {REAL_LLM_HINT}")
 
 
@@ -336,6 +341,7 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         print(f"✗ {why}", file=sys.stderr)
         return 2
     fake_llm = bool(health.get("fake_llm"))
+    no_llm = health.get("llm_jobs_enabled", True) is False
 
     path = _resolve_file(args)
     if path is None or not path.is_file():
@@ -348,9 +354,9 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         return 2
     path = path.resolve()
 
+    llm = "none" if no_llm else "fake" if fake_llm else str(health.get("llm_model") or "real")
     print(
-        f"→ {server_shown(base_url)}  org={org} namespace={namespace} token={token_from} "
-        f"llm={'fake' if fake_llm else str(health.get('llm_model') or 'real')}"
+        f"→ {server_shown(base_url)}  org={org} namespace={namespace} token={token_from} llm={llm}"
     )
     source_uri, out, err = ingest_file(
         base_url=base_url,
@@ -380,8 +386,8 @@ def _cmd_demo(args: argparse.Namespace) -> int:
     if err:
         print(f"✗ {err}", file=sys.stderr)
         return 1
-    if fake_llm or args.search_only:
-        _print_hits_only(hits, args.question, fake_llm=fake_llm)
+    if fake_llm or no_llm or args.search_only:
+        _print_hits_only(hits, args.question, fake_llm=fake_llm, no_llm=no_llm)
         return 0
 
     synth, err = synthesize(

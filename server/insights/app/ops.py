@@ -723,18 +723,7 @@ async def handle_ops_health(input: OpsHealthInput) -> OpsHealthOutput:
     # worker's error kind and its outcome's counts, never an error's text or a string
     # that names another org (`/v1/admin/workers.status` has those).
     worker_status = {name: shown_worker_row(row) for name, row in get_registry().snapshot().items()}
-    failed_workers = [
-        name for name, row in worker_status.items() if row.get("consecutive_failures", 0)
-    ]
-    checks.append(
-        OpsHealthCheck(
-            name="workers",
-            status="ok" if not failed_workers else "warn",
-            detail="workers healthy" if not failed_workers else "workers have recent failures",
-            data={"failed_workers": failed_workers},
-            repair="inspect worker logs and rerun the failed worker pass" if failed_workers else "",
-        )
-    )
+    checks.append(_workers_check(worker_status))
 
     if is_platform_admin(current_auth()):
         checks.append(_governance_bypass_check())
@@ -748,6 +737,27 @@ async def handle_ops_health(input: OpsHealthInput) -> OpsHealthOutput:
     else:
         overall = "ok"
     return OpsHealthOutput(checks=checks, worker_status=worker_status, overall=overall)
+
+
+def _workers_check(worker_status: dict[str, dict[str, Any]]) -> OpsHealthCheck:
+    """`warn` naming the workers of this process's registry with a failure streak. A worker
+    held for an LLM is left out, as `ops.incidents` leaves it out: it runs no pass that
+    could end its streak."""
+    from server.workers.registry import llm_held_worker_names
+
+    held = llm_held_worker_names()
+    failed = [
+        name
+        for name, row in worker_status.items()
+        if row.get("consecutive_failures", 0) and name not in held
+    ]
+    return OpsHealthCheck(
+        name="workers",
+        status="ok" if not failed else "warn",
+        detail="workers healthy" if not failed else "workers have recent failures",
+        data={"failed_workers": failed},
+        repair="inspect worker logs and rerun the failed worker pass" if failed else "",
+    )
 
 
 def _governance_bypass_check() -> OpsHealthCheck:

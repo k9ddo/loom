@@ -10,6 +10,18 @@ import { KnowledgeGaps } from "./KnowledgeGaps";
 vi.mock("../api/knowledgeGaps", () => ({ listKnowledgeGaps: vi.fn(), draftKnowledgeGap: vi.fn() }));
 import { draftKnowledgeGap, listKnowledgeGaps } from "../api/knowledgeGaps";
 
+// The health answer: none, unless a case says so.
+const health = vi.hoisted(() => ({
+  read: vi.fn(async (): Promise<Record<string, unknown> | null> => null),
+}));
+vi.mock("../lib/sharedReads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/sharedReads")>()),
+  sharedHealth: health.read,
+}));
+
+const NEEDS_LLM =
+  "Drafting a definition needs the server's LLM, and LOOM_LLM_PROVIDER=none runs no server-side LLM job.";
+
 const gap = {
   gap_id: "g1",
   head: "what is arr",
@@ -83,4 +95,35 @@ it("queues one private draft and says where to review it", async () => {
   await screen.findByText(/Review the draft in Review queue/);
   expect(draftKnowledgeGap).toHaveBeenCalledWith({ org: "o", namespace: "ns" }, "g1");
   expect(action).toBeDisabled();
+});
+
+it("offers no draft while the server runs no LLM job, and says why", async () => {
+  health.read.mockResolvedValueOnce({ llm_jobs_enabled: false });
+  vi.mocked(listKnowledgeGaps).mockResolvedValue({ gaps: [gap], built_at: null, enabled: true, capturing: true });
+  vi.mocked(draftKnowledgeGap).mockClear();
+  const { container } = render(<KnowledgeGaps org="o" namespace="ns" />);
+  // Said once on the tile; each button's description says it too.
+  expect(await screen.findByText(NEEDS_LLM, { selector: "p" })).toBeTruthy();
+  const action = screen.getByRole("button", { name: "Draft definition for what is arr" });
+  // Focusable, so its reason is reachable, and described by it.
+  expect(action).toHaveAttribute("aria-disabled", "true");
+  expect(action).not.toBeDisabled();
+  expect(action).toHaveAccessibleDescription(NEEDS_LLM);
+  fireEvent.click(action);
+  expect(draftKnowledgeGap).not.toHaveBeenCalled();
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+it.each([
+  ["runs LLM jobs", { llm_jobs_enabled: true }],
+  ["does not say", { status: "ok" }],
+])("offers the draft when the health answer %s", async (_, answer) => {
+  health.read.mockResolvedValueOnce(answer);
+  vi.mocked(listKnowledgeGaps).mockResolvedValue({ gaps: [gap], built_at: null, enabled: true, capturing: true });
+  render(<KnowledgeGaps org="o" namespace="ns" />);
+  const action = await screen.findByRole("button", { name: "Draft definition for what is arr" });
+  await waitFor(() => expect(health.read).toHaveBeenCalled());
+  await act(async () => {});
+  expect(action).not.toHaveAttribute("aria-disabled");
+  expect(screen.queryByText(NEEDS_LLM)).toBeNull();
 });

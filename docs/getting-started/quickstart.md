@@ -382,8 +382,10 @@ docker compose --project-directory "$HOME/.loom" exec loom loom doctor
 
 - `/v1/health` says `status: ok` when ClickHouse is reachable and no problem other
   than `code_tier_failing` (a repository's failing code-index tier) is an error.
-  `fake_embedding`, `fake_llm` and `providers_degraded` say which mode you are in;
-  `problems` lists each issue with its fix; `schema.pending` lists unapplied migrations.
+  `fake_embedding`, `fake_llm` and `providers_degraded` say which mode you are in, and
+  `llm_jobs_enabled: false` says no server-side LLM job runs, by choice
+  (`LOOM_LLM_PROVIDER=none`); `problems` lists each issue with its fix; `schema.pending`
+  lists unapplied migrations.
 - `loom doctor` prints one line per server-side check. `--json` gives JSON. From a source
   checkout stack, run `docker compose --env-file .env -f compose.yaml -f dev/docker-compose.dev.yml exec loom loom doctor`.
 

@@ -168,14 +168,18 @@ def _age_s(value: Any) -> float | None:
 
 async def _workers() -> list[OpsIncident]:
     """A worker this deployment runs whose freshest pass left a failure streak at the
-    supervisor's alert threshold."""
+    supervisor's alert threshold. A worker held for an LLM under LOOM_LLM_PROVIDER=none is
+    left out: it runs no pass that could end its streak, and `workers.status` reads it
+    off."""
     from server.observability.instance import instance_label
     from server.workers import status_store
-    from server.workers.registry import enabled_worker_names
+    from server.workers.registry import enabled_worker_names, llm_held_worker_names
     from server.workers.supervisor import ALERT_THRESHOLD
 
+    held = llm_held_worker_names()
+    running = [name for name in enabled_worker_names() if name not in held]
     rows = await status_store.failing_streaks(
-        enabled_worker_names(), instance_label(), ALERT_THRESHOLD, _WORKER_WINDOW_HOURS
+        running, instance_label(), ALERT_THRESHOLD, _WORKER_WINDOW_HOURS
     )
     out: list[OpsIncident] = []
     for r in rows:

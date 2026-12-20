@@ -10,7 +10,7 @@ from typing import Any
 
 from server.core import leases, pg
 from server.core.datetimes import naive_utc_now_seconds
-from server.core.errors import OverloadedError, ValidationError
+from server.core.errors import LLMDisabledError, OverloadedError, ValidationError
 from server.memory.app import definition_queue
 from server.memory.app.definition_review import require_draft_fleet
 from server.memory.domain.definition_drafts import DefinitionDraft
@@ -48,13 +48,21 @@ async def draft(
     note: str = "",
 ) -> str:
     """A repeat returns the claimed id, even if its first model attempt failed or was rejected.
+    Under LOOM_LLM_PROVIDER=none it raises LLMDisabledError before any read or write.
 
     The model reads `evidence` only. `rests_on` is stored as the caller gave it, and `note`
     is the caller's sentence in the row's rationale about where that provenance came from.
     """
     from server.llm import customer
     from server.llm.client import get_llm_client
+    from server.settings import settings
 
+    if settings.llm_disabled():
+        # Before the claim: a claim persisted for a model that never answers would stay.
+        raise LLMDisabledError(
+            "definition drafts are written by the server's LLM, and LOOM_LLM_PROVIDER=none "
+            "runs no server-side LLM job"
+        )
     proposed_at = naive_utc_now_seconds()
     if not await still_valid():
         raise ValidationError("the draft evidence is no longer available")
@@ -113,8 +121,9 @@ async def draft(
                 max_tokens=llm_max_tokens("definition_draft"),
                 response_format={"type": "json_object"},
             )
-    except customer.HOLDS:
-        # Policy refused before a generation was sent; a later retry may try again.
+    except customer.HOLDS + (LLMDisabledError,):
+        # Policy, or LOOM_LLM_PROVIDER=none taking effect since the check above, refused
+        # before a generation was sent; a later retry may try again.
         await learnings.delete_candidate_through(org, namespace, cid, int(row["version"]))
         raise
     if result.stop_reason in {"length", "max_tokens", "refusal", "content_filter"}:

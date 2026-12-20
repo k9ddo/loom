@@ -227,12 +227,29 @@ def _ask_precedent(input: MemoryAskInput, llm: Any, settings: Any) -> tuple[str,
 
 
 async def handle_memory_ask(input: MemoryAskInput) -> MemoryAskOutput:
-    from server.memory.app.ask.source_context import prepare_knowledge
-    from server.memory.domain.ask_routing import is_corpus_task
+    from server.settings import settings
 
     input = input.model_copy(deep=True)
     if input.allow_synthesis:
         refuse_synthesis("memory.ask", "allow_synthesis=false")
+    # With no server LLM (LOOM_LLM_PROVIDER=none) the ask answers as allow_synthesis=false
+    # does: its evidence, no budget read and no model client, and the reason it wrote no
+    # answer.
+    llm_off = input.allow_synthesis and settings.llm_disabled()
+    if llm_off:
+        input = input.model_copy(update={"allow_synthesis": False})
+    out = await _handle_ask(input)
+    if llm_off and out.source == "retrieval_only":
+        out.abstain_reason = "llm_disabled"
+        # memory.brief carries no abstain_reason: the note tells its caller too.
+        degradations.partial("llm", "answer_not_synthesized", "LOOM_LLM_PROVIDER=none")
+    return out
+
+
+async def _handle_ask(input: MemoryAskInput) -> MemoryAskOutput:
+    from server.memory.app.ask.source_context import prepare_knowledge
+    from server.memory.domain.ask_routing import is_corpus_task
+
     # A time field answers from the version history by its own short path: nothing
     # below serves a request that carries one.
     instants = past_time_search.asked("memory.ask", input)

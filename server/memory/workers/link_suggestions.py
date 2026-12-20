@@ -20,7 +20,7 @@ from typing import Any
 from server.core import org_registry
 from server.core.ch import set_query_tag
 from server.core.datetimes import naive_utc_now
-from server.core.errors import caller_text
+from server.core.errors import LLMDisabledError, caller_text
 from server.llm import customer
 from server.memory.app import link_suggestions as suggestions
 from server.memory.domain import link_suggestions as domain
@@ -128,7 +128,8 @@ async def _run_one(p: _Pass, row: Mapping[str, Any]) -> None:
     from server.workers.cost_event import emit_worker_cost_event_for
 
     job = Job.from_row(row)
-    if not org_registry.takes_work(job.org, p.inactive):
+    # LOOM_LLM_PROVIDER=none reached mid-pass: the job stays owed as it is, unclaimed.
+    if not org_registry.takes_work(job.org, p.inactive) or settings.llm_disabled():
         return
     ended = await _skip(p, job)
     # Read last before any write: the insert of a job a user erasure deleted since the due
@@ -171,6 +172,10 @@ async def _run_one(p: _Pass, row: Mapping[str, Any]) -> None:
     except (*customer.HOLDS, *customer.GROUP_HOLDS) as e:
         # Held: the attempt given back, and not taken again before the hold ends.
         await _owe(claimed, timedelta(seconds=hold_seconds(e)), attempts=job.attempts)
+    except LLMDisabledError:
+        # LOOM_LLM_PROVIDER=none took effect after the claim: no call was made, so the
+        # attempt is given back and the job is due again once an LLM is in force.
+        await _owe(claimed, timedelta(0), attempts=job.attempts)
     except suggestions.JobFailed as e:
         await _end(p, claimed, "failed", e.reason)
     except Exception as e:  # noqa: BLE001 — one job's failure must not stop the pass

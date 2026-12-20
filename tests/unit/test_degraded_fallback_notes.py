@@ -320,7 +320,7 @@ async def _rerank_call(mp: pytest.MonkeyPatch) -> Any:
     async def _slow(*_a: Any, **_k: Any) -> Any:
         await asyncio.sleep(5)
 
-    mp.setattr(dupcheck, "reads_llm_free", lambda: False)
+    mp.setattr(dupcheck, "no_llm_call", lambda: False)
     mp.setattr(dupcheck.settings, "tracker_dupcheck_rerank_timeout_s", 0.01)
     mp.setattr(dup_rerank, "rerank", _slow)
     mp.setattr(client, "get_llm_client_for_model", lambda _m: None)
@@ -378,7 +378,7 @@ async def _judge_text(mp: pytest.MonkeyPatch) -> Any:
     from server.tracker.app import dupcheck_answer
 
     mp.setattr(dupcheck_answer.settings, "tracker_dupcheck_judge_enabled", True)
-    mp.setattr(dupcheck_answer, "reads_llm_free", lambda: False)
+    mp.setattr(dupcheck_answer, "no_llm_call", lambda: False)
     out = _dupcheck_output(verdict="related", items=[{"number": 3, "kind": "issue"}])
     run = {"unserved": [], "q": SimpleNamespace(text="")}
     src = _src("embed_items_by_number")

@@ -59,12 +59,17 @@ async def handle_knowledge_synthesize(
     size, one LLM note per window with chunk citations, notes folded into the answer
     (hierarchically when they do not fit one call). With datasets, a calculation over
     them (`_calculate`) is one more note the answer cites. Cost-cap gated like memory.ask;
-    abstains, never guesses, when there is nothing to read, the namespace is capped, a
+    abstains, never guesses, when no server-side LLM runs (LOOM_LLM_PROVIDER=none, before
+    any read), there is nothing to read, the namespace is capped, a
     dataset's schema needs an answer, the model would need to ask first or proposes no
     plan that holds, or the answer is empty as written or once citations of what it did
     not read are removed."""
     if input.include_hidden:  # before any read
         document_rules.require_person("include_hidden")
+    from server.settings import settings
+
+    if settings.llm_disabled():
+        return _abstain("llm_disabled")  # LOOM_LLM_PROVIDER=none: no model writes the answer
     plan = await source_access.prepare(input.org, [input.namespace])
     with private_work() if plan.marked else nullcontext():
         try:

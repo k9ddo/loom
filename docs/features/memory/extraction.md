@@ -80,7 +80,10 @@ on the queue extracting a session's windows in order, which a retry breaks: a wi
 whose extraction failed is claimed again after its backoff, while the session's later
 windows go on, so a request to forget in one of those retires nothing the failed window
 stores on its retry. A request with no session, or with agent `*` or `-`, retires
-nothing. Its window's own facts under the key stay out of the write either way.
+nothing. Its window's own facts under the key stay out of the write either way. The
+request, and what the user said instead, are read from the user's own turns, not from the
+extractor's output, so a server with no server-side LLM (`LOOM_LLM_PROVIDER=none`), which
+extracts nothing, still retires the target and stores the replacement.
 
 **A stored fact said again** by a later coding capture is dropped when the verifier
 finds the memory that states it. `loom.verify_durable` reads the stored memories nearest
@@ -198,6 +201,8 @@ assistant turn states as its premise, what its turns ask to forget, and its turn
 evidence and verbatim chunks. An embedding is not one of these calls: the capture's turns
 are still embedded to read the memories near them, and what it stores is embedded as it
 is written. Other captures (a conversation, a trajectory replay) are extracted as before.
+A server with no server-side LLM (`LOOM_LLM_PROVIDER=none`) reads every session capture
+this way; any other capture keeps the same writes except the fix record.
 
 ### A user's decision adopts a stored idea
 
@@ -510,8 +515,9 @@ trajectory replay, is judged like every fact. The record is written through
 
 #### The record without a model
 
-On a deployment with `LOOM_MEMORY_EXTRACT_SESSION_CAPTURES=false` no extractor is asked
-for the record, and on any deployment the extractor may leave none. When the capture's
+On a deployment with `LOOM_MEMORY_EXTRACT_SESSION_CAPTURES=false` or
+`LOOM_LLM_PROVIDER=none` no extractor is asked for the record, and on any deployment the
+extractor may leave none. When the capture's
 client named the definitions the change is in (the `definitions` of its `changed_files`),
 the record is then stated from them, at most six files and four names of each, and from
 the commands that passed:
@@ -1341,7 +1347,7 @@ Field lists: [operations reference](../../reference/operations.md#memory),
 | `observation_date`             | `YYYY-MM-DD` anchor for relative dates. Unset: `LOOM_MEMORY_EXTRACT_OBSERVATION_DATE_DEFAULT` (`request_time`, today UTC).                                                                                                                                                                                                                                                                                                     |
 | `extra_tags`                   | Added to every extracted fact. `source:<client>` marks a coding capture.                                                                                                                                                                                                                                                                                                                                                       |
 | `extraction_instructions`      | A prompt suffix (up to 4,096 characters). The [operator's policy](#operator-extraction-policy) outranks it.                                                                                                                                                                                                                                                                                                                    |
-| `record_schema` + `memory_key` | Extract one typed record ([typed records](./writing.md#typed-records)). Never deferred by the allowlist.                                                                                                                                                                                                                                                                                                                       |
+| `record_schema` + `memory_key` | Extract one typed record ([typed records](./writing.md#typed-records)). Never deferred by the allowlist. Under `LOOM_LLM_PROVIDER=none` the turns are kept as evidence and no record is written.                                                                                                                                                                                                                               |
 | `valid_at`                     | Fallback validity time for facts the extractor did not anchor; not taken by a fact that ended on or before it.                                                                                                                                                                                                                                                                                                                 |
 | `defer`                        | `true` queues instead of extracting inline; `false` extracts inline even for an agent on `LOOM_EXTRACTION_DEFER_AGENTS`.                                                                                                                                                                                                                                                                                                       |
 | `agent_learnings`              | `false` stops filing the assistant's rules for this call ([above](#rules-the-assistant-states-about-itself)); only the setting turns it on.                                                                                                                                                                                                                                                                                    |

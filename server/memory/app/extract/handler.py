@@ -397,6 +397,22 @@ async def _set_record_from_messages(
     )
 
 
+async def _record_unextracted(
+    evidence_task: asyncio.Task[list[str]],
+    *,
+    operator_policy: str,
+) -> MemorySetFromMessagesOutput:
+    """Schema mode under LOOM_LLM_PROVIDER=none: only a model writes the record, so the
+    turns are kept as evidence and nothing else is written. Record mode never runs the
+    pipeline, whose forget step would retire memories a record request does not name."""
+    _degradations.partial("llm", "extraction_skipped", "LOOM_LLM_PROVIDER=none")
+    return MemorySetFromMessagesOutput(
+        evidence_ids=await evidence_task,
+        degraded=_degradations.current(),
+        under_operator_policy=bool(operator_policy),
+    )
+
+
 def _pipeline_steps(input: MemorySetFromMessagesInput) -> list[Any]:
     """The caller's `pipeline_steps`, else the default pipeline (its extract
     step judged when the request asks)."""
@@ -717,7 +733,11 @@ async def _set_from_messages(
     """Extract memorable facts from raw messages and bulk-write them (or queue them).
 
     Extractor errors surface as 502 — silently writing zero memories is
-    worse than telling the caller the extractor is broken.
+    worse than telling the caller the extractor is broken. Under LOOM_LLM_PROVIDER=none
+    there is no extractor: the pipeline runs with an extract step that asks no model
+    (`pipeline._step_llm_extract`), a record request keeps its turns and writes nothing
+    else (`_record_unextracted`), and a deferred request is queued and replayed the same
+    way.
     """
     detect_updates_override.set(input.detect_updates)
     last_value_updates_linked.set(0)
@@ -744,11 +764,11 @@ async def _set_from_messages(
     msgs = [_message_dict(m) for m in input.messages]
     last_msgs = [_message_dict(m) for m in (input.last_messages or [])]
     from server.memory.domain.observation_date import resolve_observation_date
-    from server.settings import settings as _od_settings
+    from server.settings import settings
 
     observation_date, observation_date_source = resolve_observation_date(
         input.observation_date,
-        default=str(_od_settings.memory_extract_observation_date_default),
+        default=str(settings.memory_extract_observation_date_default),
     )
     evidence_ids: list[str] = []
     belief_source_links = 0
@@ -771,8 +791,11 @@ async def _set_from_messages(
     # where the ids are first used.
     evidence_task = create_deferred_task(_source_evidence_ids(input, msgs, observation_date))
 
-    # Schema mode: extract ONE typed record matching the caller's schema.
+    # Schema mode: ONE typed record matching the caller's schema, which only a model
+    # writes, so under LOOM_LLM_PROVIDER=none the request keeps its evidence alone.
     if input.record_schema is not None:
+        if settings.llm_disabled():
+            return await _record_unextracted(evidence_task, operator_policy=operator_policy)
         return await _set_record_from_messages(
             input,
             msgs,

@@ -106,6 +106,8 @@ Default a worker **off** when it needs credentials, spends on a provider, or ser
 | `max_pass_seconds`, `max_pass_setting` | The pass deadline, pinned or read from a setting.                                                                                                                                                                                                                                                            |
 | `first_pass_due`                       | A module attribute: an async check asked once at start; `True` runs the first pass now instead of after the boot stagger.                                                                                                                                                                                    |
 | `owned_tables`                         | `True`: the module exports `OWNED_TABLES` and `due_scope`; the first pass is due when an owned table has no row for a namespace in scope.                                                                                                                                                                    |
+| `needs_llm`                            | `True`: the work it exists for needs a server-side LLM. Under `LOOM_LLM_PROVIDER=none` the row still starts, and the supervisor runs and records none of its passes, its steps that call no model included, and looks again within a minute; `workers.status` reads it `disabled_reason: "llm_disabled"`.    |
+| `starts_while`                         | A `Settings` method, by name, that starts the row also while its `enabled` flag is off: the flag waits for a change the supervisor, which reads the flags only when it starts, would miss until a restart (`conflict_resolver`: `conflict_resolver_waits_for_llm`).                                          |
 
 **Boot stagger.** Without a first-pass hook, the first pass waits `crc32(name) % interval`. A daily worker on processes that live hours may then never run, so declare what it fills:
 
@@ -118,7 +120,9 @@ OWNED_TABLES = (OwnedTable("loom.qa_item_embeddings", namespace_column="namespac
 def due_scope() -> list[tuple[str, str]]: ...  # the (org, namespace) pairs this worker fills
 ```
 
-That is `server/tracker/workers/embed.py`'s declaration. The check is one statement per table, bounded by `FIRST_PASS_DUE_TIMEOUT_SECONDS`. An unreadable table reads as due.
+That is `server/tracker/workers/embed.py`'s declaration. The check is one statement per table, bounded by `FIRST_PASS_DUE_TIMEOUT_SECONDS`. An unreadable table reads as due. A `needs_llm` worker held under `LOOM_LLM_PROVIDER=none` when it starts skips both the stagger and this check: it runs no pass then, and looks first within its held wait.
+
+**A pass that `none` reaches.** The supervisor starts no pass of a `needs_llm` worker under `LOOM_LLM_PROVIDER=none`, but a pass already running when it takes effect is the worker's to stop: take no further item once `settings.llm_disabled()` reads true, since a client the pass built before then still sends, and leave an item whose model step raised `LLMDisabledError` as it was, not marked done or failed and not given a wait, so it runs once an LLM is in force. When the pass ends while `none` still holds, the supervisor looks again within a minute, not after a longer interval, failed-leg retry or failure hold.
 
 ## 5. Understand where it runs
 
