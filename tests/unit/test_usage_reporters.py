@@ -154,8 +154,15 @@ def test_the_assistant_models_are_reported_by_the_answer_loop() -> None:
         assert declared_reporter(module, cls) == "server.assistant.app.agent"
 
 
-def test_the_local_llm_client_inherits_the_openai_reporter() -> None:
-    assert declared_reporter("server.llm.local", "LocalLLMClient") == "server.llm.billing"
+def test_the_clients_that_book_through_billed_are_reported_by_billing() -> None:
+    # LocalLLMClient inherits the OpenAI client's reporter.
+    for module, cls in (
+        ("server.llm.openai", "OpenAILLMClient"),
+        ("server.llm.local", "LocalLLMClient"),
+        ("server.llm.anthropic", "AnthropicLLMClient"),
+        ("server.llm.vertex", "VertexLLMClient"),
+    ):
+        assert declared_reporter(module, cls) == "server.llm.billing"
 
 
 def test_a_missing_or_silent_reporter_fails() -> None:

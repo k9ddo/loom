@@ -233,8 +233,9 @@ async def _post(url: str, payload: dict[str, Any], timeout_s: float) -> dict[str
 
 
 class VertexLLMClient:
-    # The module that reports this client's usage (usage meter).
-    usage_reporter: ClassVar[str] = "server.llm.vertex"
+    # The module that reports this client's usage (usage meter): each reply's tokens go
+    # through `Billed` (`_report`); a reply with no usage is charged here.
+    usage_reporter: ClassVar[str] = "server.llm.billing"
     provider = "vertex"
 
     def __init__(self, model: str) -> None:
