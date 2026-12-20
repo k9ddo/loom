@@ -253,7 +253,7 @@ def copy_back(
             for i in range(0, len(parts), cap)
         ]
     for w, p in statements:
-        ch.command(tr.copy_sql(src, dst, cols, w), parameters=p, settings=tr.CONSISTENT)
+        tr.insert_bound(ch, tr.copy_sql(src, dst, cols, w), p, tr.CONSISTENT)
 
 
 def disk_refusal(table_bytes: int, free_bytes: float | None) -> str:

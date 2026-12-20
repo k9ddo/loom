@@ -65,13 +65,18 @@ def run(
 
 
 class Client:
-    """A clickhouse-connect client's `query` and `command` over clickhouse-local kept under
-    `path`, in the database `loom`, which the tools' client connects to."""
+    """The `query` and `command` of a clickhouse-connect client, over clickhouse-local kept
+    under `path`, in the database `loom`, which the tools' client connects to."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
 
     def query(self, sql: str, parameters: Any = None, settings: Any = None) -> SimpleNamespace:
+        """The rows `sql` returns, as JSON values (a UUID, a datetime or a FixedString as a
+        string), or none for an INSERT, which the driver also sends through `query`."""
+        if sql.lstrip().startswith("INSERT"):
+            self.command(sql, parameters)
+            return SimpleNamespace(result_rows=[])
         found = run(["USE loom"], sql, parameters, path=self.path)
         return SimpleNamespace(result_rows=[tuple(r.values()) for r in found])
 

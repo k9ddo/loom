@@ -1088,11 +1088,11 @@ class VectorRebuild:
         keys = self.q(diverged, join_use_nulls=0)
         types = tr.column_types(tr.columns(self.ch, self.t), key) if keys else []
         for where, params in tr.keys_in(key, types, keys):
-            self.cmd(
+            tr.insert_bound(
+                self.ch,
                 f"INSERT INTO loom.{self.twin} {sel} FROM loom.{self.t} WHERE {where}",
-                parameters=params,
-                **self.codec_on(),
-                max_execution_time=self.a.statement_timeout_s,
+                params,
+                {**self.codec_on(), "max_execution_time": self.a.statement_timeout_s},
             )
         self.rows_copied += len(keys)
         return len(keys)

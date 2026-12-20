@@ -175,6 +175,7 @@ class _CH:
         self.queries: list[str] = []
         self.commands: list[str] = []
         self.parameters: list[Any] = []  # each command's
+        self.inserted_by_query: list[str] = []  # the INSERTs sent through `query`
         # The old keys the rollback's read finds newer in the copy; an INSERT naming keys
         # copies them unless `newer_stays`.
         self.newer: list[tuple[Any, ...]] = []
@@ -185,6 +186,10 @@ class _CH:
         self.uuids = iter(f"u{i}" for i in range(100))
 
     def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Result:
+        if sql.startswith("INSERT"):  # a copy back, which binds its keys in the body
+            self.inserted_by_query.append(" ".join(sql.split()))
+            self.command(sql, parameters, settings)
+            return _Result([])
         self.queries.append(sql)
         p = parameters or {}
         name = str(p.get("t", ""))
@@ -730,6 +735,7 @@ def test_a_rollback_copies_back_the_keys_its_copy_holds_newer(capsys: Any) -> No
         "tuple(org, namespace, name) IN {keys:Array(Tuple(String, String, String))}"
     )
     assert all(c.endswith(bound) for c in by_key)
+    assert [c for c in ch.inserted_by_query if c in by_key] == by_key
     sent = [ch.parameters[i] for i, c in enumerate(ch.commands) if c in by_key]
     assert sent == [{"keys": newer[:1]}, {"keys": newer[1:]}]
 

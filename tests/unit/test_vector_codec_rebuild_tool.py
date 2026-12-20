@@ -64,6 +64,7 @@ class _CH:
         self.sequence: list[str] = []  # every query and command, in order
         self.query_settings: list[tuple[str, dict[str, Any]]] = []
         self.params: list[dict[str, Any]] = []  # each query's parameters, in order
+        self.inserted_by_query: list[tuple[str, dict[str, Any]]] = []  # with parameters
         self.behind: set[str] = set()  # tables the replica answering a read has not caught up
         self.no_probes = False  # the probe read finds no full-length vector
         self.twin_hits = 20  # of the exact read's 20 rows, the ones the twin's codes keep
@@ -71,6 +72,10 @@ class _CH:
         self.versions = ["26.9.18.11"]  # one replica's version each
 
     def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _R:
+        if sql.startswith("INSERT"):  # a repair, which binds its keys in the body
+            self.inserted_by_query.append((" ".join(sql.split()), dict(parameters or {})))
+            self.command(sql, parameters, settings)
+            return _R([])
         self.queries.append(sql)
         self.sequence.append(sql)
         self.query_settings.append((sql, dict(settings or {})))
@@ -751,19 +756,16 @@ def test_a_granularity_rebuild_reports_and_checks_the_granularity(capsys: Any) -
 
 def test_a_repair_binds_the_diverged_keys() -> None:
     """The keys come back to the client and each INSERT binds them by their columns'
-    types: an `IN (subquery)` INSERT runs the subquery on other replicas, which a user
-    without cluster-wide grants is refused."""
-    job = vcr.VectorRebuild(
-        _CH(memory_chunks=_live()),
-        vcr.parse(["--table", "memory_chunks", "--columns", "embedding"]),
-    )
+    types, sent through `query`, which carries a long parameter in the request body: an
+    `IN (subquery)` INSERT runs the subquery on other replicas, which a user without
+    cluster-wide grants is refused."""
+    ch = _CH(memory_chunks=_live())
+    job = vcr.VectorRebuild(ch, vcr.parse(["--table", "memory_chunks", "--columns", "embedding"]))
     assert job.codec == settings()  # read before `q` below answers only keys
-    sent: list[tuple[str, Any]] = []
     keys = [("o", f"n{i}") for i in range(501)]
     job.q = lambda sql, **_: keys  # type: ignore[method-assign]
-    job.cmd = lambda sql, parameters=None, **_: sent.append((sql, parameters))  # type: ignore[method-assign]
     assert job.repair_into("SELECT *", "created_at", ["org", "namespace"]) == 501
-    ((sql, params),) = sent
+    ((sql, params),) = ch.inserted_by_query
     assert sql.endswith("WHERE tuple(org, namespace) IN {keys:Array(Tuple(T, T))}")
     assert params == {"keys": keys}
 
