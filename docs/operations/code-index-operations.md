@@ -494,10 +494,10 @@ docker exec loom-workers loom code backfill-prs --namespace code-myrepo --org ac
   `--workers 1` below 16 CPUs. It stays at one with `local:qwen3-0.6b`, whatever the
   run embeds: the model already runs one inference at a time on every CPU, and each
   worker would hold another copy of it. With `local:arctic-m-v2`, whatever the run
-  embeds, it is at most the copies of the model (2.25 GB each, that peak less its
-  streams, rounded up) that the memory still free holds once the streams' activations
-  are set aside, one stream per CPU at 110 MB however many workers share them: 2 workers
-  on 32 CPUs with 8 GiB free, 4 with 12 GiB.
+  embeds, it is at most the copies of the model (2.25 GB each: a worker's 3.1 GB peak
+  above, less its 8 streams at 110 MB, rounded up) that the memory still free holds once
+  the streams' activations are set aside, one stream per CPU at 110 MB however many
+  workers share them: 2 workers on 32 CPUs with 8 GiB free, 4 with 12 GiB.
   It stays at one where free memory cannot be read (no `/proc/meminfo` and
   no cgroup memory limit, as on a host that is not Linux): nothing there says a second
   worker fits, so `--workers N` or the setting names the count. It stays at one when a

@@ -53,9 +53,10 @@ class Listing:
 
 @dataclass(frozen=True)
 class Footprint:
-    """The memory a process embedding with a model holds, in bytes, as measured."""
+    """The memory to count for a process embedding with a model, in bytes, from a measured one."""
 
-    # The process with the model loaded.
+    # The process with the model loaded, and what it grows to beside its streams while it
+    # embeds.
     loaded: int
     # What each one-thread stream adds while it embeds a text at the input limit.
     stream: int
