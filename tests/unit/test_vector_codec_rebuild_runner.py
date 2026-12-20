@@ -101,16 +101,6 @@ def test_the_twin_create_asks_for_suspicious_codecs_only_when_chained() -> None:
     assert statement_settings(chained, settings("on", "on")) == {}
 
 
-def test_sql_literal_renders_datetime_versions_as_todatetime() -> None:
-    import datetime as dt
-
-    assert (
-        vcr.sql_literal(dt.datetime(2026, 9, 13, 18, 7, 27)) == "toDateTime('2026-09-13 18:07:27')"
-    )
-    assert vcr.sql_literal("abc'd") == "'abc\\'d'"  # single-quoted with the quote escaped
-    assert vcr.sql_literal(42) == "42"
-
-
 def test_rows_settled_tolerates_half_a_percent_only() -> None:
     # A fresh SharedMergeTree twin can read a few percent fewer rows under FINAL seconds
     # after the copy than the source it matches later; the runner retries the count

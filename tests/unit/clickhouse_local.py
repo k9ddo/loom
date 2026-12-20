@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 from clickhouse_connect.driver.binding import bind_query, format_bind_value
 
@@ -62,6 +62,21 @@ def run(
     `{name:Type}` parameters are bound by type, as the server binds them, so a parameter
     whose type does not fit its column fails or matches what it would in production."""
     return _output(setup, sql, params, path=path, fmt="JSONEachRow")
+
+
+class Client:
+    """A clickhouse-connect client's `query` and `command` over clickhouse-local kept under
+    `path`, in the database `loom`, which the tools' client connects to."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> SimpleNamespace:
+        found = run(["USE loom"], sql, parameters, path=self.path)
+        return SimpleNamespace(result_rows=[tuple(r.values()) for r in found])
+
+    def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
+        run(["USE loom", stmt], "SELECT 1", parameters, path=self.path)
 
 
 def _args(bound: dict[str, str]) -> list[str]:

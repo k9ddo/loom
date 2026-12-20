@@ -120,9 +120,7 @@ from server.core.schema.table_rebuild import (
     REFUSED,
     UNCONFIRMED,
     Aborted,
-    keys_in,
     log,
-    sql_literal,
 )
 from server.core.schema.vector_codec_ddl import (
     CHAIN_SETTING,
@@ -529,8 +527,8 @@ class VectorRebuild:
             ).result_rows
         )
 
-    def cmd(self, sql: str, **st: Any) -> None:
-        self.ch.command(sql, settings=st or None)
+    def cmd(self, sql: str, parameters: dict[str, Any] | None = None, **st: Any) -> None:
+        self.ch.command(sql, parameters=parameters, settings=st or None)
 
     def q_drained(self, sql: str, tables: list[str], **st: Any) -> list[Any]:
         """The rows of `sql`, which reads `tables`. On a ReplicatedMergeTree the same
@@ -1040,23 +1038,30 @@ class VectorRebuild:
         reads that find them and the INSERT each run under `limit_s` seconds. The rows at
         `dst`'s highest version are copied again: another key written later at that version
         is among them, and a row copied twice collapses under the `FINAL` every check reads
-        with."""
+        with. How many rows, those copied again included."""
+        params: dict[str, Any] | None = None
         if version:
             above = self.q(f"SELECT max({version}) FROM loom.{dst}", max_execution_time=limit_s)[0][
                 0
             ]
             if above is None:
                 return 0
-            cond = f"{version} >= {sql_literal(above)}"
+            (vtype,) = tr.column_types(tr.columns(self.ch, src), [version])
+            cond, params = f"{version} >= {{above:{vtype}}}", {"above": above}
         else:
             ident = ", ".join(key)
             cond = f"({ident}) NOT IN (SELECT {ident} FROM loom.{dst})"
         n = int(
-            self.q(f"SELECT count() FROM loom.{src} WHERE {cond}", max_execution_time=limit_s)[0][0]
+            self.q(
+                f"SELECT count() FROM loom.{src} WHERE {cond}",
+                parameters=params,
+                max_execution_time=limit_s,
+            )[0][0]
         )
         if n:
             self.cmd(
                 f"INSERT INTO loom.{dst} {sel} FROM loom.{src} WHERE {cond}",
+                parameters=params,
                 **self.codec_on(),
                 **self.reads,
                 max_execution_time=limit_s,
@@ -1067,11 +1072,11 @@ class VectorRebuild:
     def repair_into(self, sel: str, version: str | None, key: list[str]) -> int:
         """Copy the live table's rows for every key the twin lacks or holds at an older
         version; a key that differs only by content or row count is left for the gate to
-        fail. `delta_into` takes the rows above the twin's highest version, which misses a row
-        written during a long copy with a version below a row the copy already took. The
-        keys come back to the client and each INSERT names them as literals: on a shared
-        cluster an `IN (subquery)` INSERT runs the subquery on other replicas, which a
-        user without cluster-wide grants is refused."""
+        fail. `delta_into` takes the rows at or above the twin's highest version, which misses
+        a row written during a long copy with a version below a row the copy already took.
+        The keys come back to the client and each INSERT binds a batch of them
+        (`tr.keys_in`): on a shared cluster an `IN (subquery)` INSERT runs the subquery on
+        other replicas, which a user without cluster-wide grants is refused."""
         ident, fin = ", ".join(key), self.fin
         vsel = f", {version}" if version else ""
         newer = f"s.{version} > t.{version} OR t.__present = 0" if version else "t.__present = 0"
@@ -1081,9 +1086,11 @@ class VectorRebuild:
             f"USING ({ident}) WHERE {newer}"
         )
         keys = self.q(diverged, join_use_nulls=0)
-        for where in keys_in(key, keys):
+        types = tr.column_types(tr.columns(self.ch, self.t), key) if keys else []
+        for where, params in tr.keys_in(key, types, keys):
             self.cmd(
                 f"INSERT INTO loom.{self.twin} {sel} FROM loom.{self.t} WHERE {where}",
+                parameters=params,
                 **self.codec_on(),
                 max_execution_time=self.a.statement_timeout_s,
             )
@@ -1245,7 +1252,11 @@ class VectorRebuild:
             log("GATE FAILED: the twin is short of rows")
             return GATE_FAILED
         limit = self.a.statement_timeout_s
-        log("delta-1 rows into twin:", self.delta_into(self.twin, self.t, sel, version, key, limit))
+        at = " (at or above its highest version)" if version else ""
+        log(
+            f"delta-1 rows into twin{at}:",
+            self.delta_into(self.twin, self.t, sel, version, key, limit),
+        )
         cons = self.twin_consistent(version, key)
         log("consistency (mismatched, source_only, twin_only):", cons)
         if cons[0] or cons[1]:
@@ -1520,11 +1531,12 @@ class VectorRebuild:
         # coded arrays to its plain Array column).
         cols = ", ".join(f"`{c}`" for c in tr.insertable_columns(self.ch, self.t))
         sel = f"({cols}) SELECT {cols}"
+        at = " (at or above the old table's highest version)" if version else ""
         for i in range(2):  # the second pass: writes in flight at the exchange
             if i:
                 time.sleep(self.a.settle_s)
             n = self.delta_into(self.t, self.pre, sel, version, key, COPY_EXECUTION_TIME_S)
-            log("rows copied back:", n)
+            log(f"rows copied back{at}:", n)
         try:
             self.cmd(f"SYSTEM START MERGES loom.{self.t}")
         except Exception as e:  # noqa: BLE001 - merges resume on the next restart anyway

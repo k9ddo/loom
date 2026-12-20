@@ -511,11 +511,12 @@ line's `next` carries the step.
 | After a rollback, a change only the new-layout copy holds, or a mutation on it since its creation                                                                                    | keep both tables and inspect the difference by hand                                                                                                         |
 | The checks could not run: a failed drain or sync, a read past the timeout, or a replica that has not caught up                                                                       | fix the grant, connect directly to one replica, or raise `--statement-timeout-s`, and rerun the action that refused (`--drop-pre-rebuild`, or `--rollback`) |
 
-`--rollback` copies back only the rows the old table lacks: on a table with a version
-column, the versions above the old table's highest, and on `chunks`, which has none, the
-keys the old table lacks. A lightweight `UPDATE` or `DELETE` or an erasure tombstone on
-the live table keeps its key and version, and a version written below the old table's
-highest is never copied back, so `--rollback` would lose such a change. It runs the
+`--rollback` copies back only the rows the old table may lack: on a table with a version
+column, the versions at or above the old table's highest (a row it holds already collapses
+with its copy), and on `chunks`, which has none, the keys the old table lacks. A
+lightweight `UPDATE` or `DELETE` or an erasure tombstone on the live table below that
+version keeps its key and version, and a version written below the old table's highest is
+never copied back, so `--rollback` would lose such a change. It runs the
 checks above before its exchange and refuses (exit 3), exchanging nothing, on every
 finding whose next step is not `--rollback`. It starts the
 old table's merges again, so an unfinished mutation on the rollback copy applies after

@@ -41,19 +41,17 @@ install decided.
 from __future__ import annotations
 
 import contextlib
-import datetime as _dt
-import decimal
 import json
 import re
 import signal
 import time
-import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from server.core import ch_params
 from server.core.paths import MIGRATIONS_DIR
 from server.core.schema.journal import sorted_migrations, split_statements
 from server.core.schema.vector_codec_ddl import (
@@ -222,58 +220,27 @@ def live_layout(ch: Any, table: str) -> Layout | None:
     return Layout(str(rows[0][0]), str(rows[0][1])) if rows else None
 
 
-def sql_literal(v: Any) -> str:
-    """A value of a sort key or a version column as a ClickHouse literal for a WHERE: a
-    string, bytes (a FixedString, which the driver returns as bytes), a number, a bool, a
-    UUID, a date or a datetime to the microsecond; TypeError for any other value, None
-    included. Pure."""
-    if isinstance(v, _dt.datetime):
-        if v.microsecond:
-            return f"toDateTime64('{v:%Y-%m-%d %H:%M:%S.%f}', 6)"
-        return f"toDateTime('{v:%Y-%m-%d %H:%M:%S}')"
-    if isinstance(v, _dt.date):
-        return f"toDate('{v:%Y-%m-%d}')"
-    if isinstance(v, str):  # repr() may pick double quotes, which ClickHouse reads as an identifier
-        return "'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'"
-    if isinstance(v, bytes):
-        return "'" + "".join(f"\\x{b:02x}" for b in v) + "'"
-    if isinstance(v, uuid.UUID):
-        return f"toUUID('{v}')"
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, int | float | decimal.Decimal):
-        return str(v)
-    raise TypeError(f"no ClickHouse literal for a {type(v).__name__}")
+def column_types(cols: Mapping[str, tuple[Any, ...]], names: Sequence[str]) -> list[str]:
+    """The ClickHouse type of each of `names` in `cols` (as `columns` returns them), for a
+    parameter that binds their values. Every Loom sort key and version names columns;
+    RuntimeError for an expression. Pure."""
+    missing = [n for n in names if n.strip("`") not in cols]
+    if missing:
+        raise RuntimeError(f"{missing} name no column of the table: no type to bind")
+    return [str(cols[n.strip("`")][0]) for n in names]
 
 
-# Keys per INSERT that names them as literals: on a shared cluster an `IN (subquery)`
-# INSERT runs the subquery on other replicas, which a user without cluster-wide grants is
-# refused, so the keys come back to the client first.
-REPAIR_BATCH = 500
-# Bytes of key literals per INSERT: ClickHouse parses at most `max_query_size` (256 KiB by
-# default) of a statement's text, which 500 keys with long paths can pass.
-REPAIR_BYTES = 128 * 1024
-
-
-def keys_in(key: list[str], keys: Iterable[Iterable[Any]]) -> list[str]:
-    """`(<key>) IN (...)` conditions naming `keys` as literals (`sql_literal`), at most
-    `REPAIR_BATCH` keys and `REPAIR_BYTES` bytes of UTF-8 literals to each, or one key
-    longer than that alone. Pure."""
-    head = f"({', '.join(key)}) IN ("
-    out: list[str] = []
-    batch: list[str] = []
-    size = 0
-    for k in keys:
-        lit = "(" + ", ".join(sql_literal(v) for v in k) + ")"
-        n = len(lit.encode())  # `max_query_size` counts bytes
-        if batch and (len(batch) == REPAIR_BATCH or size + n > REPAIR_BYTES):
-            out.append(head + ", ".join(batch) + ")")
-            batch, size = [], 0
-        batch.append(lit)
-        size += n + 2
-    if batch:
-        out.append(head + ", ".join(batch) + ")")
-    return out
+def keys_in(
+    key: Sequence[str], types: Sequence[str], keys: Sequence[Sequence[Any]]
+) -> list[tuple[str, dict[str, Any]]]:
+    """A condition `tuple(<key>) IN {keys:Array(Tuple(<types>))}` and its parameter for
+    each part of `keys` one form field carries (`ch_params.chunks`), or a key longer than
+    that alone. The keys come back to the client first: on a shared cluster an
+    `IN (subquery)` INSERT runs the subquery on other replicas, which a user without
+    cluster-wide grants is refused. The driver writes each value as its declared type
+    reads it: a DateTime64 to its fraction, a FixedString's bytes escaped. Pure."""
+    cond = f"tuple({', '.join(key)}) IN {{keys:Array(Tuple({', '.join(types)}))}}"
+    return [(cond, {"keys": part}) for part in ch_params.chunks([tuple(k) for k in keys])]
 
 
 def copy_sql(src: str, dst: str, cols: Iterable[str], where: str = "") -> str:

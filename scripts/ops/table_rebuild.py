@@ -745,11 +745,14 @@ class Rebuild:
         """Copy into the live table, the old layout again, the rows of each old key the
         new-layout copy holds at a newer version, or the live table lacks: a row written
         after the swap below the floor, as an edge that `memory.move` carries to a new key
-        keeps its `created_at`. The keys come back first and each INSERT names a batch of
+        keeps its `created_at`. The keys come back first and each INSERT binds a batch of
         them (`tr.keys_in`). How many keys."""
         keys = self.q(newer_sql(self.t, self.pre, key, self.version_int))
-        for where in tr.keys_in(key, keys):
-            copy_back(self.ch, self.pre, self.t, partition_key, where)
+        if not keys:
+            return 0
+        types = tr.column_types(tr.columns(self.ch, self.t), key)
+        for where, params in tr.keys_in(key, types, keys):
+            copy_back(self.ch, self.pre, self.t, partition_key, where, params)
         return len(keys)
 
     def drop_pre(self) -> int:

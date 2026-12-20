@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from clickhouse_connect.driver.binding import format_bind_value
 
+from server.core.ch_params import FIELD_BYTES
 from server.core.schema import migrate as _migrate
 from server.core.schema import table_rebuild as tr
 from server.core.schema import vector_codec_ddl
@@ -423,48 +425,35 @@ def test_the_swap_flushes_the_async_queue_only_where_one_runs(
 
 
 @pytest.mark.parametrize("char", ["x", "語"])
-def test_a_key_list_is_split_by_count_and_by_bytes(char: str) -> None:
-    """At most `REPAIR_BATCH` keys and `REPAIR_BYTES` bytes of UTF-8 literals to a condition,
-    so each statement stays inside ClickHouse's `max_query_size`, which counts bytes (a CJK
-    character takes three); a key longer than that alone."""
-    many = tr.keys_in(["k"], [(i,) for i in range(tr.REPAIR_BATCH + 1)])
-    assert len(many) == 2 and many[1] == f"(k) IN (({tr.REPAIR_BATCH}))"
+def test_a_key_list_is_bound_in_parts_one_form_field_carries(char: str) -> None:
+    """Each condition binds as many keys as one form field carries, counted in bytes of
+    their rendering (a CJK character takes three), so no part passes ClickHouse's
+    `http_max_field_value_size`; a key longer than that goes alone."""
+    ((cond, params),) = tr.keys_in(["o", "id"], ["String", "UUID"], [("o", uuid.UUID(int=1))])
+    assert cond == "tuple(o, id) IN {keys:Array(Tuple(String, UUID))}"
+    assert params == {"keys": [("o", uuid.UUID(int=1))]}
     width = len(char.encode())
-    long = char * (tr.REPAIR_BYTES // 2 // width - 10)
-    split = tr.keys_in(["k"], [(long,)] * 3)
-    assert [c.count(long) for c in split] == [2, 1]
-    assert all(len(c.encode()) <= tr.REPAIR_BYTES + len("(k) IN ()") for c in split)
-    huge = char * (tr.REPAIR_BYTES // width + 1)
-    assert len(tr.keys_in(["k"], [(huge,), ("a",)])) == 2
-    assert tr.keys_in(["o", "id"], [("o", uuid.UUID(int=1))]) == [
-        "(o, id) IN (('o', toUUID('00000000-0000-0000-0000-000000000001')))"
-    ]
+    long = char * (FIELD_BYTES // 2 // width - 10)
+    parts = tr.keys_in(["k"], ["String"], [(long,)] * 3)
+    assert [len(p["keys"]) for _, p in parts] == [2, 1]
+    assert all(len(format_bind_value(p["keys"]).encode()) <= FIELD_BYTES for _, p in parts)
+    huge = char * (FIELD_BYTES // width + 1)
+    assert len(tr.keys_in(["k"], ["String"], [(huge,), ("a",)])) == 2
 
 
-def test_a_literal_names_each_type_a_sort_key_holds_and_refuses_others() -> None:
-    """A date, a datetime to the microsecond, a bool, bytes (a FixedString) and a UUID each
-    read back as their value; a value with no literal, None among them, refuses instead of
-    naming something else."""
-    when = datetime.datetime(2026, 1, 2, 3, 4, 5)
-    assert tr.sql_literal(when) == "toDateTime('2026-01-02 03:04:05')"
-    assert tr.sql_literal(when.replace(microsecond=123000)) == (
-        "toDateTime64('2026-01-02 03:04:05.123000', 6)"
-    )
-    assert tr.sql_literal(datetime.date(2026, 1, 2)) == "toDate('2026-01-02')"
-    assert tr.sql_literal(True) == "true" and tr.sql_literal(7) == "7"
-    assert tr.sql_literal(b"a'\\\xff") == "'\\x61\\x27\\x5c\\xff'"
-    assert tr.sql_literal(uuid.UUID(int=1)) == "toUUID('00000000-0000-0000-0000-000000000001')"
-    for value in (None, [1], object()):
-        with pytest.raises(TypeError, match="no ClickHouse literal"):
-            tr.sql_literal(value)
+def test_a_key_binds_its_columns_types_and_refuses_an_expression() -> None:
+    cols = {"o": ("LowCardinality(String)", "", "", ""), "id": ("UUID", "", "", "")}
+    assert tr.column_types(cols, ["o", "`id`"]) == ["LowCardinality(String)", "UUID"]
+    with pytest.raises(RuntimeError, match="name no column"):
+        tr.column_types(cols, ["o", "cityHash64(id)"])
 
 
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
-def test_the_literals_of_a_key_match_its_rows() -> None:
-    """Each literal `keys_in` writes matches the row it names in ClickHouse: a Date, a
-    DateTime64(3) with its milliseconds, a Bool, a UUID, a string with a quote and a
-    FixedString as the driver returns it, bytes padded with NULs (`memory_chunks` sorts by
-    one)."""
+def test_the_bound_keys_match_their_rows() -> None:
+    """Keys bound by their columns' types match the rows they name in ClickHouse, given as
+    the driver returns them: a Date, a DateTime64(3) with its milliseconds, a Bool, a
+    UUID, a string with a quote and a FixedString as bytes padded with NULs
+    (`memory_chunks` sorts by one)."""
     key = ["d", "ts", "b", "id", "s", "h"]
     row = (
         datetime.date(2026, 1, 2),
@@ -484,5 +473,7 @@ def test_the_literals_of_a_key_match_its_rows() -> None:
         "('2026-01-02', '2026-01-02 03:04:05.123', true, "
         "'00000000-0000-0000-0000-000000000001', 'it\\'s', 'its')",
     ]
-    (where,) = tr.keys_in(key, [row])
-    assert run(setup, f"SELECT count() AS n FROM loom.t WHERE {where}") == [{"n": 1}]
+    found = run(setup, "SELECT name, type FROM system.columns WHERE table = 't'")
+    types = tr.column_types({r["name"]: (r["type"],) for r in found}, key)
+    ((where, params),) = tr.keys_in(key, types, [row])
+    assert run(setup, f"SELECT count() AS n FROM loom.t WHERE {where}", params) == [{"n": 1}]

@@ -17,9 +17,10 @@ from typing import Any
 import pytest
 
 from scripts.ops import table_rebuild as tool
+from server.core.ch_params import FIELD_BYTES
 from server.core.paths import REPO_ROOT
 from server.core.schema import table_rebuild as tr
-from tests.unit.clickhouse_local import CLICKHOUSE, ddl, run
+from tests.unit.clickhouse_local import CLICKHOUSE, Client, ddl, run
 
 
 def test_batches_cover_a_part_in_offset_ranges() -> None:
@@ -57,21 +58,6 @@ def test_the_rollback_reads_the_keys_its_copy_holds_newer() -> None:
     assert sorted(r["k"] for r in run(setup, sql)) == ["b", "m", "z"]
 
 
-class _Local:
-    """The reads and statements `copy_back` sends, over clickhouse-local kept under `path`,
-    in the database `loom`, which the tool's client connects to."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-
-    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Result:
-        found = run(["USE loom"], sql, parameters, path=self.path)
-        return _Result([tuple(r.values()) for r in found])
-
-    def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
-        run(["USE loom", stmt], "SELECT 1", parameters, path=self.path)
-
-
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
 def test_a_rollback_copies_back_to_a_layout_partitioned_by_namespace(tmp_path: Path) -> None:
     """Before migration 165 `code_chunks` is partitioned by org and namespace, and ClickHouse
@@ -94,7 +80,7 @@ def test_a_rollback_copies_back_to_a_layout_partitioned_by_namespace(tmp_path: P
             f"concat('n', toString(number)), 'm', 'p', generateUUIDv4(), {v} FROM numbers(101)"
         )
 
-    ch, src, dst = _Local(tmp_path), "code_chunks_pre_rebuild", "code_chunks"
+    ch, src, dst = Client(tmp_path), "code_chunks_pre_rebuild", "code_chunks"
     run([old, copy, rows(10), rows(3)], "SELECT 1", path=tmp_path)
     at = f"{version} >= {{v:UInt64}}"
     with pytest.raises(AssertionError, match="TOO_MANY_PARTS"):  # as one INSERT
@@ -106,8 +92,9 @@ def test_a_rollback_copies_back_to_a_layout_partitioned_by_namespace(tmp_path: P
     # The rows below the floor, under keys the live table lacks; the driver reads a UUID.
     keys = [(*k[:4], uuid.UUID(k[4])) for k in ch.query(newer).result_rows]
     assert len(keys) == 101
-    for where in tr.keys_in(key, keys):
-        tool.copy_back(ch, src, dst, live.partition_key, where)
+    types = tr.column_types(tr.columns(ch, dst), key)
+    for where, params in tr.keys_in(key, types, keys):
+        tool.copy_back(ch, src, dst, live.partition_key, where, params)
     assert ch.query(newer).result_rows == []
     assert ch.query(f"SELECT count() FROM loom.{dst}").result_rows == [(202,)]
 
@@ -165,7 +152,12 @@ def test_counts_agree_only_within_the_rows_written_since_the_pass() -> None:
 
 OLD = tr.Layout("org, namespace, name", "")
 NEW = tr.Layout("org, namespace, path, facet_kind, name, ordinal", "")
-COLS = [("org", "String", "", "", ""), ("version", "UInt64", "", "", "")]
+COLS = [
+    ("org", "String", "", "", ""),
+    ("namespace", "String", "", "", ""),
+    ("name", "String", "", "", ""),
+    ("version", "UInt64", "", "", ""),
+]
 
 
 class _Result:
@@ -261,7 +253,7 @@ class _CH:
         elif s.startswith("RENAME TABLE"):
             self.t[words[4]] = self.t.pop(words[2])
         elif s.startswith("INSERT INTO"):
-            if ") IN ((" in s and not self.newer_stays:
+            if " IN {keys:" in s and not self.newer_stays:
                 self.newer = []
             dst, src = words[2], s.split("FROM loom.", 1)[1].split()[0]
             self.t[dst]["rows"] = max(self.t[dst]["rows"], self.t[src]["rows"])
@@ -721,19 +713,25 @@ def test_the_copy_back_takes_the_rows_from_the_old_tables_version_at_the_exchang
 
 def test_a_rollback_copies_back_the_keys_its_copy_holds_newer(capsys: Any) -> None:
     """A key the copy holds newer than the live table comes back after the floor copies,
-    named as a literal in batches; the rollback reads again and logs `ROLLED BACK:` once
-    none is left."""
+    bound by its columns' types in as many INSERTs as one form field each carries; the
+    rollback reads again and logs `ROLLED BACK:` once none is left."""
     ch = _CH(**_rolled_back_tables())
-    ch.newer = [("o", "n", "it's"), *(("o", "n", f"k{i}") for i in range(tr.REPAIR_BATCH))]
+    wide = "x" * (FIELD_BYTES // 2)
+    newer = [("o", "n", wide), ("o", "n", wide + "y"), ("o", "n", "it's")]
+    ch.newer = list(newer)
     assert _run(ch, "--rollback", "--yes") == tool.OK
     out = capsys.readouterr().out
-    assert f"keys the copy held newer, copied back: {tr.REPAIR_BATCH + 1}" in out
+    assert "keys the copy held newer, copied back: 3" in out
     assert "ROLLED BACK:" in out
     floor, *by_key = _copies_back(ch)[1:]
     assert ">= {v:UInt64}" in floor and len(by_key) == 2
-    named = "FROM loom.code_test_facets_pre_rebuild WHERE (org, namespace, name) IN "
-    assert named + "(('o', 'n', 'it\\'s'), ('o', 'n', 'k0'), " in by_key[0]
-    assert by_key[1].endswith(named + f"(('o', 'n', 'k{tr.REPAIR_BATCH - 1}'))")
+    bound = (
+        "FROM loom.code_test_facets_pre_rebuild WHERE "
+        "tuple(org, namespace, name) IN {keys:Array(Tuple(String, String, String))}"
+    )
+    assert all(c.endswith(bound) for c in by_key)
+    sent = [ch.parameters[i] for i, c in enumerate(ch.commands) if c in by_key]
+    assert sent == [{"keys": newer[:1]}, {"keys": newer[1:]}]
 
 
 def test_a_rollback_names_at_most_a_hundred_partitions_to_an_insert(capsys: Any) -> None:

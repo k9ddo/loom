@@ -17,7 +17,7 @@ from scripts.ops import vector_codec_rebuild as vcr
 from server.core.schema import table_rebuild as tr
 from server.core.schema.vector_codec_ddl import CODEC_SETTINGS_SQL
 from server.settings import settings as loom_settings
-from tests.unit.clickhouse_local import CLICKHOUSE, run
+from tests.unit.clickhouse_local import CLICKHOUSE, Client, run
 from tests.unit.codec_states import SENT, STATES, USABLE, codec_rows, settings
 
 ARRAY = """CREATE TABLE loom.memory_chunks
@@ -100,6 +100,8 @@ class _CH:
             return _R([(f"h{i}", v) for i, v in enumerate(self.versions)])
         if "FROM system.replication_queue" in sql:  # the grant probe
             return _R([(0,)])
+        if sql == tr.COLUMNS_SQL:  # the columns, with the types the key's binding names
+            return _R([(c, "T", "", "", "") for c in ("org", "namespace", "created_at")])
         if "system.replicas" in sql or "compression_codec FROM" in sql:
             return _R([])
         if "version(), hostName()" in sql:
@@ -747,25 +749,23 @@ def test_a_granularity_rebuild_reports_and_checks_the_granularity(capsys: Any) -
     assert _run(ch, "--index-granularity", "64", "--yes") == tr.OK and _writes(ch) == []
 
 
-def test_a_repair_names_the_diverged_keys_as_literals() -> None:
-    """The keys come back to the client and each INSERT lists them: an `IN (subquery)`
-    INSERT runs the subquery on other replicas, which a user without cluster-wide
-    grants is refused."""
-    import uuid
-
-    assert tr.sql_literal(uuid.UUID(int=1)) == "toUUID('00000000-0000-0000-0000-000000000001')"
-    assert tr.sql_literal("o'k") == "'o\\'k'" and tr.sql_literal(7) == "7"
+def test_a_repair_binds_the_diverged_keys() -> None:
+    """The keys come back to the client and each INSERT binds them by their columns'
+    types: an `IN (subquery)` INSERT runs the subquery on other replicas, which a user
+    without cluster-wide grants is refused."""
     job = vcr.VectorRebuild(
         _CH(memory_chunks=_live()),
         vcr.parse(["--table", "memory_chunks", "--columns", "embedding"]),
     )
     assert job.codec == settings()  # read before `q` below answers only keys
-    cmds: list[str] = []
-    job.q = lambda sql, **_: [("o", "n")] * (tr.REPAIR_BATCH + 1)  # type: ignore[method-assign]
-    job.cmd = lambda sql, **_: cmds.append(sql)  # type: ignore[method-assign]
-    n = job.repair_into("SELECT *", "created_at", ["org", "namespace"])
-    assert n == tr.REPAIR_BATCH + 1 and len(cmds) == 2
-    assert all("IN (('o', 'n')" in c and "SELECT" not in c.split(" IN ", 1)[1] for c in cmds)
+    sent: list[tuple[str, Any]] = []
+    keys = [("o", f"n{i}") for i in range(501)]
+    job.q = lambda sql, **_: keys  # type: ignore[method-assign]
+    job.cmd = lambda sql, parameters=None, **_: sent.append((sql, parameters))  # type: ignore[method-assign]
+    assert job.repair_into("SELECT *", "created_at", ["org", "namespace"]) == 501
+    ((sql, params),) = sent
+    assert sql.endswith("WHERE tuple(org, namespace) IN {keys:Array(Tuple(T, T))}")
+    assert params == {"keys": keys}
 
 
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
@@ -794,16 +794,17 @@ def test_a_delta_copies_another_key_written_at_the_highest_version_it_holds(
         _CH(memory_chunks=_live()),
         vcr.parse(["--table", "memory_chunks", "--columns", "embedding"]),
     )
-    assert job.codec == settings()  # read before `q` below answers from clickhouse-local
+    assert job.codec == settings()  # read before the client below answers
+    job.ch = local = Client(tmp_path)
 
-    def q(sql: str, **_: Any) -> list[tuple[Any, ...]]:
-        rows = [tuple(r.values()) for r in run([], sql, path=tmp_path)]
+    def q(sql: str, parameters: Any = None, **_: Any) -> list[tuple[Any, ...]]:
+        rows = local.query(sql, parameters).result_rows
         if sql.startswith("SELECT max("):  # the driver returns a DateTime64 as a datetime
             return [(datetime.datetime.fromisoformat(rows[0][0]),)]
         return rows
 
     job.q = q  # type: ignore[method-assign]
-    job.cmd = lambda sql, **_: run([sql], "SELECT 1", path=tmp_path)  # type: ignore[method-assign]
+    job.cmd = lambda sql, parameters=None, **_: local.command(sql, parameters)  # type: ignore[method-assign]
     sel = "(org, id, ts) SELECT org, id, ts"
     assert job.delta_into("dst", "src", sel, "ts", ["org", "id"], 60) == 2
     held = run([], "SELECT id FROM loom.dst FINAL ORDER BY id", path=tmp_path)
@@ -999,7 +1000,7 @@ def test_the_statement_timeout_caps_the_gate_reads_and_stays_within_the_read_tim
     ch = _CH(memory_chunks=_live())
     ch.cons_first = [(1, 0, 0)]
     assert _run(ch, "--statement-timeout-s", "60", "--yes") == tr.OK
-    repairs = [st for s, st in ch.sent if "WHERE (org, namespace) IN" in s]
+    repairs = [st for s, st in ch.sent if "WHERE tuple(org, namespace) IN" in s]
     assert repairs and all(st["max_execution_time"] == 60 for st in repairs)
     for needle in (
         "system.mutations",
