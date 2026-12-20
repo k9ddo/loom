@@ -1304,7 +1304,10 @@ def test_a_symlinked_settings_file_is_edited_where_it_points(
     kept.parent.mkdir()
     kept.write_bytes(b"# mine\r\nOPENAI_API_KEY=sk-mine\r\nLOOM_LLM_PROVIDER=openai\r\n")
     data.mkdir()
-    (data / lite.SETTINGS_FILE).symlink_to(kept)
+    try:
+        (data / lite.SETTINGS_FILE).symlink_to(kept)
+    except (OSError, NotImplementedError) as e:  # Windows without the privilege
+        pytest.skip(f"no symlink on this system: {e}")
     checked: list[Path] = []
     monkeypatch.setattr(lite, "_check_private", checked.append)
     _lite(monkeypatch, data, health=[None, _UP], local_llm="ollama")
@@ -1360,7 +1363,8 @@ def test_a_settings_file_lite_cannot_write_stops_the_start(
     assert (started, code) == ([], 2)
     path = target.resolve()
     out, err = capsys.readouterr()
-    assert err == f"✗ cannot write {path}: [Errno 13] Permission denied: '{path}'\n"
+    # The error names the path as its repr, a Windows path's backslashes doubled.
+    assert err == f"✗ cannot write {path}: [Errno 13] Permission denied: {str(path)!r}\n"
     assert local_llm_preset.CHOSEN.format(model=MODEL) not in out
     assert target.read_text() == "OPENAI_API_KEY=sk-mine\n"
 
