@@ -1664,6 +1664,67 @@ async def test_a_search_retry_after_its_bound_takes_the_vector_its_cancelled_try
 
 
 @pytest.mark.asyncio
+async def test_a_search_retry_joins_the_inference_its_cancelled_try_left_queued(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Searches that arrive together: another org's query holds the query lane, so the
+    bound cancels a search's first try with its inference still waiting its turn. The
+    retry joins that inference instead of queueing a second one behind it."""
+    from server.embedding.bound import bounded_embed
+
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.5)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        _as_org("acme")
+        work: dict[str, object] = {}
+        search = asyncio.create_task(bounded_embed(e, "where is the config", work))
+        await _until(lambda: work.get("embed_timeouts") == 1, "the first try is cancelled")
+        assert len(queries) == 2 and not search.done()
+    finally:
+        _HeldQuery.release.set()
+    assert await search == await blocker == [1.0, 0.0]
+    assert len(queries) == 2, "the retry joined the inference its try left queued"
+    assert _HeldQuery.calls[1:] == [["q: what holds the lane"], ["q: where is the config"]]
+
+
+@pytest.mark.asyncio
+async def test_a_queued_inference_whose_callers_all_left_does_not_run(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another org's query holds the query lane while one search fails at its last try
+    (503 `EMBED_TIMEOUT`) and another's client goes away. Neither leaves its inference for
+    the lane to run once it is free, so a later search waits for no one's."""
+    from server.core.errors import EmbedTimeoutError
+    from server.embedding.bound import bounded_embed
+
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.05)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        _as_org("acme")
+        with pytest.raises(EmbedTimeoutError):
+            await bounded_embed(e, "a search that gives up", {})
+        gone = asyncio.create_task(e.embed("a search whose client left"))
+        await _until(lambda: len(queries) == 3, "the second search's query is queued")
+        gone.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await gone
+    finally:
+        _HeldQuery.release.set()
+    assert await blocker == [1.0, 0.0]
+    assert await e.embed("a later search") == [1.0, 0.0]
+    assert _HeldQuery.calls[1:] == [["q: what holds the lane"], ["q: a later search"]]
+    assert not e._lane_flights
+
+
+@pytest.mark.asyncio
 async def test_two_orgs_sending_one_query_get_an_inference_each(_held_query) -> None:
     """The query lane shares an inference within an org only, as the query cache does: an
     org whose query another org has on the lane waits its own turn, so its time never says

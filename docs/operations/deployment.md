@@ -1109,9 +1109,10 @@ the square of the input.
   leaves about 60 English words, and runs it on a second thread beside that inference,
   sharing the process's threads with it: a search does not wait behind a document that
   any request of the process sends. A try cancelled at its bound leaves its query's
-  inference running, and the search's retry takes that inference's vector instead of
-  queueing a second inference behind it. In a bare process the query adds under 0.05 GB
-  to the 0.9 GB above.
+  inference running or waiting its turn, and the search's retry takes that inference's
+  vector instead of queueing a second inference behind it. The query of a search that
+  failed at its last try, or whose client went away, does not run when its turn comes.
+  In a bare process the query adds under 0.05 GB to the 0.9 GB above.
 - **A query's time beside a long text.** Beside a 2048-token text at 4 threads, a query
   of 30 tokens took 0.6 to 1.1 s and one of 96 tokens 1.0 to 1.5 s (2.0 s at 2 threads,
   and 2.1 s at 1 thread with a core to itself, as long as with no text beside it), where
@@ -1130,20 +1131,22 @@ the square of the input.
   wait for it counts in the try's bound, so searches that arrive together on one process
   queue there: to serve several at once, run more processes on more CPUs
   (`LOOM_WEB_WORKERS` divides the container's CPUs between its processes) or more
-  replicas. A retry after the bound waits only for the rest of the inference its
-  cancelled try started, and takes its vector. In the chart's default
+  replicas. A retry after the bound takes the vector of the inference its cancelled try
+  queued: it waits for the queries ahead of that inference and for the inference
+  itself, not for a second one behind it. In the chart's default
   (`workers.enabled: false`) the web pod that leads the workers runs the workers child
   beside its server processes, each process with its own session on the pod's CPUs, so a
   search's query shares the CPUs with the child's document inferences. On 4 Arm CPUs,
   with one server process and the workers child each embedding a long text in windows
   of 90% of the input limit with `local:qwen3-0.6b` (4 threads each, so 8 ONNX threads
   on the 4 CPUs), a search took 3.3 to 5 s. Sent one at a time, 4 of 30 searches failed
-  at the 2.5 s bound, the slowest after 5.35 s, and none at a bound of 4 s, the slowest
-  answering after 4.95 s. Sent one a second, each queued behind the ones before it on
-  the query thread: 29 of 30 failed at 2.5 s, the slowest after 5.16 s, and 28 of 30 at
-  4 s and at 5 s. To keep that pod's searches within the bound, set `workers.enabled` to
-  move the workers to pods of their own, give the web pods more CPUs, or, where searches
-  arrive one at a time, raise `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`.
+  at the 2.5 s bound, each after 5.1 to 5.16 s, and the slowest answer took 5.35 s; at a
+  bound of 4 s none failed, the slowest answering after 4.95 s. Sent one a second, each
+  queued behind the ones before it on the query thread: 29 of 30 failed at 2.5 s, the
+  slowest after 5.16 s, and 28 of 30 at 4 s and at 5 s. To keep that pod's searches
+  within the bound, set `workers.enabled` to move the workers to pods of their own, give
+  the web pods more CPUs, or, where searches arrive one at a time, raise
+  `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`.
 - **Legs that cut a search's query.** Every leg that embeds a search's query cuts it the
   same way, inside that bound or not: `memory.search` and `knowledge.search`, the memory,
   knowledge, conversations and profile sections of `loom_search`, `context.pack` and

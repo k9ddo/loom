@@ -21,9 +21,10 @@ A model with a token budget per inference (`PinnedModel.max_batch_tokens`) has i
 split to fit it and runs one inference at a time in the process, on a thread of its own
 (`_inference_executor`), since its activations grow with the square of the input. A query
 within its query lane runs on a second thread beside it (`PinnedModel.query_lane_tokens`),
-and the callers of one org that send the same query while it runs share its inference
-(`_on_query_lane`): a search's retry after its bound cancelled a try takes the vector of
-the inference that try started, instead of queueing a second one behind it.
+and the callers of one org that send the same query while it waits or runs share its
+inference (`_on_query_lane`): a search's retry after its bound cancelled a try takes the
+vector of the inference that try started, instead of queueing a second one behind it. An
+inference whose callers have all gone by its turn does not run.
 
 Outside the backfill's one-thread streams (`share_cpus`), which embed each text alone, a
 model pinned with `PinnedModel.serial_batches` embeds its document batches one at a time in
@@ -180,6 +181,20 @@ class _QueryTokens:
         return self._embedder.count_tokens(self._embedder.query_prefix + query_text(text))
 
 
+class _LaneFlight:
+    """A query-lane inference its callers share (`_on_query_lane`), and how many of them
+    await it, under the embedder's `_lane_guard`."""
+
+    def __init__(self, future: Future[list[float]]) -> None:
+        self.future = future
+        self.waiters = 0
+
+
+class _Unwanted(Exception):
+    """A query-lane inference whose callers all left before its turn: it does not run, and
+    no caller is left to read this."""
+
+
 class LocalEmbedder:
     """Synchronous ONNX inference off the event loop, on every thread the process has
     (`onnx_threads`): one inference call per embed (fastembed batches within it), or one
@@ -223,7 +238,7 @@ class LocalEmbedder:
         )
         # The query-lane inferences in flight (`_on_query_lane`), by org and text sent,
         # under `_lane_guard`.
-        self._lane_flights: dict[tuple[str, str], Future[list[float]]] = {}
+        self._lane_flights: dict[tuple[str, str], _LaneFlight] = {}
         self._lane_guard = threading.Lock()
         self._tok: _Tokenizer | None = None
         self._tok_lock = threading.Lock()
@@ -494,17 +509,19 @@ class LocalEmbedder:
     ) -> list[float]:
         """The vector of one query, as sent (its prefix on), from an inference on the query
         `lane`, shared by the callers of the request's org that send the same text while it
-        runs. Each awaits it through `asyncio.shield`, as `_ensure_loaded` shares a load, so
-        a caller cancelled while it waits, as a search's bound cancels a try, leaves it
-        running: the try's retry takes its vector, where a second inference would queue
-        behind it on the lane's one thread and leave the retry the rest of the first plus a
-        whole one within its own bound. So the inference runs even when its last caller is
-        cancelled before it starts: that retry follows at once and wants that vector, and
-        a query within the lane is one short inference. A failure raises in every caller
+        waits its turn or runs. Each awaits it through `asyncio.shield`, as `_ensure_loaded`
+        shares a load, so a caller cancelled while it waits, as a search's bound cancels a
+        try, leaves it in place: the try's retry joins it at once and takes its vector,
+        where a second inference would queue behind it on the lane's one thread and leave
+        the retry the rest of the first plus a whole one within its own bound. An inference
+        whose callers have all gone when its turn comes (a search that failed at its last
+        try, a client that left) does not run, so failed searches leave the lane no work,
+        and a caller that comes after that starts another. A failure raises in every caller
         waiting on it, and the next call sends the text again.
 
         Keyed by org as the query cache and its flights are, so a search's time never tells
-        one org of another's query; a call with no org (a worker, a rebuild) shares none."""
+        one org of another's query; a call with no org (a worker, a rebuild) shares none,
+        and its cancel drops its inference while it waits its turn."""
 
         def infer() -> list[float]:
             (vector,) = _unit_vectors(embedder, [text], 1)
@@ -514,16 +531,30 @@ class LocalEmbedder:
             return await asyncio.get_running_loop().run_in_executor(lane, infer)
         key = (org, text)
 
+        def turn() -> list[float]:
+            # The key holds this flight until it ends: it is stored with the submit, under
+            # the guard this takes first.
+            with self._lane_guard:
+                if not self._lane_flights[key].waiters:
+                    del self._lane_flights[key]
+                    raise _Unwanted
+            return infer()
+
         def landed(done: Future[list[float]]) -> None:
             with self._lane_guard:
-                if self._lane_flights.get(key) is done:
+                if (current := self._lane_flights.get(key)) and current.future is done:
                     del self._lane_flights[key]
 
         with self._lane_guard:
             flight = self._lane_flights.get(key)
             started = flight is None
             if flight is None:
-                flight = self._lane_flights[key] = lane.submit(infer)
+                flight = self._lane_flights[key] = _LaneFlight(lane.submit(turn))
+            flight.waiters += 1
         if started:  # outside the guard: a finished flight runs `landed` here and now
-            flight.add_done_callback(landed)
-        return await asyncio.shield(asyncio.wrap_future(flight))
+            flight.future.add_done_callback(landed)
+        try:
+            return await asyncio.shield(asyncio.wrap_future(flight.future))
+        finally:
+            with self._lane_guard:
+                flight.waiters -= 1
