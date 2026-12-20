@@ -577,6 +577,33 @@ def test_a_re_send_cut_again_teaches_nothing_also_when_retried(monkeypatch, fail
     assert traits.traits("a-thinking-model").reserve == 2 * traits.STARVED_FLOOR
 
 
+@pytest.mark.usefixtures("no_retry_wait")
+def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(monkeypatch) -> None:
+    """The retry of a failed re-send learns the model's output limit from a 400 and is
+    rebuilt at the first send's cap (100 plus the reserve the cut taught), so it no longer
+    carries the re-send's room: cut, it is re-sent at the room left under that limit."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
+    limit = {
+        "error": {
+            "message": "max_tokens is too large: 16484. This model supports at most 8192 "
+            "completion tokens, whereas you provided 16484."
+        }
+    }
+    replies = [
+        _Resp(200, _content("", "length", _usage(40, 100, 100))),
+        httpx.ConnectError("connection reset"),
+        _Resp(400, limit),
+        _Resp(200, _content("", "length", _usage(40, 300, 300))),
+        _Resp(200, _content("ok", "stop", _usage(40, 7, 5))),
+    ]
+    sent, (result,) = _complete_results("a-thinking-model", monkeypatch, replies)
+    assert [s["max_tokens"] for s in sent] == [100, 16484, 16484, 100 + 2 * 100, 8192]
+    assert (result.text, result.stop_reason) == ("ok", "stop")
+    assert (result.tokens_in, result.tokens_out) == (120, 407)
+
+
 def test_a_starved_reply_whose_re_send_is_refused_is_still_booked(monkeypatch) -> None:
     """The call raises the refusal, and the starved reply it was billed for is one ledger
     entry and the span's usage and cost."""

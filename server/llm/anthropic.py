@@ -343,7 +343,8 @@ class AnthropicLLMClient:
         model refused re-sends the call without it, and a reply that thinking starved is
         re-sent once with room, unless its request already had as much as a re-send gets
         (traits.starved_cap). A retry after a failed re-send sends the re-send again, and
-        its reply is read as the re-send's: cut again, it ends the call."""
+        its reply is read as the re-send's: cut again, it ends the call. A 400 rebuilds the
+        request at the first send's cap, so a retry it rebuilds is read as a first send."""
         from server.settings import settings
 
         client = _http_client()
@@ -352,7 +353,8 @@ class AnthropicLLMClient:
         key = await gateway.bearer(self._api_key, root)  # an outage is the provider's
         # `billed` lives outside the retries: a reply read before a retried failure was
         # billed too, and is booked once. So does `resent`: a retry of the re-send is
-        # still the re-send, whose reply teaches only the count it reports.
+        # still the re-send, whose reply teaches only the count it reports, until a 400
+        # rebuilds it.
         resent = False
         async for attempt in retrying(self.provider):
             with attempt:
@@ -366,6 +368,8 @@ class AnthropicLLMClient:
                     if refused == _SCHEMA_REJECTED:
                         schema = None  # the directive still names it
                     payload = _payload(self.model, system, user, max_tokens, temperature, schema)
+                    # At the first send's cap, without the re-send's room.
+                    resent = False
                     r = await _post(client, self.model, key, payload, who)
                 _raise_for_status(r, "anthropic:messages")
                 data: dict[str, Any] = r.json()

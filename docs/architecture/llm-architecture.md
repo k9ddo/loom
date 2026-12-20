@@ -533,13 +533,15 @@ traits once per model per process:
   whatever reserve the cut request carried, so no request asks for more; a cut request
   that already carried the whole ceiling is not re-sent. A re-sent reply cut again ends
   the call and teaches only the reasoning count it reports, also when a retry after a
-  failed re-send reads it. When the cut reply reports no reasoning tokens but showed
-  reasoning (a block it opened with `<think>`, a `reasoning` or `reasoning_content`
-  field, a Responses reasoning item, thinking blocks), it is taken to have spent the
-  whole cap it was sent with, as is a 400 that says the cap ran out before the reply
-  finished: the reserve becomes twice that cap (at least 2,048 tokens), so each such cut
-  doubles the room up to the ceiling. A reply cut with nothing to show, such as a run of
-  whitespace, is re-sent but teaches nothing.
+  failed re-send reads it. A 400 that teaches the retry a trait, such as the model's
+  output limit, rebuilds it at the first send's cap, without the re-send's room: it is
+  read as a first send, so a cut reply to it is re-sent under the same rule. When the cut
+  reply reports no reasoning tokens but showed reasoning (a block it opened with
+  `<think>`, a `reasoning` or `reasoning_content` field, a Responses reasoning item,
+  thinking blocks), it is taken to have spent the whole cap it was sent with, as is a 400
+  that says the cap ran out before the reply finished: the reserve becomes twice that cap
+  (at least 2,048 tokens), so each such cut doubles the room up to the ceiling. A reply
+  cut with nothing to show, such as a run of whitespace, is re-sent but teaches nothing.
 
 On a local server the lowest effort, `none`, is the thinking switch, on the servers and
 versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)
@@ -952,11 +954,11 @@ long-context threshold (`_LONG_CONTEXT`, cached input counted) bills every token
 tier's multiples of those rates. A reply that reasoning starved and its re-send are two
 requests: the `openai`, `local`, Anthropic and Vertex AI clients report each at its own
 prompt's rates, also when the re-send failed and a retry sent it again, and the call's
-`LLMResult` counts the tokens of both. A result a fallback model answered counts that
-model's tokens alone; the primary's billed replies are in the ledger. Each reply is
-reported as it is read, before the call sends again: an assistant answer's tool budget
-settles a charge on the latest send, so each reply settles the send that bought it. A
-call that fails after a billed reply, because its re-send was refused or ran out of
+`LLMResult` counts the tokens of every billed reply. A result a fallback model answered
+counts that model's tokens alone; the primary's billed replies are in the ledger. Each
+reply is reported as it is read, before the call sends again: an assistant answer's tool
+budget settles a charge on the latest send, so each reply settles the send that bought
+it. A call that fails after a billed reply, because its re-send was refused or ran out of
 retries, has already reported that reply. A generation span's cost is the sum of the
 ledger rows of the requests it covers, also on a call that failed. An unlisted model
 contributes a zero cost estimate and logs one warning. Missing embedding usage also
