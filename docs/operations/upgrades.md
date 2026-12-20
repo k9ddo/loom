@@ -2121,7 +2121,7 @@ Before rolling back to a build without `loom instance absorb`, wait for every ab
 end (`instance.transfer.list` names each with kind `absorb`), then delete their records: a
 previous build's `instance.transfer.list` answers 500 on one, and its worker runs a queued
 one as an upload. `instance.transfer.delete` keeps each record until its TTL, so remove
-them outright ([rolling upgrades](../architecture/rolling-upgrades.md), rule 565). Under
+them outright ([rolling upgrades](../architecture/rolling-upgrades.md), rule 572). Under
 the ClickHouse memory authority:
 
 ```sql

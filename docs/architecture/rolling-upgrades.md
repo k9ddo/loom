@@ -11931,34 +11931,42 @@ in ClickHouse as before.
      gate checks the assignment refusal, its reason, the capability and N-1's
      `ignored_args` (`access_lists_wait_for_the_fleet`).
 
-565. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
-     the columns `source` and `sealed` on `loom.instance_transfers`, migration
-     `307_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `134_absorb_copies.sql`; the transfer kind `absorb`; the op
-     `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
-     rows name their columns, so the two new columns take their empty defaults. N-1's
-     `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
-     `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
-     replica, in every deployment sharing the database, has a schema version below 307, or
-     no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
-     absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
-     not serve. `loom deployment move` and `loom instance absorb` are N's commands: each
-     refuses stores whose migration ledgers differ from its own, a move copies with the
-     source stopped, and an absorb runs its last pass so. N's boot refuses stores a move
-     recorded as moved (`server/core/moved_away.py`); a build before N does not read that
-     record, so a moved deployment's old stores stay stopped. A source an absorb fenced
-     whole stays fenced only while it runs N or later: a build before N does not read the
-     record that fences it. The orgs an absorb suspended in a source that keeps others
-     stay refused by N-1 too, whose gate and workers refuse an org its org directory holds
-     suspended. N-1 reads an absorb's transfer as it reads its own: its list and get answer
-     500 on the kind, and its worker runs a queued one as an upload. So before a rollback,
-     wait for every absorb to end and delete its record, which `instance.transfer.delete`
-     keeps (as `deleted`, or as a `cancelled` job) until its TTL: under the ClickHouse
-     authority `DELETE FROM loom.instance_transfers WHERE kind = 'absorb'`, and
-     under the Postgres authority, where a transfer is a job (rule 304),
-     `DELETE FROM loom.jobs WHERE kind = 'instance_transfer' AND payload->>'kind' = 'absorb'`.
-     `tests/unit/test_instance_absorb_op.py` checks the refusal; the mixed-version gate
-     does not check this rule.
+565. **An org other than a token's own admits only a token issued after the person's
+     newest link, and a session ends at its refresh once its account names another
+     address** (`scim.refuses_auth` and `scim.refuses_subject`, on a cell that requires
+     SCIM provisioning; no migration, no stored form): on N an org other than a token's
+     own admits a name of the token only on a token issued after the newest link of the
+     password accounts of the name's person in the token's org and that link's margin,
+     read from `loom.sso_links.linked_at` in the store that holds the links (ClickHouse,
+     or Postgres under the Postgres authority), which every build writes. The margin is
+     one second, the clock skew of a cutoff, the 30 seconds within which a link's write
+     lands and the longer of `grant_cache_ttl_seconds` and the decision's deadline, 66
+     seconds by default. On N a refresh of a session
+     whose account no longer names the address it signed in with is refused and its
+     refresh token retired, so no build serves that token again. A call is answered by
+     the build of the replica it reaches, so both hold for every call once every replica
+     runs N. A token, a session and a refresh grant are the same on both builds, and the
+     decision is memoized per process and stored nowhere, so a rollback needs no step.
+     `tests/unit/test_scim_people.py` and
+     `tests/unit/test_org_decision_follows_the_person.py` check N's side; the
+     mixed-version gate does not check this rule.
+
+566. **A document's access list is stored only in a mirror**
+     (`308_access_lists_in_mirrors.sql`): N adds the CHECK constraint
+     `access_list_in_mirror_only` to `loom.documents`, which refuses an insert of a row
+     that holds an access list outside a mirror's name (code 469), and N's row builder
+     refuses such a row with 422 `access_list_not_in_mirror` before either authority's
+     store is written. N-1 runs on N's schema with the constraint and no insert of N-1
+     meets it: N-1 writes a list only on a mirrored source's turn, into its mirror, and
+     its row builder carries no list into another row. The migration runs only once no
+     live head in ClickHouse holds a list outside a mirror (`no_ordinary_access_lists`
+     in `server/core/schema/prechecks.py`), so neither build rewrites a head the
+     constraint refuses. ClickHouse checks no constraint on a mutation, so the erasure
+     and retention mutations of both builds run as before. A rollback keeps the
+     constraint, which N-1 never meets. `tests/unit/test_document_access_list_home.py`,
+     `tests/unit/test_ordinary_access_lists_refused.py` and
+     `tests/integration/test_document_store_constraints.py` check N's side; the
+     mixed-version gate's document writes from both builds run on N's schema.
 
 567. **In `login@host:path` the digits after the `:` are a part of the path** (no
      migration, no stored form): N reduces a remote or a reference written
@@ -12240,59 +12248,34 @@ in ClickHouse as before.
      `tests/unit/test_code_draft_doc.py` and `tests/unit/test_repo_ref.py` check N's
      side; the mixed-version gate does not check this rule.
 
-572. **Corrections are Postgres rows under the Postgres authority** (`loom.corrections`,
-     Postgres migration `134_corrections.sql`): under that authority N reads and writes
-     each correction as one Postgres row, its head, under the correction's claim, a
-     `leases` row, and with no write fence: an open is an insert, a change an update
-     conditional on the version it read, each in a transaction that holds the org's
-     corrections lock shared, which each page of the erasure step `pg_corrections.delete`
-     holds alone. N's first boot copies each correction's newest ClickHouse version there
-     (step `heads_copied:corrections`, rule 335) and writes the ClickHouse table no more:
-     its rows stay, frozen, and the corrections' ClickHouse erasure steps, which take no
-     fence there, still reach them. Run `loom migrate` before starting the servers: one
-     process copied about 3,600 corrections of 20 KB a second (80 MB a second) on
-     RAM-backed test stores, a deployment with many corrections copies for minutes, which
-     add to the full stop's outage, and a boot the startup probe kills goes on from the last
-     page it recorded. This ClickHouse query sizes the copy, high, since it counts the
-     versions not merged yet:
-
-     ```sql
-     SELECT sum(rows) AS rows, sum(data_uncompressed_bytes) AS bytes
-     FROM system.parts
-     WHERE active AND database = 'loom' AND table = 'corrections'
-     ```
-
-     An N-1 process would write ClickHouse versions N never reads; N is the first release
-     after 1.4, whose upgrade is a full stop, so no N-1 process runs beside N. Under the
-     ClickHouse authority N sends the statements N-1 sends. A rollback is the full stop's
-     restore: N-1 ignores the Postgres table and reads the frozen ClickHouse rows, without
-     what N wrote. `tests/unit/test_pg_corrections.py`,
-     `tests/unit/test_pg_correction_writes.py`, `tests/unit/test_pg_corrections_erasure.py`,
-     `tests/integration/test_pg_corrections_erasure.py` and
-     `tests/integration/test_pg_corrections_writes.py` check the paths; the mixed-version
-     gate does not check this rule.
-
-573. **Document writes screen secrets and hidden markup** (`309_document_screening.sql`;
-     `source_controls.SCREEN_MIGRATION`): the migration adds `knowledge_held_items`,
-     `knowledge_hold_key`, and `secret_policy` and `secret_allow_patterns` on
-     `knowledge_source_controls`. N screens every document write before it chunks or
-     embeds the text; N-1 screens none, so a document N-1 writes while both serve holds
-     its text as sent. N-1 rewrites a controls row without the two columns, which resets
-     them, so N changes a source's `secret_policy` or `secret_allow_patterns` only once
-     `machines.fleet_at` says every live replica runs the migration: until then
-     `knowledge.source.update` answers 503 `OVERLOADED` (`reason: "rollout_incomplete"`,
-     `retry_after_s` 30) and writes nothing; N-1 names both fields in `ignored_args`.
-     Until the gate N also writes nothing N-1 cannot read: `hold` masks as `redact`
-     does, no hidden span of the new reasons (`markup_comment`, `invisible_markup`,
-     `secret_held`) is stored, a residue the re-reads still find masks its whole line,
-     and a detector error refuses the write with 503 `OVERLOADED` (`screen_failed`,
-     retried) instead of holding the text. So no held row exists while N-1 serves, and
-     N-1's erasure, which does not know `knowledge_held_items`, never runs beside one. A
-     rollback leaves the tables and columns: N-1 serves a held chunk's placeholder text,
-     which holds no value, as a hidden chunk, embeds it on a rebuild, and resets a
-     source's secret policy on its next controls write.
-     `tests/unit/test_writes_screening.py` checks the gate; the mixed-version gate does
-     not check this rule.
+572. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+     the columns `source` and `sealed` on `loom.instance_transfers`, migration
+     `309_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
+     Postgres migration `134_absorb_copies.sql`; the transfer kind `absorb`; the op
+     `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
+     rows name their columns, so the two new columns take their empty defaults. N-1's
+     `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
+     `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
+     replica, in every deployment sharing the database, has a schema version below 309, or
+     no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
+     absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
+     not serve. `loom deployment move` and `loom instance absorb` are N's commands: each
+     refuses stores whose migration ledgers differ from its own, a move copies with the
+     source stopped, and an absorb runs its last pass so. N's boot refuses stores a move
+     recorded as moved (`server/core/moved_away.py`); a build before N does not read that
+     record, so a moved deployment's old stores stay stopped. A source an absorb fenced
+     whole stays fenced only while it runs N or later: a build before N does not read the
+     record that fences it. The orgs an absorb suspended in a source that keeps others
+     stay refused by N-1 too, whose gate and workers refuse an org its org directory holds
+     suspended. N-1 reads an absorb's transfer as it reads its own: its list and get answer
+     500 on the kind, and its worker runs a queued one as an upload. So before a rollback,
+     wait for every absorb to end and delete its record, which `instance.transfer.delete`
+     keeps (as `deleted`, or as a `cancelled` job) until its TTL: under the ClickHouse
+     authority `DELETE FROM loom.instance_transfers WHERE kind = 'absorb'`, and
+     under the Postgres authority, where a transfer is a job (rule 304),
+     `DELETE FROM loom.jobs WHERE kind = 'instance_transfer' AND payload->>'kind' = 'absorb'`.
+     `tests/unit/test_instance_absorb_op.py` checks the refusal; the mixed-version gate
+     does not check this rule.
 
 574. **A list's class and a source's `discover_org_wide`** (`310_discoverability_gate.sql`,
      no statement). N-1 reads an access list that holds `discoverability` as unread, so
