@@ -248,10 +248,10 @@ since the swap, which the steps would undo. `--history-checked` runs it: after a
 difference or an old-table cut once the old table's deletes are checked by hand from the
 query log, and with a cut live listing on the understanding that each live delete its
 `next:` line does not name is run again by hand after it. A listing cut while the steps
-run stops the run (exit 6): the live table's with that step, the old table's with its
-check by hand first. Another ALTER since the swap moves the new layout's metadata time
-with no column difference: the `next:` line names the time the check read from, and one
-later than the exchange time asks for the same check by hand.
+run stops the run (exit 6): the live table's with that step, the old table's naming its
+check by hand in place of the one on a condition. Another ALTER since the swap moves the
+new layout's metadata time with no column difference: the `next:` line names the time the
+check read from, and one later than the exchange time asks for the same check by hand.
 
 With a cut live listing, on a table with steps or without, a delete the old table took
 that the live table's listing does not name is named to run only if the query log shows
