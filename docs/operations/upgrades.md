@@ -780,22 +780,27 @@ Upgrading to the first release after 1.4 does not roll: it is
    live table lists as many finished mutations as it keeps, its listing may be cut: the
    stop then names the run again by hand of each delete the live table took since the
    exchange that its `next:` line does not name, and an old-table delete the listing does
-   not name only to run if the live table took no such statement.
+   not name only to run if the live table took no such statement, unless the old table had
+   not finished it when the steps began.
 
    A run interrupted after its exchange, before the check, leaves it to `--yes` again,
    which compares the old table from the new layout's metadata time: its creation, unless
    an ALTER since the swap moved it. On a table with steps it runs them again and names
    each delete the live table took since its creation too, which its `system.mutations`
-   listing starts at.
+   listing starts at. On a table without steps it checks the old table alone: run again by
+   hand each delete the live table took between the exchange time on the swapping run's
+   `swap:` line and the interruption.
 
-   The resume refuses when the two tables differ on a column, as after an ALTER that added,
-   dropped or changed one, or, with steps, while `system.mutations` may have dropped one
-   of the live table's deletes. `--history-checked` then runs it: after a column
-   difference once the old table's deletes are checked by hand, from the times on the
-   swapping run's `swap:` line (the server's, with the date), and with a cut listing on
-   the understanding that each live delete its `next:` line does not name is run again by
-   hand after it, as that line says. A listing cut while the steps run stops the run
-   (exit 6) with the same step.
+   The resume refuses when the two tables differ on a column, as after an ALTER that
+   added, dropped or changed one, or, with steps, while `system.mutations` may have
+   dropped one of the live table's deletes, or while the old table's listing may have
+   dropped one since the new layout's creation, as the rollback checks.
+   `--history-checked` then runs it: after a column difference or an old-table cut once
+   the old table's deletes are checked by hand, from the times on the swapping run's
+   `swap:` line (the server's, with the date), and with a cut listing on the understanding
+   that each live delete its `next:` line does not name is run again by hand after it, as
+   that line says. A listing cut while the steps run stops the run (exit 6) with the same
+   step.
 
    With a cut listing, on a table with steps or without, a delete the old table took that
    the live table's listing does not name is named to run only if the query log shows the
@@ -804,12 +809,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    `DELETE FROM`), unless the old table had not finished it when the steps began, which
    brought its rows back.
 
-   Another ALTER since the swap (an index, a setting, a TTL, a column's comment) moves
-   that time with no column difference, and the run does not refuse: its `next:` line
-   names the time it read from, and when that is later than the exchange time on the
-   `swap:` line, check by hand that each delete or update since the time that line says
-   its checks cover from is on both tables. On a table without steps, run again by hand
-   each delete the live table took between that exchange time and the interruption.
+   Another ALTER since the swap (an index, a setting, a TTL, a column's comment) moves the
+   new layout's metadata time with no column difference, and the run does not refuse: its
+   `next:` line names the time it read from, and when that is later than the exchange time
+   on the `swap:` line, check by hand that each delete or update since the time that line
+   says its checks cover from is on both tables.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

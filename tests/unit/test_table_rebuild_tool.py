@@ -894,7 +894,58 @@ def test_a_swap_whose_live_listing_may_be_cut_names_what_to_check_by_hand(
         f"brought: run again on loom.{name} each one this `next:` line does not name "
         f"({tool._QUERY_LOG}){tool._AGAIN}; "
     )
-    assert late in step
+    named = f"run `ALTER TABLE loom.{name} {_RAN}`" if stepped else asked
+    assert step.index(named) < step.index(late)
+
+
+def test_the_swap_reads_the_live_listing_before_it_checks_it_for_a_cut(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A listing checked for a cut before it is read could drop a delete between the two:
+    the check follows the last read of the live table's listing."""
+    calls: list[tuple[str, str]] = []
+    read, cut = tool.Rebuild.data_mutations, tool.Rebuild.history_cut
+
+    def reading(job: tool.Rebuild, name: str, *args: Any) -> Any:
+        calls.append(("read", name))
+        return read(job, name, *args)
+
+    def checking(job: tool.Rebuild, name: str, *args: Any) -> str:
+        calls.append(("cut", name))
+        return cut(job, name, *args)
+
+    monkeypatch.setattr(tool.Rebuild, "data_mutations", reading)
+    monkeypatch.setattr(tool.Rebuild, "history_cut", checking)
+    ch = _ErasedAtExchange([], [(_ERASED_THERE, 1)], code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == tool.TOUCHED
+    live = [what for what, name in calls if name == "code_test_facets"]
+    assert live[-3:] == ["read", "read", "cut"]
+
+
+def test_a_resume_whose_old_table_listing_may_be_cut_asks_for_the_check_by_hand(
+    capsys: Any,
+) -> None:
+    """The resume compares the old table's deletes since the new layout's creation from its
+    listing, as the rollback does: once that may be cut (a restart starts its stopped
+    merges again), a delete it took alone may go unnamed, so the run refuses until
+    `--history-checked` and names the check by hand. One kept from before that creation
+    shows none was dropped."""
+    live = "code_test_facets"
+    argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
+    ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
+    ch.t[f"{live}_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
+    ch.keep = 1
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.REFUSED
+    out = capsys.readouterr().out
+    assert f"REFUSED: loom.{live}_pre_rebuild lists 1 finished mutation(s)" in out
+    assert f"--table {live} --history-checked --yes`" in _next(out)
+    assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
+    assert _next(capsys.readouterr().out).startswith(
+        f"loom.{live}_pre_rebuild's listing may not name each delete it took: check by hand "
+        "that each delete or update since the time the swapping run's `swap:` line says"
+    )
+    ch.t[f"{live}_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1, 1)]
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.OK
 
 
 def test_a_delete_the_old_table_finishes_while_the_steps_run_is_named_to_run(
@@ -1373,7 +1424,9 @@ def test_a_cut_live_listing_names_an_old_table_s_delete_only_if_the_live_table_l
         live = "code_test_facets"
         argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
         ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
-        flags = ["--yes"]
+        # The old table lists as many finished mutations as it keeps, so its own listing
+        # may be cut too: checked by hand.
+        flags = ["--yes", "--history-checked"]
     finished = "(DELETE WHERE org = 'x')"
     # The old table's merges stop at the exchange: the purge stays unfinished there.
     ch.t[f"{live}_pre_rebuild"]["mutations"] = [(_ERASED, 0), (finished, 1)]
