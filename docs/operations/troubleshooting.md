@@ -209,11 +209,11 @@ lists the checks that prove a call reached the intended provider.
   `ANTHROPIC_API_KEY`) and the provider block in `.env`, then recreate the containers
   (`docker compose … up -d --force-recreate`); a hosted embedder without its key does not
   start at all ([the embedder needs a key](#the-server-refuses-to-start-the-embedder-needs-a-key)).
-  Setting a key alone does not
-  change a provider the `.env` pins to `fake`. On the local stack the vector width is
-  fixed when the tables are created, so switching from the fake embedder needs
-  `make down-all && make dev`. Rows embedded by the fake embedder need `loom reembed`.
-  Set `LOOM_REQUIRE_REAL_PROVIDERS=true` so this reads `status: degraded` next time.
+  Setting a key alone does not change a provider the `.env` pins to `fake`. On the local
+  stack the vector width is fixed when the tables are created, so switching from the fake
+  embedder needs `make down-all && make dev`. Rows embedded by the fake embedder need
+  `loom reembed`. Set `LOOM_REQUIRE_REAL_PROVIDERS=true` so this reads `status: degraded`
+  next time.
 
 ### The server refuses to start: the embedder needs a key
 

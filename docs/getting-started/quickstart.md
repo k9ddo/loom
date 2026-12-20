@@ -654,9 +654,10 @@ docker compose --project-directory "$HOME/.loom" exec loom loom code backfill --
 ```
 
 `backfill --embed` runs on the stock local embedder. Under a fake embedder (an `.env`
-that names `fake-ngram-*`) it refuses and exits; to try the wiring anyway, add `--allow-fake-embedder`. Choosing a model later in
-**Settings → Models & keys** re-embeds the code index; after an `.env` change it needs its
-own re-embedding, as [Models and keys](./models-and-keys.md) describes.
+that names `fake-ngram-*`) it refuses and exits; to try the wiring anyway, add
+`--allow-fake-embedder`. Choosing a model later in **Settings → Models & keys**
+re-embeds the code index; after an `.env` change it needs its own re-embedding, as
+[Models and keys](./models-and-keys.md) describes.
 
 In multi-user mode a listed repository has no maintainer, so without `"public":true` a
 reader's join request waits with nobody to approve it. After `loom code init`, give

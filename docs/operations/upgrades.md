@@ -447,8 +447,8 @@ Two ways through:
   Settings → Models & keys runs the provider rebuild, which embeds every store searched
   by meaning again under it, the `fake-ngram-<dim>` rows included
   ([rebuild staging](../architecture/provider-reconfiguration.md#rebuild-staging)): this
-  is the way that rebuilds every such store. The dashboard refuses an embedding change while a
-  vector table is not a local MergeTree table.
+  is the way that rebuilds every such store. The dashboard refuses an embedding change
+  while a vector table is not a local MergeTree table.
 
 A search by meaning reads only the vectors of the model it serves. After the first way,
 these rebuild the stores they cover
