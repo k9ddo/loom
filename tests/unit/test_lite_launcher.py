@@ -1873,6 +1873,8 @@ def test_a_ready_file_another_start_replaced_is_left_to_it(
     [
         ["--ephemeral", "--path", "kept"],
         ["--ephemeral", "--restore-cleanup"],
+        ["--ephemeral", "--move", "--to-clickhouse", "https://u@ch:8443"],
+        ["--ephemeral", "--export", "--out", "bundle"],
         ["--ephemeral", "service", "install"],
         ["--ready-file", "ready.json", "service", "install"],
         ["--stop-on-stdin-close", "service", "install"],
@@ -1885,7 +1887,8 @@ def test_an_ephemeral_start_names_no_directory_and_a_service_is_never_one(
 
     ran: list[argparse.Namespace] = []
     monkeypatch.setattr(lite, "run", lambda args: ran.append(args) or 0)
-    monkeypatch.setattr(lite, "restore_cleanup", lambda args: ran.append(args) or 0)
+    for mode in ("restore_cleanup", "move", "export"):
+        monkeypatch.setattr(lite, mode, lambda args: ran.append(args) or 0)
     monkeypatch.setattr(lite_service, "_manager", lambda: pytest.fail("a service was reached"))
     assert app.main(["lite", *argv]) == 2 and ran == []
     assert argv[0] in capsys.readouterr().err

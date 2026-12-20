@@ -246,8 +246,8 @@ side by side and none meets the Lite on `~/.loom/lite`.
   installation.
 - The start reads the environment and no `loom.env`: a new directory has none.
   `LOOM_ENV_FILE` names one to read. `LOOM_CHDB_PATH` is not read.
-- `--ephemeral` goes without `--path` and `--restore-cleanup`, so it removes only a
-  directory it made, and a service is never ephemeral.
+- `--ephemeral` goes without `--path`, `--restore-cleanup`, `--move` and `--export`,
+  so it removes only a directory it made, and a service is never ephemeral.
 - The local embedding model stays where every Lite reads it
   (`LOOM_LOCAL_EMBEDDING_MODEL_DIR`, `~/.loom/models`), so only the first start on a
   machine downloads it. A run with a home directory of its own sets that variable to a
