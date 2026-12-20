@@ -58,17 +58,11 @@ Python 3.12 or 3.13, and at least 4 GiB, are the design's floor. Platforms and b
 
 ## Moving to the full server
 
-Live memories, and documents with their originals, move from Loom Lite to the full server with `loom instance export` and `loom instance import`. Run the export with Lite stopped, under Lite's settings (`LOOM_STORAGE=chdb`, `LOOM_CHDB_PATH`, and `LOOM_ENV_FILE` for the data directory's `loom.env`), as a [restore](../operations/backup-and-recovery.md#restoring-lite) does for other commands on that directory. It writes the selected orgs into a new or empty directory:
+Stop Lite, then move its whole data directory onto a ClickHouse server with `loom lite --move`, under Lite's own settings and key. Every row moves, the code index included. It is a dry run until `--apply`, and `--to-postgres DSN` moves straight to ClickHouse with the Postgres memory authority:
 
 ```bash
-loom instance export --org <org> --out ./loom-bundle
+LOOM_MOVE_CH_PASSWORD=... \
+  loom lite --move --to-clickhouse https://default@abc123.us-east-1.aws.clickhouse.cloud --apply
 ```
 
-Repeat `--org` for another org. `--namespace` exports that memory namespace, and the accounts that own it or hold grants on it, instead of every memory namespace of the org (repeat it for another). On the full server, the import prints a plan and writes nothing until `--apply` and `--expect-plan` name the digest the plan printed:
-
-```bash
-loom instance import --bundle ./loom-bundle
-loom instance import --bundle ./loom-bundle --apply --expect-plan <digest>
-```
-
-The full server embeds the memories and documents it imports. The code index stays behind. Register the repositories the manifest lists, and the full server indexes them again. The flags, the map file and everything else the bundle leaves behind are in [moving orgs into another deployment](../operations/consolidation.md).
+At the end the move prints the settings that start Loom on the target in place of Lite's ([moving a deployment](../operations/deployment-moves.md#loom-lite-to-a-clickhouse-server)). To join a deployment that already serves other teams, move onto that deployment's type first, then merge the moved one in there. Deployments merge only within one type, so `loom lite --export --out DIR`, which writes Lite's orgs into a bundle, is for another Loom Lite ([moving orgs into another deployment](../operations/consolidation.md)).

@@ -202,9 +202,10 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   its grants there and drops it). With `--org`, `org.delete` on the source, which refuses
   until `LOOM_ORG_DELETE_GRACE_DAYS` (30 by default) after the cutover suspended the org
   there, or takes `immediate` with a `reason`, starts the erasure of their rows of the
-  org; until then revoke there the users whose grants name only that org. When the source shares this deployment's ClickHouse server, revoke a user
-  there before granting it here: the server's users are shared, and the revoke drops the
-  user whichever deployment granted it.
+  org; until then revoke there the users whose grants name only that org. When the source
+  shares this deployment's ClickHouse server, revoke a user there before granting it
+  here: the server's users are shared, and a revoke drops the user whichever deployment
+  granted it.
 - **The audit trail.** Each copied audit row keeps its time and hash; this deployment's
   audit verifier reports the windows they land in as late inserts, not as tampering.
 

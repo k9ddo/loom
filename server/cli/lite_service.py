@@ -23,15 +23,23 @@ from server.cli._paths import write_private
 _UNIT = "loom-lite.service"
 _TIMEOUT = int(lite._STOP_S) + 5
 _MANUAL = "Run clickhouse-loom-lite in a terminal to serve in the foreground."
-# `loom lite` flags of a start in the foreground, or of no start at all.
-_FOREGROUND_FLAGS = (
-    "open",
-    "apply",
-    "restore_cleanup",
-    "ephemeral",
-    "ready_file",
-    "stop_on_stdin_close",
-)
+# `loom lite` flags of a start in the foreground, or of a run that starts nothing (a
+# restore cleanup, a move, an export): a service runs none of them. By argparse name.
+_FOREGROUND_FLAGS = {
+    "open": "--open",
+    "apply": "--apply",
+    "restore_cleanup": "--restore-cleanup",
+    "ephemeral": "--ephemeral",
+    "ready_file": "--ready-file",
+    "stop_on_stdin_close": "--stop-on-stdin-close",
+    "move": "--move",
+    "to_clickhouse": "--to-clickhouse",
+    "to_postgres": "--to-postgres",
+    "export": "--export",
+    "out": "--out",
+    "orgs": "--org",
+    "namespaces": "--namespace",
+}
 
 
 class ServiceError(Exception):
@@ -367,9 +375,9 @@ def _manage(manager: _Manager, args: argparse.Namespace) -> int | _Config:
 
 def run(args: argparse.Namespace) -> int:
     lite._configure_output()
-    if any(getattr(args, flag) for flag in _FOREGROUND_FLAGS):
-        named = ", ".join(f"--{flag.replace('_', '-')}" for flag in _FOREGROUND_FLAGS)
-        print(f"Run service without {named}", file=sys.stderr)
+    given = [flag for name, flag in _FOREGROUND_FLAGS.items() if getattr(args, name)]
+    if given:
+        print(f"Run service without {', '.join(given)}", file=sys.stderr)
         return 2
     try:
         manager = _manager()

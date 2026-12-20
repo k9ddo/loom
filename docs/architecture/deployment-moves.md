@@ -138,8 +138,9 @@ decodes a row, so no datetime is read in the host's zone.
   several threads interleaves the parts: such a table is copied a source part at a time,
   in block order, each read on one thread and inserted as a part of its own
   (`move_ch.ordered_parts`), and its staging copy must also read as the source with
-  `FINAL`, by count and hash. One whose staging copy merged on arrival is checked by its
-  `FINAL` count instead.
+  `FINAL`, by count and hash. One whose staging copy merged on arrival holds fewer rows
+  than the source, and is checked by what a read with `FINAL` sees on both sides instead,
+  its rows and their hash.
 - **Refreshable views.** A server's views keep running through a move. One that folds
   what the source took last appends to the source's table, so the next pass copies that
   partition again, and the target's own views fold, from the target's copy of the base

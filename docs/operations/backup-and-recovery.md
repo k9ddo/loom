@@ -1221,9 +1221,9 @@ local embedding model in `~/.loom/models` does not: a start fetches it again.
 
 A directory copy is Lite's whole-state backup; the ClickHouse methods
 [above](#choosing-a-backup) need a server. `namespace.snapshot` copies one namespace
-through the API, `loom deployment move`, run with Lite stopped, moves the whole of it onto
-a ClickHouse server ([moving a deployment](deployment-moves.md)), and `loom instance
-export` and `import` move its orgs into a deployment that serves others
+through the API, `loom lite --move`, run with Lite stopped, moves the whole of it onto a
+ClickHouse server ([moving a deployment](deployment-moves.md)), and `loom lite --export`
+writes its orgs into a bundle that another Loom Lite merges in
 ([moving orgs](consolidation.md)).
 
 ### Restoring Lite

@@ -69,8 +69,8 @@ _OWN_PREFIXES = ("_restore_", "_move_", ".")
 ROLLBACK, TWIN = "rollback", "twin"
 
 # The ClickHouse engines whose rows collapse at a merge: a staging copy that merged
-# before its attach holds fewer rows than were written, and is checked by its FINAL
-# count instead.
+# before its attach holds fewer rows than were written, and is checked by what a read
+# with FINAL sees instead, its rows and their hash.
 _COLLAPSING = re.compile(r"(Replacing|Collapsing|Aggregating|Summing|Coalescing|Graphite)")
 
 # The target's insert: every row as written (no merge on insert, no block deduplication,
@@ -1107,7 +1107,7 @@ def create_staging(client: Any, database: str, table: str, run_id: str) -> str:
     # would not match. Best effort: it needs the SYSTEM STOP MERGES grant.
     try:
         client.command(f"SYSTEM STOP MERGES {staging}")
-    except Exception:  # noqa: BLE001 — without the grant the check reads FINAL counts
+    except Exception:  # noqa: BLE001 — without the grant the check compares FINAL reads
         pass
     return name
 

@@ -195,6 +195,9 @@ async def test_with_auth_on_a_token_that_does_not_wield_platform_admin_is_refuse
         (["lite", "--export"], "needs --out DIR"),
         (["lite", "--out", "b"], "go with --export"),
         (["lite", "--org", "dev"], "go with --export"),
+        (["lite", "--move", "--to-clickhouse", "https://h", "--open"], "a start that serves"),
+        (["lite", "--export", "--out", "b", "--ready-file", "r.json"], "a start that serves"),
+        (["lite", "--restore-cleanup", "--stop-on-stdin-close"], "a start that serves"),
     ],
 )
 def test_loom_lite_takes_each_mode_s_flags_only_with_that_mode(

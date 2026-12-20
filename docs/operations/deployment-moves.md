@@ -116,9 +116,9 @@ Then point the deployment at the printed settings (`LOOM_CH_HOST`, `LOOM_CH_PORT
 `LOOM_CH_USER`, `LOOM_CH_PASSWORD`, `LOOM_CH_SECURE`) and start it. A
 `LOOM_CH_ANALYST_HOST` names a second compute on the source's storage: the move's own
 steps run with it empty, and the printed settings say to clear it, or to name a compute
-on the target's storage. The root secret and
-the embedding model stay as they were: the target holds the deployment's published
-configuration, and a process with another one refuses to start.
+on the target's storage. The root secret and the embedding model stay as they were: the
+target holds the deployment's published configuration, and a process with another one
+refuses to start.
 
 ## Adding Postgres
 

@@ -118,6 +118,11 @@ def _lite_misplaced(args: argparse.Namespace) -> str:
         return "--to-clickhouse and --to-postgres go with --move"
     if (args.out or args.orgs or args.namespaces) and not args.export:
         return "--out, --org and --namespace go with --export"
+    if (args.open or args.ready_file or args.stop_on_stdin_close) and (
+        args.restore_cleanup or args.move or args.export
+    ):
+        # These runs serve nothing: no dashboard opens, no ready file is written.
+        return "--open, --ready-file and --stop-on-stdin-close go with a start that serves"
     return ""
 
 
