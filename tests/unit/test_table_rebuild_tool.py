@@ -10,7 +10,6 @@ import json
 import os
 import re
 import signal
-import time
 import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -109,9 +108,10 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
 ) -> None:
     """On clickhouse-local, a lightweight delete of namespace `gone` lands on the live table,
     the old layout, between the rollback's two floor copies, as an erasure's would. The
-    rollback finds it in `system.mutations` under the live table's name and stops before the
-    copy that would bring `gone` back. The next step it names, the delete on the copy too
-    and the resume, finishes the rollback with `gone` still gone."""
+    rollback finds it in `system.mutations` under the live table's name, absent from the
+    copy's, and stops before the copy that would bring `gone` back. The statements its next
+    step names put the delete on the copy and on the live table again, and the resume then
+    finds the two agree and finishes with `gone` still gone."""
     mig, data = tmp_path / "migrations", tmp_path / "ch"
     mig.mkdir()
     cols = "(`k` String, `ns` String, `v` UInt64)"
@@ -131,32 +131,32 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
         path=data,
     )
     ch = Client(data)
-    erase = "DELETE FROM loom.{} WHERE ns = 'gone'"
     pauses: list[float] = []
 
     def erased_meanwhile(s: float) -> None:  # the pause between the floor copies
         pauses.append(s)
-        ch.command(erase.format("e"))
+        ch.command("DELETE FROM loom.e WHERE ns = 'gone'")
 
     monkeypatch.setattr(tool.time, "sleep", erased_meanwhile)
     argv = ["--table", "e", "--settle-s", "0", "--migrations-dir", str(mig), "--rollback"]
     assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED and pauses == [0]
     out = capsys.readouterr().out
-    assert "(UPDATE _row_exists = 0 WHERE ns = 'gone') reached loom.e and not" in out
-    assert "loom.e_pre_rebuild holds 2 key(s) that loom.e lacks or holds older" in out
+    assert "1 delete(s) or update(s) ran on loom.e and not on loom.e_pre_rebuild" in out
 
     def keys(table: str) -> list[str]:
-        return [
-            str(r[0]) for r in ch.query(f"SELECT k FROM loom.{table} FINAL ORDER BY k").result_rows
-        ]
+        rows = ch.query(f"SELECT k FROM loom.{table} FINAL ORDER BY k").result_rows
+        return [str(r[0]) for r in rows]
 
     assert (keys("e"), keys("e_pre_rebuild")) == (["a", "d"], ["a", "b", "c", "d"])
     step = _next(out)
-    assert step.endswith("--table e --rollback --since 1 --yes`")
+    statements = re.findall(r"run `([^`]+)`", step)
+    assert statements == [
+        f"ALTER TABLE loom.{t} DELETE WHERE ns = 'gone'" for t in ("e_pre_rebuild", "e")
+    ]
+    assert step.endswith("--table e --rollback --since 1 --yes` before an erasure runs")
     monkeypatch.undo()
-    for table in ("e_pre_rebuild", "e"):
-        ch.command(erase.format(table))
-    time.sleep(1)  # the resume reads mutations from its own second on
+    for statement in statements:  # done before the resume, as the step's wait asks
+        ch.command(f"{statement} SETTINGS mutations_sync = 2")
     assert tool.main([*argv, "--since", "1", "--yes"], ch=ch) == tool.OK
     assert "ROLLED BACK:" in capsys.readouterr().out
     assert keys("e") == ["a", "d"]
@@ -290,8 +290,12 @@ class _CH:
             return _Result([(p,) for p in self.patches])
         if "system.replicas" in sql:
             return _Result([])
-        if sql.startswith("SELECT command FROM system.mutations"):
-            return _Result([(_ERASED,)] * self.mutation_count)
+        if sql.startswith("SELECT command, is_done FROM system.mutations"):
+            # A table's (command, done, created before the new layout) rows; a read from a
+            # time leaves out the last.
+            rows = self.t.get(name, {}).get("mutations", [])
+            recent = "create_time >=" in sql
+            return _Result([(c, done) for c, done, *before in rows if not (recent and before)])
         if "system.parts" in sql:
             return _Result([(1024,)])
         if "system.mutations" in sql:
@@ -341,7 +345,7 @@ class _CH:
                     if self.by_update:
                         self.patches.append("patch-u-all_9_9_0")
                     else:
-                        self.mutation_count = 1
+                        self.t["code_test_facets"].setdefault("mutations", []).append((_ERASED, 1))
             dst, src = words[2], s.split("FROM loom.", 1)[1].split()[0]
             self.t[dst]["rows"] = max(self.t[dst]["rows"], self.t[src]["rows"])
             if dst == src:
@@ -892,11 +896,24 @@ def test_a_rollback_refuses_while_the_two_tables_differ_on_a_column(
     # next step says the same, not the rollback that refused.
     step = _next(out)
     assert "restore a backup taken before the upgrade" in step
-    again = " --since <v>" if flags else ""
-    assert step.endswith(f"run it on the other first, then {_ROLLBACK}{again} --yes`")
+    again = " --since 3" if flags else ""
+    assert step.endswith(
+        f"run it on the other first, then {_ROLLBACK}{again} --yes` before an erasure runs"
+    )
 
 
 _ROLLBACK = "`python -P -m scripts.ops.table_rebuild --table code_test_facets --rollback"
+
+
+def _exchanged(tables: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The two tables as a rollback's exchange leaves them: the old layout live."""
+    return {
+        "code_test_facets": tables["code_test_facets_pre_rebuild"],
+        "code_test_facets_pre_rebuild": tables["code_test_facets"],
+    }
+
+
+_RAN = "DELETE WHERE namespace = 'n'"  # `_ERASED` as a statement runs it
 
 
 @pytest.mark.parametrize(
@@ -909,27 +926,90 @@ def test_a_delete_after_the_rollback_s_exchange_stops_it_before_its_next_copy(
 ) -> None:
     """An erasure's delete or an update reaches the live table, the old layout after the
     exchange, and not the copy the copies back read: once one shows, after a floor copy,
-    after the keys' copy, or before `ROLLED BACK:`, the rollback copies nothing more and
-    names the statement, the keys the copy alone holds and the resume."""
+    after the keys' copy, or with keys left after it, the rollback copies nothing more and
+    names the statements that put the delete on the copy and on the live table again."""
     tables = _rolled_back_tables()
-    if flags:  # exchanged: the old layout live
-        tables = {
-            "code_test_facets": tables["code_test_facets_pre_rebuild"],
-            "code_test_facets_pre_rebuild": tables["code_test_facets"],
-        }
-    ch = _CH(**tables)
-    ch.newer, ch.mutate_at, ch.by_update = [("o", "n", "x")], at, by_update
+    ch = _CH(**(_exchanged(tables) if flags else tables))
+    # A key the copy alone holds after the last copy: what an erasure there leaves.
+    ch.newer, ch.newer_stays = [("o", "n", "x")], at == 3
+    ch.mutate_at, ch.by_update = at, by_update
     assert _run(ch, "--rollback", *flags, "--yes") == tool.TOUCHED
     out = capsys.readouterr().out
     assert len(_copies_back(ch)) == at and "ROLLED BACK:" not in out
-    what = "a lightweight update" if by_update else _ERASED
-    assert f"since the rollback's exchange, {what} reached loom.code_test_facets and not" in out
-    held = "('o', 'n', 'x')" if at < 3 else ""
-    assert f"holds {1 if held else 0} key(s) that loom.code_test_facets lacks or holds older" in out
-    assert held in out
+    assert "POSTCONDITION" not in out
     step = _next(out)
-    assert step.startswith("run each of those statements on loom.code_test_facets_pre_rebuild")
-    assert step.endswith(f"{_ROLLBACK} --since 3 --yes`")
+    if by_update:
+        assert "a lightweight update reached loom.code_test_facets since the exchange" in out
+        assert step.startswith("wait until")
+    else:
+        assert (
+            "STOPPED: 1 delete(s) or update(s) ran on loom.code_test_facets and not on "
+            "loom.code_test_facets_pre_rebuild"
+        ) in out
+        assert step.startswith(
+            f"run `ALTER TABLE loom.code_test_facets_pre_rebuild {_RAN}`; "
+            f"run `ALTER TABLE loom.code_test_facets {_RAN}`; wait until"
+        )
+    assert "table = 'code_test_facets_pre_rebuild' AND NOT is_done" in step
+    assert step.endswith(f"{_ROLLBACK} --since 3 --yes` before an erasure runs")
+
+
+def test_a_rollback_refuses_a_delete_the_new_layout_took_and_the_old_one_did_not(
+    capsys: Any,
+) -> None:
+    """An erasure after the swap reaches the new layout alone, and the exchange would bring
+    its rows back with the old table: the rollback refuses before it, naming the statement
+    for the old table, and goes ahead once that table took it too (its merges stopped,
+    not done yet). A delete the old table took before the new layout was created is no
+    difference."""
+    tables = _rolled_back_tables()
+    tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    tables["code_test_facets_pre_rebuild"]["mutations"] = [("(DELETE WHERE org = 'gone')", 1, 1)]
+    ch = _CH(**tables)
+    assert _run(ch, "--rollback", "--yes") == tool.REFUSED and _writes(ch) == []
+    out = capsys.readouterr().out
+    assert "1 delete(s) or update(s) ran on loom.code_test_facets and not on" in out
+    step = _next(out)
+    assert step.startswith(f"run `ALTER TABLE loom.code_test_facets_pre_rebuild {_RAN}`; wait")
+    assert step.endswith(f"{_ROLLBACK} --yes` before an erasure runs")
+    tables["code_test_facets_pre_rebuild"]["mutations"].append((f"({_RAN})", 0))
+    assert _run(ch, "--rollback", "--yes") == tool.OK
+    assert "ROLLED BACK:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flags", [[], ["--since", "3"]], ids=["fresh", "resumed"])
+def test_a_rollback_waits_for_a_delete_still_running_on_the_new_layout(
+    flags: list[str], capsys: Any
+) -> None:
+    """A delete that has not finished leaves its rows readable, so a copy back from the
+    new layout would take them: the rollback refuses before it changes anything and names
+    the wait."""
+    tables = _rolled_back_tables()
+    tables["code_test_facets"]["mutations"] = [(_ERASED, 0)]
+    tables["code_test_facets_pre_rebuild"]["mutations"] = [(f"({_RAN})", 0)]
+    ch = _CH(**(_exchanged(tables) if flags else tables))
+    assert _run(ch, "--rollback", *flags, "--yes") == tool.REFUSED and _writes(ch) == []
+    out = capsys.readouterr().out
+    new = "code_test_facets_pre_rebuild" if flags else "code_test_facets"
+    assert f"1 delete(s) or update(s) on loom.{new} are not done yet" in out
+    step = _next(out)
+    assert step.startswith("wait until `SELECT command FROM system.mutations WHERE database ")
+    assert f"table = '{new}' AND NOT is_done` returns no row" in step
+
+
+def test_a_mutation_is_named_by_the_statement_that_runs_it_again() -> None:
+    """`system.mutations` writes a lightweight delete as an update of `_row_exists`: given
+    as `ALTER ... DELETE`, which runs while the table's merges are stopped. A mutation that
+    neither deletes nor updates rows is not one to match."""
+    lightweight = (
+        "(UPDATE _row_exists = 0 WHERE (org = 'a') AND (ns IN _CAST(['x'], 'Array(String)')))"
+    )
+    assert tool.mutation_body(lightweight) == (
+        "DELETE WHERE (org = 'a') AND (ns IN _CAST(['x'], 'Array(String)'))"
+    )
+    assert tool.mutation_body("(DELETE WHERE org = 'a')") == "DELETE WHERE org = 'a'"
+    assert tool.mutation_body("(UPDATE v = 'x' WHERE k = 1)") == "UPDATE v = 'x' WHERE k = 1"
+    assert tool.mutation_body("(MATERIALIZE INDEX idx)") == ""
 
 
 @pytest.mark.parametrize("stmt", ["SYSTEM FLUSH ASYNC INSERT QUEUE", "SYSTEM STOP MERGES"])

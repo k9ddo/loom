@@ -242,10 +242,11 @@ key the new-layout copy holds at a newer version, or the live table lacks: a row
 after the swap at an older version, as an edge that `memory.move` carries to a new key
 keeps its `created_at` ([upgrades](../operations/upgrades.md#upgrade-procedure)). A
 rollback stopped after its exchange is finished by `--rollback --since <v> --yes` with
-that version; run it before an erasure, whose rows it would bring back from the new-layout
-copy. A delete or an update that lands on the live table while a rollback copies stops it
-(exit 6) with the statements to run on the copy too. The version is the `ReplacingMergeTree` engine's column, a `version` number or a
-`created_at` time read in seconds. A target that appends columns to the old key keeps
+that version. The version is the `ReplacingMergeTree` engine's column, a `version` number
+or a `created_at` time read in seconds. An erasure reaches one of the two tables alone, so
+the rollback refuses, or stops after its exchange, while a delete or update that
+`system.mutations` lists on one is missing from the other or still runs on the new layout,
+and names the statements to run. A target that appends columns to the old key keeps
 apart rows the old table merges, so there the check compares both tables by the old key:
 the keys each holds, and the newest version of each. It refuses to swap, keeping the twin,
 when an `ALTER` changed the live table during the copy: exit 6 for one ClickHouse runs as
