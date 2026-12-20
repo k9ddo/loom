@@ -976,8 +976,8 @@ def test_a_judge_re_send_cut_again_teaches_the_floors_reserve_and_is_not_sent_ag
 ) -> None:
     """A re-send, of a starved verdict or of a starved 400, carries the caller's cap plus
     the ceiling: cut again in its reasoning with no count, its verdict is read as it is,
-    and it teaches the floor's reserve, here over the 16 a starved verdict that reported 8
-    reasoning tokens taught."""
+    and the model keeps the floor's reserve. The cut teaches it over the 16 that a starved
+    verdict reporting 8 reasoning tokens taught; a starved 400 has taught it already."""
     from server.settings import settings
 
     status, body = first
