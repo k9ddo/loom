@@ -1170,10 +1170,13 @@ def _swapped_edges(tmp_path: Path) -> tuple[_CH, list[str]]:
 def test_a_history_checked_resume_names_what_to_run_by_hand_when_nothing_else_is_left(
     tmp_path: Path, capsys: Any
 ) -> None:
-    """A `--history-checked` run on a swapped table with steps runs them, finds no delete
-    to name and finishes; its next step still names the run again by hand, and a dry run
-    with the flag names it with the `--yes` that takes the flag."""
+    """A `--history-checked` run on a swapped table with steps whose mutation listing may
+    be cut runs them, finds no delete to name and finishes; its next step still names the
+    run again by hand, and a dry run with the flag names it with the `--yes` that takes the
+    flag. With the listing whole, which names every delete, the flag asks for nothing more."""
     ch, argv = _swapped_edges(tmp_path)
+    ch.t["edges"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]  # finished, deletes nothing
+    ch.keep = 1
     assert tool.main([*argv, "--dry-run", "--history-checked"], ch=ch) == tool.OK
     step = _next(capsys.readouterr().out)
     assert step.startswith(_moved("edges") + _STEPS_BY_HAND)
@@ -1183,6 +1186,9 @@ def test_a_history_checked_resume_names_what_to_run_by_hand_when_nothing_else_is
     step = _next(capsys.readouterr().out)
     assert step.startswith(_moved("edges") + _STEPS_BY_HAND + "swapped: ")
     assert "--yes`, which" not in step
+    ch.keep = 100
+    assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
+    assert _next(capsys.readouterr().out).startswith(_moved("edges") + "swapped: ")
 
 
 @pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
@@ -1192,8 +1198,10 @@ def test_a_resume_after_an_alter_of_the_live_table_asks_for_the_check_by_hand(
     """An ALTER that adds a column to the live table since the swap, as a later migration
     file's, moves the metadata time the check after the swap reads from: a run that finds the
     two tables differ on a column refuses, names the check by hand from the time the swapping
-    run's checks cover, and runs once `--history-checked` says it was made. Without steps the
-    run again by hand is named once: after the `--yes`, then on its own once nothing is left."""
+    run's checks cover, and runs once `--history-checked` says it was made. With steps and a
+    whole mutation listing, which names each delete of the live table, no run again by hand
+    is asked. Without steps the run again by hand is named once: after the `--yes`, then on
+    its own once nothing is left."""
     if stepped:
         ch, argv = _swapped_edges(tmp_path)
         live = "edges"
@@ -1209,12 +1217,13 @@ def test_a_resume_after_an_alter_of_the_live_table_asks_for_the_check_by_hand(
     assert step.startswith(_checked_by_hand(live))
     assert f"--table {live} --history-checked --yes`" in step
     assert "if the swapping run was interrupted" not in step
+    assert "`system.mutations` may not name" not in step
     assert step.count("then run again") == (0 if stepped else 1)
     assert stepped or _then_rerun(live) in step
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
     assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
     step = _next(capsys.readouterr().out)
-    left = _STEPS_BY_HAND if stepped else _rerun_live(live)
+    left = "" if stepped else _rerun_live(live)
     assert step.startswith(_checked_by_hand(live) + left + "swapped: ")
     assert "then run again" not in step and "--yes`, which" not in step
 

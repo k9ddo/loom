@@ -72,32 +72,31 @@ and stops. The steps of a rebuild:
    copy exists with the same columns.
 
 A run is not resumable: an interrupted copy leaves the twin, and `--restart`
-drops it and copies again. `--restart` drops a twin whether its run died or
-is still going, so check no other run is live first (the plan prints when the
-twin was created). A run stopped after its exchange and before both of its
+drops it and copies again. `--restart` drops a twin whether its run died or is
+still going, so check no other run is live first (the plan prints when the twin
+was created). A run stopped after its exchange and before both of its
 `post-swap delta rows:` lines may leave rows written in the seconds around the
 exchange in the old table alone: roll it back, drop the new-layout copy, and
 run again. A run interrupted after both lines and before its check leaves the
 steps' last run and the check of step 6 undone: `--yes` again finds the table
 swapped, runs the steps, reading the old table (a repeat writes rows the engine
 collapses), and names each delete the old table took since the new layout's
-creation and the live table did not, and each one the live table took, whose
-`system.mutations` listing starts at that creation, which ran before the rows
-those steps brought. It reads from the new
-layout's metadata time, which an ALTER since the swap moves: it refuses when the
-two tables differ on a column, as after an ALTER that added, dropped or changed
-one, or, with steps, while `system.mutations` may have dropped a delete of the
-live table's; `--history-checked` runs it once those are checked by hand, from
-the times on the swapping run's `swap:` line, as its `next:` line says. Another
-ALTER since the swap (an index, a setting, a TTL, a column's comment) moves that
-time with no column difference: its `next:` line names the time it read from,
-and when that is later than the exchange time on the `swap:` line, check by hand
-that each delete or update since the time that line says its checks cover from
-is on both tables. On a table without steps it checks the
-old table alone: run again on the live table each delete it took between that
-exchange time and the interruption.
-A `--yes` run that exited 6 made the check: the statements its `next:` line
-names finish it, not `--yes`.
+creation and the live table did not, and each delete the live table took (its
+`system.mutations` listing starts at that creation), since each ran before the
+rows those steps brought. It reads from the new layout's metadata time, which
+an ALTER since the swap moves: it refuses when the two tables differ on a
+column, as after an ALTER that added, dropped or changed one, or, with steps,
+while `system.mutations` may have dropped a delete of the live table's;
+`--history-checked` runs it once those are checked by hand, from the times on
+the swapping run's `swap:` line, as its `next:` line says. Another ALTER since
+the swap (an index, a setting, a TTL, a column's comment) moves that time with
+no column difference: its `next:` line names the time it read from, and when
+that is later than the exchange time on the `swap:` line, check by hand that
+each delete or update since the time that line says its checks cover from is on
+both tables. On a table without steps it checks the old table alone: run again
+on the live table each delete it took between that exchange time and the
+interruption. A `--yes` run that exited 6 made the check: the statements its
+`next:` line names finish it, not `--yes`.
 
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
@@ -543,7 +542,7 @@ class Rebuild:
             (b, mutation_key(b), bool(done)) for c, done in rows if (b := mutation_body(str(c)))
         ]
 
-    def history_cut(self, name: str, after: Any = None) -> str:
+    def history_cut(self, name: str, after: Any = None, even_if_checked: bool = False) -> str:
         """Why `system.mutations` may no longer list a mutation of `loom.<name>` the
         comparison needs, or ''. It keeps a table's last `finished_mutations_to_keep`
         finished mutations (the table's setting, else the server's for its engine; 0 keeps
@@ -554,8 +553,9 @@ class Rebuild:
         bring back what a lower one dropped), and on a Replicated engine, whose mutation ids
         count from 0000000000, when its oldest listed one is not that. `--history-checked`
         says the operator compared those by hand, or, before a swapped table's steps, will run
-        each one again by hand after them."""
-        if self.a.history_checked:
+        each one again by hand after them, and makes this '' unless `even_if_checked`, for a
+        caller that names what the flag asks by hand."""
+        if self.a.history_checked and not even_if_checked:
             return ""
         engine, full, plain, replicated = self.q(
             "SELECT engine, engine_full, (SELECT value FROM system.merge_tree_settings WHERE "
@@ -997,20 +997,21 @@ class Rebuild:
         created after the run's last check, whose rows the new layout still holds; with
         `patches`, the old table's patch parts at `since`, a lightweight update too. With
         `live_since`, also each one the live table took from then on: it ran before the rows
-        the post-swap copies or the steps brought in from the old table, or with `live_all`
-        every one, as on the new layout this tool created, whose listing starts at its
-        creation; with `live_patches`, the live table's patch parts then, a lightweight update
-        there too. An
-        org deletion since the swap reaches both tables under a tag of its own on each, so
-        it is named too; a purge whose scope one table lacks sends that table nothing, so its
-        statement for the other removes nothing more."""
+        the post-swap copies or the steps brought in from the old table; with `live_patches`,
+        the live table's patch parts then, a lightweight update there too. With `live_all`,
+        each one the live table took: on the new layout this tool created, its listing starts
+        at its creation. An org deletion since the swap reaches both tables under a tag of its
+        own on each, so it is named too; a purge whose scope one table lacks sends that table
+        nothing, so its statement for the other removes nothing more."""
         live = self.data_mutations(self.t)
         keys = {k for _, k, _ in live}
         missed = list(
             dict.fromkeys(b for b, k, _ in self.data_mutations(self.pre, since) if k not in keys)
         )
         meanwhile = []
-        if live_all or live_since is not None:
+        if live_all:
+            meanwhile = [b for b, _, _ in live]
+        elif live_since is not None:
             meanwhile = [b for b, _, _ in self.data_mutations(self.t, live_since)]
         updated_live = live_patches is not None and bool(self.patch_parts(self.t) - live_patches)
         updated = patches is not None and bool(self.patch_parts(self.pre) - patches)
@@ -1074,7 +1075,8 @@ class Rebuild:
         row = self.table_row(self.t)
         created = row[2] if row else None
         diff = tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre))
-        cut = self.history_cut(self.t) if self.steps else ""
+        # Without the flag's answer: the run with it names what it asks by hand.
+        cut = self.history_cut(self.t, even_if_checked=True) if self.steps else ""
         flagged = bool(diff or cut or self.a.history_checked)
         # From the run's start: a delete between its last check and the exchange reached the
         # old table alone, and one on both tables is no difference.
@@ -1094,7 +1096,8 @@ class Rebuild:
                 f"swap reads, is later than {_EXCHANGED_AT}, an ALTER moved it: {check}"
             )
         hand = [moved]
-        if self.steps and flagged:
+        # The live table's deletes come from its whole listing, which only a cut leaves short.
+        if cut:
             hand.append(
                 f"`system.mutations` may not name each delete or update loom.{self.t} took since "
                 f"{_EXCHANGED_AT}, which ran before the rows the steps' run with "
@@ -1110,7 +1113,7 @@ class Rebuild:
         self.by_hand = "".join(f"{h}; " for h in hand)
         if flagged:
             self.forward_flags = " --history-checked"
-        if cut or (diff and not self.a.history_checked):
+        if (cut or diff) and not self.a.history_checked:
             what = f"loom.{self.t} and loom.{self.pre} differ on columns {diff}" if diff else cut
             log(f"REFUSED: {what}: the check after the swap may miss a delete since the exchange")
             return REFUSED
