@@ -360,10 +360,14 @@ instead of replacing:
   last pass copies every original, and takes as long as their bytes. The copy is one
   transaction on this deployment's Postgres: copy each carried table's rows of the orgs in
   foreign-key order with the triggers on (the task counts are derived from the copied
-  tasks), compare each table's count and row-hash sum with the source's, write the
-  absorb's row in `loom.absorb_copies` (the orgs, and the source's rows of them in each
-  carried table that the copy brings by count and hash sum over every column), copy again the
-  originals the blob GC may have taken, raise the sequences, commit.
+  tasks), compare each table's count and row-hash sum with the source's, lock
+  `loom.machine_identities` against writes and refuse a bot name another org saved here
+  while the copy ran (a save takes no lock, and a name is one org's at a time), write the
+  absorb's row in `loom.absorb_copies` (the orgs, the bot names other orgs held here,
+  whose source bots stay behind, and the source's rows of the orgs in each carried table
+  that the copy brings by count and hash sum over every column), copy again the originals
+  the blob GC may have taken, raise the sequences, commit. Bot saves here wait from that
+  lock to the commit; reads go on.
 - **After the Postgres copy commits**, the orgs' bots and accounts act here, so nothing of
   the orgs is deleted here (`Absorb.committed`, from the absorb's `absorb_copies` row or
   the copy in this run). A later last pass compares the source alone with that row, as

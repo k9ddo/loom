@@ -345,8 +345,6 @@ def absorb_all(a: Absorb) -> AbsorbReport:
         )
     sealed = sealed_columns()
     a.appended = move_ch.appended_tables(src, a.source.database)
-    if BOTS in target_tables:
-        a.filters[BOTS] = bot_filter(dst, a.target.database, a.source.database, a.orgs)
     done = recorded(dst, a.records or a.target.database, a.absorb_id)
     report = AbsorbReport()
     names = ordered((n for n in source_tables if n in target_tables), a.after_copy)
@@ -356,6 +354,10 @@ def absorb_all(a: Absorb) -> AbsorbReport:
         if first is not None and name in a.late:
             hook, first = first, None
             hook()
+        if name == BOTS:
+            # Read right before the copy: a name another org's bot took here since an earlier
+            # read would otherwise be copied over, under the newest row the name keeps.
+            a.filters[BOTS] = bot_filter(dst, a.target.database, a.source.database, a.orgs)
         tr = TableReport(name)
         report.tables.append(tr)
         unit = _Unit(a, src, dst, source_tables[name], target_tables[name], sealed.get(name))

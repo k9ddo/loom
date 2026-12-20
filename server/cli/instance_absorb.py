@@ -31,6 +31,7 @@ from typing import Any
 
 from server.cli import absorb_objects
 from server.cli._apply import add_apply_flags
+from server.core.lite_command import lite_flags
 from server.identity.domain import deployment_versions as rules
 from server.identity.domain.deployment_shapes import CLICKHOUSE, POSTGRES
 
@@ -358,7 +359,7 @@ def _refuse_this_deployment(request: Request) -> bool:
     from server.settings import settings
 
     if settings.storage == "chdb":
-        raise AbsorbRefused("run it on a deployment that serves from a ClickHouse server")
+        raise AbsorbRefused(rules.absorb_on_lite(lite_flags(settings.chdb_path)))
     if settings.cell:
         raise AbsorbRefused("a cell of a cells deployment places orgs with `loom cell`")
     here_pg = pg.enabled()

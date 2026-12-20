@@ -41,6 +41,7 @@ from typing import Any
 from server.cli import move_ch, move_pg
 from server.cli.move_ch import Endpoint, MoveRefused, ServerAddress
 from server.core import ch_errors, moved_away
+from server.core.lite_command import lite_flags
 from server.identity.domain.deployment_shapes import CLICKHOUSE, LITE, POSTGRES, RANK
 
 # A table or database a store does not hold: it holds none of the rows read there.
@@ -415,9 +416,12 @@ def _sides(args: argparse.Namespace) -> tuple[Side, Side, Steps]:
     if source.shape == LITE and settings.jwt_secret_is_dev_default():
         # The children would migrate and record under another root than the one that
         # sealed Lite's saved credentials and signs its tokens.
+        from server.identity.domain.deployment_versions import move_command
+
+        move = move_command(LITE, CLICKHOUSE, lite_flags(settings.chdb_path))
         raise MoveRefused(
             "Loom Lite keeps its settings and root secret in its data directory: move it "
-            "with `loom lite --move --to-clickhouse URL`, which runs this command under them"
+            f"with {move}, which runs this command under them"
         )
     target = target_side(args, source)
     check_direction(source, target)

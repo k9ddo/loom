@@ -14,7 +14,7 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Literal
 
-from server.core.lite_command import LITE_COMMAND
+from server.core.lite_command import lite_move
 
 LITE: Literal["lite"] = "lite"
 CLICKHOUSE: Literal["clickhouse"] = "clickhouse"
@@ -47,7 +47,7 @@ def next_moves(shape: str, lite_flags: str = "") -> list[NextMove]:
     package's command (`loom lite` with the `loom` CLI) and `lite_flags`, the `--path` of a
     directory other than the default."""
     if shape == LITE:
-        move = f"{LITE_COMMAND} --move{lite_flags} --to-clickhouse {_CH_URL}"
+        move = lite_move(lite_flags, f" --to-clickhouse {_CH_URL}")
         return [
             NextMove(
                 CLICKHOUSE,

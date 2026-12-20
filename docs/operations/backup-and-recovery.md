@@ -1124,8 +1124,8 @@ when that colour has no workers container does the rolled-forward one keep runni
 
 To move a deployment onto other stores (a self-managed ClickHouse onto ClickHouse Cloud,
 ClickHouse onto ClickHouse and Postgres, or both stores onto managed services), run
-`loom deployment move`; Loom Lite moves onto a server with
-`clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI). Each copies and verifies every row
+`loom deployment move`; Loom Lite moves onto a server with `clickhouse-loom-lite --move`
+(`loom lite --move` with the `loom` CLI). Each copies and verifies every row
 ([moving a deployment to other stores](deployment-moves.md)). The rest of this section is
 what a deployment needs beside its stores.
 

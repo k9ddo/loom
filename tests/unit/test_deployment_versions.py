@@ -185,6 +185,14 @@ def test_a_consolidation_refusal_names_the_lite_directory_in_the_lite_move() -> 
         in down
     )
     assert "--path" not in str(rules.shape_refusal(CLICKHOUSE, POSTGRES, flags))
+    assert rules.move_command(CLICKHOUSE, POSTGRES, flags) == (
+        "`loom deployment move --to-postgres DSN`"
+    )
+    # An absorb lands on a server deployment: Lite names the whole move of its directory.
+    assert rules.absorb_on_lite(flags).endswith(
+        "first (`clickhouse-loom-lite --move --path /data/team --to-clickhouse URL` (`loom lite "
+        "--move --path /data/team --to-clickhouse URL` with the `loom` CLI))"
+    )
 
 
 def test_an_import_into_a_lite_directory_names_the_move_of_that_directory(
@@ -222,6 +230,9 @@ def test_an_import_takes_a_bundle_of_this_type_and_version_and_names_what_differ
         instance_import.check_source_version(_source(migrations={"clickhouse": REPO[:-1]}))
     with pytest.raises(TransferRefused, match="`clickhouse-loom-lite --move --to-clickhouse URL`"):
         instance_import.check_source_version(_source(shape=LITE))
+    # A type a later release adds is refused, before the version it would also differ in.
+    with pytest.raises(TransferRefused, match="type this release does not know .'cloud'."):
+        instance_import.check_source_version(_source(shape="cloud"))
 
 
 def test_an_import_reads_the_postgres_ledger_of_a_source_on_postgres(

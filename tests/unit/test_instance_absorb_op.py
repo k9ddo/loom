@@ -268,7 +268,8 @@ async def test_an_absorb_names_the_store_each_authority_reads_its_live_memory_fr
     # A directory other than the default is named, so the move runs on the one serving.
     monkeypatch.setattr(settings, "chdb_path", "/data/team-lite")
     with pytest.raises(
-        ValidationError, match=r"\(`clickhouse-loom-lite --move --path /data/team-lite`"
+        ValidationError,
+        match=r"\(`clickhouse-loom-lite --move --path /data/team-lite --to-clickhouse URL`",
     ):
         await h.handle_absorb(InstanceAbsorbInput(from_clickhouse=URL))
     assert fleet.rows == {}

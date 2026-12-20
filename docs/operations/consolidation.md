@@ -61,8 +61,9 @@ to that deployment's type.
 - **Orgs.** `--org SRC=TARGET` lands a source org under another name, and `--org SRC`
   under its own. Without `--org`, `--from-lite` brings Lite's own org
   (`LOOM_SELF_SIGNUP_ORG`, `dev` by default) and `--from-bundle` every org of the
-  bundle; `--from-env` and `--from` need it. `--namespace` brings only the namespaces
-  it names.
+  bundle; `--from-env` and `--from` need it. A bundle brings every org it carries, so
+  with `--from-bundle` `--org` renames and names each of them or none; export a bundle
+  of only the orgs to bring. `--namespace` brings only the namespaces it names.
 - **The map.** `--map FILE` adds namespace and subject rules ([the map](#the-map)), and
   the `--org` renames are added to it; a map entry that lands the same org elsewhere is
   refused. The plan refuses a name the target already holds and names the map entry
@@ -191,7 +192,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   each of the team's revocations lapses, the refusal says that waiting for them works too.
 - **What stays behind.** Tokens and sign-in sessions, which the source's keys signed:
   people sign in here again, and agents and bots take new tokens here. A bot whose name
-  another org's bot holds here, or one that wields `platform_admin`, stays behind. Crawl
+  another org's bot holds here, or one that wields `platform_admin`, stays behind. Under
+  the Postgres authority a name another org's bot takes here while the copy runs refuses
+  the copy, which a rerun leaves out, and bot saves here wait for the copy's commit. Crawl
   approvals are cleared, so each crawled source is approved again. Caches, leases, the
   source's own move records and its governance outbox stay behind too: the outbox's
   records of removals serve restores of the source's own backups, so keep its stores for

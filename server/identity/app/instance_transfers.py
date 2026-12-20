@@ -14,7 +14,7 @@ import json
 from typing import Any
 
 from server.auth import authz, machines, tenancy
-from server.core import ch, leases, moved_away, pg, secrets_at_rest
+from server.core import ch, leases, pg, secrets_at_rest
 from server.core.datetimes import naive_utc_now, to_naive_utc
 from server.core.errors import (
     NotFoundError,
@@ -23,7 +23,7 @@ from server.core.errors import (
     ValidationError,
 )
 from server.core.hashing import valid_unicode
-from server.core.lite_command import LITE_COMMAND, named
+from server.core.lite_command import lite_flags
 from server.identity.api.models_instance import (
     BUNDLE_PART_BYTES,
     BundleGetPartInput,
@@ -251,11 +251,7 @@ async def handle_absorb(inp: InstanceAbsorbInput) -> Transfer:
     transfer until the pass ends."""
     actor = _admin()
     if settings.storage == "chdb":
-        move = named(f"{LITE_COMMAND} --move{moved_away.lite_flags(settings.chdb_path)}")
-        raise ValidationError(
-            "an absorb runs on a deployment that serves from a ClickHouse server: move this "
-            f"one first ({move})"
-        )
+        raise ValidationError(deployment_versions.absorb_on_lite(lite_flags(settings.chdb_path)))
     if settings.cell:
         raise ValidationError("a cell of a cells deployment places orgs with `loom cell`")
     try:

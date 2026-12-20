@@ -60147,7 +60147,7 @@
            "nargs": null,
            "type": null,
            "required": false,
-           "help": "A source org to bring, and the org it lands in when that is another name (repeat; default: Lite's org with --from-lite, the bundle's with --from-bundle)",
+           "help": "A source org to bring, and the org it lands in when that is another name (repeat; default: Lite's org with --from-lite, every org of the bundle with --from-bundle, which brings each of them, so name all of them or none)",
            "metavar": "ORG[=TARGET]"
           },
           {

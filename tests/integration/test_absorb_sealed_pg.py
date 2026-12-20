@@ -2,7 +2,8 @@
 migrated from empty: a repository token, a document source's credential and webhook secret
 and a push source's secret land sealed under this deployment's root, a source's crawl
 approval is cleared, the org's repositories are marked changed under this deployment's
-sequence, a machine identity whose name another org holds here stays behind, and the org's
+sequence, a machine identity whose name another org holds here stays behind, and one
+another org saved here while the copy ran refuses its commit, and the org's
 grants, groups with their members and collection tree land in this deployment's heads as
 the source held them, revoked, pending and deleted rows too; the token revocations of the
 org and its bots land past this deployment's revocation counter; a value
@@ -22,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from server.cli import consolidate_pg
 from server.cli.consolidate_ch import Diverged
 from server.cli.consolidate_pg import absorb_postgres
 from server.cli.move_ch import MoveRefused
@@ -559,6 +561,76 @@ async def test_a_copy_an_earlier_run_committed_is_taken_or_refused_and_never_del
     names = await _fetch(target, "SELECT name FROM loom.machine_identities WHERE org = $1", ORG)
     expected = {"ci-bot", "deploy-bot"} | ({"late-bot"} if written == "here" else set())
     assert {r["name"] for r in names} == expected
+
+
+async def test_a_bot_name_another_org_saved_while_the_copy_ran_refuses_its_commit(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The names other orgs hold here are read before the copy, and a bot save takes no lock:
+    a name another org saved after that read refuses the commit, which leaves nothing of the
+    copy, and a rerun leaves the name out."""
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    await _execute(
+        target,
+        (
+            "INSERT INTO loom.machine_identities (org, name, active) VALUES ('other', 'ci-bot', true)",
+            (),
+        ),
+    )
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    held = consolidate_pg.held_bots
+
+    async def read_before_the_save(conn: Any, orgs: list[str]) -> list[str]:
+        return []
+
+    monkeypatch.setattr(consolidate_pg, "held_bots", read_before_the_save)
+    with pytest.raises(MoveRefused, match=r"names this copy brought while it ran \(ci-bot\)"):
+        await absorb_postgres(
+            source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+        )
+    assert await _fetch(target, "SELECT 1 FROM loom.absorb_copies") == []
+    bots = await _fetch(target, "SELECT org, name FROM loom.machine_identities ORDER BY org, name")
+    assert [tuple(b) for b in bots] == [("other", "ci-bot")]
+    monkeypatch.setattr(consolidate_pg, "held_bots", held)
+    await absorb_postgres(source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB)
+    bots = await _fetch(target, "SELECT org, name FROM loom.machine_identities ORDER BY org, name")
+    assert [tuple(b) for b in bots] == [(ORG, "deploy-bot"), ("other", "ci-bot")]
+
+
+async def test_a_rerun_compares_only_the_bots_the_copy_brought(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The copy records the names other orgs held here, whose source bots stayed behind, and
+    counts only the bots it brought: the source changing a bot left behind is no write of the
+    orgs, and a rerun takes the copy."""
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    await _execute(
+        target,
+        (
+            "INSERT INTO loom.machine_identities (org, name, active) VALUES ('other', 'ci-bot', true)",
+            (),
+        ),
+    )
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    await absorb_postgres(source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB)
+    (row,) = await _fetch(target, "SELECT held_bots, tallies::text FROM loom.absorb_copies")
+    assert row["held_bots"] == ["ci-bot"]
+    assert json.loads(row["tallies"])["machine_identities"][0] == 1
+    await _execute(
+        source,
+        (
+            "UPDATE loom.machine_identities SET active = false WHERE org = $1 AND name = 'ci-bot'",
+            (ORG,),
+        ),
+    )
+    again = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    assert again.copied_before
 
 
 async def test_rows_of_the_orgs_no_absorb_copy_wrote_refuse_the_copy(

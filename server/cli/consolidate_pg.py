@@ -251,6 +251,26 @@ async def held_bots(conn: Any, orgs: list[str]) -> list[str]:
     return [str(r["name"]) for r in rows]
 
 
+async def _hold_bot_saves(conn: Any, orgs: list[str]) -> None:
+    """Hold off bot saves on this Postgres until the copy commits, and refuse a name both
+    `orgs` and another org now hold. A save takes no lock here (`pg_machines.save`), so
+    another org may have saved a name this copy brought since `held_bots` read; a name is
+    one org's at a time. Reads go on: the lock holds off only writes of the table."""
+    table = move_pg._qualified(BOTS)
+    await conn.execute(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE")
+    rows = await conn.fetch(
+        f"SELECT DISTINCT a.name FROM {table} a JOIN {table} b ON b.name = a.name "
+        "WHERE a.org = ANY($1) AND b.org <> ALL($1) ORDER BY a.name",
+        orgs,
+    )
+    if rows:
+        raise MoveRefused(
+            "another org saved bots here under names this copy brought while it ran ("
+            + ", ".join(str(r["name"]) for r in rows[:5])
+            + "): run the absorb again, which leaves those names out"
+        )
+
+
 def sealed_columns() -> dict[str, dict[str, str]]:
     """Carried table -> {sealed column: purpose}: the Postgres columns `loom secrets reseal`
     seals again (PG_SEALED), and those of the tables the ClickHouse registry lists that the
@@ -368,32 +388,39 @@ async def held(conn: Any, orgs: list[str]) -> dict[str, int]:
 
 @dataclass(frozen=True)
 class Copied:
-    """An absorb's row in `loom.absorb_copies`: the orgs its copy brought, and the source's
-    rows of them in each carried table when it copied, as (count, row-hash sum)."""
+    """An absorb's row in `loom.absorb_copies`: the orgs its copy brought, the bot names
+    other orgs held here, which it left out, and the source's rows of the orgs it brought
+    in each carried table when it copied, as (count, row-hash sum)."""
 
     orgs: list[str]
+    held_bots: list[str]
     tallies: dict[str, tuple[int, int]]
 
 
 async def copied(conn: Any, absorb_id: str) -> Copied | None:
     """The row the absorb's committed Postgres copy wrote on this Postgres, if any."""
     row = await conn.fetchrow(
-        "SELECT orgs, tallies::text AS tallies FROM loom.absorb_copies WHERE absorb_id = $1",
+        "SELECT orgs, held_bots, tallies::text AS tallies FROM loom.absorb_copies "
+        "WHERE absorb_id = $1",
         absorb_id,
     )
     if row is None:
         return None
     tallies = {t: (int(n), int(h)) for t, (n, h) in json.loads(row["tallies"]).items()}
-    return Copied(sorted(row["orgs"]), tallies)
+    return Copied(sorted(row["orgs"]), list(row["held_bots"]), tallies)
 
 
 async def source_tallies(
-    conn: Any, tables: Mapping[str, PgTable], names: Sequence[str], orgs: list[str]
+    conn: Any,
+    tables: Mapping[str, PgTable],
+    names: Sequence[str],
+    orgs: list[str],
+    bots: Sequence[str],
 ) -> dict[str, tuple[int, int]]:
     """Each carried table's rows of the orgs on the source that the copy brings (of the
-    bots, those `where` names), every column counted: what `loom.absorb_copies` keeps, and a
-    later run reads again."""
-    return {name: await _tally(conn, tables[name], orgs, set()) for name in names}
+    bots, those under none of the names `bots` other orgs hold here), every column counted:
+    what `loom.absorb_copies` keeps, and a later run reads again."""
+    return {name: await _tally(conn, tables[name], orgs, set(), bots) for name in names}
 
 
 def _tally_sql(table: PgTable, skip: set[str]) -> str:
@@ -655,12 +682,15 @@ async def absorb_postgres(
                     raise MoveRefused(
                         "the Postgres copy does not match its source: " + ", ".join(mismatched)
                     )
+                if BOTS in names:
+                    await _hold_bot_saves(dst, orgs)
                 await dst.execute(
-                    "INSERT INTO loom.absorb_copies (absorb_id, orgs, tallies) "
-                    "VALUES ($1, $2, $3::jsonb)",
+                    "INSERT INTO loom.absorb_copies (absorb_id, orgs, held_bots, tallies) "
+                    "VALUES ($1, $2, $3, $4::jsonb)",
                     absorb_id,
                     sorted(orgs),
-                    json.dumps(await source_tallies(src, source, names, orgs)),
+                    sorted(bots),
+                    json.dumps(await source_tallies(src, source, names, orgs, bots)),
                 )
                 if relocation is not None:
                     await asyncio.to_thread(relocation.landed)
@@ -686,7 +716,7 @@ async def _copied_before(
             f"this absorb's Postgres copy brought {', '.join(before.orgs)}, and the source "
             f"holds {', '.join(sorted(orgs))} now" + stopped
         )
-    now = await source_tallies(src, source, names, orgs)
+    now = await source_tallies(src, source, names, orgs, before.held_bots)
     changed = sorted(
         t for t in now.keys() | before.tallies.keys() if now.get(t) != before.tallies.get(t)
     )

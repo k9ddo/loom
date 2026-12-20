@@ -272,6 +272,28 @@ def test_the_work_directory_keeps_the_operator_s_own_files(tmp_path: Path) -> No
     assert sorted(p.name for p in work.iterdir()) == ["notes.txt"]
 
 
+def test_a_bundle_merge_names_every_org_the_bundle_carries_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The import brings every org a bundle carries, so --org with a bundle renames: one
+    left out would land under its own name, so a list that leaves one out is refused."""
+    from server.cli import instance_bundle
+
+    carried = type("Opened", (), {"manifest": {"orgs": ["acme", "globex"]}})()
+    monkeypatch.setattr(instance_bundle.Bundle, "open", staticmethod(lambda path: carried))
+    bundle = tmp_path / "b"
+
+    def orgs(*flags: str) -> None:
+        merge._bundle_orgs(merge.source_of(_parse("--from-bundle", str(bundle), *flags)), bundle)
+
+    orgs()
+    orgs("--org", "acme=beta", "--org", "globex")
+    with pytest.raises(merge.MergeRefused, match="also carries globex, and a merge brings every"):
+        orgs("--org", "acme")
+    with pytest.raises(merge.MergeRefused, match="carries no org initech"):
+        orgs("--org", "initech")
+
+
 @pytest.mark.usefixtures("lite_here")
 def test_a_bundle_directory_the_merge_did_not_write_is_left_alone(
     tmp_path: Path, imports: _Imports

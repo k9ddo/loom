@@ -1986,7 +1986,8 @@ def check_source_version(source: Mapping[str, Any]) -> None:
     """Refuse a bundle another type or version of Loom wrote: a consolidation brings in a
     deployment of this deployment's type and version (`deployment_versions`)."""
     from server.cli.deployment_version import clickhouse_standing, postgres_standing
-    from server.core import moved_away, pg
+    from server.core import pg
+    from server.core.lite_command import lite_flags
     from server.identity.domain import deployment_versions as rules
     from server.identity.domain.deployment_shapes import LITE, POSTGRES, shape_of
     from server.settings import settings
@@ -1999,7 +2000,7 @@ def check_source_version(source: Mapping[str, Any]) -> None:
         )
     here = shape_of(settings.storage, pg.authority())
     # The move a refusal names runs on this deployment when it is the Lite one.
-    flags = moved_away.lite_flags(settings.chdb_path) if here == LITE else ""
+    flags = lite_flags(settings.chdb_path) if here == LITE else ""
     if why := rules.shape_refusal(shape, here, flags):
         raise TransferRefused(why)
     standings = [clickhouse_standing(list(migrations.get("clickhouse") or []))]

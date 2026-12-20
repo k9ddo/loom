@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from server import __version__
 from server.auth import authz
-from server.core import moved_away, pg, pg_profile
+from server.core import pg, pg_profile
 from server.core.ch_target import ch_secure
+from server.core.lite_command import lite_flags
 from server.core.repo_base import _default_client
 from server.identity.api.models_deployment import (
     DeploymentBringIn,
@@ -62,7 +63,7 @@ async def deployment_status(moves_limit: int) -> DeploymentStatusOutput:
 
 def _next_moves(shape: str) -> list[shapes.NextMove]:
     """The moves open to this deployment; a Lite one's name the directory it serves."""
-    lite = moved_away.lite_flags(settings.chdb_path) if shape == shapes.LITE else ""
+    lite = lite_flags(settings.chdb_path) if shape == shapes.LITE else ""
     return shapes.next_moves(shape, lite)
 
 

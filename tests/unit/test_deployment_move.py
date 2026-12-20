@@ -5,6 +5,7 @@ scenario its gate seeds and verifies (scripts/gates/deployment_scenario.py). CH-
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import base64
 import itertools
@@ -21,7 +22,7 @@ from server import boot
 from server.cli import deployment_move as dm
 from server.cli import move_ch, move_pg
 from server.cli.move_ch import Column, MoveRefused, Partition, ServerAddress, Table
-from server.core import moved_away
+from server.core import lite_command, moved_away
 from server.core.paths import PG_MIGRATIONS_DIR
 from server.settings import settings
 from tests.unit.schema_ddl import columns, ddl, engine, schema_text, tables
@@ -1292,10 +1293,27 @@ def test_the_settings_after_a_move_name_the_release_the_source_takes(
     monkeypatch.setattr(settings, "chdb_path", str(data))
     dm._print_next(_side(dm.LITE), target, dm.steps_for(_side(dm.LITE), target))
     path = shlex.quote(str(data.resolve()))
-    assert f"`clickhouse-loom-lite {lite} --path {path}` (`loom lite {lite} --path {path}`" in (
-        capsys.readouterr().out
+    pathed = f"--move --path {path} --release-source"
+    assert f"`clickhouse-loom-lite {pathed}` (`loom lite {pathed}`" in capsys.readouterr().out
+    assert lite_command.lite_flags("~/.loom/lite") == ""
+
+
+def test_a_lite_directory_moved_without_its_settings_is_named_in_the_lite_move(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`loom deployment move` refuses a Lite source run outside Loom Lite, whose settings and
+    root secret are in the directory, and names the Lite move of that directory, `--path`
+    included, which a directory set in a settings file needs: `loom lite` reads `--path`."""
+    data = tmp_path / "team lite"
+    monkeypatch.setattr(settings, "chdb_path", str(data))
+    monkeypatch.setattr(dm, "source_side", lambda: _side(dm.LITE))
+    monkeypatch.setattr(type(settings), "jwt_secret_is_dev_default", lambda self: True)
+    with pytest.raises(dm.MoveRefused) as refused:
+        dm._sides(argparse.Namespace())
+    move = f"--move --path {shlex.quote(str(data.resolve()))} --to-clickhouse URL"
+    assert f"with `clickhouse-loom-lite {move}` (`loom lite {move}` with the `loom` CLI)" in (
+        str(refused.value)
     )
-    assert moved_away.lite_flags("~/.loom/lite") == ""
 
 
 def test_a_lite_directory_on_windows_is_named_in_double_quotes(
@@ -1304,8 +1322,8 @@ def test_a_lite_directory_on_windows_is_named_in_double_quotes(
     """cmd.exe passes single quotes through as part of an argument, so on Windows a
     directory with a space in its name is named in double quotes."""
     data = tmp_path / "team lite"
-    monkeypatch.setattr(moved_away.sys, "platform", "win32")
-    assert moved_away.lite_flags(str(data)) == f' --path "{data}"'
+    monkeypatch.setattr(lite_command.sys, "platform", "win32")
+    assert lite_command.lite_flags(str(data)) == f' --path "{data}"'
 
 
 def test_a_rerun_after_the_target_recorded_the_move_writes_the_source_s_record_alone(

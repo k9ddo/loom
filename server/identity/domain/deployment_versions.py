@@ -15,7 +15,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from server.core.lite_command import LITE_COMMAND, named
+from server.core.lite_command import lite_move, named
 from server.identity.domain.deployment_shapes import CLICKHOUSE, LITE, POSTGRES, RANK
 
 _NUMBER = re.compile(r"\d+")
@@ -26,11 +26,12 @@ NAME_THE_POSTGRES = (
     "`loom deployment move --to-postgres DSN`, run on the source)"
 )
 SHAPE_NAMES = {LITE: "Loom Lite", CLICKHOUSE: "ClickHouse", POSTGRES: "ClickHouse and Postgres"}
-# The command that moves a deployment of the first type up to the second, run on it.
+# What the move of a deployment of the first type up to the second takes, run on it: Loom
+# Lite's `--move`, or `loom deployment move` for a server deployment (`move_command`).
 MOVES = {
-    (LITE, CLICKHOUSE): f"{LITE_COMMAND} --move --to-clickhouse URL",
-    (LITE, POSTGRES): f"{LITE_COMMAND} --move --to-clickhouse URL --to-postgres DSN",
-    (CLICKHOUSE, POSTGRES): "loom deployment move --to-postgres DSN",
+    (LITE, CLICKHOUSE): " --to-clickhouse URL",
+    (LITE, POSTGRES): " --to-clickhouse URL --to-postgres DSN",
+    (CLICKHOUSE, POSTGRES): " --to-postgres DSN",
 }
 
 
@@ -122,27 +123,42 @@ def shape_refusal(source: str, here: str, lite_flags: str = "") -> str | None:
     default, goes into the move of the one on Loom Lite."""
     if source == here:
         return None
-    them, us = SHAPE_NAMES.get(source, source), SHAPE_NAMES.get(here, here)
+    if source not in RANK:
+        return (
+            f"the source runs on a deployment type this release does not know ({source!r}), "
+            "a later release's: consolidation brings in a deployment of this deployment's "
+            "type and version, so upgrade this deployment to the source's release first"
+        )
+    them, us = SHAPE_NAMES[source], SHAPE_NAMES[here]
     head = (
         f"the source runs on {them} and this deployment on {us}: consolidation brings in a "
         "deployment of this deployment's type and version"
     )
-    if RANK.get(source, -1) < RANK[here]:
+    if RANK[source] < RANK[here]:
+        move = move_command(source, here, lite_flags)
         return (
-            f"{head}. Move the source to {us} first ({_move(source, here, lite_flags)}, run on the "
-            "source; docs/operations/deployment-moves.md), then bring it in"
+            f"{head}. Move the source to {us} first ({move}, run on the source; "
+            "docs/operations/deployment-moves.md), then bring it in"
         )
     return (
         f"{head}. No move goes back down from {them}: move this deployment to {them} first "
-        f"({_move(here, source, lite_flags)}; docs/operations/deployment-moves.md), then bring the "
-        "source in"
+        f"({move_command(here, source, lite_flags)}; docs/operations/deployment-moves.md), then "
+        "bring the source in"
     )
 
 
-def _move(lower: str, upper: str, lite_flags: str) -> str:
-    """The command that moves a deployment of type `lower` up to `upper`, named, with
-    `lite_flags` in a Lite one."""
-    command = MOVES[lower, upper]
+def move_command(lower: str, upper: str, lite_flags: str = "") -> str:
+    """The command that moves a deployment of type `lower` up to `upper`, named: Loom Lite's
+    move of the directory `lite_flags` names, or `loom deployment move`."""
     if lower == LITE:
-        command = command.replace(" --move", f" --move{lite_flags}", 1)
-    return named(command)
+        return named(lite_move(lite_flags, MOVES[lower, upper]))
+    return named(f"loom deployment move{MOVES[lower, upper]}")
+
+
+def absorb_on_lite(lite_flags: str) -> str:
+    """Why Loom Lite takes in no absorb, with the move of its directory (`lite_flags`) that
+    settles it: an absorb lands in a deployment that serves from a ClickHouse server."""
+    return (
+        "an absorb runs on a deployment that serves from a ClickHouse server: move this one "
+        f"first ({move_command(LITE, CLICKHOUSE, lite_flags)})"
+    )

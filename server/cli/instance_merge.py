@@ -106,7 +106,8 @@ def add_merge_parser(isub: Any, run: Any) -> None:
         default=[],
         metavar="ORG[=TARGET]",
         help="A source org to bring, and the org it lands in when that is another name "
-        "(repeat; default: Lite's org with --from-lite, the bundle's with --from-bundle)",
+        "(repeat; default: Lite's org with --from-lite, every org of the bundle with "
+        "--from-bundle, which brings each of them, so name all of them or none)",
     )
     m.add_argument(
         "--namespace",
@@ -167,13 +168,14 @@ def _lite_refusal(path: Path) -> str | None:
     """Why this deployment takes in no Loom Lite directory, or None: a Lite merges into
     another Lite, and joins a server deployment once the directory `path` moved to that
     type."""
-    from server.core import moved_away, pg
+    from server.core import pg
+    from server.core.lite_command import lite_flags
     from server.identity.domain import deployment_versions as rules
     from server.identity.domain.deployment_shapes import LITE, shape_of
     from server.settings import settings
 
     here = shape_of(settings.storage, pg.authority())
-    return rules.shape_refusal(LITE, here, moved_away.lite_flags(str(path)))
+    return rules.shape_refusal(LITE, here, lite_flags(str(path)))
 
 
 def _orgs(given: list[str]) -> tuple[list[str], dict[str, str]]:
@@ -268,7 +270,8 @@ def _prepare(src: Source, work: Path, map_text: str, token_file: Path | None) ->
 
 
 def _bundle_orgs(src: Source, bundle: Path) -> None:
-    """Refuse --org naming an org the bundle does not carry."""
+    """Refuse --org naming an org the bundle does not carry, or leaving out one it does: the
+    import brings every org a bundle carries, so --org only renames there."""
     from server.cli.instance_bundle import Bundle, BundleError
 
     try:
@@ -277,6 +280,11 @@ def _bundle_orgs(src: Source, bundle: Path) -> None:
         raise MergeRefused(f"{bundle}: {e}") from None
     if missing := sorted(set(src.orgs) - carried):
         raise MergeRefused(f"{bundle} carries no org {', '.join(missing)}")
+    if src.orgs and (left := sorted(carried - set(src.orgs))):
+        raise MergeRefused(
+            f"{bundle} also carries {', '.join(left)}, and a merge brings every org a bundle "
+            "carries: name each with --org, or export a bundle of only the orgs to bring"
+        )
 
 
 def _prepared(src: Source, work: Path, map_text: str) -> Path:

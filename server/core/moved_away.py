@@ -8,15 +8,11 @@ went, until `loom deployment move --release-source` (`clickhouse-loom-lite --mov
 
 from __future__ import annotations
 
-import shlex
-import subprocess
-import sys
-from pathlib import Path
 from typing import Any
 
 from server.core.ch_errors import UNKNOWN_TABLE_CODE, error_code
-from server.core.lite_command import LITE_COMMAND, named
-from server.settings import Settings, settings
+from server.core.lite_command import lite_flags, lite_move, named
+from server.settings import settings
 
 _MOVED = (
     "SELECT target, updated_at FROM loom.deployment_moves FINAL "
@@ -28,22 +24,10 @@ _MOVED = (
 RELEASE = "`loom deployment move --release-source`"
 
 
-def lite_flags(path: str) -> str:
-    """` --path <dir>` for a Lite data directory other than the default, which a Lite
-    command run without it acts on, else ''."""
-    here = Path(path).expanduser().resolve()
-    default = Path(Settings.model_fields["chdb_path"].default).expanduser().resolve()
-    if here == default:
-        return ""
-    # cmd.exe passes single quotes through: a Windows path takes its double quotes.
-    quote = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
-    return f" --path {quote([str(here)])}"
-
-
 def lite_release(path: str) -> str:
     """The release of the Lite directory `path`: the Lite package's command, which a pipx or
     uv install puts on PATH alone, and the `loom` CLI's."""
-    return named(f"{LITE_COMMAND} --move --release-source{lite_flags(path)}")
+    return named(lite_move(lite_flags(path), " --release-source"))
 
 
 def refusal(target: str, moved_at: Any, release: str) -> str:
