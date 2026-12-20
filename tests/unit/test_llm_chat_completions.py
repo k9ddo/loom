@@ -288,18 +288,27 @@ def test_starved_400s_are_re_sent_with_room_and_keep_the_floors_reserve(monkeypa
 
 
 @pytest.mark.usefixtures("no_retry_wait")
-@pytest.mark.parametrize("case", ["re-send-refused", "at-the-ceiling", "retried-re-send"])
+@pytest.mark.parametrize(
+    "case",
+    ["re-send-refused", "re-send-refused-naming-the-cap", "at-the-ceiling", "retried-re-send"],
+)
 def test_a_starved_400_with_no_more_room_to_give_is_raised(monkeypatch, case: str) -> None:
     """A starved 400 to the re-send, or to a request that already carried the caller's cap
-    plus the ceiling, is not sent again: the call raises it. One to the retry of a failed
-    re-send is the re-send's and teaches nothing, here after a cut in whitespace that
-    taught nothing either."""
+    plus the ceiling, is not sent again: the call raises it. One whose `param` names the
+    cap field refuses no field, so the re-send is not rebuilt on `max_tokens`. One to the
+    retry of a failed re-send is the re-send's and teaches nothing, here after a cut in
+    whitespace that taught nothing either."""
     from server.settings import settings
 
     ceiling = settings.llm_hidden_reasoning_reserve_max
     starved = _Resp(400, _STARVED_400)
+    if case == "re-send-refused-naming-the-cap":
+        # A wire whose cap field, `max_completion_tokens`, is one a model may refuse.
+        monkeypatch.setattr(LocalLLMClient, "_wire", ChatCompletions())
+        starved = _Resp(400, {"error": {**_STARVED_400["error"], "param": "max_completion_tokens"}})
     first, reserve = {
         "re-send-refused": ([starved, starved], 2 * traits.STARVED_FLOOR),
+        "re-send-refused-naming-the-cap": ([starved, starved], 2 * traits.STARVED_FLOOR),
         "at-the-ceiling": ([starved], ceiling),
         "retried-re-send": (
             [
@@ -317,6 +326,7 @@ def test_a_starved_400_with_no_more_room_to_give_is_raised(monkeypatch, case: st
         _complete("gpt-thinks", monkeypatch, replies)
     assert len(replies) == 1
     assert traits.traits("gpt-thinks").reserve == reserve
+    assert not traits.traits("gpt-thinks").refused
 
 
 def test_the_reply_reads_text_usage_and_stop_reason() -> None:
