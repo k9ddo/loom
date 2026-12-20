@@ -185,10 +185,15 @@ class _QueryTokens:
         return self._embedder.count_tokens(self._embedder.query_prefix + query_text(text))
 
 
+# The query lane's clock (`_on_query_lane`), a seam the tests replace: the event loop's
+# timers keep reading `time.monotonic`.
+_monotonic = time.monotonic
+
+
 class _LaneFlight:
     """A query-lane inference its callers share (`_on_query_lane`), in flight or ended with
     its vector kept, how many of them await it and when one that joined it in flight last
-    left (`time.monotonic`), under the embedder's `_lane_guard`."""
+    left (`_monotonic`), under the embedder's `_lane_guard`."""
 
     def __init__(self, future: Future[list[float]]) -> None:
         self.future = future
@@ -549,32 +554,36 @@ class LocalEmbedder:
             return await asyncio.get_running_loop().run_in_executor(lane, infer)
         key = (org, text)
         rejoin = float(settings.memory_search_embed_bound_s)
+        # The closures hold the map and its guard, not the embedder: a future never drops
+        # its done callbacks, so a kept vector's `landed` would otherwise keep a replaced
+        # embedder, and its session, alive until a collection of cycles.
+        flights, guard = self._lane_flights, self._lane_guard
 
         def turn() -> list[float]:
             # The key holds this flight until it ends: it is stored with the submit, under
             # the guard this takes first.
-            with self._lane_guard:
-                mine = self._lane_flights[key]
-                if not mine.waiters and time.monotonic() - mine.left > rejoin:
-                    del self._lane_flights[key]
+            with guard:
+                mine = flights[key]
+                if not mine.waiters and _monotonic() - mine.left > rejoin:
+                    del flights[key]
                     raise _Unwanted
             return infer()
 
         def landed(done: Future[list[float]]) -> None:
             # A vector no caller awaits stays for the retries of those that left.
-            with self._lane_guard:
-                current = self._lane_flights.get(key)
+            with guard:
+                current = flights.get(key)
                 if current is None or current.future is not done:
                     return
                 if current.waiters or done.cancelled() or done.exception() is not None:
-                    del self._lane_flights[key]
+                    del flights[key]
 
-        with self._lane_guard:
+        with guard:
             self._drop_kept(rejoin)
-            flight = self._lane_flights.get(key)
+            flight = flights.get(key)
             started = flight is None
             if flight is None:
-                flight = self._lane_flights[key] = _LaneFlight(lane.submit(turn))
+                flight = flights[key] = _LaneFlight(lane.submit(turn))
             kept = flight.future.done()
             flight.waiters += 1
         if started:  # outside the guard: a finished flight runs `landed` here and now
@@ -584,17 +593,17 @@ class LocalEmbedder:
         try:
             return await asyncio.shield(waiting)
         finally:
-            with self._lane_guard:
+            with guard:
                 flight.waiters -= 1
                 if not kept:  # a kept vector stays only as long as its own callers count
-                    flight.left = time.monotonic()
+                    flight.left = _monotonic()
 
     def _drop_kept(self, rejoin: float) -> None:
         """Drops the query-lane vectors kept for callers that left (`_on_query_lane`) once
         the last of them has been gone longer than `rejoin`, under `_lane_guard`: the map
         holds the inferences in flight and those kept for at least one search bound, until
         the next query a request sends to the lane."""
-        now = time.monotonic()
+        now = _monotonic()
         for key, flight in list(self._lane_flights.items()):
             if flight.future.done() and not flight.waiters and now - flight.left > rejoin:
                 del self._lane_flights[key]

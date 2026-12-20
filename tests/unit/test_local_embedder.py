@@ -27,7 +27,7 @@ import logging
 import math
 import sys
 import threading
-import time
+import weakref
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -36,6 +36,7 @@ import pytest
 from server.embedding import embedder as emb
 from server.embedding import local as local_mod
 from server.settings import settings
+from tests.unit.clock_fake import ManualClock
 
 
 @pytest.fixture(autouse=True)
@@ -1667,6 +1668,16 @@ async def _held_query(_stub_fastembed, monkeypatch: pytest.MonkeyPatch):
         query_cache._cache.clear()
 
 
+@pytest.fixture
+def _lane_clock(monkeypatch: pytest.MonkeyPatch) -> ManualClock:
+    """The query lane's clock (`local._monotonic`), moved only by the test: a caller that
+    left counts until the test moves it past the bound. The event loop's timers, a
+    search's bound among them, keep real time."""
+    clock = ManualClock(t=1000.0)
+    monkeypatch.setattr(local_mod, "_monotonic", clock.monotonic)
+    return clock
+
+
 def _as_org(org: str) -> None:
     from server.observability import genai
 
@@ -1728,7 +1739,10 @@ async def test_a_search_retry_joins_the_inference_its_cancelled_try_left_queued(
 
 @pytest.mark.asyncio
 async def test_a_queued_inference_whose_callers_all_left_does_not_run(
-    _held_query, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    _held_query,
+    _lane_clock: ManualClock,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Another org's query holds the query lane while one search fails at its last try
     (503 `EMBED_TIMEOUT`) and a request's deadline cuts another's leg. Once a bound has
@@ -1754,7 +1768,7 @@ async def test_a_queued_inference_whose_callers_all_left_does_not_run(
         cut.cancel()
         with pytest.raises(asyncio.CancelledError):
             await cut
-        await asyncio.sleep(0.1)  # past the bound a caller that left still counts for
+        _lane_clock.advance(0.06)  # past the bound a caller that left still counts for
     finally:
         _HeldQuery.release.set()
     assert await blocker == [1.0, 0.0]
@@ -1766,7 +1780,7 @@ async def test_a_queued_inference_whose_callers_all_left_does_not_run(
 
 @pytest.mark.asyncio
 async def test_a_search_retry_that_reaches_the_lane_after_its_inferences_turn_joins_it(
-    _held_query, monkeypatch: pytest.MonkeyPatch
+    _held_query, _lane_clock: ManualClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A retry reads the shared query cache before it reaches the lane, and the lane can
     come to its cancelled try's inference meanwhile. A caller that left still counts for
@@ -1785,6 +1799,7 @@ async def test_a_search_retry_that_reaches_the_lane_after_its_inferences_turn_jo
     async def shared_read(model: str, key: str, text: str, dim: int) -> None:
         reads.append(text)
         if reads.count(query) == 2:  # the retry's, while the lane frees and runs the first
+            _lane_clock.advance(0.25)  # within the bound the first try counts for
             _HeldQuery.release.set()
             await _until(lambda: [sent] in _HeldQuery.calls, "the first try's turn comes")
 
@@ -1808,7 +1823,7 @@ async def test_a_search_retry_that_reaches_the_lane_after_its_inferences_turn_jo
 
 @pytest.mark.asyncio
 async def test_a_search_retry_takes_the_vector_of_its_tries_inference_that_ended_meanwhile(
-    _held_query, monkeypatch: pytest.MonkeyPatch
+    _held_query, _lane_clock: ManualClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The lane runs a cancelled try's inference to its end while the retry reads the
     shared query cache. No caller awaited that vector, so the query cache holds none, and
@@ -1828,6 +1843,7 @@ async def test_a_search_retry_takes_the_vector_of_its_tries_inference_that_ended
     async def shared_read(model: str, key: str, text: str, dim: int) -> None:
         reads.append(text)
         if reads.count(query) == 2:  # the retry's, while the lane runs the first to its end
+            _lane_clock.advance(0.25)  # within the bound the first try counts for
             _HeldQuery.release.set()
             flight = flights[("acme", sent)]
             await _until(flight.future.done, "the first try's inference ends")
@@ -1843,7 +1859,7 @@ async def test_a_search_retry_takes_the_vector_of_its_tries_inference_that_ended
     assert work.get("embed_timeouts") == 1, "the first try was cancelled"
     assert len(queries) == 2, "the retry took the vector of the inference its try left"
     assert _HeldQuery.calls[1:] == [["q: what holds the lane"], [sent]]
-    await asyncio.sleep(0.6)  # past the bound the try counted for
+    _lane_clock.advance(0.3)  # past the bound the try counted for
     _as_org("org-b")
     assert await e.embed("a later search") == [1.0, 0.0]
     assert not flights, "the kept vector is dropped once no caller counts"
@@ -1880,15 +1896,16 @@ async def test_a_failed_inference_whose_callers_all_left_is_not_kept(
 
 @pytest.mark.asyncio
 async def test_a_caller_that_takes_a_kept_vector_does_not_extend_its_stay(
-    _held_query, monkeypatch: pytest.MonkeyPatch
+    _held_query, _lane_clock: ManualClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A vector kept for a cancelled caller stays one bound from when that caller left. A
-    caller of the org that takes it meanwhile does not restart that bound, so repeated
-    callers cannot keep it past the query cache's own limits."""
+    """A vector kept for a cancelled caller stays one bound from when that caller left, the
+    bound's last instant included. A caller of the org that takes it meanwhile does not
+    restart that bound, so repeated callers cannot keep it past the query cache's own
+    limits."""
     from server.embedding import _cache as query_cache
 
     e, queries = _held_query
-    bound = 0.8
+    bound = 2.0
     monkeypatch.setattr(settings, "memory_search_embed_bound_s", bound)
     _as_org("org-b")
     blocker = asyncio.create_task(e.embed("what holds the lane"))
@@ -1906,18 +1923,90 @@ async def test_a_caller_that_takes_a_kept_vector_does_not_extend_its_stay(
     assert await blocker == [1.0, 0.0]
     await _until(flight.future.done, "the cancelled caller's inference ends")
     assert e._lane_flights[("acme", "q: where is the config")] is flight
-    left = flight.left  # when the cancelled caller left
+    assert flight.left == _lane_clock.t, "the cancelled caller left now"
 
-    async def search_at(since_left: float) -> list[float]:
-        await asyncio.sleep(max(0.0, left + since_left - time.monotonic()))
+    async def search_after(seconds: float) -> list[float]:
+        _lane_clock.advance(seconds)
         query_cache._cache.clear()
         _as_org("acme")
         return await e.embed("where is the config")
 
-    assert await search_at(bound - 0.5) == [1.0, 0.0]
+    assert await search_after(bound / 2) == [1.0, 0.0]
     assert len(queries) == 2, "the caller took the kept vector"
-    assert await search_at(bound + 0.1) == [1.0, 0.0]
+    assert await search_after(bound / 2) == [1.0, 0.0]
+    assert len(queries) == 2, "the vector stays until its bound's last instant"
+    assert await search_after(0.001) == [1.0, 0.0]
     assert len(queries) == 3, "the kept vector left a bound after its own caller"
+
+
+@pytest.mark.asyncio
+async def test_a_caller_before_its_turn_joins_a_queued_inference_whose_callers_left_long_ago(
+    _held_query, _lane_clock: ManualClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another org's query holds the query lane while a caller leaves its queued inference,
+    and more than a bound passes before the lane is free. That inference is still in
+    flight, not a kept vector, so no query sent meanwhile drops it: the org's next caller
+    of the same text joins it, and the lane runs the text once."""
+    e, queries = _held_query
+    bound = 2.0
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", bound)
+    sent = "q: where is the config"
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        _as_org("acme")
+        gone = asyncio.create_task(e.embed("where is the config"))
+        await _until(lambda: len(queries) == 2, "the query is queued on the lane")
+        flight = e._lane_flights[("acme", sent)]
+        gone.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await gone
+        _lane_clock.advance(bound + 1)
+        again = asyncio.create_task(e.embed("where is the config"))
+        await _until(lambda: flight.waiters == 1, "the next caller joins the queued inference")
+        assert e._lane_flights[("acme", sent)] is flight
+    finally:
+        _HeldQuery.release.set()
+    assert await again == await blocker == [1.0, 0.0]
+    assert len(queries) == 2, "the next caller started no second inference"
+    assert _HeldQuery.calls[1:] == [["q: what holds the lane"], [sent]]
+
+
+@pytest.mark.asyncio
+async def test_a_kept_vector_leaves_its_embedder_to_be_freed_at_once(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no garbage collection, an embedder whose query lane keeps a vector for a
+    cancelled caller is freed, its session with it, as soon as nothing else holds it: a
+    replaced embedder does not sit beside the one serving until a collection of cycles."""
+    _, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 30.0)
+    replaced = local_mod.LocalEmbedder(spec="local:toy")
+    await replaced.embed_many(["warm up"])  # loads its own session
+    _as_org("acme")
+    gone = asyncio.create_task(replaced.embed("where is the config"))
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        flight = replaced._lane_flights[("acme", "q: where is the config")]
+        gone.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await gone
+    finally:
+        _HeldQuery.release.set()
+    lane = local_mod._inference_executor("toy", "queries")
+    await asyncio.wrap_future(lane.submit(int))  # the inference and its callbacks are done
+    assert replaced._lane_flights == {("acme", "q: where is the config"): flight}
+    assert flight.future.result() == [1.0, 0.0], "the vector is kept"
+    alive = weakref.ref(replaced)
+    session = weakref.ref(replaced._embedder)
+    queries.clear()  # the counted submits hold the session's inference
+    gc.disable()
+    try:
+        del replaced, gone, flight
+        assert alive() is None and session() is None
+    finally:
+        gc.enable()
 
 
 @pytest.mark.asyncio
