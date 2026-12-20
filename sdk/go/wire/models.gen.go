@@ -14,11 +14,12 @@ type AbsorbSource struct {
 
 // AccessListIn is a model used by Loom operations.
 type AccessListIn struct {
-	Emails    *[]string `json:"emails,omitempty"`
-	Groups    *[]string `json:"groups,omitempty"`
-	Domains   *[]string `json:"domains,omitempty"`
-	Anyone    *bool     `json:"anyone,omitempty"`
-	CheckedAt string    `json:"checked_at"`
+	Emails          *[]string        `json:"emails,omitempty"`
+	Groups          *[]string        `json:"groups,omitempty"`
+	Domains         *[]string        `json:"domains,omitempty"`
+	Anyone          *bool            `json:"anyone,omitempty"`
+	CheckedAt       string           `json:"checked_at"`
+	Discoverability Optional[string] `json:"discoverability,omitempty"`
 }
 
 // ActiveRun is a model used by Loom operations.
