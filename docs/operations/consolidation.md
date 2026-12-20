@@ -85,9 +85,9 @@ to that deployment's type.
 - **The review.** `--apply` refuses a work directory whose dry run fetched from another
   source, or selected other orgs or another map, and the import refuses a plan whose
   digest changed since. A dry run fetches the bundle again, replacing the one it kept.
-  It refuses before the fetch a `bundle` or `bundle.tar` in the work directory unless
-  the last dry run fetched its source there, such as a download a stopped run left. An
-  apply that stopped part way resumes from the same bundle when run again
+  It refuses before the fetch a `bundle` or `bundle.tar` in the work directory that the
+  last dry run did not fetch there, such as a download a stopped run left or a file of
+  your own. An apply that stopped part way resumes from the same bundle when run again
   ([running it again](#running-it-again)).
 
 To merge several installations, run the command once for each. What a merge brings and
