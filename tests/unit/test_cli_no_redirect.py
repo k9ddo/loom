@@ -317,7 +317,7 @@ def test_the_sources_of_the_package_name_a_standard_library_opener_in_three_modu
     library that opens a request, called or not, under its own name or as an import:
     a request opened beside `open_request` follows a redirect. Three modules do, and
     only `_client.py`'s requests carry a token: `_client.py`, which builds the one
-    opener; `lite.py`, whose call goes to the Lite server it started; and
+    opener; `lite.py`, whose two calls go to the Lite server it started; and
     `local_llm_preset.py`, whose opener asks a model server whether it answers and which
     models it lists, past any proxy for a loopback address, as install.sh's `curl
     --noproxy` does. A base URL's `user:password@` goes there in a header a redirect does
@@ -330,6 +330,6 @@ def test_the_sources_of_the_package_name_a_standard_library_opener_in_three_modu
             found[path.relative_to(root).as_posix()] = names
     assert found == {
         "_client.py": ["OpenerDirector", "build_opener()"],
-        "lite.py": ["urlopen()"],
+        "lite.py": ["urlopen()", "urlopen()"],
         "local_llm_preset.py": ["build_opener()"],
     }

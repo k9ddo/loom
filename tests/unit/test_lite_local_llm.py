@@ -34,6 +34,8 @@ from tests.unit.test_lite_launcher import _EPHEMERAL, _PIPED, _UP, _ephemeral, _
 
 LITE_PRESET = local_llm_preset.lite_preset()
 MODEL = DEFAULT_MODEL_BY_PROVIDER["local"]
+# The address Lite's server serves on, which the banner asks.
+LITE_URL = "http://127.0.0.1:7781"
 
 
 @pytest.fixture
@@ -1407,23 +1409,80 @@ def test_a_settings_file_lite_cannot_write_stops_the_start(
     assert target.read_text() == "OPENAI_API_KEY=sk-mine\n"
 
 
+def _reports(monkeypatch: pytest.MonkeyPatch, status: dict[str, str] | None) -> list[str]:
+    """The Lite server at LITE_URL reporting `status` as its model setup
+    (`GET /v1/admin/models`; None: no answer); the addresses the banner asks."""
+    import urllib.request
+
+    from server.insights.api.models_provider_setup import ProviderSetupStatus
+
+    assert set(status or ()) <= set(ProviderSetupStatus.model_fields)
+    asked: list[str] = []
+
+    def urlopen(url: str, timeout: float) -> Any:
+        asked.append(url)
+        if status is None:
+            raise ConnectionRefusedError
+        return io.BytesIO(json.dumps(status).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return asked
+
+
 def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The jobs' line probes the root the server says they call: a setup saved in Models
+    & keys changes their model and root, and these settings do not. With no answer, or
+    no URL to ask (sign-in on), it is left out."""
     live = Settings(storage="chdb", assistant_enabled=False)  # type: ignore[call-arg]
     root = "http://localhost:11434/v1"
-    listed: set[str] | None = {MODEL}
-    monkeypatch.setattr(lite.local_llm_preset, "served_models", lambda base_url: listed)
-    # The server's view: a setup saved in Models & keys changes it, not these settings.
-    health = {"llm_provider": "local", "llm_model": MODEL}
-    assert lite._local_models(live, health) == ["", f"  The model jobs run {MODEL} at {root}"]
-    listed = set()
-    assert (
-        f"which {root} does not serve: ollama pull {MODEL}" in lite._local_models(live, health)[1]
+    listed: dict[str, set[str] | None] = {root: {MODEL}}
+    probed: list[str] = []
+    monkeypatch.setattr(
+        lite.local_llm_preset,
+        "served_models",
+        lambda base_url: probed.append(base_url) or listed.get(base_url),
     )
-    listed = None
-    assert "install Ollama" in lite._local_models(live, health)[1]
-    assert lite._local_models(live, {"llm_provider": "openai", "llm_model": "gpt-6-luna"}) == []
+    environment = {"llm_provider": "local", "llm_source": "environment", "llm_base_url": root}
+    asked = _reports(monkeypatch, environment)
+    health = {"llm_provider": "local", "llm_model": MODEL}
+    assert lite._local_models(live, health, LITE_URL) == [
+        "",
+        f"  The model jobs run {MODEL} at {root}",
+    ]
+    assert asked == [f"{LITE_URL}/v1/admin/models"]
+    listed[root] = set()
+    said = lite._local_models(live, health, LITE_URL)[1]
+    assert f"which {root} does not serve: ollama pull {MODEL}" in said
+    listed[root] = None
+    assert "install Ollama" in lite._local_models(live, health, LITE_URL)[1]
+    hosted = {"llm_provider": "openai", "llm_model": "gpt-6-luna"}
+    assert lite._local_models(live, hosted, LITE_URL) == []
+    # A local server saved in Models & keys, with no Ollama: the jobs call that server,
+    # and Ask AI keeps the live base URL. Each is probed once.
+    saved = "http://127.0.0.1:8080/v1"
+    listed[saved] = {"gemma3"}
+    _reports(
+        monkeypatch, {"llm_provider": "local", "llm_source": "dashboard", "llm_base_url": saved}
+    )
+    jobs = {"llm_provider": "local", "llm_model": "gemma3"}
+    assert lite._local_models(live, jobs, LITE_URL) == [
+        "",
+        f"  The model jobs run gemma3 at {saved}",
+    ]
+    ask = {"assistant_enabled": True, "assistant_provider": "local", "assistant_model": MODEL}
+    probed.clear()
+    lines = lite._local_models(live.model_copy(update=ask), jobs, LITE_URL)
+    assert lines[1].startswith(f"! Ask AI runs {MODEL} on a local model server, and none")
+    assert lines[2:] == [f"  The model jobs run gemma3 at {saved}"] and probed == [root, saved]
+    # The server does not say, says the jobs run no local provider, or is not asked.
+    asked = _reports(monkeypatch, None)
+    assert lite._local_models(live, jobs, LITE_URL) == [] and len(asked) == 1
+    _reports(monkeypatch, {"llm_provider": "openai", "llm_source": "environment"})
+    assert lite._local_models(live, jobs, LITE_URL) == []
+    asked = _reports(monkeypatch, environment)
+    assert lite._local_models(live, jobs, None) == [] and asked == []
 
 
 def test_the_banner_prints_no_credential_a_base_url_carries(
@@ -1441,11 +1500,15 @@ def test_the_banner_prints_no_credential_a_base_url_carries(
         assistant_model="qwen3:8b",
         local_llm_base_url=url,
     )
-    lines = lite._local_models(live, {"llm_provider": "local", "llm_model": MODEL})
+    # The server's report leaves out an environment root that carries a credential.
+    _reports(
+        monkeypatch, {"llm_provider": "local", "llm_source": "environment", "llm_base_url": ""}
+    )
+    lines = lite._local_models(live, {"llm_provider": "local", "llm_model": MODEL}, LITE_URL)
     assert len(lines) == 3 and not any("s3cret" in line or "user:" in line for line in lines)
     assert all("none answers at http://gateway.example.com/v1:" in line for line in lines[1:])
-    # The probe gets the credential, which it sends as a header, as the server does
-    # (test_the_probe_sends_a_base_urls_credential_as_the_server_does).
+    # One probe for both lines, which gets the credential and sends it as a header, as
+    # the server does (test_the_probe_sends_a_base_urls_credential_as_the_server_does).
     assert probed == [url]
 
 

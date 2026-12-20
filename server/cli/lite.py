@@ -1222,8 +1222,10 @@ def _banner(settings: Any, url: str, health: dict[str, Any], *, ephemeral: bool 
         if isinstance(problem, dict) and problem.get("severity") == "error":
             print(f"\n! {problem.get('message')}: {problem.get('fix')}")
     # A change in the dashboard outlives a restart in the server, not in this start's view.
-    live = settings if settings.auth_actually_required() else _held_assistant(settings, url)
-    for line in _local_models(live, health):
+    # With sign-in on, this start holds no token to ask the server for it.
+    signed_in = settings.auth_actually_required()
+    live = settings if signed_in else _held_assistant(settings, url)
+    for line in _local_models(live, health, None if signed_in else url):
         print(line)
     data = Path(settings.chdb_path)
     named = _env_file(data)
@@ -1264,25 +1266,48 @@ def _held_assistant(settings: Any, url: str) -> Any:
     return settings.model_copy(update=held)
 
 
-def _local_models(live: Any, health: dict[str, Any]) -> list[str]:
-    """The banner's lines on the models a local model server runs: Ask AI's, from the
-    live settings, and the model jobs', from the server's health, which a setup saved in
-    Models & keys changes and this start's settings do not."""
-    ask = live.assistant_enabled and live.assistant_provider == "local"
+def _local_models(live: Any, health: dict[str, Any], url: str | None) -> list[str]:
+    """The banner's lines on the models a local model server runs: Ask AI's, on the live
+    settings' base URL, and the model jobs', from the server's health, on the root the
+    server at `url` says they call (`_jobs_root`). A setup saved in Models & keys changes
+    the jobs' model and root, and this start's settings do not, so with no `url` to ask,
+    or no answer, the jobs' line is left out rather than name a server they may not call."""
+    runs: list[tuple[str, str, str]] = []
+    if live.assistant_enabled and live.assistant_provider == "local":
+        runs.append(("Ask AI runs", live.assistant_model, live.local_llm_base_url))
     jobs = str(health.get("llm_model") or "") if health.get("llm_provider") == "local" else ""
-    if not (ask or jobs):
-        return []
-    root = live.local_llm_base_url.rstrip("/")
-    listed = local_llm_preset.served_models(root)
-    # Printed without its `user:password@`: a base URL can carry a credential.
-    shown = server_shown(root)
-    lines = [""]
-    if ask:
-        model = live.assistant_model
-        lines.append(_served("Ask AI runs", model, shown, listed))
-    if jobs:
-        lines.append(_served("The model jobs run", jobs, shown, listed))
+    if jobs and url and (root := _jobs_root(live, url)):
+        runs.append(("The model jobs run", jobs, root))
+    lines = [""] if runs else []
+    listed: dict[str, set[str] | None] = {}
+    for what, model, base_url in runs:
+        root = base_url.rstrip("/")
+        if root not in listed:  # one probe per model server
+            listed[root] = local_llm_preset.served_models(root)
+        # Printed without its `user:password@`: a base URL can carry a credential.
+        lines.append(_served(what, model, server_shown(root), listed[root]))
     return lines
+
+
+def _jobs_root(live: Any, url: str) -> str | None:
+    """The API root the model jobs call, as `settings.local_llm_root()` picks it, from the
+    model setup the server at `url` reports: the local server a setup saved in Models &
+    keys names, else the live settings' base URL (the report leaves an environment root
+    out when it carries a credential). None when the server does not say."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"{url}/v1/admin/models", timeout=5) as response:
+            status = json.loads(response.read())
+        provider, source = status.get("llm_provider"), status.get("llm_source")
+        saved = str(status.get("llm_base_url") or "")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if provider != "local":
+        return None
+    if source == "dashboard":
+        return saved or None
+    return str(live.local_llm_base_url) if source == "environment" else None
 
 
 def _served(runs: str, model: str, root: str, listed: set[str] | None) -> str:

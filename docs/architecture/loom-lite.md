@@ -189,10 +189,14 @@ can stop both when it receives Ctrl-C.
   `/v1/health/ready` with 200, the criterion a load balancer reads; every 10 s it says
   which required checks still fail. A server whose `status` is `degraded` but ready
   serves, and the banner lists its error problems with their fixes and, for a local model
-  server, whether it serves Ask AI's model and the model jobs' (`llm_provider` and
-  `llm_model` from `/v1/health`, which a setup saved in Models & keys changes). Another
-  process holding the directory stops that start at the preflight: "another process has
-  `<path>` open: Loom Lite is already running there".
+  server, whether it serves Ask AI's model, on the live `LOOM_LOCAL_LLM_BASE_URL`, and
+  the model jobs' (`llm_provider` and `llm_model` from `/v1/health`). The jobs' line
+  probes the API root that `GET /v1/admin/models` says the jobs call: the one a setup
+  saved in Models & keys names, else that base URL. With sign-in on, the start holds no
+  token to ask, so that line is left out, as it is when the server does not answer,
+  rather than name a server the jobs may not call. Another process holding the
+  directory stops that start at the preflight: "another process has `<path>` open:
+  Loom Lite is already running there".
 - Once the server is ready it writes `lite.json` (`{"pid", "server_pid", "port", "url"}`,
   `0600`, replaced whole) for a second start and for `loom.lite.start` in the Python SDK,
   and removes it on the way out. An extractor that exits is started again, after 2 s,
@@ -246,13 +250,14 @@ can stop both when it receives Ctrl-C.
     two signals at once make one stop.
   - Before it serves, between two looks the supervisor waits on its requests: up to
     three health requests as the server starts, and behind the banner two settings
-    requests and one to a local model server. An ephemeral start with `--port` makes
-    one health request to that port before its first look. A health request and the
-    one to the model server wait 2 seconds for the connection and for each read of
-    the answer, a settings request 5, so a peer that keeps sending holds the
+    requests, one model-setup request and one to each local model server it names,
+    two when Ask AI's and the jobs' differ. An ephemeral start with `--port` makes one
+    health request to that port before its first look. A health request waits 2
+    seconds for the connection and for each read of the answer, one to a model server
+    3, and a settings or model-setup request 5, so a peer that keeps sending holds the
     supervisor for as long as it does. A model server named by a host name is looked
     up first, for as long as the system's resolver takes, and each of its addresses
-    gets the 2 seconds.
+    gets the 3 seconds.
   - A write of the supervisor's own output is one more wait. While its standard
     output is a pipe that is full and that nobody reads, the write does not return,
     and the stop begins when the pipe is read.
