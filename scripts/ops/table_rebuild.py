@@ -317,6 +317,14 @@ _QUERY_LOG = (
     "its table had when it ran, which the exchange swapped; on a cluster read "
     "`clusterAllReplicas('<cluster>', system.query_log)`"
 )
+
+
+def _once(step: str) -> str:
+    """`step` with the query log's note in full at its first mention, referred to after."""
+    head, note, rest = step.partition(_QUERY_LOG)
+    return head + note + rest.replace(_QUERY_LOG, "the query log, as above")
+
+
 # When the query log shows the live table took a delete its listing may no longer name.
 _TAKEN = (
     "the query log holds a delete or update of it with the same condition: an erasure "
@@ -573,16 +581,31 @@ class Rebuild:
             (b, mutation_key(b), bool(done)) for c, done in rows if (b := mutation_body(str(c)))
         ]
 
-    def history_cut(self, name: str, after: Any = None) -> str:
-        """Why `system.mutations` may no longer list a mutation of `loom.<name>` the
-        comparison needs, or ''. It keeps a table's last `finished_mutations_to_keep`
-        finished mutations (the table's setting, else the server's for its engine; 0 keeps
-        all), dropping the oldest first: listing that many, it may have dropped one; with
-        `after`, only one created from then on counts, so one kept from before it shows none
-        did. The new layout (no `after`), which this tool created from the target statement,
-        also counts as cut when that setting changed since (a value raised, or 0, does not
-        bring back what a lower one dropped), and on a Replicated engine, whose mutation ids
-        count from 0000000000, when its oldest listed one is not that."""
+    def new_layout_cut(self, name: str) -> str:
+        """Why `system.mutations` may no longer list a mutation of the new layout
+        `loom.<name>`, which this tool created from the target statement, or '': its
+        `finished_mutations_to_keep` changed since, or its oldest listed id is not the first
+        (`cut_since_creation`), or its listing is full (`listing_full`)."""
+        engine, own, keep = self.mutations_kept(name)
+        return self.cut_since_creation(name, engine, own) or self.listing_full(name, keep)
+
+    def old_table_cut(self, name: str, since: Any) -> str:
+        """Why `system.mutations` may no longer list a mutation the old table `loom.<name>`
+        took from `since` on, or '': an `ALTER` since would hide a setting lowered and raised
+        again, and its listing may be full (`listing_full`)."""
+        _, _, keep = self.mutations_kept(name)
+        row = self.table_row(name) if since is not None else None
+        if row is not None and row[2] > since:  # a delete or an update leaves the time alone
+            return (
+                f"loom.{name} was altered after {since}: a `finished_mutations_to_keep` lowered "
+                "and raised again since would hide a delete it dropped"
+            )
+        return self.listing_full(name, keep, since)
+
+    def mutations_kept(self, name: str) -> tuple[str, re.Match[str] | None, int]:
+        """`loom.<name>`'s engine, its own `finished_mutations_to_keep` and how many finished
+        mutations `system.mutations` keeps of it: that setting, else the server's for its
+        engine (0 keeps all)."""
         engine, full, plain, replicated = self.q(
             "SELECT engine, engine_full, (SELECT value FROM system.merge_tree_settings WHERE "
             "name = 'finished_mutations_to_keep'), (SELECT value FROM "
@@ -591,16 +614,13 @@ class Rebuild:
             t=name,
         )[0]
         own = _KEEP.search(str(full))
-        if after is None and (why := self.cut_since_creation(name, str(engine), own)):
-            return why
-        row = self.table_row(name) if after is not None else None
-        if row is not None and row[2] > after:  # a delete or an update leaves the time alone
-            return (
-                f"loom.{name} was altered after {after}: a `finished_mutations_to_keep` lowered "
-                "and raised again since would hide a delete it dropped"
-            )
         default = replicated if str(engine).startswith("Replicated") else plain
-        keep = int(own.group(1) if own else default)
+        return str(engine), own, int(own.group(1) if own else default)
+
+    def listing_full(self, name: str, keep: int, after: Any = None) -> str:
+        """Why `loom.<name>`'s listing may have dropped a finished mutation, or '': the
+        oldest drops first, so listing `keep` it may have; with `after`, only one created
+        from then on counts, so one kept from before it shows none did."""
         if keep == 0:  # 0 keeps every one
             return ""
         older = "is_done AND create_time < {s:DateTime}" if after is not None else "0"
@@ -620,7 +640,7 @@ class Rebuild:
 
     def cut_since_creation(self, name: str, engine: str, own: re.Match[str] | None) -> str:
         """Why the new layout `loom.<name>` may have lost a mutation from its listing even
-        though it now keeps more than it lists, or '' (`history_cut`)."""
+        though it now keeps more than it lists, or '' (`new_layout_cut`)."""
         declared = _KEEP.search(self.stmt)
         if (own and own.group(1)) != (declared and declared.group(1)):
             return (
@@ -662,7 +682,7 @@ class Rebuild:
         on_old = self.data_mutations(old, bound)
         # Checked after the reads: below the count then, each listing read was whole.
         if not self.a.history_checked and (
-            why := self.history_cut(new) or self.history_cut(old, bound)
+            why := self.new_layout_cut(new) or self.old_table_cut(old, bound)
         ):
             kept = (
                 f"loom.{new} alone holds the rows written since the swap: keep it. "
@@ -714,7 +734,7 @@ class Rebuild:
             self.started_merges()
             + "".join(f"{s}; " for s in steps)
             + "wait until `SELECT mutation_id, command, latest_fail_reason FROM "
-            f"system.mutations WHERE database = currentDatabase() AND table = '{new}' AND NOT "
+            f"system.mutations WHERE database = 'loom' AND table = '{new}' AND NOT "
             "is_done` returns no row (a failing one names its error: fix its cause, or `KILL "
             f"MUTATION` it and run it again), then {self.resume(since, exchanged)} before an "
             "erasure runs"
@@ -842,7 +862,7 @@ class Rebuild:
             )
 
     def report_state(self) -> str:
-        return self.next_step or self.state_guidance()
+        return _once(self.next_step or self.state_guidance())
 
     def state_guidance(self) -> str:
         """The next step from what the three names hold (`tr.guidance`), prefixed by the
@@ -1026,7 +1046,7 @@ class Rebuild:
         the post-swap copies or the steps brought in from the old table; with `live_patches`,
         the live table's patch parts then, a lightweight update there too. With `live_all`,
         each one the live table took: on the new layout this tool created, its listing starts
-        at its creation. The live table's listing is checked after this read (`history_cut`):
+        at its creation. The live table's listing is checked after this read (`new_layout_cut`):
         when it may be cut, a delete of the old table's it does not name is named to run only
         if the live table did not take it, unless the steps brought back its rows (the old
         table had not finished it when they began, `unfinished`); and, when the live
@@ -1045,12 +1065,12 @@ class Rebuild:
             meanwhile = [b for b, _, _ in self.data_mutations(self.t, live_since)]
         # A finished mutation drops out only once the table lists as many as it keeps: below
         # that after the reads, each listing read was whole.
-        cut = self.history_cut(self.t)
+        cut = self.new_layout_cut(self.t)
         keys = {k for _, k, _ in live}
         # Each statement and whether the old table finished it: mutations finish in order, so
         # the last of one run twice says whether its rows are still there.
         lacking = {b: done for b, k, done in self.data_mutations(self.pre, since) if k not in keys}
-        old_cut = self.history_cut(self.pre, since) if recheck_old else ""
+        old_cut = self.old_table_cut(self.pre, since) if recheck_old else ""
         brought = bool(self.steps) and self.steps_done
         missed = [
             b
@@ -1139,7 +1159,7 @@ class Rebuild:
         steps ran, for each one the live table took since its creation, which ran before the
         rows they brought. It refuses while that time may be past the exchange (the two tables
         differ on a column), `system.mutations` may have dropped one of the live table's
-        (`history_cut`, with steps) or the old table's listing one of its own since that time,
+        (`new_layout_cut`, with steps) or the old table's listing one of its own since that time,
         until `--history-checked` says the operator checks those by hand; what is left to check
         or run by hand goes first in the next step (`hand`), counted from the times on the
         swapping run's `swap:` line, as does, without steps and once the guidance no longer
@@ -1152,10 +1172,10 @@ class Rebuild:
         row = self.table_row(self.t)
         created = row[2] if row else None
         diff = tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre))
-        cut = self.history_cut(self.t) if self.steps else ""
+        cut = self.new_layout_cut(self.t) if self.steps else ""
         # The old table's deletes come from its listing since that time, which the rollback
         # checks too: one it dropped leaves a delete it took alone unnamed.
-        old_cut = self.history_cut(self.pre, created) if created is not None else ""
+        old_cut = self.old_table_cut(self.pre, created) if created is not None else ""
         flagged = bool(diff or cut or old_cut or self.a.history_checked)
         check = self.both_check()
         if diff:

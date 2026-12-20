@@ -644,9 +644,9 @@ def guidance(
         return "on the target layout; nothing to do"
     if pre:
         # The copies back bring the rows written to the new layout since the swap: until
-        # they ran, dropping the copy would lose those rows. Only an org deletion, and for a
-        # `code_*` table a namespace purge, reach the copy, so after any other erasure the
-        # resume finds the delete on one table alone, refuses and names what to run.
+        # they ran, dropping the copy would lose those rows. An erasure the live table took
+        # alone makes the resume refuse and name its statement to run on the copy; an org
+        # deletion reaches both under a tag of its own on each, so its delete is named too.
         alone = f"rows written to the new layout since the swap may be only in {pr}"
         v = "<v>" if since is None else since
         resume = f"`{run} --rollback --since {v}{rollback_flags} --yes`, before an erasure runs"

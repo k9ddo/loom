@@ -895,6 +895,8 @@ def test_a_swap_whose_live_listing_may_be_cut_names_what_to_check_by_hand(
         f"({tool._QUERY_LOG}){tool._AGAIN}; "
     )
     named = f"run `ALTER TABLE loom.{name} {_RAN}`" if stepped else asked
+    if not stepped:  # the query log's note is in full once, in `asked`
+        late = late.replace(tool._QUERY_LOG, "the query log, as above")
     assert step.index(named) < step.index(late)
 
 
@@ -1002,7 +1004,7 @@ def test_an_old_table_listing_cut_after_the_first_check_stops_the_resume(
     out = capsys.readouterr().out
     assert f"STOPPED: loom.{live}_pre_rebuild lists 2 finished mutation(s)" in out
     left = "" if stepped else _rerun_live(live)
-    assert _next(out).startswith(_old_cut(live) + left + "swapped: ")
+    assert _next(out).startswith(tool._once(_old_cut(live) + left) + "swapped: ")
 
 
 def test_a_delete_the_old_table_finishes_while_the_steps_run_is_named_to_run(
@@ -1047,6 +1049,7 @@ def test_a_lightweight_update_at_the_exchange_stops_the_run(capsys: Any) -> None
         f"took ({tool._QUERY_LOG}); run again the lightweight UPDATE loom.code_test_facets took "
         f"({tool._QUERY_LOG}); "
     )
+    lead = tool._once(lead)
     assert step.startswith(lead) and step[len(lead) :].startswith(_SWAPPED)
 
 
@@ -1352,12 +1355,12 @@ def test_a_history_checked_resume_names_what_to_run_by_hand_when_nothing_else_is
     ch.keep = 1
     assert tool.main([*argv, "--dry-run", "--history-checked"], ch=ch) == tool.OK
     step = _next(capsys.readouterr().out)
-    assert step.startswith(_moved("edges") + _STEPS_BY_HAND)
+    assert step.startswith(tool._once(_moved("edges") + _STEPS_BY_HAND))
     assert "--table edges --history-checked --yes`" in step
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
     assert ch.commands == [STEP_AFTER_SWAP]
     step = _next(capsys.readouterr().out)
-    assert step.startswith(_moved("edges") + _STEPS_BY_HAND + "swapped: ")
+    assert step.startswith(tool._once(_moved("edges") + _STEPS_BY_HAND) + "swapped: ")
     assert "--yes`, which" not in step
     ch.keep = 100
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
@@ -1397,7 +1400,7 @@ def test_a_resume_after_an_alter_of_the_live_table_asks_for_the_check_by_hand(
     assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
     step = _next(capsys.readouterr().out)
     left = "" if stepped else _rerun_live(live)
-    assert step.startswith(_checked_by_hand(live) + left + "swapped: ")
+    assert step.startswith(tool._once(_checked_by_hand(live) + left) + "swapped: ")
     assert "then run again" not in step and "--yes`, which" not in step
 
 
@@ -1426,9 +1429,9 @@ def test_a_resume_names_the_time_its_check_reads_from_for_an_alter_it_cannot_see
     step = _next(capsys.readouterr().out)
     if stepped:
         ran = f"run `ALTER TABLE loom.{live} DELETE WHERE org = 'y'`{tool._AGAIN}; "
-        assert step.startswith(ran + _moved(live, altered) + "swapped: ")
+        assert step.startswith(tool._once(ran + _moved(live, altered)) + "swapped: ")
     else:
-        assert step.startswith(_moved(live, altered) + _rerun_live(live) + "swapped: ")
+        assert step.startswith(tool._once(_moved(live, altered) + _rerun_live(live)) + "swapped: ")
 
 
 def test_a_mutation_listing_cut_while_the_steps_run_stops_the_resume(
@@ -1463,7 +1466,7 @@ def test_a_mutation_listing_cut_while_the_steps_run_stops_the_resume(
         "post-swap copies or the steps brought: run again on loom.edges each one this `next:` "
         f"line does not name ({tool._QUERY_LOG}){tool._AGAIN}; "
     )
-    assert _next(out).startswith(ran + late + _moved("edges") + "swapped: ")
+    assert _next(out).startswith(tool._once(ran + late + _moved("edges")) + "swapped: ")
 
 
 @pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
@@ -1536,7 +1539,9 @@ def test_an_altered_swapped_table_s_steps_name_the_deletes_they_undid_then_the_c
     assert ch.commands == [STEP_AFTER_SWAP]
     step = _next(capsys.readouterr().out)
     ran = f"run `ALTER TABLE loom.edges {tool.mutation_body(_ERASED_AGAIN)}`{tool._AGAIN}; "
-    assert step.startswith(ran + _checked_by_hand("edges") + _STEPS_BY_HAND + "swapped: ")
+    assert step.startswith(
+        tool._once(ran + _checked_by_hand("edges") + _STEPS_BY_HAND) + "swapped: "
+    )
     assert "--yes`, which" not in step
 
 
@@ -1558,7 +1563,7 @@ def test_a_swapped_table_s_steps_wait_while_its_mutation_history_may_be_cut(
     assert tool.main(argv, ch=ch) == tool.REFUSED and ch.commands == []
     out = capsys.readouterr().out
     assert "REFUSED: loom.edges lists 1 finished mutation(s)" in out
-    by_hand = _moved("edges") + _STEPS_BY_HAND
+    by_hand = tool._once(_moved("edges") + _STEPS_BY_HAND)
     step = _next(out)
     # What the swap leaves follows, its `--yes` with the flag; no rollback takes it.
     assert step.startswith(by_hand + "swapped: ")
@@ -1655,7 +1660,10 @@ def test_a_dry_run_on_a_swapped_table_names_the_yes_only_for_steps_left_to_run(
     if not stepped:
         # Nothing is left to `--yes`; a run interrupted before its check leaves its rerun.
         assert "--yes`, which" not in step
-        assert step.startswith(_moved(live) + _rerun_live(live) + "swapped: ")
+        assert step.startswith(tool._once(_moved(live) + _rerun_live(live)) + "swapped: ")
+        # The query log's note is in full once; each later mention refers to it.
+        assert step.count(tool._QUERY_LOG) == 1
+        assert "(the query log, as above)" in step
 
 
 def test_a_rollback_of_a_table_with_steps_names_no_forward_run(tmp_path: Path, capsys: Any) -> None:
@@ -2336,7 +2344,8 @@ def test_a_rollback_waits_for_a_delete_still_running_on_the_new_layout(
     assert step.startswith(
         "wait until `SELECT mutation_id, command, latest_fail_reason FROM system.mutations "
     )
-    assert f"table = '{new}' AND NOT is_done` returns no row" in step
+    # Run by hand in a session whose default database may be another.
+    assert f"WHERE database = 'loom' AND table = '{new}' AND NOT is_done` returns no row" in step
     assert step.endswith(
         f"{_ROLLBACK}{' --since 3' if flags else ''} --yes` before an erasure runs"
     )
