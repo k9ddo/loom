@@ -11803,10 +11803,24 @@ in ClickHouse as before.
      and `tests/unit/test_knowledge_literal_leg.py` check N's side, and the mixed-version
      gate checks the filters and `phrase` across both builds (`literal_filters_across`).
 
-561. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+561. **Knowledge reports have a Postgres table under the Postgres authority**
+     (`loom.knowledge_reports`, Postgres migration `131_knowledge_reports.sql`): N holds the
+     table and its erasure step `pg_reports.delete`, which deletes a namespace's reports and
+     a user's filed reports, and clears the user's name and words from the reports they
+     maintained, a page per transaction under the org's report lock. No report write of N
+     commits a row there: under the Postgres authority a report write inserts into
+     ClickHouse as N-1 does, and the step finds nothing. N is the first release after 1.4,
+     whose upgrade is a full stop, so no N-1 process runs beside N. Under the ClickHouse
+     authority N sends the statements N-1 sends. A rollback is the full stop's restore: N-1
+     ignores the Postgres table. `tests/unit/test_pg_reports.py`,
+     `tests/unit/test_pg_reports_erasure.py` and
+     `tests/integration/test_pg_reports_erasure.py` check the paths; the mixed-version gate
+     does not check this rule.
+
+562. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `306_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `131_absorb_copies.sql`; the transfer kind `absorb`; the op
+     Postgres migration `132_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a

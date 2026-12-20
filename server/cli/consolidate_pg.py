@@ -72,6 +72,7 @@ CARRIED: frozenset[str] = frozenset(
         "knowledge_heads",
         "knowledge_jobs",
         "knowledge_mirrors",
+        "knowledge_reports",
         "knowledge_schema_checks",
         "knowledge_source_exclusions",
         "knowledge_source_push",
