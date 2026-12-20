@@ -50,7 +50,7 @@ from server.embedding import local_models
 from server.embedding._cache import cached_embed, consume_exception
 from server.embedding._provider import check_size, fit_query
 from server.embedding.normalize import query_text
-from server.observability.genai import request_org
+from server.observability.genai import cache_org
 from server.settings.catalog import DEFAULT_LOCAL_EMBEDDING_MODEL, LOCAL_EMBEDDING_MODELS
 
 log = logging.getLogger(__name__)
@@ -539,16 +539,17 @@ class LocalEmbedder:
         the lane after that drops it. A failure raises in every caller waiting on it, is not
         kept, and the next call sends the text again.
 
-        Keyed by org as the query cache and its flights are, so a search's time never tells
-        one org of another's query; a call with no org (a worker, a rebuild) shares none,
-        and its cancel drops its inference while it waits its turn."""
+        Keyed by org as the query cache and its flights are (`genai.cache_org`), so a
+        search's time never tells one org of another's query; a call with no such org (a
+        worker, a rebuild, private work) shares none, and its cancel drops its inference
+        while it waits its turn."""
         from server.settings import settings
 
         def infer() -> list[float]:
             (vector,) = _unit_vectors(embedder, [text], 1)
             return vector
 
-        if not (org := request_org()):
+        if not (org := cache_org()):
             return await asyncio.get_running_loop().run_in_executor(lane, infer)
         key = (org, text)
         rejoin = float(settings.memory_search_embed_bound_s)
