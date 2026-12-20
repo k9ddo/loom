@@ -558,9 +558,11 @@ def check_input_limit(alias: str, where: Path, family: Family = EMBEDDERS) -> No
 
 
 def _embeds(alias: str, where: Path) -> None:
-    """Load the files in `where` as the server does and embed one sentence."""
+    """Load the files in `where` as the server does, registering a model fastembed does
+    not list first, and embed one sentence."""
     from fastembed import TextEmbedding
 
+    register(alias)
     name, dim = LOCAL_EMBEDDING_MODELS[alias]
     # The cache directory is named as in `local.LocalEmbedder`.
     model = TextEmbedding(model_name=name, specific_model_path=str(where), cache_dir=str(where))
