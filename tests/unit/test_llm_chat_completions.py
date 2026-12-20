@@ -581,8 +581,8 @@ def test_a_re_send_cut_again_teaches_nothing_also_when_retried(monkeypatch, fail
 def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(monkeypatch) -> None:
     """The retry of a failed re-send learns the model's output limit from a 400 and is
     rebuilt at a first send's cap (100 plus the reserve the cut taught), so it no longer
-    carries the re-send's room: cut, it is re-sent at the room left under that limit, and
-    the cut reply's count sets the reserve."""
+    carries the re-send's room: cut, it is re-sent at that limit, and the cut reply's
+    count sets the reserve."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)

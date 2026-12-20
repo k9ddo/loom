@@ -21,7 +21,7 @@ MODEL = "a-thinking-judge"
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A starved reply teaches its model a reserve; each test has its own.
+    # Each test leaves the process's learned traits as it found them.
     monkeypatch.setattr(traits, "_TRAITS", {})
     monkeypatch.setenv("OPENAI_API_KEY", "k")
 
