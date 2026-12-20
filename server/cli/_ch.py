@@ -28,7 +28,7 @@ import sys
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from server.cli._proc import run_interruptible
 
@@ -384,7 +384,7 @@ async def check_mode_steps() -> None:
     if not pg.enabled():
         return
     try:
-        pending = await asyncio.wait_for(_open_mode_steps(), timeout=_STATE_READ_S)
+        pending = await asyncio.wait_for(open_mode_steps(), timeout=_STATE_READ_S)
     except Exception as e:  # noqa: BLE001 — an unread record refuses the command
         raise ModeStepsOpen(
             f"refusing: the first Postgres-mode boot's step records could not be read "
@@ -397,18 +397,19 @@ async def check_mode_steps() -> None:
         )
 
 
-async def _open_mode_steps() -> list[str]:
+async def open_mode_steps(conn: Any = None) -> list[str]:
     """The first boot's one-time steps that have not passed, then the thread copy's and the
-    saved-message copy's names while each has not ended."""
+    saved-message copy's names while each has not ended; on `conn`, another deployment's
+    Postgres, when given (an absorb's source)."""
     from server import boot
     from server.core import mode_steps
     from server.knowledge.app import saved_boot, threads_boot
     from server.knowledge.store import pg_conversation_states, pg_threads
 
-    pending = await mode_steps.open_steps(list(boot.MODE_STEPS))
-    if not await pg_threads.copy_ended():
+    pending = await mode_steps.open_steps(list(boot.MODE_STEPS), conn)
+    if not await pg_threads.copy_ended(conn):
         pending.append(threads_boot.STEP)
-    if not await pg_conversation_states.copy_ended():
+    if not await pg_conversation_states.copy_ended(conn):
         pending.append(saved_boot.STEP)
     return pending
 

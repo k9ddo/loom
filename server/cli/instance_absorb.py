@@ -203,6 +203,7 @@ def _checked(request: Request, say: Say) -> _Checked:
     except move_ch.MoveRefused as e:
         raise AbsorbRefused(str(e)) from None
     _check_versions(src, source.database, dst, target.database, pg_side)
+    _check_mode_steps(pg_side)
     telemetry = _check_roll_ups(src, source.database, dst, target.database)
     held_there = _held_there(src, source.database, pg_side)
     return _Checked((src, source), (dst, target), pg_side, deployment_id, held_there, telemetry)
@@ -660,6 +661,17 @@ class _PgSide:
         except OSError as e:
             raise AbsorbRefused(f"a Postgres could not be reached: {e}") from None
 
+    def open_steps(self) -> tuple[list[str], list[str]]:
+        """The first Postgres-mode boot's one-time steps open on the source's Postgres and on
+        this deployment's (`_ch.open_mode_steps`)."""
+        from server.cli._ch import open_mode_steps
+
+        async def both(there: Any, here: Any) -> tuple[list[str], list[str]]:
+            return await open_mode_steps(there), await open_mode_steps(here)
+
+        got: tuple[list[str], list[str]] = self._run(both)
+        return got
+
     def serving(self) -> list[str]:
         """The source's processes beating in its Postgres, where under the Postgres
         authority they beat (`move_pg.live_processes`)."""
@@ -917,6 +929,25 @@ def _check_versions(
         there.append(dv.postgres_standing(pg_there))
     if why := rules.here_refusal(here) or rules.source_refusal(there):
         raise AbsorbRefused(why)
+
+
+def _check_mode_steps(side: _PgSide | None) -> None:
+    """Under the Postgres authority, refuse while a one-time step of the first Postgres-mode
+    boot is open on either side: the copy carries the source's Postgres rows as its steps
+    left them (a record head half built, say), and this deployment ran its own steps once."""
+    if side is None:
+        return
+    there, here = side.open_steps()
+    if here:
+        raise AbsorbRefused(
+            f"this deployment's Postgres-mode step {here[0]} has not passed: run this build's "
+            "`loom migrate` here, or start a server and wait until it serves"
+        )
+    if there:
+        raise AbsorbRefused(
+            f"the source's Postgres-mode step {there[0]} has not passed: run this build's "
+            "`loom migrate` on the source, or start a server on it and wait until it serves"
+        )
 
 
 def _target_checks(dst: Any, database: str, orgs: list[str], resuming: bool) -> None:

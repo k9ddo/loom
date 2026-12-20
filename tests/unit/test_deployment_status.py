@@ -205,8 +205,9 @@ def test_loom_lite_takes_each_mode_s_flags_only_with_that_mode(
 ) -> None:
     from server.cli import lite
 
-    # A mode that got past its refusal would run on the real data directory.
+    # A mode or a start that got past its refusal would run on the real data directory.
     monkeypatch.setattr(lite, "_under_lite", lambda *a: pytest.fail("a mode ran"))
+    monkeypatch.setattr(lite, "run", lambda *a: pytest.fail("Lite started"))
     args = _parser().parse_args(argv)
     assert args.func(args) == 2
     assert said in capsys.readouterr().err

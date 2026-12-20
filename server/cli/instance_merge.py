@@ -71,7 +71,8 @@ def add_merge_parser(isub: Any, run: Any) -> None:
         "--from-lite",
         metavar="PATH",
         type=Path,
-        help="A stopped Loom Lite's data directory, exported under its own settings and key",
+        help="A stopped Loom Lite's data directory, exported under its own settings and key, "
+        "into another Loom Lite. To a server deployment, move it with `loom lite --move`",
     )
     src.add_argument(
         "--from-env",
@@ -145,6 +146,9 @@ def source_of(args: argparse.Namespace) -> Source:
             raise MergeRefused("--from needs --from-token-file: a platform admin's token")
         kind, where = "url", _url(args.from_url)
     elif args.from_lite is not None:
+        # Known before the export, which the import would refuse on a server deployment.
+        if why := _lite_refusal():
+            raise MergeRefused(why)
         kind, where = "lite", str(args.from_lite.expanduser().resolve())
     elif args.from_env is not None:
         kind, where = "env", str(args.from_env.expanduser().resolve())
@@ -157,6 +161,17 @@ def source_of(args: argparse.Namespace) -> Source:
     if kind in ("env", "url") and not orgs:
         raise MergeRefused("name the source orgs to bring with --org")
     return Source(kind, where, tuple(orgs), renames, tuple(args.namespaces))
+
+
+def _lite_refusal() -> str | None:
+    """Why this deployment takes in no Loom Lite directory, or None: a Lite merges into
+    another Lite, and joins a server deployment once it moved to that type."""
+    from server.core import pg
+    from server.identity.domain import deployment_versions as rules
+    from server.identity.domain.deployment_shapes import LITE, shape_of
+    from server.settings import settings
+
+    return rules.shape_refusal(LITE, shape_of(settings.storage, pg.authority()))
 
 
 def _orgs(given: list[str]) -> tuple[list[str], dict[str, str]]:

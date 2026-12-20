@@ -23,6 +23,14 @@ from server.cli import instance_merge as merge
 from server.cli.instance import register_instance_cli
 
 
+@pytest.fixture
+def lite_here(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This deployment runs Loom Lite, which takes in another Lite's directory."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "storage", "chdb")
+
+
 def _parse(*argv: str) -> argparse.Namespace:
     p = argparse.ArgumentParser()
     register_instance_cli(p.add_subparsers(dest="command"))
@@ -54,6 +62,22 @@ def test_a_settings_file_that_is_not_there_is_refused(tmp_path: Path) -> None:
         merge.source_of(args)
 
 
+@pytest.mark.parametrize("authority", ["clickhouse", "postgres"])
+def test_a_lite_directory_is_refused_on_a_server_deployment_before_its_export(
+    authority: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Loom Lite directory merges into another Lite; on a server deployment the merge
+    names the move before it exports anything, as the import would after."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "storage_authority", authority)
+    with pytest.raises(
+        merge.MergeRefused, match=r"Move the source to .* first \(`loom lite --move"
+    ):
+        merge.source_of(_parse("--from-lite", "l"))
+
+
+@pytest.mark.usefixtures("lite_here")
 def test_the_source_names_its_orgs_renames_and_absolute_place(tmp_path: Path) -> None:
     src = merge.source_of(
         _parse("--from-lite", str(tmp_path), "--org", "dev=alice", "--org", "ops=ops")
@@ -214,6 +238,7 @@ def test_an_apply_without_its_dry_run_is_refused(tmp_path: Path, imports: _Impor
     assert len(imports.calls) == 1  # neither refused apply ran an import
 
 
+@pytest.mark.usefixtures("lite_here")
 def test_a_failed_apply_keeps_the_bundle_for_the_run_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imports: _Imports
 ) -> None:
@@ -244,6 +269,7 @@ def test_the_work_directory_keeps_the_operator_s_own_files(tmp_path: Path) -> No
     assert sorted(p.name for p in work.iterdir()) == ["notes.txt"]
 
 
+@pytest.mark.usefixtures("lite_here")
 def test_a_bundle_directory_the_merge_did_not_write_is_left_alone(
     tmp_path: Path, imports: _Imports
 ) -> None:

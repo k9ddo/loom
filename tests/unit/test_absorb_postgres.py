@@ -444,3 +444,76 @@ def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_las
         expected = ["  document_blobs: 2 rows", "  memory: 2 rows", accounts]
     # The SLI roll-up first, under its alias, in every pass.
     assert lines[1:6] == ["  loom_telemetry.sli_minute: 2 rows", *expected, "  8 rows in all"]
+
+
+class _StepsConn:
+    """A Postgres connection that answers the first boot's step records: the steps passed,
+    and whether the thread and saved-message copies ended."""
+
+    def __init__(self, passed: set[str], threads: bool, saved: bool) -> None:
+        self.passed, self.threads, self.saved = passed, threads, saved
+
+    async def fetch(self, sql: str, steps: list[str]) -> list[dict[str, str]]:
+        return [{"step": s} for s in steps if s in self.passed]
+
+    async def fetchval(self, sql: str) -> bool:
+        return self.threads if "threads_backfill" in sql else self.saved
+
+
+def test_the_first_boot_s_open_steps_are_read_on_the_postgres_named() -> None:
+    """An absorb reads the source's step records on its connection, not this deployment's
+    pool: every step passed and both copies ended is none open, and each one missing is
+    named in the order the boot runs them."""
+    import asyncio
+
+    from server import boot
+    from server.cli._ch import open_mode_steps
+    from server.knowledge.app import saved_boot, threads_boot
+
+    steps = list(boot.MODE_STEPS)
+    done = _StepsConn(set(steps), threads=True, saved=True)
+    assert asyncio.run(open_mode_steps(done)) == []
+    half = _StepsConn(set(steps[1:]), threads=False, saved=False)
+    assert asyncio.run(open_mode_steps(half)) == [steps[0], threads_boot.STEP, saved_boot.STEP]
+
+
+@pytest.mark.parametrize(
+    ("there", "here", "words"),
+    [
+        (
+            ["heads_copied:records"],
+            [],
+            "the source's Postgres-mode step heads_copied:records has not passed: run this "
+            "build's `loom migrate` on the source",
+        ),
+        (
+            [],
+            ["threads_copied"],
+            "this deployment's Postgres-mode step threads_copied has not passed: run this "
+            "build's `loom migrate` here",
+        ),
+    ],
+    ids=["source", "here"],
+)
+def test_an_absorb_refuses_while_a_first_boot_step_is_open_on_either_side(
+    there: list[str], here: list[str], words: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under the Postgres authority the copy carries the source's Postgres rows as its
+    one-time steps left them, a record head half built say, and this deployment ran its own
+    once: the absorb refuses before it reads the orgs while a step is open on either side."""
+
+    def unread(*args: object) -> list[str]:
+        raise AssertionError("the orgs were read before the steps were checked")
+
+    monkeypatch.setattr(instance_absorb, "_refuse_this_deployment", lambda request: True)
+    monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
+    monkeypatch.setattr(move_ch, "refuse_rebuilding", lambda client, database: None)
+    monkeypatch.setattr(instance_absorb, "_source_checks", lambda client, database, pg: "d1")
+    monkeypatch.setattr(instance_absorb, "_check_versions", lambda *args: None)
+    monkeypatch.setattr(instance_absorb, "_held_there", unread)
+    monkeypatch.setattr(instance_absorb._PgSide, "open_steps", lambda self: (there, here))
+    request = instance_absorb.Request(
+        clickhouse="https://team-a:8443/loom", postgres="postgres://loom@team-a/loom"
+    )
+    with pytest.raises(instance_absorb.AbsorbRefused, match=re.escape(words)):
+        instance_absorb.source_orgs(request)

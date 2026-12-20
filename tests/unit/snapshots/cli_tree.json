@@ -60072,7 +60072,7 @@
            "nargs": null,
            "type": "pathlib:Path",
            "required": false,
-           "help": "A stopped Loom Lite's data directory, exported under its own settings and key",
+           "help": "A stopped Loom Lite's data directory, exported under its own settings and key, into another Loom Lite. To a server deployment, move it with `loom lite --move`",
            "metavar": "PATH"
           },
           {

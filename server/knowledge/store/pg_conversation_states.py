@@ -717,10 +717,12 @@ async def end_copy(conn: Any) -> None:
     )
 
 
-async def copy_ended() -> bool:
-    """Whether the saved-state copy has ended; no row is a copy not started."""
+async def copy_ended(conn: Any = None) -> bool:
+    """Whether the saved-state copy has ended; no row is a copy not started. On `conn`,
+    another deployment's Postgres, when given."""
+    db = pg if conn is None else conn
     return bool(
-        await pg.fetchval("SELECT copied_through IS NOT NULL FROM loom.saved_states_backfill")
+        await db.fetchval("SELECT copied_through IS NOT NULL FROM loom.saved_states_backfill")
     )
 
 

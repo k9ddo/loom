@@ -401,7 +401,7 @@ async def test_the_boot_runs_an_open_step_with_the_ledgers_unfinished_scopes(
         sources.append(_Source([*_rows(2), erased], left_out))
         return sources[-1]
 
-    async def open_steps(steps: list[str]) -> list[str]:
+    async def open_steps(steps: list[str], conn: Any = None) -> list[str]:
         return [s for s in steps if s not in db.records]
 
     async def scopes() -> list[Any]:
@@ -480,14 +480,14 @@ def _steps_open(
 ) -> None:
     from server.knowledge.store import pg_conversation_states, pg_threads
 
-    async def open_steps(steps: list[str]) -> list[str]:
+    async def open_steps(steps: list[str], conn: Any = None) -> list[str]:
         assert steps == list(boot.MODE_STEPS)
         return list(pending)
 
-    async def threads_ended() -> bool:
+    async def threads_ended(conn: Any = None) -> bool:
         return threads_copied
 
-    async def saved_ended() -> bool:
+    async def saved_ended(conn: Any = None) -> bool:
         return saved_copied
 
     monkeypatch.setattr(pg, "enabled", lambda: True)
@@ -540,7 +540,7 @@ async def test_a_cli_saga_waits_for_the_saved_message_copy(
 
 @pytest.mark.asyncio
 async def test_an_unread_step_record_refuses_a_cli_saga(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def down(steps: list[str]) -> list[str]:
+    async def down(steps: list[str], conn: Any = None) -> list[str]:
         raise ConnectionRefusedError("no answer")
 
     _steps_open(monkeypatch, [])
@@ -553,7 +553,7 @@ async def test_an_unread_step_record_refuses_a_cli_saga(monkeypatch: pytest.Monk
 async def test_a_step_record_read_with_no_answer_refuses_within_the_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def hangs(steps: list[str]) -> list[str]:
+    async def hangs(steps: list[str], conn: Any = None) -> list[str]:
         await asyncio.sleep(60)
         return []
 
@@ -673,7 +673,7 @@ def test_an_instance_transfer_refuses_at_its_entry_while_a_step_is_open(
         assert "FROM loom.mode_step_passes" in sql
         return [{"step": s} for s in steps if s not in still_open]
 
-    async def ended() -> bool:
+    async def ended(conn: Any = None) -> bool:
         return True
 
     async def export(*_: Any, **__: Any) -> dict[str, Any]:
