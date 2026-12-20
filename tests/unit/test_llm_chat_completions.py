@@ -904,6 +904,30 @@ def test_a_judge_starved_400_is_re_sent_once_with_room() -> None:
     assert traits.traits("a-thinking-judge").reserve == 2 * traits.STARVED_FLOOR
 
 
+def test_a_judge_re_send_rebuilt_by_a_400_is_a_first_send_again() -> None:
+    """A re-send refused for a field is rebuilt at a first send's cap (the caller's
+    plus the floor's reserve the starved 400 taught), so a starved 400 to the rebuilt
+    request is re-sent with room rather than raised."""
+    from server.settings import settings
+
+    replies = [
+        httpx.Response(400, json=_STARVED_400),
+        httpx.Response(400, json=_unsupported("temperature")),
+        httpx.Response(400, json=_STARVED_400),
+        httpx.Response(200, json=_content("yes", "stop", _usage(40, 3))),
+    ]
+    text, _usage_counted, sent = _achat("a-thinking-judge", replies)
+    assert text == "yes"
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    assert [s["max_completion_tokens"] for s in sent] == [
+        8,
+        8 + ceiling,
+        8 + 2 * traits.STARVED_FLOOR,
+        8 + ceiling,
+    ]
+    assert "temperature" not in sent[2]
+
+
 @pytest.mark.parametrize(
     ("model", "starved"),
     [

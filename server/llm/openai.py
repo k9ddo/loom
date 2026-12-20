@@ -162,14 +162,11 @@ def learn_from_refusal(wire: Wire, model: str, r: httpx.Response, payload: dict[
 def resend_starved(
     wire: Wire, model: str, cap: int, r: httpx.Response, payload: dict[str, Any]
 ) -> bool:
-    """Whether `r` is a 400 saying `payload`'s output cap ran out before the reply
-    finished (`traits.starved_error`), and `payload` now carries the cap to re-send it
-    at. It is a starved reply from an endpoint that answers one with a 400, and like a
-    cut reply with no reasoning count it says the cap ran out, not by how much: it is
-    read as one that showed reasoning (`traits.note_starved`), so it teaches the floor's
-    reserve rather than one from the cap it refused, and it is re-sent once at `cap`,
-    the caller's own, plus the ceiling (`traits.starved_cap`), as the re-send. False
-    when `payload` already had that much."""
+    """Whether `r` is a starved 400 (`traits.starved_error`) that `payload` now
+    re-sends: it is noted as a cut reply that showed reasoning (`traits.note_starved`),
+    and its cap is set by `traits.starved_cap` from `cap`, the caller's own. False when
+    that returns None, because `payload` already had the room. The rule is in
+    server/llm/traits.py."""
     cap_field = wire.cap_field(payload)
     if r.status_code != 400 or cap_field is None:
         return False
