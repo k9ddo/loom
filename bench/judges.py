@@ -48,7 +48,7 @@ class _Reply(NamedTuple):
     text: str
     usage: dict[str, int]  # OpenAI-shaped: prompt_tokens, completion_tokens
     hidden: int  # the reasoning tokens it reports
-    starved: bool  # reasoning spent its whole cap before any text
+    starved: bool  # it hit its cap with no visible text
     reasoned: bool  # it showed reasoning, whatever its count
 
 
@@ -85,7 +85,6 @@ async def achat(
     `json_object` asks an OpenAI-compatible model for a JSON object; the Messages API
     has no such switch, so a Claude model is asked by the prompt alone.
     An HTTP error the model's traits do not explain raises `httpx.HTTPStatusError`."""
-    # Each branch reads a reply once, into a `_Reply`.
     if is_claude(model):
         key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         url = ANTHROPIC_URL
