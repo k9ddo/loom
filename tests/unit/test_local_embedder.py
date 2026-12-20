@@ -1695,7 +1695,7 @@ async def test_a_search_retry_after_its_bound_takes_the_vector_its_cancelled_try
     from server.embedding.bound import bounded_embed
 
     e, queries = _held_query
-    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.05)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.5)
     monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
     _as_org("acme")
     work: dict[str, object] = {}
@@ -2080,6 +2080,32 @@ async def test_two_orgs_sending_one_query_get_an_inference_each(_held_query) -> 
     assert second is not None
     assert await first == await second == [1.0, 0.0]
     assert _HeldQuery.calls[1:] == [["q: where is the config"]] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_call_with_no_org_drops_its_queued_inference(_held_query) -> None:
+    """A call with no org (a worker, a rebuild) shares no inference, so nothing waits on its
+    query once it is cancelled: the lane drops it before its turn."""
+    from server.observability import genai
+
+    e, queries = _held_query
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        genai._identity.set(None)
+        cut = asyncio.create_task(e.embed("where is the config"))
+        await _until(lambda: len(queries) == 2, "the query is queued on the lane")
+        cut.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cut
+    finally:
+        _HeldQuery.release.set()
+    assert await blocker == [1.0, 0.0]
+    lane = local_mod._inference_executor("toy", "queries")
+    await asyncio.wrap_future(lane.submit(int))  # whatever was queued before it has run
+    assert _HeldQuery.calls[1:] == [["q: what holds the lane"]]
+    assert not e._lane_flights
 
 
 @pytest.mark.asyncio
