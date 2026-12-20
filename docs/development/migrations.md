@@ -233,11 +233,14 @@ does. It copies the parts written meanwhile, checks the row count under FINAL an
 newest version of a sample of keys, swaps with `EXCHANGE TABLES`, and keeps the old table
 as `loom.<t>_pre_rebuild` for `--rollback` until `--drop-pre-rebuild`. A run stopped
 after its exchange and before both of its `post-swap delta rows:` lines may leave rows
-written around the exchange in the rollback copy alone: roll it back instead. A run with
-steps interrupted after both lines, before its check, is finished by the same command with
-`--yes`, which runs the steps reading the rollback copy and makes the check; run it before
-`--drop-pre-rebuild`. A run that exited 6 made the check: run the statements its `next:`
-line names instead.
+written around the exchange in the rollback copy alone: roll it back instead. A run
+interrupted after both lines, before its check, is finished by the same command with
+`--yes`, which makes the check and, with steps, first runs them reading the rollback copy;
+run it before `--drop-pre-rebuild`. Before the steps it refuses while `system.mutations`
+may have dropped a delete the live table took since the swap, which the steps would undo;
+`--history-checked` runs them, each such delete then run again by hand from the query log.
+A `--yes` run that exited 6 made the check: run the statements its `next:` line names
+instead.
 `--rollback` copies back the rows of the new layout at or above the old table's newest
 version at its exchange, which its `rollback:` line names. It then copies back each old
 key the new-layout copy holds at a newer version, or the live table lacks: a row written

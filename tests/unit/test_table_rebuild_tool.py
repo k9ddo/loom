@@ -1106,16 +1106,27 @@ def test_a_swapped_table_s_steps_wait_while_its_mutation_history_may_be_cut(
     assert tool.main(argv, ch=ch) == tool.REFUSED and ch.commands == []
     out = capsys.readouterr().out
     assert "REFUSED: loom.edges lists 1 finished mutation(s)" in out
-    assert _next(out) == (
-        "run `python -P -m scripts.ops.table_rebuild --table edges --yes --history-checked`, "
-        "which runs the steps reading loom.edges_pre_rebuild; then run again on loom.edges each "
-        f"delete or update it took since 2000-01-01 00:00:00 ({tool._QUERY_LOG}){tool._AGAIN}"
+    by_hand = (
+        "`system.mutations` may not list each delete or update loom.edges took since "
+        "2000-01-01 00:00:00, before the rows the steps' run with `--history-checked` brings: "
+        "after it, run again on loom.edges each one this step does not name "
+        f"({tool._QUERY_LOG}){tool._AGAIN}; "
     )
+    step = _next(out)
+    # What the swap leaves follows, its `--yes` with the flag; no rollback takes it.
+    assert step.startswith(by_hand + "swapped: ")
+    assert "`python -P -m scripts.ops.table_rebuild --table edges --history-checked --yes`" in step
+    assert "--rollback --yes` undoes it" in step and "--rollback --history-checked" not in step
+    assert step.endswith("take this step before one runs")
     assert tool.main([*argv, "--history-checked"], ch=ch) == tool.TOUCHED
     assert ch.commands == [STEP_AFTER_SWAP]
-    assert re.findall(r"run `([^`]+)`", _next(capsys.readouterr().out)) == [
+    step = _next(capsys.readouterr().out)
+    assert re.findall(r"run `([^`]+)`", step) == [
         f"ALTER TABLE loom.edges {tool.mutation_body(_ERASED_AGAIN)}"
     ]
+    # The run that ran the steps names what to run by hand, and no `--yes` again.
+    assert by_hand in step and "--yes`, which" not in step
+    assert "--rollback --history-checked" not in step
 
 
 @pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
@@ -1169,6 +1180,44 @@ def test_a_rollback_interrupted_before_its_exchange_keeps_its_history_flag(
     assert f"swapped: {_ROLLBACK} --history-checked --yes` undoes it" in _next(
         capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
+def test_a_dry_run_on_a_swapped_table_names_the_yes_only_for_steps_left_to_run(
+    stepped: bool, tmp_path: Path, capsys: Any
+) -> None:
+    """A dry run makes the check after a swap, which reads only, and runs no step: with
+    steps its next step names the `--yes` that runs them, without them nothing is left."""
+    if stepped:
+        live, argv = "edges", _stepped(tmp_path)
+        ch = _CH(
+            EDGES_COLS,
+            edges=_table(tr.Layout("k, author", ""), 5),
+            edges_pre_rebuild=_table(tr.Layout("k", ""), 5),
+        )
+    else:
+        live = "code_test_facets"
+        argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
+        ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
+    assert tool.main([*argv, "--dry-run"], ch=ch) == tool.OK and ch.commands == []
+    step = _next(capsys.readouterr().out)
+    assert (f"--table {live} --yes`, which runs the steps" in step) == stepped
+    assert f"--table {live} --yes`" in step if stepped else "--yes`, which" not in step
+
+
+def test_a_rollback_of_a_table_with_steps_names_no_forward_run(tmp_path: Path, capsys: Any) -> None:
+    """A rollback that refuses before its exchange names what the swap leaves, and not the
+    `--yes` that would run the steps of the forward run again."""
+    ch = _CH(
+        EDGES_COLS,
+        edges=_table(tr.Layout("k, author", ""), 5),
+        edges_pre_rebuild=_table(tr.Layout("k", ""), 5),
+    )
+    argv = [*_stepped(tmp_path), "--rollback", "--since", "3", "--yes"]
+    assert tool.main(argv, ch=ch) == tool.REFUSED and ch.commands == []
+    step = _next(capsys.readouterr().out)
+    assert "--table edges --rollback --yes` undoes it" in step
+    assert "--table edges --yes`" not in step
 
 
 def test_a_table_with_no_version_column_is_refused(tmp_path: Path) -> None:
@@ -1469,29 +1518,32 @@ def test_a_rollback_refuses_while_the_two_tables_differ_on_a_column(
     step = _next(out)
     assert "restore a backup taken before the upgrade" in step
     again = " --since 3" if flags else ""
-    old = "code_test_facets" if flags else "code_test_facets_pre_rebuild"
-    assert (
-        f"run it on the other first, then {_ROLLBACK}{again} --yes` before an erasure runs. An "
-        f"ALTER of loom.{old}, the old layout, moves its metadata time"
-    ) in step
-    assert step.endswith("names that run with `--history-checked`")
+    # Whichever table took the ALTER, the one the comparison starts from may have: the step
+    # asks for the check by hand and the rollback with `--history-checked`.
+    assert step.endswith(
+        "run it on the other first. An ALTER moves a table's metadata time, from which the "
+        "rollback compares the old table's deletes, so then check by hand that each delete "
+        "since the swap is on both loom.code_test_facets"
+        + (
+            "_pre_rebuild and loom.code_test_facets"
+            if flags
+            else " and loom.code_test_facets_pre_rebuild"
+        )
+        + f" ({tool._QUERY_LOG}; run on one what it lacks), and run {_ROLLBACK}{again} "
+        "--history-checked --yes` before an erasure runs"
+    )
     assert _run(ch, "--rollback", *flags, "--history-checked", "--yes") == tool.REFUSED
-    step = _next(capsys.readouterr().out)
-    assert f"{_ROLLBACK}{again} --history-checked --yes` before an erasure runs." in step
-    # The ALTER run on the other table. On the new layout's copy (after the exchange) it
-    # moves the bound; on the old layout the rerun refuses on that table's metadata time and
-    # names the check by hand, which `--history-checked` then says was made.
+    assert "--history-checked --yes` before an erasure runs" in _next(capsys.readouterr().out)
+    # The ALTER run on the other table: before the exchange that is the old layout, whose
+    # moved metadata time the rerun refuses on; the step's `--history-checked` rolls back.
     other = "code_test_facets_pre_rebuild"
     ch.t[other]["cols"] = list(ch.t["code_test_facets"]["cols"])
     ch.t[other]["meta"] = "2000-01-01 00:00:09"
-    if flags:
-        assert _run(ch, "--rollback", *flags, "--yes") == tool.OK
-        return
-    assert _run(ch, "--rollback", "--yes") == tool.REFUSED and ch.commands == []
-    out = capsys.readouterr().out
-    assert f"loom.{other} was altered after 2000-01-01 00:00:00" in out
-    assert f"{_ROLLBACK} --history-checked --yes`" in _next(out)
-    assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.OK
+    if not flags:
+        assert _run(ch, "--rollback", "--yes") == tool.REFUSED and ch.commands == []
+        out = capsys.readouterr().out
+        assert f"loom.{other} was altered after 2000-01-01 00:00:00" in out
+    assert _run(ch, "--rollback", *flags, "--history-checked", "--yes") == tool.OK
 
 
 _ROLLBACK = "`python -P -m scripts.ops.table_rebuild --table code_test_facets --rollback"

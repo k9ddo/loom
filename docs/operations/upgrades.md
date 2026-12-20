@@ -770,8 +770,9 @@ Upgrading to the first release after 1.4 does not roll: it is
    took one from the exchange on, before the post-swap copies and steps brought rows from
    the old table. Its `next:` line names each statement to run on the live table, and a
    lightweight update to run again by hand, then what the swap leaves. An org deletion in
-   that window reaches both tables under a tag of its own on each and is named too. A run
-   that exited 6 made that check: run the statements its `next:` line names, not `--yes`.
+   that window reaches both tables under a tag of its own on each and is named too. A
+   `--yes` run that exited 6 made that check: run the statements its `next:` line names,
+   not `--yes`.
    A run interrupted after its exchange, before the check, leaves it to `--yes` again,
    which compares the old table from the new layout's creation. On a table with steps it
    runs them again and names each delete the live table took since that creation too; it

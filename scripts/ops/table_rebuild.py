@@ -86,8 +86,8 @@ then, which ran before the rows those steps brought. While `system.mutations`
 may have dropped one of those it refuses before the steps; `--history-checked`
 runs them, each such delete then run again by hand. On a table without steps it
 checks the old table alone: run again on the live table each delete it took
-between that run's exchange and its interruption. A run that exited 6 made the
-check: the statements its `next:` line names finish it, not `--yes`.
+between that run's exchange and its interruption. A `--yes` run that exited 6
+made the check: the statements its `next:` line names finish it, not `--yes`.
 
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
@@ -391,6 +391,8 @@ class Rebuild:
         self.merges_failed = ""  # why a rollback's SYSTEM START MERGES failed
         self.steps_done = False  # this run ran the steps after a swap, reading the old table
         self.checked = False  # this run made the check after a swap (`missed_at_exchange`)
+        # What to run by hand after the steps' run with `--history-checked` (`swapped_before`).
+        self.by_hand = ""
         self.twin_uuid = ""
         self.live_meta: Any = None
         self.next_step = ""  # the summary's next step, where a refusal decides it
@@ -532,7 +534,8 @@ class Rebuild:
         also counts as cut when that setting changed since (a value raised, or 0, does not
         bring back what a lower one dropped), and on a Replicated engine, whose mutation ids
         count from 0000000000, when its oldest listed one is not that. `--history-checked`
-        says the operator compared those by hand."""
+        says the operator compared those by hand, or, before a swapped table's steps, will run
+        each one again by hand after them."""
         if self.a.history_checked:
             return ""
         engine, full, plain, replicated = self.q(
@@ -797,26 +800,32 @@ class Rebuild:
         return self.next_step or self.state_guidance()
 
     def state_guidance(self) -> str:
-        """The next step from what the three names hold (`tr.guidance`): with the `--yes`
-        that finishes a swap while this run has not both run the steps (if any) and made the
-        check after them, with the `--history-checked` a rollback was given in its resume, and
-        after the merges start a rollback could not make."""
+        """The next step from what the three names hold (`tr.guidance`): after the merges
+        start a rollback could not make and what the steps' run leaves to do by hand; outside a
+        rollback, with the `--yes` that finishes a swap while this run has not both run the
+        steps (if any) and made the check after them, `--history-checked` in it once the steps
+        ask for it; with the `--history-checked` a rollback was given in its resume."""
         live, twin, pre = (tr.live_layout(self.ch, n) for n in (self.t, self.twin, self.pre))
-        left = not (self.checked and (self.steps_done or not self.steps))
-        return self.started_merges() + tr.guidance(
-            self.t,
-            f"python -P -m scripts.ops.table_rebuild --table {self.t}",
-            None if live is None else live == self.target,
-            None if twin is None else twin == self.target,
-            None if pre is None else pre == self.target,
-            steps=bool(self.steps) and left,
-            unchecked=left and not self.a.rollback,
-            settled=self.settled,
-            rolled_back=False if self.rollback_started else None,
-            since=self.rollback_since,
-            rollback_flags=" --history-checked"
-            if self.a.history_checked and self.a.rollback
-            else "",
+        left = not self.a.rollback and not (self.checked and (self.steps_done or not self.steps))
+        return (
+            self.started_merges()
+            + self.by_hand
+            + tr.guidance(
+                self.t,
+                f"python -P -m scripts.ops.table_rebuild --table {self.t}",
+                None if live is None else live == self.target,
+                None if twin is None else twin == self.target,
+                None if pre is None else pre == self.target,
+                steps=bool(self.steps) and left,
+                unchecked=left,
+                forward_flags=" --history-checked" if self.by_hand else "",
+                settled=self.settled,
+                rolled_back=False if self.rollback_started else None,
+                since=self.rollback_since,
+                rollback_flags=" --history-checked"
+                if self.a.history_checked and self.a.rollback
+                else "",
+            )
         )
 
     # -- the run ------------------------------------------------------------
@@ -1023,21 +1032,25 @@ class Rebuild:
         it, then the check, since the new layout's creation (its metadata time), for a delete
         the old table took and the live table did not, and, once the steps ran, for each one
         the live table took, which ran before the rows they brought. The steps run only while
-        `system.mutations` still lists every one of those (`history_cut`)."""
+        `system.mutations` still lists every one of those (`history_cut`), or with
+        `--history-checked`, each one then to run again by hand (`by_hand`)."""
         pre = tr.live_layout(self.ch, self.pre)
         if pre in (None, self.target):
             log("already on the target layout; nothing to do")
             return OK
         row = self.table_row(self.t)
         created = row[2] if row else None
-        if self.steps and (why := self.history_cut(self.t)):
-            log(f"REFUSED: {why}; the steps would bring back rows such a delete removed")
-            self.next_step = (
-                f"run `python -P -m scripts.ops.table_rebuild --table {self.t} --yes "
-                f"--history-checked`, which runs the steps reading loom.{self.pre}; then run "
-                f"again on loom.{self.t} each delete or update it took since {created} "
-                f"({_QUERY_LOG}){_AGAIN}"
+        cut = self.history_cut(self.t) if self.steps else ""
+        if cut or (self.steps and self.a.history_checked):
+            self.by_hand = (
+                f"`system.mutations` may not list each delete or update loom.{self.t} took since "
+                f"{created}, before the rows the steps' run with `--history-checked` brings: "
+                f"after it, run again on loom.{self.t} each one this step does not name "
+                f"({_QUERY_LOG}){_AGAIN}; "
             )
+        if cut:
+            log(f"REFUSED: {cut}; the steps would bring back rows such a delete removed")
+            self.next_step = self.state_guidance()
             return REFUSED
         if self.steps and (code := self.steps_after_swap()):
             return code
@@ -1108,10 +1121,12 @@ class Rebuild:
                 "after a migration file of the release altered the table (as 234 does "
                 "code_chunks from 1.4), restore a backup taken before the upgrade instead: what "
                 "that file wrote is not on the copy. After an ALTER of your own, run it on the "
-                f"other first, then {self.resume(self.a.since, exchanged)} before an erasure "
-                f"runs. An ALTER of loom.{old_name}, the old layout, moves its metadata time, so "
-                "the rollback then refuses until each delete since the swap is checked by hand "
-                "and names that run with `--history-checked`"
+                "other first. An ALTER moves a table's metadata time, from which the rollback "
+                "compares the old table's deletes, so then check by hand that each delete since "
+                f"the swap is on both loom.{new} and loom.{old_name} ({_QUERY_LOG}; run on one "
+                f"what it lacks), and run "
+                f"{self.resume(self.a.since, exchanged, history_checked=True)} before an erasure "
+                "runs"
             )
             log(
                 f"REFUSED: loom.{self.t} and loom.{self.pre} differ on columns {diff}: an ALTER "
@@ -1263,8 +1278,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help="with --rollback: each delete since the swap was checked by hand to be on both "
         "tables; with --yes on a swapped table with steps: each delete the live table took "
-        "since the swap is run again by hand after it. As the refusal for a mutation history "
-        "`system.mutations` may have cut asks",
+        "since the swap is run again by hand after the steps. The refusal for a mutation "
+        "history `system.mutations` may have cut names it",
     )
     ap.add_argument("--restart", action="store_true", help="drop a twin left by an earlier run")
     ap.add_argument("--batch-rows", type=int, default=500_000)
@@ -1282,7 +1297,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     if args.since is not None and not args.rollback:
         ap.error("--since goes with --rollback")
     if args.history_checked and args.drop_pre_rebuild:
-        ap.error("--history-checked goes with --rollback or a run")
+        ap.error("--history-checked goes with --rollback or --yes, not --drop-pre-rebuild")
     return args
 
 
