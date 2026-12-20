@@ -55,6 +55,7 @@ CARRIED: frozenset[str] = frozenset(
         "context_offloads",
         "conversation_states",
         "conversation_threads",
+        "corrections",
         "cursor_entries",
         "cursors",
         "document_catalog",

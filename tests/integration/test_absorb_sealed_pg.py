@@ -5,7 +5,7 @@ approval is cleared, the org's repositories are marked changed under this deploy
 sequence, a machine identity whose name another org holds here stays behind, one
 another org saved here while the copy ran refuses its commit, and a save that waited on the
 copy refuses a name the copy brought; the org's grants, groups with their members and collection tree land in this deployment's heads as
-the source held them, revoked, pending and deleted rows too; the token revocations of the
+the source held them, revoked, pending and deleted rows too, and so do its corrections; the token revocations of the
 org and its bots land past this deployment's revocation counter; a value
 the source's root does not open refuses the copy and leaves nothing of it; a run that
 finds a copy an earlier run committed takes it while the source matches what the copy
@@ -388,6 +388,48 @@ async def test_the_orgs_knowledge_reports_land_with_their_words_and_person_keys(
     )
     assert report.tables["knowledge_reports"] == 2
     read = "SELECT * FROM loom.knowledge_reports ORDER BY org, reporter"
+    held = [tuple(r) for r in await _fetch(source, read) if r["org"] == ORG]
+    assert len(held) == 2
+    assert [tuple(r) for r in await _fetch(target, read)] == held
+
+
+async def test_the_orgs_corrections_land_with_their_words_and_person_keys(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A correction lands column for column: its words as the JSON text the writer stores,
+    a NUL included, and its people and person keys as arrays; another org's stays behind."""
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    insert = (
+        "INSERT INTO loom.corrections (org, namespace, correction_id, version, attempt, "
+        "opened_by, people, inputs, limits, max_idle_s, state, reason, opened_at, "
+        "updated_at, person_keys, copied_at) VALUES ($1, 'team', $2, 2, 0, $3, $4, '{}', "
+        "'{}', 600, 'cancelled', $5, now(), now(), $6, now())"
+    )
+    await _execute(
+        source,
+        *(
+            (
+                insert,
+                (
+                    org,
+                    str(uuid.uuid4()),
+                    who,
+                    [who],
+                    json.dumps(f"stale \x00 {who}"),
+                    [f"{org}/{who}"],
+                ),
+            )
+            for org, who in ((ORG, "alice"), (ORG, "bob"), ("other", "carol"))
+        ),
+    )
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    report = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    assert report.tables["corrections"] == 2
+    read = "SELECT * FROM loom.corrections ORDER BY org, opened_by"
     held = [tuple(r) for r in await _fetch(source, read) if r["org"] == ORG]
     assert len(held) == 2
     assert [tuple(r) for r in await _fetch(target, read)] == held

@@ -12248,15 +12248,51 @@ in ClickHouse as before.
      `tests/unit/test_code_draft_doc.py` and `tests/unit/test_repo_ref.py` check N's
      side; the mixed-version gate does not check this rule.
 
-572. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+572. **Corrections have a Postgres table under the Postgres authority** (`loom.corrections`,
+     Postgres migration `134_corrections.sql`): N holds the table and its erasure step
+     `pg_corrections.delete`, which deletes a namespace's corrections and those that rest on
+     a user, and clears the user's name and words from the corrections they only decided, a
+     page per transaction under the org's corrections lock. No correction write of N
+     commits a row there: under the Postgres authority a correction write inserts into
+     ClickHouse as N-1 does, and the step finds nothing. N is the first release after 1.4,
+     whose upgrade is a full stop, so no N-1 process runs beside N. Under the ClickHouse
+     authority N sends the statements N-1 sends. A rollback is the full stop's restore: N-1
+     ignores the Postgres table. `tests/unit/test_pg_corrections.py`,
+     `tests/unit/test_pg_corrections_erasure.py` and
+     `tests/integration/test_pg_corrections_erasure.py` check the paths; the mixed-version
+     gate does not check this rule.
+
+573. **Document writes screen secrets and hidden markup** (`309_document_screening.sql`;
+     `source_controls.SCREEN_MIGRATION`): the migration adds `knowledge_held_items`,
+     `knowledge_hold_key`, and `secret_policy` and `secret_allow_patterns` on
+     `knowledge_source_controls`. N screens every document write before it chunks or
+     embeds the text; N-1 screens none, so a document N-1 writes while both serve holds
+     its text as sent. N-1 rewrites a controls row without the two columns, which resets
+     them, so N changes a source's `secret_policy` or `secret_allow_patterns` only once
+     `machines.fleet_at` says every live replica runs the migration: until then
+     `knowledge.source.update` answers 503 `OVERLOADED` (`reason: "rollout_incomplete"`,
+     `retry_after_s` 30) and writes nothing; N-1 names both fields in `ignored_args`.
+     Until the gate N also writes nothing N-1 cannot read: `hold` masks as `redact`
+     does, no hidden span of the new reasons (`markup_comment`, `invisible_markup`,
+     `secret_held`) is stored, a residue the re-reads still find masks its whole line,
+     and a detector error refuses the write with 503 `OVERLOADED` (`screen_failed`,
+     retried) instead of holding the text. So no held row exists while N-1 serves, and
+     N-1's erasure, which does not know `knowledge_held_items`, never runs beside one. A
+     rollback leaves the tables and columns: N-1 serves a held chunk's placeholder text,
+     which holds no value, as a hidden chunk, embeds it on a rebuild, and resets a
+     source's secret policy on its next controls write.
+     `tests/unit/test_writes_screening.py` checks the gate; the mixed-version gate does
+     not check this rule.
+
+574. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
-     `309_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `134_absorb_copies.sql`; the transfer kind `absorb`; the op
+     `310_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
+     Postgres migration `135_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
      `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
-     replica, in every deployment sharing the database, has a schema version below 309, or
+     replica, in every deployment sharing the database, has a schema version below 310, or
      no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
      absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
      not serve. `loom deployment move` and `loom instance absorb` are N's commands: each

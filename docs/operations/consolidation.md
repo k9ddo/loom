@@ -196,7 +196,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   the Postgres authority a name another org's bot takes here while the copy runs refuses
   the copy, which a rerun leaves out. Bot saves here wait for the copy's commit, for at
   most their statement timeout, and one that waited for a name the copy brought answers
-  "moved to another org; send this again". Crawl
+  "moved to another org; send this again". A decision on a held document value (released
+  or purged) stays with the copied documents, but a later write of the same value here
+  holds it again, as this deployment keys held values under its own hold key. Crawl
   approvals are cleared, so each crawled source is approved again. Caches, leases, the
   source's own move records and its governance outbox stay behind too: the outbox's
   records of removals serve restores of the source's own backups, so keep its stores for

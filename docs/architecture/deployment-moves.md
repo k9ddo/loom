@@ -305,7 +305,12 @@ instead of replacing:
   keyed by name across the deployment, so one is copied only under a name no other org's
   bot holds here, and never one that wields platform_admin, which reaches every org, each
   judged by the version of it a read with `FINAL` keeps on the source: an older version of
-  a bot since made an admin, or moved to another org, stays behind too. Values derived
+  a bot since made an admin, or moved to another org, stays behind too. A held document
+  value's key (`knowledge_held_items.match_hmac`) is an HMAC under the source's hold key,
+  and the placeholders in the copied text and the row's ids derive from it, so the rows
+  land as the source wrote them, the value sealed again: a later write of the same value
+  here is keyed under this deployment's hold key, does not meet the source's decision on
+  it (released or purged), and holds it again. Values derived
   from the org's name (person tags, personal collection names, suppression hashes,
   `audit_log.row_hash`) stay valid because the org keeps its name; renaming an org on the
   way in would have to recompute each of them, so a rename goes through
