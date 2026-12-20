@@ -771,10 +771,14 @@ Upgrading to the first release after 1.4 does not roll: it is
    the old table. Its `next:` line names each statement to run on the live table, and a
    lightweight update to run again by hand, then what the swap leaves. An org deletion in
    that window reaches both tables under a tag of its own on each and is named too. A run
-   stopped after its exchange leaves that check to `--yes` again, which compares the old
-   table from the new layout's creation. On a table with steps it runs them again and
-   names each delete the live table took since that creation too; on one without, run
-   again by hand each delete the live table took between the exchange and the stop.
+   that exited 6 made that check: run the statements its `next:` line names, not `--yes`.
+   A run interrupted after its exchange, before the check, leaves it to `--yes` again,
+   which compares the old table from the new layout's creation. On a table with steps it
+   runs them again and names each delete the live table took since that creation too; it
+   refuses first while `system.mutations` may have dropped one of those, and
+   `--history-checked` then runs the steps, after which run each such delete again by
+   hand. On a table without steps, run again by hand each delete the live table took
+   between the exchange and the interruption.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

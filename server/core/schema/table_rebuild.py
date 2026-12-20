@@ -566,6 +566,7 @@ def guidance(
     pre: bool | None,
     *,
     steps: bool = False,
+    unchecked: bool = False,
     settled: bool | None = True,
     rolled_back: bool | None = True,
     since: int | None = None,
@@ -574,7 +575,9 @@ def guidance(
     """The next step from what the three names hold. `live` / `twin` / `pre`: None
     when the name is absent, else whether it holds the target layout; `run` is the
     tool's command line up to its flags; `steps`: the declaring file has steps on the
-    old layout, whose run after a swap reads the rollback copy. `settled`, after a swap:
+    old layout, whose run after a swap reads the rollback copy, and this run did not run
+    them; `unchecked`: this run did not make the check after a swap for a delete the old
+    table took and the live one lacks. `settled`, after a swap:
     True (the default) when the run that swapped ran its post-swap delta copies or the
     tool has none, False when this run stopped before them, None when it is not the run
     that swapped, which alone knows. `rolled_back`, after a rollback's exchange, likewise
@@ -605,21 +608,26 @@ def guidance(
         if settled is False:
             return (
                 f"swapped, then stopped before its post-swap delta copies: {alone}. "
-                f"`{run} --rollback --yes` brings them back, then "
+                f"`{run} --rollback{rollback_flags} --yes` brings them back, then "
                 f"`{run} --drop-pre-rebuild --yes` drops the new-layout copy and `{run} --yes` "
                 f"copies again. {erasure}"
             )
-        kept = f"swapped: `{run} --rollback --yes` undoes it, `--drop-pre-rebuild --yes` keeps it"
+        kept = (
+            f"swapped: `{run} --rollback{rollback_flags} --yes` undoes it, "
+            "`--drop-pre-rebuild --yes` keeps it"
+        )
         if settled is None:
             kept += (
                 " once the run that swapped logged both `post-swap delta rows:` lines; before "
                 f"them {alone}, so roll back instead"
             )
-        if steps and pre is False:
+        if (steps or unchecked) and pre is False:
             after = "after them" if settled is None else "after its exchange"
+            again = f"runs the steps on the old layout again, reading {pr}, and " if steps else ""
             kept += (
-                f"; a run stopped {after} is finished first by `{run} --yes`, "
-                f"which runs the steps on the old layout again, reading {pr}"
+                f"; a run interrupted {after}, before its check, is finished first by "
+                f"`{run} --yes`, which {again}checks for a delete {pr} took that loom.{table} "
+                "lacks"
             )
         return f"{kept}. {erasure}"
     if live:
