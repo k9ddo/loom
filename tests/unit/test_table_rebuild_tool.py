@@ -805,7 +805,11 @@ def test_a_rollback_refuses_while_the_two_tables_differ_on_a_column(
     tables["code_test_facets"]["cols"] = [*COLS, ("added", "String", "", "", "")]
     ch = _CH(**tables)
     assert _run(ch, "--rollback", *flags, "--yes") == tool.REFUSED and ch.commands == []
-    assert "differ on columns ['added']: an ALTER" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "differ on columns ['added']: an ALTER" in out
+    # The release's own file is undone from a backup; an operator's ALTER is run again.
+    assert "restore a backup taken before the upgrade" in out
+    assert "run it on the other first" in out
 
 
 @pytest.mark.parametrize("stmt", ["SYSTEM FLUSH ASYNC INSERT QUEUE", "SYSTEM STOP MERGES"])

@@ -234,9 +234,10 @@ def copy_back(
     ClickHouse refuses a block that spans more, a limit ClickHouse Cloud pins. The rows a
     rollback copies back reach every partition written since the swap, all the namespaces
     written to for an old layout partitioned by namespace, as `code_chunks` was. How many
-    rows match, counted just before the copy: a row that lands in `loom.<src>` between the
-    two is copied but not counted, as a write in flight at a rollback's exchange can be,
-    which the rollback's second pass copies and counts."""
+    rows match, counted just before the copy: a row that lands in `loom.<src>` after the
+    count, as a write in flight at a rollback's exchange can, is not counted, and is copied
+    only if the INSERT for its partition reads it; the rollback's second pass copies and
+    counts it."""
     rows = int(
         ch.query(
             f"SELECT count() FROM loom.{src} WHERE {where}",
@@ -699,7 +700,10 @@ class Rebuild:
         if diff := tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre)):
             log(
                 f"REFUSED: loom.{self.t} and loom.{self.pre} differ on columns {diff}: an ALTER "
-                "since the swap reached one of them alone; run it on the other first"
+                "since the swap reached one of them alone. After a migration file of the release "
+                "altered the table (as 234 does code_chunks from 1.4), restore a backup taken "
+                "before the upgrade instead: what that file wrote is not on the copy. After an "
+                "ALTER of your own, run it on the other first"
             )
             return REFUSED
         # Read before the exchange: the version a rollback stopped after it resumes from.

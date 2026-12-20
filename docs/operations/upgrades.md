@@ -859,7 +859,8 @@ Upgrading to the first release after 1.4 does not roll: it is
    `code_*` table keyed by org and namespace. The tool's `--rollback` holds only until
    a later file of the release alters the table, as migration 234 does `code_chunks` from
    1.4; after that, do not run `--rollback`: restore a backup taken before the upgrade.
-   Drop it from a serving container:
+   A `--rollback` there refuses over the column the file added and says the same. Drop it
+   from a serving container:
 
    ```bash
    # The installer; with compose.yaml from a checkout, the same without --project-directory:
