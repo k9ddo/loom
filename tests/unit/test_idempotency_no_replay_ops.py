@@ -47,6 +47,7 @@ NO_REPLAY_WRITES = {
     "assistant.ask": "a read under the caller's access now",
     "instance.export": "other orgs' rows",
     "instance.import": "other orgs' rows",
+    "instance.absorb": "other orgs' rows",
     "knowledge.source.worker_enroll": "a status that asks for a retry",
     "knowledge.source.worker_link": "a status that asks for a retry",
     "knowledge.source.worker_preview": "a status that asks for a retry",
