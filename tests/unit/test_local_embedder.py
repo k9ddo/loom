@@ -2184,21 +2184,25 @@ async def test_a_private_search_retry_after_its_bound_takes_the_vector_its_cance
     assert _HeldQuery.calls == [["warm up"], ["q: where is the config"]]
 
 
-@pytest.mark.parametrize("outside", ["nothing bound", "a worker pass"])
+@pytest.mark.parametrize(
+    "outside", ["nothing bound", "an org with no request bound", "a worker pass"]
+)
 @pytest.mark.asyncio
 async def test_private_work_outside_a_request_shares_no_query_inference(
     _held_query, outside: str
 ) -> None:
-    """Private work outside a request (a worker pass, a call with no request bound) has no
-    request to share within, and the query cache keeps nothing for it: two calls that send
-    the same query each wait their own inference."""
+    """Private work outside a request (a worker pass, a call with no request bound, even
+    one with an admitted org) has no request to share within, and the query cache keeps
+    nothing for it: two calls that send the same query each wait their own inference."""
     from server.core import request_work
     from server.observability import genai
 
     e, queries = _held_query
     genai._identity.set(None)
     bag = None
-    if outside == "a worker pass":
+    if outside == "an org with no request bound":
+        _as_org("acme")
+    elif outside == "a worker pass":
         genai.set_worker_identity("toy", org="acme", namespace="ns")
         bag = request_work.RequestWork()
     with request_work.bind(bag) if bag is not None else contextlib.nullcontext():
