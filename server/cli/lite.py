@@ -645,22 +645,24 @@ def _file_values(env_file: str | None) -> dict[str, str | None]:
 
 def _local_chosen(settings: Any, env_file: str | None) -> bool:
     """Whether Lite's settings run the local provider with the preset's lines, edits made
-    since included: chosen in `env_file`, Lite's settings file, as the preset written
-    there does, or in Lite's environment with every preset key set there, where the
+    since included: every preset key set, whatever its value, in Lite's environment or in
+    `env_file`, Lite's settings file, and the LOOM_LLM_PROVIDER the settings read (the
+    environment's, else the file's) reading as the preset's. The preset written into the
+    file sets them all, and so does the environment once the lines are set where the
     LOOM_ENV_FILE refusal puts them when that is empty and Lite reads no file. A bare
-    LOOM_LLM_PROVIDER=local in the environment runs without the preset's other lines."""
+    LOOM_LLM_PROVIDER=local, in either place, runs without the preset's other lines."""
     if settings.llm_provider != "local":
         return False
     keys = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL)
+    # The settings read a key in any letter case, the later spelling winning, and the
+    # environment's over the file's.
+    read = {key.upper(): value for key, value in _file_values(env_file).items()}
+    read |= {key: found[1] for key in keys if (found := _environ(key))}
     # A key present, whatever its value: the user's edits to the lines count as theirs.
-    shell = {key: found[1] for key in keys if (found := _environ(key))}
-    if len(shell) == len(keys):
-        provider: str | None = shell["LOOM_LLM_PROVIDER"]
-    else:
-        # The settings read a key in any letter case, the later spelling winning.
-        read = {key.upper(): value for key, value in _file_values(env_file).items()}
-        provider = read.get("LOOM_LLM_PROVIDER")
-    return provider is not None and _reads_as_preset("LOOM_LLM_PROVIDER", provider)
+    lines = {key: value for key in keys if (value := read.get(key)) is not None}
+    if len(lines) < len(keys):
+        return False
+    return _reads_as_preset("LOOM_LLM_PROVIDER", lines["LOOM_LLM_PROVIDER"])
 
 
 def _environ(key: str) -> tuple[str, str] | None:
@@ -846,8 +848,8 @@ def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | No
         )
         elsewhere = f"{where}, and Lite writes the local-LLM preset only into {own}"
     if not flag and (kept := _llm_kept(settings, named, data, elsewhere)):
-        # Quiet once the settings file chooses the local LLM, as after the preset's write,
-        # or the environment holds the whole preset.
+        # Quiet once the environment and the settings file hold every preset line, as
+        # after the preset's write: a bare local provider runs without the others.
         if choice and not _local_chosen(settings, named):
             print(f"! LOOM_LOCAL_MODELS=ollama writes nothing: {kept}")
         return False

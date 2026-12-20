@@ -134,11 +134,14 @@ can stop both when it receives Ctrl-C.
     keys, which its store keeps and a start does not read. Once written, the preset
     chooses one, so a repeated start keeps the file's edits and the model it names. When
     the variable writes nothing, the start says so, unless the local provider runs
-    with the preset's lines: the settings file Lite reads chooses it, as the preset
-    written there does, or the environment sets every preset key, where Lite says to
-    set them when `LOOM_ENV_FILE` is empty. A bare `LOOM_LLM_PROVIDER=local` in the
-    environment is said: it runs without the preset's other lines. The note names the
-    option, or, with `LOOM_ENV_FILE` naming another file or empty, that setting.
+    with the preset's lines: every preset key is set, whatever its value, in the
+    environment or in the settings file Lite reads, and the `LOOM_LLM_PROVIDER` that
+    wins (the environment's, else the file's) reads as `local`. The preset written into
+    the file sets them all, and so do the lines set in the environment where Lite says
+    to set them when `LOOM_ENV_FILE` is empty. A bare `LOOM_LLM_PROVIDER=local`, in the
+    environment or in that file, gets the note: that provider runs without the preset's
+    other lines. The note names the option, or, with `LOOM_ENV_FILE` naming another
+    file or empty, that setting.
   - **The question.** With neither the option nor the variable, that first start asks,
     on a terminal, while Ollama answers `http://localhost:11434/api/version` and Lite
     reads the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A

@@ -486,26 +486,38 @@ def _sdk_adds(monkeypatch: pytest.MonkeyPatch, data: Path) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("how", ["variable", "sdk"])
-def test_a_local_provider_only_the_environment_chooses_is_said(
-    monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str], how: str
+@pytest.mark.parametrize("where", ["environment", "loom.env"])
+def test_a_local_provider_without_the_presets_other_lines_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+    data: Path,
+    capsys: pytest.CaptureFixture[str],
+    how: str,
+    where: str,
 ) -> None:
-    """A bare LOOM_LLM_PROVIDER=local in Lite's environment chooses an LLM, so the variable
-    and the SDK's `local_llm` write nothing on a new directory, and the start says so: that
-    LLM runs without the preset's other lines (the hosted request timeout, the conflict
-    resolver and entity tagging on). Fails when the note is quiet whenever the provider is
-    local, rather than once loom.env chooses it."""
-    monkeypatch.setenv("LOOM_LLM_PROVIDER", "local")
+    """A bare LOOM_LLM_PROVIDER=local, in Lite's environment or in loom.env, chooses an
+    LLM, so the variable and the SDK's `local_llm` write nothing on a new directory, and
+    the start says so: that LLM runs without the preset's other lines (the hosted request
+    timeout, the conflict resolver and entity tagging on). Fails when the note is quiet
+    whenever the provider is local, or once loom.env chooses it with no other line."""
+    before = None
+    if where == "environment":
+        monkeypatch.setenv("LOOM_LLM_PROVIDER", "local")
+    else:
+        before = "LOOM_LLM_PROVIDER=local\n"
+        data.mkdir()
+        (data / lite.SETTINGS_FILE).write_text(before)
     env = _sdk_adds(monkeypatch, data) if how == "sdk" else {"LOOM_LOCAL_MODELS": "ollama"}
     assert env == {"LOOM_LOCAL_MODELS": "ollama"}
     started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
     assert code == 0 and len(started) == 2
-    assert not (data / lite.SETTINGS_FILE).exists()
+    file = data / lite.SETTINGS_FILE
+    assert (file.read_text() if file.exists() else None) == before
     assert (
         "! LOOM_LOCAL_MODELS=ollama writes nothing: the environment or loom.env chooses an LLM "
         "(the `--local-llm ollama` option writes the local-LLM preset over it)\n"
     ) in capsys.readouterr().out
     # The option writes the preset under that provider, which reads as the preset's own;
-    # then loom.env chooses the local LLM, and a repeated start says nothing.
+    # then loom.env holds every preset line, and a repeated start says nothing.
     _lite(monkeypatch, data, health=[None, _UP], local_llm="ollama")
     assert _settings_file(data) == LITE_PRESET
     capsys.readouterr()
