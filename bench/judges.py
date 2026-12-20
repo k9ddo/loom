@@ -82,6 +82,8 @@ async def achat(
     `count_usage`): each billed reply is counted as it is read, before a re-send or a
     later error, and the call counts once, with the tokens of both requests when a reply
     starved by reasoning is re-sent with room.
+    The re-send follows `server.llm.traits` as the OpenAI client's does: a starved 400
+    is re-sent within the negotiation, and one to a cut reply's re-send is raised.
     `json_object` asks an OpenAI-compatible model for a JSON object; the Messages API
     has no such switch, so a Claude model is asked by the prompt alone.
     An HTTP error the model's traits do not explain raises `httpx.HTTPStatusError`."""

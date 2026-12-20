@@ -37,14 +37,12 @@ are learned from provider responses, once per model:
   that showed reasoning: it teaches the floor's reserve, and the request is
   re-sent at the caller's cap plus the ceiling and read as the re-send. A
   starved 400 to the re-send, or to a request that already had that much, is
-  raised. The OpenAI and local clients and the judges' `achat` send this re-send
-  within their negotiation: a 400 to it that refuses a field or effort, or names
-  the output limit, rebuilds the request at a first send's cap, read as a first
-  send, so a starved 400 to the rebuilt request is re-sent under the same rule.
-  A cut reply's re-send goes out after the negotiation, and the clients and
-  `achat` raise such a 400 to it (the bench agent loop negotiates that re-send
-  and sizes it again after each refusal). The Messages API stops at the cap and
-  sends no starved 400.
+  raised. The OpenAI and local clients send this re-send within their
+  negotiation: a 400 to it that refuses a field or effort, or names the output
+  limit, rebuilds the request at a first send's cap, read as a first send, so a
+  starved 400 to the rebuilt request is re-sent under the same rule. A cut
+  reply's re-send goes out after the negotiation, and the clients raise such a
+  400 to it. The Messages API stops at the cap and sends no starved 400.
 * **Output limit.** A 400 that says the cap is over the model's maximum names
   the maximum; caps are clamped to it from then on.
 

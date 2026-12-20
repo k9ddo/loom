@@ -441,7 +441,9 @@ async def _send(
 ) -> dict[str, Any]:
     """One model turn's reply. Each reply's usage goes into `requests` and its request's
     head into `heads` as it arrives, so a re-send that fails still leaves the paid first
-    reply counted."""
+    reply counted. A turn whose thinking spent its cap is re-sent within the negotiation
+    and sized again after each refusal, so a refusal that leaves no more room than the
+    cut request had keeps the cut reply."""
 
     def build() -> dict[str, Any]:
         return _payload(model, request, limits)
