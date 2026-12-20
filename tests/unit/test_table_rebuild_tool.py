@@ -979,10 +979,10 @@ def _old_cut(live: str) -> str:
 def test_an_old_table_listing_cut_after_the_first_check_stops_the_resume(
     stepped: bool, tmp_path: Path, capsys: Any
 ) -> None:
-    """The resume checks the old table's listing for a cut before the steps and again
-    after reading it, which follows them: one that reaches the limit it keeps meanwhile, even
-    right after that read (a restart starts its stopped merges), stops the run (exit 6),
-    naming the check by hand of both tables, on a table with steps or without."""
+    """The resume checks the old table's listing for a cut at its first check and again
+    after reading it, which follows the steps, if any: one that reaches the limit it keeps
+    meanwhile, even right after that read (a restart starts its stopped merges), stops the
+    run (exit 6), naming the check by hand of both tables, on a table with steps or without."""
     if stepped:
         live, argv = "edges", _stepped(tmp_path)
         ch = _GainsAfterRead(

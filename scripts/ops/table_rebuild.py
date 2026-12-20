@@ -1036,9 +1036,9 @@ class Rebuild:
         `named_cut` says the next step names them already. An org deletion since the
         swap reaches both tables under a tag of its own on each, so it is named too; a purge
         whose scope one table lacks sends that table nothing, so its statement for the other
-        removes nothing more. With `recheck_old`, a resume whose check before the steps found the
-        old table's listing whole checks it again after reading it: a cut since stops the run,
-        with that check by hand in place of the one on a condition (`swapped_before`)."""
+        removes nothing more. With `recheck_old`, a resume whose first check found the old
+        table's listing whole checks it again after reading it: a cut since stops the run, with
+        that check by hand in place of the one on a condition (`swapped_before`)."""
         live = self.data_mutations(self.t)
         meanwhile = []
         if live_all:
@@ -1101,7 +1101,7 @@ class Rebuild:
             )
         if old_cut:
             why.append(old_cut)
-            # Whole before the steps, it left only the check on a condition (`swapped_before`).
+            # Whole at the first check, it left only the check on a condition (`swapped_before`).
             self.hand[0] = self.old_cut_check()
         if not why:
             return OK

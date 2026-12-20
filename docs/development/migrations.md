@@ -251,11 +251,12 @@ Erasures keep running while the two copies exist, and most reach one of them alo
 swap stops (exit 6) when a delete or update reached one table and not the other around the
 exchange; the rollback refuses (exit 3) or stops (exit 6) while one ran on a single table;
 and a run that finds the table swapped, after one interrupted past its exchange, runs the
-steps again and makes the same check. Each names the statements to run on the other table.
-The checks read `system.mutations`, which keeps a table's last
-`finished_mutations_to_keep` finished mutations: while a listing may be cut they refuse,
-until `--history-checked` says the operator checked by hand from the query log. Step 2 of
-the [upgrade procedure](../operations/upgrades.md#upgrade-procedure) gives each case, its
+steps again, if any, and makes the same check. Each names the statements to run. The checks
+read `system.mutations`, which keeps a table's last `finished_mutations_to_keep` finished
+mutations: while a listing may be cut, the rollback's and the resume's first check refuses
+until `--history-checked`, and the swap or a later check stops (exit 6), naming what to
+check or run by hand. Step 2 of the
+[upgrade procedure](../operations/upgrades.md#upgrade-procedure) gives each case, its
 refusal and what to run, as `python -P -m scripts.ops.table_rebuild --help` does.
 
 The target keeps the table's columns (so the swap is additive), and its sort key keeps the
