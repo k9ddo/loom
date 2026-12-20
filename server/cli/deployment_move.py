@@ -32,7 +32,7 @@ import os
 import subprocess
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -337,6 +337,20 @@ def _target_content(client: Any, database: str) -> dict[str, int]:
     return {str(n): int(r or 0) for n, r in rows if r}
 
 
+def _on_postgres(source: Side, work: Callable[[Any], Awaitable[Any]]) -> Any:
+    """`work` run on a connection to the source's Postgres, where under the Postgres
+    authority its processes beat."""
+
+    async def go() -> Any:
+        conn = await move_pg.connect(source.pg_dsn)
+        try:
+            return await work(conn)
+        finally:
+            await conn.close()
+
+    return asyncio.run(go())
+
+
 def _live_processes(client: Any, database: str) -> list[str]:
     from server.settings import settings
 
@@ -515,7 +529,13 @@ def _check_stopped(source: Side) -> None:
     """No process of the source serves; Loom Lite's own lock refuses a running Lite."""
     if source.shape == LITE:
         return
+    from server.settings import settings
+
     live = _live_processes(move_ch.connect(source.clickhouse), source.clickhouse.database)
+    if source.pg_dsn:
+        window = 3 * float(settings.instance_heartbeat_seconds)
+        rows = _on_postgres(source, lambda conn: move_pg.live_processes(conn, window))
+        live += [f"{h} ({lbl}, {commit})" for h, lbl, commit in rows]
     if live:
         raise MoveRefused(
             "the source still serves; stop every process first, or pass --allow-live "
@@ -545,7 +565,8 @@ def _copy_clickhouse(source: Side, target: Side, move_id: str, args: argparse.Na
         # A Lite store's views are held still as the move opens it (`move_ch.hold_views`).
         src, db = move_ch.connect(source.clickhouse), source.clickhouse.database
         telemetry = move_ch.telemetry_database(src, db)
-        if behind := move_ch.settle_roll_ups(src, db, print, telemetry=telemetry):
+        beat = _on_postgres(source, move_pg.last_beat_ms) if source.pg_dsn else 0
+        if behind := move_ch.settle_roll_ups(src, db, print, telemetry=telemetry, beat_ms=beat):
             print(
                 f"  the source's roll-ups {', '.join(behind)} have not refreshed since its "
                 "processes stopped: the target's own views fold what they lack"

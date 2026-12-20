@@ -169,11 +169,15 @@ SETTLE_S = 180.0
 _SETTLE_POLL_S = 5.0
 
 
-def unsettled_views(client: Any, database: str, telemetry: str | None = None) -> list[str]:
+def unsettled_views(
+    client: Any, database: str, telemetry: str | None = None, beat_ms: int = 0
+) -> list[str]:
     """The views of a stopped store that append roll-ups, its SLI roll-up's database's
     (`telemetry`) included, and have not refreshed since its processes stopped by more than
     the fold lag: their tables may lack the roll-ups of what the processes took last, which
-    a refresh may append in the middle of a copy."""
+    a refresh may append in the middle of a copy. The processes stopped at their last beat
+    in the store's `instances`, or at `beat_ms` (Unix milliseconds), their last in its
+    Postgres under the Postgres authority, whichever is later."""
     dbs = [database, *([telemetry] if telemetry else [])]
     return [
         str(r[0])
@@ -183,8 +187,10 @@ def unsettled_views(client: Any, database: str, telemetry: str | None = None) ->
             "AND engine = 'MaterializedView' AND create_table_query LIKE '% APPEND TO %') "
             "AND (last_success_time IS NULL OR last_success_time < "
             f"(SELECT max(heartbeat_at) FROM {quoted(database)}.instances) "
-            "+ toIntervalSecond({lag:UInt32})) ORDER BY view",
-            parameters={"dbs": dbs, "lag": FOLD_LAG_S},
+            "+ toIntervalSecond({lag:UInt32}) OR last_success_time < "
+            "fromUnixTimestamp64Milli({beat:Int64}) + toIntervalSecond({lag:UInt32})) "
+            "ORDER BY view",
+            parameters={"dbs": dbs, "lag": FOLD_LAG_S, "beat": beat_ms},
         ).result_rows
     ]
 
@@ -212,24 +218,25 @@ def settle_roll_ups(
     say: Callable[[str], None],
     *,
     telemetry: str | None = None,
+    beat_ms: int = 0,
     timeout_s: float = SETTLE_S,
     stop: Callable[[], bool] = lambda: False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[str]:
     """Wait until the roll-ups of a stopped ClickHouse server fold what its processes took
-    last (`unsettled_views`), up to `timeout_s` or until `stop` says so; the views still
-    behind then. A server runs
+    last (`unsettled_views`, with `beat_ms`), up to `timeout_s` or until `stop` says so; the
+    views still behind then. A server runs
     its views when Loom is stopped, so without the wait a last pass right after the stop
     can copy a roll-up's partitions from either side of a refresh, and the target's own
     views fold again what the copied rows hold, or never fold what they lack."""
     deadline = time.monotonic() + timeout_s
     try:
-        behind = unsettled_views(client, database, telemetry)
+        behind = unsettled_views(client, database, telemetry, beat_ms)
         if behind:
             say(f"  waiting for the source's roll-ups to fold its last rows: {', '.join(behind)}")
         while behind and time.monotonic() < deadline and not stop():
             sleep(_SETTLE_POLL_S)
-            behind = unsettled_views(client, database, telemetry)
+            behind = unsettled_views(client, database, telemetry, beat_ms)
     except Exception as e:  # noqa: BLE001 — a login that cannot read the refreshes copies without the wait
         say(f"  the source's view refreshes could not be read; the copy does not wait: {e}")
         return []

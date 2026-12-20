@@ -425,7 +425,7 @@ def _preflight(
     if side is not None:
         found["Postgres"] = side.check(orgs, resuming)
     _check_bucket_objects(found, say)
-    live = _serving(src, source.database)
+    live = _serving(src, source.database) + (side.serving() if side is not None else [])
     if live and not request.live:
         raise AbsorbRefused(
             "the source still serves (" + ", ".join(live) + "): stop every process of it, or "
@@ -556,7 +556,10 @@ class _Landing:
                 "copies: let them catch up (the source's `system.view_refreshes` holds each "
                 "one's status and last exception), then run the absorb again"
             )
-        behind = move_ch.settle_roll_ups(src, source.database, say, telemetry=sli, stop=stop)
+        beat = self.side.last_beat_ms() if self.side is not None else 0
+        behind = move_ch.settle_roll_ups(
+            src, source.database, say, telemetry=sli, beat_ms=beat, stop=stop
+        )
         if stop():
             raise AbsorbRefused("the absorb was stopped part way; run it again to resume")
         if behind:
@@ -656,6 +659,22 @@ class _PgSide:
             return asyncio.run(go())
         except OSError as e:
             raise AbsorbRefused(f"a Postgres could not be reached: {e}") from None
+
+    def serving(self) -> list[str]:
+        """The source's processes beating in its Postgres, where under the Postgres
+        authority they beat (`move_pg.live_processes`)."""
+        from server.cli import move_pg
+        from server.settings import settings
+
+        window = 3 * float(settings.instance_heartbeat_seconds)
+        rows = self._on_source(lambda conn: move_pg.live_processes(conn, window))
+        return [f"{host} ({label})" for host, label, _ in rows]
+
+    def last_beat_ms(self) -> int:
+        """When a process of the source last beat in its Postgres (`move_pg.last_beat_ms`)."""
+        from server.cli import move_pg
+
+        return int(self._on_source(move_pg.last_beat_ms))
 
     def _on_source(self, work: Any) -> Any:
         """`work` run on a connection to the source's Postgres alone."""

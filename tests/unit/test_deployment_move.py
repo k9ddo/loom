@@ -735,11 +735,19 @@ def test_a_last_pass_waits_until_the_source_s_roll_ups_fold_what_it_took_last() 
     ]
     sql, params = client.sent[0]
     assert "APPEND TO" in sql and "max(heartbeat_at) FROM `loom`.instances" in sql
-    assert params == {"dbs": ["loom"], "lag": move_ch.FOLD_LAG_S}
-    # The SLI roll-up's view is waited for beside the schema's.
+    assert params == {"dbs": ["loom"], "lag": move_ch.FOLD_LAG_S, "beat": 0}
+    # The SLI roll-up's view is waited for beside the schema's, and a last beat in the
+    # source's Postgres bounds the wait as one in its ClickHouse does.
     client = _Refreshes([])
-    move_ch.settle_roll_ups(client, "loom", said.append, telemetry="loom_telemetry")
-    assert client.sent[0][1] == {"dbs": ["loom", "loom_telemetry"], "lag": move_ch.FOLD_LAG_S}
+    move_ch.settle_roll_ups(
+        client, "loom", said.append, telemetry="loom_telemetry", beat_ms=1_700_000_000_000
+    )
+    assert "last_success_time < fromUnixTimestamp64Milli({beat:Int64})" in client.sent[0][0]
+    assert client.sent[0][1] == {
+        "dbs": ["loom", "loom_telemetry"],
+        "lag": move_ch.FOLD_LAG_S,
+        "beat": 1_700_000_000_000,
+    }
 
 
 def test_a_source_s_roll_ups_still_behind_at_the_deadline_are_named_and_the_copy_goes_on() -> None:
@@ -1341,3 +1349,61 @@ def test_the_scenario_names_a_lost_value_and_an_undone_delete() -> None:
         "acme/team (a): memory fact-a-2 reads its last value",
         "acme/team (a): deleted memory fact-a-4 stays deleted",
     ]
+
+
+def test_a_source_still_serves_while_a_process_beats_in_its_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under the Postgres authority a process beats in Postgres, not in the ClickHouse
+    process table, so the stop check reads both; a ClickHouse source reads no Postgres."""
+    monkeypatch.setattr(dm.move_ch, "connect", lambda ep: None)
+    monkeypatch.setattr(dm, "_live_processes", lambda client, database: [])
+    read: list[str] = []
+
+    def on_postgres(source: dm.Side, work: Any) -> Any:
+        read.append(source.pg_dsn)
+        return [("h1", "blue", "abc")]
+
+    monkeypatch.setattr(dm, "_on_postgres", on_postgres)
+    with pytest.raises(MoveRefused, match=r"the source still serves.*h1 \(blue, abc\)"):
+        dm._check_stopped(_side(dm.POSTGRES, pg="postgresql://source/loom"))
+    assert read == ["postgresql://source/loom"]
+    dm._check_stopped(_side(dm.CLICKHOUSE))
+    assert read == ["postgresql://source/loom"]
+
+
+def test_the_roll_ups_wait_past_the_source_s_last_postgres_beat(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under the Postgres authority the source's processes last beat in its Postgres: the
+    move and the absorb hand that beat to the roll-ups' wait, and a ClickHouse source 0."""
+    import argparse
+    import dataclasses
+
+    seen: list[int] = []
+
+    class Waited(Exception):
+        pass
+
+    def settle(*args: Any, beat_ms: int = -1, **kwargs: Any) -> list[str]:
+        seen.append(beat_ms)
+        raise Waited
+
+    monkeypatch.setattr(move_ch, "settle_roll_ups", settle)
+    monkeypatch.setattr(move_ch, "settle_ledger", lambda *a, **k: [])
+    monkeypatch.setattr(dm.move_ch, "connect", lambda ep: None)
+    monkeypatch.setattr(dm.move_ch, "telemetry_database", lambda client, db: None)
+    monkeypatch.setattr(dm, "_on_postgres", lambda source, work: 1_700_000_000_000)
+    args = argparse.Namespace(allow_live=False)
+    for source in (_side(dm.POSTGRES, pg="postgresql://source/loom"), _side(dm.CLICKHOUSE)):
+        with pytest.raises(Waited):
+            dm._copy_clickhouse(source, _side(dm.POSTGRES, "b", pg="p"), "m", args)
+
+    class Side:
+        def last_beat_ms(self) -> int:
+            return 1_600_000_000_000
+
+    for side in (Side(), None):
+        with pytest.raises(Waited):
+            dataclasses.replace(_landing(), side=side)._settle(lambda _: None, lambda: False)
+    assert seen == [1_700_000_000_000, 0, 1_600_000_000_000, 0]

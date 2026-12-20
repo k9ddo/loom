@@ -587,3 +587,37 @@ async def test_an_offload_lands_naming_its_object_s_copy_beside_this_deployments
         ORG,
     )
     assert [tuple(h) for h in heads] == [("as-object", copy), ("in-clickhouse", in_clickhouse)]
+
+
+async def test_the_source_s_postgres_names_its_live_processes_and_its_last_beat() -> None:
+    """Under the Postgres authority a process beats in Postgres: the move's and the
+    absorb's checks read the live rows there, leaving out a stopped process and one past
+    the window, and the roll-ups' wait reads the last beat."""
+    from server.cli import move_pg
+
+    async with own_database() as dsn:
+        conn = await move_pg.connect(dsn)
+        try:
+            assert await move_pg.live_processes(conn, 30) == []
+            assert await move_pg.last_beat_ms(conn) == 0
+            now = await conn.fetchval("SELECT clock_timestamp()")
+            for iid, host, beat, stopped in (
+                ("a", "h1", now, False),
+                ("b", "h2", now, True),
+                ("c", "h3", now - timedelta(minutes=5), False),
+            ):
+                await conn.execute(
+                    "INSERT INTO loom.instances (instance_id, deployment, label, host, pid, "
+                    "build_commit, schema_version, serving, workers_lease, settings_fp, keys_fp, "
+                    "config_fp, started_at, heartbeat_at, stopped) "
+                    "VALUES ($1, 0, 'blue', $2, 1, 'abc', 302, true, '', '', '', '', $3, $3, $4)",
+                    iid,
+                    host,
+                    beat,
+                    stopped,
+                )
+            assert await move_pg.live_processes(conn, 30) == [("h1", "blue", "abc")]
+            newest = await conn.fetchval("SELECT max(heartbeat_at) FROM loom.instances")
+            assert await move_pg.last_beat_ms(conn) == round(newest.timestamp() * 1000)
+        finally:
+            await conn.close()

@@ -34,6 +34,7 @@ NOT_COPIED: Mapping[str, str] = {
     "pg_migrations": "the target's own migrations write its ledger",
     "leases": "held by the source's processes, which never serve the target",
     "cell_heartbeats": "the live heartbeats of the source's processes",
+    "instances": "the live heartbeats of the source's processes",
 }
 # A cell's placement (docs/architecture/cells.md): a deployment that is not a cell holds no
 # row in any, and a move refuses one that does (`refuse_cell`); `cell_first` refuses a
@@ -357,6 +358,30 @@ async def _check(conn: Any, table: PgTable, hashed: bool) -> tuple[int, int]:
     if hashed and table.columns:
         return await tally(conn, table.name, table.columns)
     return int(await conn.fetchval(f"SELECT count(*) FROM {_qualified(table.name)}")), 0
+
+
+async def live_processes(conn: Any, window_s: float) -> list[tuple[str, str, str]]:
+    """(host, label, build) of each process whose heartbeat row in this Postgres beat in
+    the last `window_s`: under the Postgres authority a process beats here
+    (`server.core.pg_instances`), not in its ClickHouse. None without the table."""
+    if not await conn.fetchval("SELECT to_regclass('loom.instances') IS NOT NULL"):
+        return []
+    rows = await conn.fetch(
+        "SELECT host, label, build_commit FROM loom.instances WHERE NOT stopped "
+        "AND heartbeat_at > clock_timestamp() - make_interval(secs => $1) ORDER BY host, label",
+        float(window_s),
+    )
+    return [(str(r["host"]), str(r["label"]), str(r["build_commit"])) for r in rows]
+
+
+async def last_beat_ms(conn: Any) -> int:
+    """When a process last beat in this Postgres, in Unix milliseconds; 0 for none."""
+    if not await conn.fetchval("SELECT to_regclass('loom.instances') IS NOT NULL"):
+        return 0
+    ms = await conn.fetchval(
+        "SELECT floor(extract(epoch FROM max(heartbeat_at)) * 1000)::bigint FROM loom.instances"
+    )
+    return int(ms or 0)
 
 
 async def held_rows(dsn: str, tables: tuple[str, ...]) -> dict[str, int]:

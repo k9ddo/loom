@@ -147,7 +147,11 @@ decodes a row, so no datetime is read in the host's zone.
   opens it: each running refresh is let finish, then the views are stopped for as long as
   the move's process runs (`hold_views`), so the store holds still while it is read. A
   last pass from a server first waits for its views to fold what its processes took last,
-  the SLI roll-up's included (`move_ch.settle_roll_ups`).
+  the SLI roll-up's included (`move_ch.settle_roll_ups`): until each refreshed past the
+  processes' last beat, in the ClickHouse `instances` table or, under the Postgres
+  authority, in the source's Postgres (`move_pg.last_beat_ms`). The checks that the
+  source's processes have stopped read both stores the same way
+  (`move_pg.live_processes`).
 - **Recorded.** Each verified partition is recorded on the target in
   `loom.move_partitions` with the hash of the source part set it was read from. A later run
   of the same move copies only partitions whose part set changed, and drops target
@@ -185,8 +189,8 @@ migrate` would refuse a database that records no authority yet.
 - Every sequence takes the source's value, and every table is checked by its row count
   and a sum of `hashtextextended` over its row's text, rendered in fixed session forms on
   both sides.
-- Not copied: the migration ledger (the target's own), the process leases and heartbeats,
-  and the cell tables, which a deployment that is not a cell leaves empty (the move refuses
+- Not copied: the migration ledger (the target's own), the process leases and heartbeats
+  (`instances`, `cell_heartbeats`), and the cell tables, which a deployment that is not a cell leaves empty (the move refuses
   one that is not empty).
 
 ## The switch to Postgres

@@ -59,7 +59,8 @@ dashboard and the API ([absorb from the dashboard](consolidation.md#absorb-from-
   `loom.<table>_pre_rebuild`, on the source: the move copies the table and leaves the
   copy there.
 - **Stop every process of the source.** The move refuses while one serves (it reads
-  `loom.instances`), and Loom Lite's lock refuses while Lite runs. A pre-copy pass made
+  `loom.instances`, in the source's Postgres too under the Postgres authority, where its
+  processes beat), and Loom Lite's lock refuses while Lite runs. A pre-copy pass made
   while the source serves shortens the stop (below).
 - **Give it empty targets.** The target ClickHouse database and the target Postgres
   database hold no Loom deployment: the move refuses one that holds memory, documents,

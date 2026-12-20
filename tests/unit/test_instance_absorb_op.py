@@ -517,3 +517,28 @@ async def test_an_absorb_waits_while_the_cell_gate_is_shut(monkeypatch: pytest.M
     monkeypatch.setattr(org_registry, "work_refused", shut)
     with pytest.raises(instance_jobs._OrgWaits):
         await instance_jobs._checked_orgs({"kind": "absorb", "orgs": ["globex"]})
+
+
+def test_a_pass_refuses_while_a_process_of_the_source_beats_in_its_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under the Postgres authority the source's processes beat in its Postgres: a pass
+    that is not `--live` refuses while one does, though its ClickHouse names none."""
+
+    class Side:
+        def revocation_refusal(self, orgs: list[str]) -> str:
+            return ""
+
+        def check(self, orgs: list[str], resuming: bool) -> dict[str, int]:
+            return {}
+
+        def serving(self) -> list[str]:
+            return ["h1 (blue)"]
+
+    for name in ("_target_checks", "_refuse_custom_retention", "_check_bucket_objects"):
+        monkeypatch.setattr(ia, name, lambda *args: None)
+    monkeypatch.setattr(ia, "_bucket_objects", lambda *args: {})
+    monkeypatch.setattr(ia, "_serving", lambda src, database: [])
+    request = ia.Request(clickhouse="http://source:8123", dry_run=True)
+    with pytest.raises(ia.AbsorbRefused, match=r"the source still serves \(h1 \(blue\)\)"):
+        ia._preflight(request, _checked(Side()), ["acme"], {}, False, lambda line: None)

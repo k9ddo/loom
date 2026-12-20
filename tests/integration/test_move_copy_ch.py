@@ -303,3 +303,25 @@ def test_a_last_pass_waits_until_each_ledger_roll_up_folded_the_newest_row(
         "WHERE org = 'acme')"
     ).result_rows[0]
     assert (rolled[0], float(rolled[1]), rolled[2]) == (3, 1.5, 2)
+
+
+def test_a_roll_up_refreshed_before_the_source_s_last_postgres_beat_is_behind(
+    ch_client: Any, ledger: tuple[move_ch.Endpoint, str]
+) -> None:
+    """Under the Postgres authority the source's processes beat in its Postgres: a view
+    that refreshed after the last beat its ClickHouse holds but before the one its
+    Postgres holds is still behind."""
+    source, tel = ledger
+    db = source.database
+    ch_client.command(
+        f"CREATE TABLE `{db}`.instances (heartbeat_at DateTime64(3)) "
+        "ENGINE = MergeTree ORDER BY tuple()"
+    )
+    now = ch_client.query("SELECT now64(3)").result_rows[0][0].replace(tzinfo=UTC)
+    ch_client.insert(f"{db}.instances", [[now - timedelta(hours=2)]], column_names=["heartbeat_at"])
+    _make_views(ch_client, db, tel)
+    src = move_ch.connect(source)
+    assert move_ch.unsettled_views(src, db, tel) == []
+    beat = int((now + timedelta(hours=1)).timestamp() * 1000)
+    views = sorted(view for views in _LEDGER_VIEWS.values() for view in views)
+    assert move_ch.unsettled_views(src, db, tel, beat) == views
