@@ -97,6 +97,7 @@ def _args(action: str, data: Path, port: int = 7777) -> argparse.Namespace:
         ready_file=None,
         stop_on_stdin_close=False,
         apply=False,
+        local_llm=None,
         follow=True,
     )
 
@@ -255,6 +256,18 @@ def test_logs_follow_the_installed_service(
         assert follow[0] == "tail" and follow[-1] == str(target.log)
     else:
         assert follow[0] == "journalctl" and "--user" in follow and "loom-lite.service" in follow
+
+
+@pytest.mark.parametrize(
+    "flags", [["--open"], ["--restore-cleanup"], ["--local-llm", "ollama"], ["--local-llm", "off"]]
+)
+def test_the_service_refuses_the_flags_of_a_foreground_start(
+    home: Path, capsys: pytest.CaptureFixture[str], flags: list[str]
+) -> None:
+    """A service runs no foreground start's step: it opens no browser, cleans no restore
+    and writes no loom.env (`loom lite --local-llm ollama` does, beside a running one)."""
+    assert _entrypoint.main(["lite", *flags, "service", "status"]) == 2
+    assert "Run service without" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("reason", ["port", "lock", "root", "unsupported", "no-systemd", "no-bus"])

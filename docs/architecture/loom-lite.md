@@ -115,6 +115,48 @@ can stop both when it receives Ctrl-C.
   Only one start at a time runs on a directory. A start that finds it held waits, up to 10
   minutes, for that start to serve, then prints its URL; one that finds it free after
   the other start ended without serving goes on itself.
+- Before it takes the lock, it writes the local-LLM preset into the directory's
+  `loom.env` (`server/cli/local_llm_preset.py`). Running before the lock lets a start
+  beside a running Lite, such as the user service, write the file; it then says to
+  restart that Lite.
+  - **The lines.** The preset holds the lines install.sh writes, which a unit test holds
+    install.sh to, with `LOOM_LOCAL_LLM_BASE_URL=http://localhost:11434/v1` and no
+    endpoint allowance, since loopback needs none.
+  - **The option.** `--local-llm ollama` writes it over whatever LLM the file chooses.
+    `--local-llm off`, or `LOOM_LOCAL_MODELS=off` without the option, writes nothing and
+    never asks.
+  - **The variable.** `LOOM_LOCAL_MODELS=ollama`, which
+    `loom.lite.start(local_llm="ollama")` sets at each start it makes, writes it only on
+    the first start of a new directory (no `metadata/`, which every start leaves) with
+    no LLM chosen: no `LOOM_LLM_PROVIDER`, non-empty `LOOM_LLM_MODEL`, `OPENAI_API_KEY`
+    or `ANTHROPIC_API_KEY` in the environment or in `loom.env`, since a key alone
+    chooses its provider. A directory Lite has served can hold an LLM saved in Models &
+    keys, which its store keeps and a start does not read. Once written, the preset
+    chooses one, so a repeated start keeps the file's edits and the model it names. When
+    the variable writes nothing and no local LLM is chosen, the start says so. It names
+    the option, or, with `LOOM_ENV_FILE` naming another file or empty, that setting.
+  - **The question.** With neither the option nor the variable, that first start asks,
+    on a terminal, while Ollama answers `http://localhost:11434/api/version` and Lite
+    reads the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A
+    decline, or the end of input, writes nothing. The user service and
+    `loom.lite.start` have no terminal and are never asked. On Unix neither is a start
+    outside the terminal's foreground process group, which a read would stop.
+  - **The environment's LLM.** A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` the environment
+    sets to another LLM wins over `loom.env`. That a name spelled in another letter case
+    wins too follows the server's current load order, not a design. With the variable,
+    the start names the variable to unset, then the option to start with. The option
+    refuses (exit 2) ahead of the `LOOM_ENV_FILE` refusal below, since the preset's lines
+    in any file would lose to it.
+  - **Another settings file.** Lite edits only the directory's own file. With
+    `LOOM_ENV_FILE` naming another file, or empty, a write the option or the variable
+    asks for refuses and prints the lines. The option refuses whatever that file or
+    Lite's environment holds, so its refusal says to start without it once the lines are
+    set.
+  - **The edit.** It sets each preset key's first line in place, drops a later line for
+    it, appends the missing keys, and keeps every other line and its line ending. A
+    symlinked `loom.env` is written where it points, owner-only. On Windows the data
+    directory and the directory the file is written in must both pass the privacy check,
+    since a rewritten file takes the access list of its directory.
 - A Loom serving the directory is the server `lite.json` names, when the process that
   answers `/v1/health` at its URL is that server (the body's `instance` is
   `hostname:pid`); it is reported, and nothing starts. A file that names any other
@@ -134,9 +176,11 @@ can stop both when it receives Ctrl-C.
   `LOOM_STORAGE=chdb`, and waits until its own server (by `instance`) answers
   `/v1/health/ready` with 200, the criterion a load balancer reads; every 10 s it says
   which required checks still fail. A server whose `status` is `degraded` but ready
-  serves, and the banner lists its error problems with their fixes. Another process
-  holding the directory stops that start at the preflight: "another process has `<path>`
-  open: Loom Lite is already running there".
+  serves, and the banner lists its error problems with their fixes and, for a local model
+  server, whether it serves Ask AI's model and the model jobs' (`llm_provider` and
+  `llm_model` from `/v1/health`, which a setup saved in Models & keys changes). Another
+  process holding the directory stops that start at the preflight: "another process has
+  `<path>` open: Loom Lite is already running there".
 - Once the server is ready it writes `lite.json` (`{"pid", "server_pid", "port", "url"}`,
   `0600`, replaced whole) for a second start and for `loom.lite.start` in the Python SDK,
   and removes it on the way out. An extractor that exits is started again, after 2 s,
@@ -207,7 +251,7 @@ can stop both when it receives Ctrl-C.
     neither: Node resets signal handling as it starts, so a hangup stops a Lite
     started as `nohup npx @clickhouse/loom-lite`.
   - `lite.json` is removed even when the stop is cut short. A Ctrl-C while it waits
-    for another start on the directory exits with 130.
+    for another start on the directory, or at the local-LLM question, exits with 130.
 - The workers run in the serving process (`LOOM_BACKGROUND_WORKERS=on`).
 - The plugins, SDKs and MCP clients connect over HTTP and MCP as they do to a server. An
   application that embeds Loom does the same: `loom.lite.start(path)` returns the URL of
@@ -215,7 +259,10 @@ can stop both when it receives Ctrl-C.
   `~/.loom/lite`) once it is ready, by the same `lite.json`, `instance` and
   `/v1/health/ready` checks, and starts `clickhouse-loom-lite` when none is named there
   (else `uvx --python ">=3.12,<3.14"` at the SDK's version, or `@latest` for a candidate
-  SDK), so Lite's pinned dependencies never share the application's environment.
+  SDK), so Lite's pinned dependencies never share the application's environment. Its
+  `local_llm` (`"ollama"` or `"off"`) is the started Lite's `LOOM_LOCAL_MODELS`, so
+  `"ollama"` writes the preset only on the first start of a new directory with no LLM
+  chosen.
 
 The settings refuse what would open the directory from a second process:
 `LOOM_WEB_WORKERS` above 1, and workers in a child process
@@ -356,6 +403,11 @@ under every source: the environment, the data directory's `loom.env` (`server.cl
 names it as `LOOM_ENV_FILE`, and `loom lite` reads no start-directory `.env`) and the
 settings file each win over them, and the model settings saved in the dashboard and the
 live settings changed under Admin → Settings win over all of those.
+
+The local-LLM preset is not one of these defaults: it is lines Lite writes into
+`loom.env` (above), so each value shows as the dotenv file's under Admin → Settings,
+and the model it names stays the one the machine pulled when the default changes, until
+`--local-llm ollama` writes the preset again.
 
 | Setting                                       | Value                        | Why                                                                  |
 | --------------------------------------------- | ---------------------------- | -------------------------------------------------------------------- |

@@ -374,7 +374,11 @@ class WindowsService:
             lite._check_private(config.data)
             config.log.parent.mkdir(mode=0o700, exist_ok=True)
             args = argparse.Namespace(
-                path=str(config.data), port=config.port, open=False, service_stop=self.request
+                path=str(config.data),
+                port=config.port,
+                open=False,
+                local_llm=None,
+                service_stop=self.request,
             )
             with config.log.open("a", encoding="utf-8", buffering=1) as log:
                 with redirect_stdout(log), redirect_stderr(log):

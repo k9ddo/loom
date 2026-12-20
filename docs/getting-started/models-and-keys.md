@@ -397,7 +397,8 @@ embedder, nothing leaves the machine.
 
 A new install run from a terminal offers this when Ollama answers on `localhost:11434`;
 `LOOM_LOCAL_MODELS=ollama` in front of `sh loom-install.sh` sets it without asking, on a
-new install or an existing one, and `LOOM_LOCAL_MODELS=off` never offers it. It writes:
+new install or an existing one, and `LOOM_LOCAL_MODELS=off` never offers it. Loom Lite
+offers and writes the same preset ([on Loom Lite](#on-loom-lite)). The installer writes:
 
 ```dotenv
 LOOM_LLM_PROVIDER=local
@@ -537,6 +538,63 @@ setting names the same model.
   it, helps. For a team server, a hosted model answers better. Use the
   [evaluation procedure](evaluate.md) to compare named local and hosted candidates on
   your workload.
+
+#### On Loom Lite
+
+Loom Lite writes the same preset into its data directory's `loom.env`. Lite started with
+the `--local-llm ollama` option (`clickhouse-loom-lite --local-llm ollama`) writes it,
+over any LLM `loom.env` chooses; `--local-llm off` never offers it.
+`LOOM_LOCAL_MODELS=ollama` in Lite's environment, and `local_llm="ollama"` passed to
+`loom.lite.start()` in the Python SDK, write it only on the first start of a new data
+directory with no LLM chosen: no `LOOM_LLM_PROVIDER`, non-empty `LOOM_LLM_MODEL`,
+`OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment or in the settings file Lite
+reads (`loom.env`, or the file `LOOM_ENV_FILE` names instead). A key alone chooses its
+provider, so with one in the environment they write nothing and extraction runs on that
+provider. Once written, the preset is the choice, so a start that passes them again
+keeps your edits to its lines and the model you pulled.
+
+Lite edits only the data directory's own `loom.env`: with `LOOM_ENV_FILE` naming another
+file or empty, the option, and the variable where it would write, print the preset's
+lines to set in that file or in Lite's environment and stop the start with exit 2
+(`loom.lite.start()` raises `RuntimeError`). The option stops the start whatever that
+file or the environment holds, so once the lines are set there, start Lite without the
+option. A directory Lite has served can hold an LLM saved in Models & keys, which a
+start does not read, so there the variable and `local_llm` write nothing, and with no
+local LLM chosen Lite prints a line naming the `--local-llm ollama` option, or
+`LOOM_ENV_FILE` when that names another file or is empty (in `lite.log` for a Lite the
+SDK starts). Since Lite's environment wins over `loom.env`, a `LOOM_LLM_PROVIDER` or
+`LOOM_LLM_MODEL` set there to another LLM stops a start given the option with exit 2,
+and the variable writes nothing; both then name that variable to unset, and the
+variable's note says to start with the option after.
+
+With neither the option nor the variable, the first start of a new data directory run
+from a terminal asks when Ollama answers on `localhost:11434`, no LLM is chosen and Lite
+reads the data directory's `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A
+"no" writes nothing, and a start without a terminal, such as the user service or the
+SDK's, never asks; nor does a start run in the background of a shell (`&`).
+
+Lite's server runs on the machine, so its preset sets
+`LOOM_LOCAL_LLM_BASE_URL=http://localhost:11434/v1` and adds no
+`LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` line: a model server on loopback may receive
+restricted content without one
+([model endpoint posture](../architecture/security.md#model-endpoint-posture)), and
+Ollama needs no `OLLAMA_HOST`. Each preset key replaces that key's line in `loom.env`;
+every other line, keys and comments included, stays as it is. A variable set in Lite's
+environment wins over `loom.env`, and on a directory Lite has served, a configuration
+saved in Models & keys wins over both; Lite says so when it writes the preset.
+
+The user service reads `loom.env` when it starts. With the service running, run Lite
+once more with the `--local-llm ollama` option and with `--path` set to the `Data:`
+directory that `service status` prints: it writes the preset and says to restart the
+service with the `service restart` subcommand of the command that runs Lite
+(`loom lite`, `clickhouse-loom-lite` or `npx @clickhouse/loom-lite`). With
+the service stopped, the same command writes it and then starts Lite in the foreground:
+stop that with Ctrl-C before `service start`.
+
+Ask AI keeps its own model, `qwen3:8b`, while the model jobs run the default local
+model, so Ollama loads two models: about 18 GB of memory together at a 32,768-token
+window. `LOOM_LLM_MODEL=qwen3:8b` in `loom.env` runs one model for both (see **A larger
+model** above).
 
 ### Through an inference gateway
 

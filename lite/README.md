@@ -169,6 +169,34 @@ machine, free: install Ollama and run `ollama pull qwen3:8b` (a 5.2 GB download,
 9.5 GB of memory while it answers). `LOOM_ASSISTANT_PROVIDER` and `LOOM_ASSISTANT_MODEL`
 choose another model, hosted or local.
 
+To run extraction and Loom's other model jobs on Ollama too, with no key, start Lite
+with `--local-llm ollama`: it writes the local-LLM preset, the one `install.sh` writes
+for the Docker stack, into `loom.env`, and names the model to pull.
+`LOOM_LOCAL_MODELS=ollama` writes it too, but only on the first start of a new data
+directory with no `LOOM_LLM_PROVIDER`, non-empty `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or
+`ANTHROPIC_API_KEY` set, so a start that repeats it keeps your edits. A key alone
+chooses its provider: with one in Lite's environment, it writes nothing and extraction
+runs on that provider. A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` that names another LLM
+in Lite's environment wins over `loom.env`, so it stops a `--local-llm ollama` start
+with exit 2, and `LOOM_LOCAL_MODELS=ollama` writes nothing and says to unset it, then
+start with the option.
+
+The first start of a new data directory, run from a terminal, asks when Ollama is
+running and no LLM is set; a start from the SDK, the user service or the background of
+a shell never asks, nor does `--local-llm off`.
+
+Run Ollama with `OLLAMA_CONTEXT_LENGTH=32768`, since extraction prompts are longer than
+its default window. Ask AI keeps `qwen3:8b`, so Ollama loads both models, about 18 GB
+of memory at that window; `LOOM_LLM_MODEL=qwen3:8b` in `loom.env` runs one model for
+both.
+
+With the user service running, run Lite once more with `--local-llm ollama` and with
+`--path` set to the `Data:` directory that `service status` prints, then
+`service restart`; with the service stopped, that command starts Lite in the foreground.
+[Models and keys](https://github.com/ClickHouse/loom/blob/main/docs/getting-started/models-and-keys.md#on-loom-lite)
+says when Lite writes the preset or asks, including with `LOOM_ENV_FILE` set, and how
+its lines differ from the installer's.
+
 ## Platforms
 
 macOS 14 or later on Apple silicon, and Linux on x86_64 or arm64 with glibc 2.28 or

@@ -50,7 +50,7 @@ Do not pick Loom Lite for a team or more than one process. It binds `127.0.0.1`,
 
 - **One user, one process.** The engine runs inside the server (`LOOM_STORAGE=chdb`). It binds `127.0.0.1`. Sign-in is off unless you turn it on. A second process cannot open the same data directory. Data stays in `~/.loom/lite`.
 - **The same jobs as the server:** memory linked to code, the code index, document search, decision records and run history, over HTTP and MCP, plus the dashboard.
-- **A local embedder**, with no key. Extracting memories from conversations still needs an LLM key, or a local model. Without one, agents can store and search what they write.
+- **A local embedder**, with no key. Extracting memories from conversations still needs an LLM key, or a local model: a first start on a terminal offers the Ollama running on the machine, and `--local-llm ollama` sets it. Without one, agents can store and search what they write.
 - **The fast code tier**, once a repository is added. The compiler tiers are off: Lite installs no SCIP producer. [Defaults](../architecture/loom-lite.md#defaults).
 - **Workers in that one process.** Background workers default on. Replica count above 1, a cell, and Postgres as the memory authority are refused.
 

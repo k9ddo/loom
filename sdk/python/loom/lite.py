@@ -37,7 +37,7 @@ import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, Literal
 
 from loom._version import __version__
 
@@ -128,19 +128,43 @@ def command() -> list[str]:
 
 
 def start(
-    path: str | os.PathLike[str] | None = None, *, port: int = 7777, timeout_s: float = 600.0
+    path: str | os.PathLike[str] | None = None,
+    *,
+    port: int = 7777,
+    timeout_s: float = 600.0,
+    local_llm: Literal["ollama", "off"] | None = None,
 ) -> str:
     """The URL of Loom Lite on the data directory `path` (default: the environment's
     `LOOM_CHDB_PATH`, else `~/.loom/lite`; Loom Lite reads that directory's `loom.env`,
     not the application's `.env`): the one already serving there, else one started on
     `port` (0: a free one) and waited for (a first start downloads the local embedding
-    model and applies the schema). Raises RuntimeError when it exits instead, with its
-    log named, and TimeoutError past `timeout_s`, with the checks it still failed.
+    model and applies the schema).
+    `local_llm` is `LOOM_LOCAL_MODELS` for the Lite this call starts: "ollama" writes
+    the local-LLM preset into that `loom.env` on the first start of a new data
+    directory with no LLM chosen, so Loom's model jobs run on the Ollama of this machine
+    and a later start keeps the file's edits. An LLM is chosen by `LOOM_LLM_PROVIDER`, a
+    non-empty `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, set in the
+    application's environment or in Lite's settings file (that `loom.env`, or the file
+    `LOOM_ENV_FILE` names). A key alone chooses its provider, so with one in the
+    application's environment the preset writes nothing and extraction runs on that
+    provider. On a directory Lite has served it writes nothing either, and with no local
+    LLM chosen it says so in `lite.log`. With `LOOM_ENV_FILE` naming another file or empty,
+    that first start writes nothing either: Lite exits, and `lite.log` gives the lines
+    to set in that file or in the application's environment.
+    "off" leaves the preset out; a Lite already serving keeps its settings.
+    Raises ValueError for any other `local_llm`, before anything starts; RuntimeError
+    when the started Lite exits instead, with its log named; and TimeoutError past
+    `timeout_s`, with the checks it still failed.
 
     Port 0 needs a Loom Lite that takes `--port 0`. One from an older release (an
     installed `clickhouse-loom-lite`, or the newest published one, which `uvx` runs for
     a candidate SDK) serves a port it does not name, so the call ends at `timeout_s`.
     That Lite stays up and holds the directory: stop its process before the next start."""
+    if local_llm not in (None, "ollama", "off"):
+        raise ValueError(f"local_llm takes 'ollama' or 'off', not {local_llm!r}")
+    # None passes the application's environment on as it is. A started Lite has no
+    # terminal, so it never asks.
+    env = None if local_llm is None else {**os.environ, "LOOM_LOCAL_MODELS": local_llm}
     data = Path(path or os.environ.get("LOOM_CHDB_PATH") or DEFAULT_PATH).expanduser().resolve()
     log = data / LOG_FILE
     proc: subprocess.Popen[bytes] | None = None
@@ -155,6 +179,7 @@ def start(
             with log.open("ab") as out:
                 proc = subprocess.Popen(
                     [*command(), "--path", str(data), "--port", str(port)],
+                    env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=out,
                     stderr=out,
@@ -164,10 +189,10 @@ def start(
         elif url is None and proc is not None and proc.poll() is not None:
             if _named(data):  # another start on this directory won
                 continue
-            taken = f", or port {port} is taken" if port else ""
+            taken = f", port {port} is taken" if port else ""
             raise RuntimeError(
                 f"Loom Lite exited with {proc.returncode} without serving {data}; {log} says "
-                f"why (Lite could not be installed{taken})"
+                f"why (Lite could not be installed{taken}, or its settings refused the start)"
             )
         time.sleep(_POLL_S)
     waiting = f" (failing: {', '.join(failing)})" if failing else ""

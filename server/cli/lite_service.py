@@ -31,6 +31,7 @@ _FOREGROUND_FLAGS = (
     "ephemeral",
     "ready_file",
     "stop_on_stdin_close",
+    "local_llm",
 )
 
 

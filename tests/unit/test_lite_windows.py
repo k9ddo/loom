@@ -8,14 +8,17 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from dotenv import dotenv_values
 
 from server.cli import _lite_windows as windows
-from server.cli import lite
+from server.cli import lite, local_llm_preset
 from server.cli import lite_service as service
 from server.cli._paths import write_private
+from server.core.llm_provider import KEY_ENV_BY_PROVIDER
 
 
 def test_sign_in_and_extractor_can_import_a_per_user_install(
@@ -65,6 +68,7 @@ def _args(action: str, data: Path, port: int) -> argparse.Namespace:
         ephemeral=False,
         ready_file=None,
         stop_on_stdin_close=False,
+        local_llm=None,
         follow=False,
     )
 
@@ -527,6 +531,50 @@ def test_login_owns_the_pid_and_writes_both_streams(
     assert manager.logs(config, False) == 0
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 50 and lines[0] == "11" and lines[-1] == "last message"
+
+
+@pytest.mark.parametrize("local_models", ["", "ollama"])
+def test_sign_in_runs_the_local_llm_step_with_no_option_and_no_stdin(
+    manager: windows.WindowsService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    local_models: str,
+) -> None:
+    """The sign-in start's arguments carry no `--local-llm`, and pythonw gives it no
+    stdin, so the step reads LOOM_LOCAL_MODELS alone and never asks."""
+    config = service._Config(tmp_path / "store", lite._free_port())
+    write_private(manager.path, manager.definition(config))
+    preset = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL)
+    for name in ("LOOM_ENV_FILE", "LOOM_LLM_PROVIDER", "LOOM_LLM_MODEL", "LOOM_JWT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    for name in (*KEY_ENV_BY_PROVIDER.values(), *preset):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LOOM_LOCAL_MODELS", local_models)
+    monkeypatch.setattr(sys, "stdin", None)
+    # A terminal would be asked: Ollama answers on a new directory with no LLM chosen.
+    monkeypatch.setattr(local_llm_preset, "ollama_answers", lambda: True)
+    monkeypatch.setattr(local_llm_preset, "served_models", lambda base_url: None)
+    # Stubs for what starts the server: its port probe, its model fetch, its children.
+    monkeypatch.setattr(lite, "_running", lambda url: None)
+    monkeypatch.setattr(lite, "_fetch_model", lambda settings, env, service_stop: True)
+    started: list[Any] = []
+
+    def supervise(args: argparse.Namespace, settings: Any, *rest: object) -> int:
+        started.append(settings)
+        return 0
+
+    monkeypatch.setattr(lite, "_supervise", supervise)
+    assert manager.serve() == 0
+    assert len(started) == 1
+    settings_file = config.data / lite.SETTINGS_FILE
+    log = config.log.read_text(encoding="utf-8")
+    assert "Traceback" not in log
+    if not local_models:
+        assert not settings_file.exists() and started[0].llm_provider != "local"
+        return
+    assert dotenv_values(settings_file) == preset
+    assert started[0].llm_provider == "local"
+    assert local_llm_preset.CHOSEN.format(model=local_llm_preset.model()) in log
 
 
 def test_invalid_windows_service_does_not_launch_a_command(

@@ -139,6 +139,7 @@ def test_the_lite_workflow_waits_on_the_engine_and_runs_for_all_the_wheel_ships(
         "server/cli/lite_service.py",
         "server/cli/_lite_windows.py",
         "server/cli/serve.py",
+        "server/cli/local_llm_preset.py",
         "server/core/file_lock.py",
     ):
         assert re.search(selector, path), path

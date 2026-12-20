@@ -111,7 +111,7 @@ jobs:
           one='{"runner":["ubuntu-24.04"],"python":["3.12"]}'
           matrix=$all
           if [ "$EVENT" = pull_request ]; then
-            lite='^(\.github/workflows/lite\.yml|lite/|hatch_build\.py|pyproject\.toml|uv\.lock|server/cli/(lite|lite_service|_lite_windows|_lite_child|serve)\.py|server/core/(chdb|paths|file_lock)\.py|extractor/|sdk/python/loom/lite\.py|scripts/gates/lite_)'
+            lite='^(\.github/workflows/lite\.yml|lite/|hatch_build\.py|pyproject\.toml|uv\.lock|server/cli/(lite|lite_service|_lite_windows|_lite_child|local_llm_preset|serve)\.py|server/core/(chdb|paths|file_lock)\.py|extractor/|sdk/python/loom/lite\.py|scripts/gates/lite_)'
             git diff --name-only "origin/$BASE_REF...HEAD" | grep -Eq "$lite" || matrix=$one
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
