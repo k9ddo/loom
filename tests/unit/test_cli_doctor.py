@@ -515,7 +515,9 @@ def test_a_saved_configuration_the_gateway_refuses_is_graded_as_the_server_holds
     _keyless_environment(monkeypatch, client)
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
     monkeypatch.setattr(
-        type(settings), "gateway_refusal", lambda self, values: "the embedder is off the gateway"
+        type(settings),
+        "gateway_refusal",
+        lambda self, values, **_: "the embedder is off the gateway",
     )
 
     assert doctor._doctor_models_served() == doctor._Served(
@@ -558,7 +560,9 @@ def test_the_session_line_names_the_hold_of_a_configuration_the_gateway_refuses(
         monkeypatch.setenv("OPENAI_API_KEY", key)
     monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
     monkeypatch.setattr(
-        type(settings), "gateway_refusal", lambda self, values: "the embedder is off the gateway"
+        type(settings),
+        "gateway_refusal",
+        lambda self, values, **_: "the embedder is off the gateway",
     )
 
     assert doctor._doctor_models_served().refused == "the embedder is off the gateway"
