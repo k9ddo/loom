@@ -22,9 +22,12 @@ split to fit it and runs one inference at a time in the process, on a thread of 
 (`_inference_executor`), since its activations grow with the square of the input. A query
 within its query lane runs on a second thread beside it (`PinnedModel.query_lane_tokens`),
 and the callers of one org that send the same query while it waits or runs share its
-inference (`_on_query_lane`): a search's retry after its bound cancelled a try takes the
-vector of the inference that try started, instead of queueing a second one behind it. An
-inference whose callers have all been gone for a search bound by its turn does not run.
+inference (`_on_query_lane`). One that ends with all its callers gone keeps its vector until
+the last of them has been gone for a search bound. A search's retry after its bound
+cancelled a try thus takes the vector of the inference that try started, whether it still
+waits, runs or ended during the retry's query-cache read, instead of queueing a second one
+behind it. An inference whose callers have all been gone for a search bound by its turn
+does not run.
 
 Outside the backfill's one-thread streams (`share_cpus`), which embed each text alone, a
 model pinned with `PinnedModel.serial_batches` embeds its document batches one at a time in
@@ -183,8 +186,9 @@ class _QueryTokens:
 
 
 class _LaneFlight:
-    """A query-lane inference its callers share (`_on_query_lane`), how many of them await
-    it and when one last left (`time.monotonic`), under the embedder's `_lane_guard`."""
+    """A query-lane inference its callers share (`_on_query_lane`), in flight or ended with
+    its vector kept, how many of them await it and when one that joined it in flight last
+    left (`time.monotonic`), under the embedder's `_lane_guard`."""
 
     def __init__(self, future: Future[list[float]]) -> None:
         self.future = future
@@ -525,8 +529,12 @@ class LocalEmbedder:
         or its own bound cancels it. An inference whose callers have all been gone that long
         when its turn comes (a search that failed at its last try, a leg its request's
         deadline cut) does not run, so a failed search leaves the lane no work once a bound
-        has passed, and a caller that comes after that starts another. A failure raises in
-        every caller waiting on it, and the next call sends the text again.
+        has passed, and a caller that comes after that starts another. One that ends with
+        all its callers gone keeps its vector, which no query cache holds, while the last
+        of them still counts: a retry that reaches the lane meanwhile, or another caller of
+        the org that sends the same text, takes it, and the first call of a request after
+        that drops it. A failure raises in every caller waiting on it, is not kept, and the
+        next call sends the text again.
 
         Keyed by org as the query cache and its flights are, so a search's time never tells
         one org of another's query; a call with no org (a worker, a rebuild) shares none,
@@ -553,15 +561,21 @@ class LocalEmbedder:
             return infer()
 
         def landed(done: Future[list[float]]) -> None:
+            # A vector no caller awaits stays for the retries of those that left.
             with self._lane_guard:
-                if (current := self._lane_flights.get(key)) and current.future is done:
+                current = self._lane_flights.get(key)
+                if current is None or current.future is not done:
+                    return
+                if current.waiters or done.cancelled() or done.exception() is not None:
                     del self._lane_flights[key]
 
         with self._lane_guard:
+            self._drop_kept(rejoin)
             flight = self._lane_flights.get(key)
             started = flight is None
             if flight is None:
                 flight = self._lane_flights[key] = _LaneFlight(lane.submit(turn))
+            kept = flight.future.done()
             flight.waiters += 1
         if started:  # outside the guard: a finished flight runs `landed` here and now
             flight.future.add_done_callback(landed)
@@ -572,4 +586,14 @@ class LocalEmbedder:
         finally:
             with self._lane_guard:
                 flight.waiters -= 1
-                flight.left = time.monotonic()
+                if not kept:  # a kept vector stays only as long as its own callers count
+                    flight.left = time.monotonic()
+
+    def _drop_kept(self, rejoin: float) -> None:
+        """Drops the query-lane vectors kept for callers that left (`_on_query_lane`) once
+        the last of them has been gone longer than `rejoin`, under `_lane_guard`: the map
+        holds the inferences in flight and those kept for one search bound."""
+        now = time.monotonic()
+        for key, flight in list(self._lane_flights.items()):
+            if flight.future.done() and not flight.waiters and now - flight.left > rejoin:
+                del self._lane_flights[key]

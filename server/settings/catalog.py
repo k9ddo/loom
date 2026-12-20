@@ -5240,7 +5240,8 @@ class MemorySearchSettings(BaseModel):
     # (memory.ask drops its knowledge read), a side leg's embed (sub-query, set-expansion
     # phrase, date-difference operand) drops its leg, and an entity's embed drops that
     # entity's boost. A local model's query lane counts a cancelled caller as waiting for
-    # one bound, so its retry can still join the inference. 0 = unbounded.
+    # one bound, so its retry can still join the inference, or take its vector once it
+    # ended. 0 = unbounded.
     memory_search_embed_bound_s: Annotated[float, LIVE] = 2.5
     # Retries of a search's embed after a timed-out first attempt, each bounded by
     # `memory_search_embed_bound_s`.

@@ -1806,6 +1806,78 @@ async def test_a_search_retry_that_reaches_the_lane_after_its_inferences_turn_jo
 
 
 @pytest.mark.asyncio
+async def test_a_search_retry_takes_the_vector_of_its_tries_inference_that_ended_meanwhile(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lane runs a cancelled try's inference to its end while the retry reads the
+    shared query cache. No caller awaited that vector, so the query cache holds none, and
+    the lane keeps it while the try still counts: the retry takes it instead of queueing
+    a second inference behind the queries sent since. Once no caller counts, the next
+    call drops it."""
+    from server.embedding import _cache as query_cache
+    from server.embedding.bound import bounded_embed
+
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.5)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
+    query, sent = "where is the config", "q: where is the config"
+    flights = e._lane_flights
+    reads: list[str] = []
+
+    async def shared_read(model: str, key: str, text: str, dim: int) -> None:
+        reads.append(text)
+        if reads.count(query) == 2:  # the retry's, while the lane runs the first to its end
+            _HeldQuery.release.set()
+            flight = flights[("acme", sent)]
+            await _until(flight.future.done, "the first try's inference ends")
+
+    monkeypatch.setattr(query_cache, "_shared_get", shared_read)
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+    _as_org("acme")
+    work: dict[str, object] = {}
+    search = asyncio.create_task(bounded_embed(e, query, work))
+    assert await search == await blocker == [1.0, 0.0]
+    assert work.get("embed_timeouts") == 1, "the first try was cancelled"
+    assert len(queries) == 2, "the retry took the vector of the inference its try left"
+    assert _HeldQuery.calls[1:] == [["q: what holds the lane"], [sent]]
+    await asyncio.sleep(0.6)  # past the bound the try counted for
+    _as_org("org-b")
+    assert await e.embed("a later search") == [1.0, 0.0]
+    assert not flights, "the kept vector is dropped once no caller counts"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_inference_whose_callers_all_left_is_not_kept(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled caller's inference runs within the bound it still counts for and fails:
+    nothing is kept for its retry, which sends the text again."""
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 30.0)
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        _HeldQuery.failures.append(RuntimeError("the session failed"))
+        _as_org("acme")
+        gone = asyncio.create_task(e.embed("where is the config"))
+        await _until(lambda: len(queries) == 2, "the query is on the lane")
+        flight = e._lane_flights[("acme", "q: where is the config")]
+        gone.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await gone
+    finally:
+        _HeldQuery.release.set()
+    assert await blocker == [1.0, 0.0]
+    await _until(lambda: not e._lane_flights, "the failed inference is not kept")
+    assert isinstance(flight.future.exception(), RuntimeError)
+    assert await e.embed("where is the config") == [1.0, 0.0]
+    assert len(queries) == 3
+
+
+@pytest.mark.asyncio
 async def test_two_orgs_sending_one_query_get_an_inference_each(_held_query) -> None:
     """The query lane shares an inference within an org only, as the query cache does: an
     org whose query another org has on the lane waits its own turn, so its time never says

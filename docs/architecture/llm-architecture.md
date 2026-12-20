@@ -156,9 +156,13 @@ the callers of one org that send the same text while it waits its turn or runs, 
 search's retry after its bound takes the vector of the inference its cancelled try
 queued. A cancelled caller still counts as waiting for one search bound
 (`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`): its retry reads the query cache first and reaches
-the lane within that bound, or the bound cancels it. An inference whose callers have all
-been gone that long when its turn comes, as when a search failed at its last try or a
-request's deadline cut a section, does not run.
+the lane within that bound, or the bound cancels it. An inference that ends with all its
+callers gone keeps its vector, which no query cache holds, until the last of them has
+been gone that long: the retry takes it also when it ended during the retry's read of
+the query cache, and so does another caller of the org that sends the same text
+meanwhile. The first query a request sends to the lane after that drops it. An inference
+whose callers have all been gone that long when its turn comes, as when a search failed
+at its last try or a request's deadline cut a section, does not run.
 
 `loom code backfill --embed` is the one caller that does not batch. Each of its
 processes embeds one text per inference, each inference on one thread, as many side by

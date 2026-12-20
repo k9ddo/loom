@@ -6494,7 +6494,7 @@
         "memory_search_embed_bound_s": {
           "default": 2.5,
           "type": "number",
-          "description": "Per-attempt bound (seconds) on every embed a memory search makes and on a knowledge search's query embed. After the retries a query embed answers 503 EMBED_TIMEOUT (memory.ask drops its knowledge read), a side leg's embed (sub-query, set-expansion phrase, date-difference operand) drops its leg, and an entity's embed drops that entity's boost. A local model's query lane counts a cancelled caller as waiting for one bound, so its retry can still join the inference. 0 = unbounded."
+          "description": "Per-attempt bound (seconds) on every embed a memory search makes and on a knowledge search's query embed. After the retries a query embed answers 503 EMBED_TIMEOUT (memory.ask drops its knowledge read), a side leg's embed (sub-query, set-expansion phrase, date-difference operand) drops its leg, and an entity's embed drops that entity's boost. A local model's query lane counts a cancelled caller as waiting for one bound, so its retry can still join the inference, or take its vector once it ended. 0 = unbounded."
         },
         "memory_search_entity_boost_max_pairs": {
           "default": 400,
