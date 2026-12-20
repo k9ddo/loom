@@ -141,8 +141,9 @@ def test_loom_code_backfill_without_the_embedders_key_is_one_line_with_no_traceb
     cli_spans: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`loom code backfill --phase embed` without the embedder's key exits 2 with the
-    refusal on one line, as `loom reembed` does. Fails while `_run` logs the refusal's
-    traceback before `_dispatch` prints it."""
+    refusal on one line, as `loom reembed` does, and its log line and span record exit 2.
+    Fails while `_run` logs the refusal's traceback before `_dispatch` prints it, or
+    records exit 1."""
     import argparse
 
     from server.cli.dispatch import _dispatch
@@ -168,11 +169,17 @@ def test_loom_code_backfill_without_the_embedders_key_is_one_line_with_no_traceb
     assert line.strip().startswith(
         "✗ LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set."
     )
+    assert "cli.code.backfill: exit 2 after" in err
+    (span,) = cli_spans.get_finished_spans()
+    assert dict(span.attributes or {})["loom.cli.exit_code"] == 2
 
 
 def test_a_loom_code_command_refused_for_another_deployment_is_one_line(
     cli_spans: Any, capsys: Any
 ) -> None:
+    """A `loom code` command refused for another deployment prints the refusal on one
+    line and exits 2, as any `loom` command does, with exit 2 in its log line and span.
+    Fails while `_run` logs the refusal's traceback, or records exit 1."""
     import argparse
 
     from server.cli.dispatch import _dispatch
@@ -184,8 +191,12 @@ def test_a_loom_code_command_refused_for_another_deployment_is_one_line(
     args = argparse.Namespace(cmd="code", func=lambda _: code_run._run("backfill", _sub()))
     assert _dispatch(args) == 2
     err = capsys.readouterr().err
+    assert "cli.code.backfill: start" in err  # this run's logging is captured
     assert "Traceback" not in err and "cli.code.backfill: failed" not in err
     assert err.count("✗ this deployment's memory authority is postgres") == 1
+    assert "cli.code.backfill: exit 2 after" in err
+    (span,) = cli_spans.get_finished_spans()
+    assert dict(span.attributes or {})["loom.cli.exit_code"] == 2
 
 
 def test_cli_logging_goes_to_stderr_once(fresh_cli_logging: None) -> None:
