@@ -258,9 +258,11 @@ one (exit 6), while a delete or update that `system.mutations` lists on one is m
 the other or still runs on the new layout, and names the statements to run; one erasure
 saga's delete on both tables reads as one. It refuses too when `system.mutations` may have
 dropped one it needs (a table keeps its last `finished_mutations_to_keep` finished
-mutations), until `--history-checked` says each delete since the swap was checked by hand.
-A rebuild stops after its swap (exit 6) when its old table took a delete during the
-exchange that the new layout did not.
+mutations, and raising the setting does not bring back one a lower value dropped), until
+`--history-checked` says each delete since the swap was checked by hand. A rebuild stops
+after its swap (exit 6) when its old table took a delete after the run's last check that
+the live table did not, or the live table took one from the exchange on, before the
+post-swap copies brought rows from the old table.
 `loom migrate --dry-run --strict` fails while a declared table still holds rows in the old
 layout, so the deploy preflight catches a skipped step.
 

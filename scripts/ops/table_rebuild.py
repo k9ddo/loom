@@ -49,21 +49,24 @@ and stops. The steps of a rebuild:
    removed; an `ALTER` that ClickHouse runs as a mutation (dropping, renaming
    or retyping a column, dropping an index, a TTL) is refused here too. Rerun with
    `--restart`, after restating a schema `ALTER` in the migration's target.
-   Refuse it too (exit 3) when an `ALTER` that is not a mutation (an index,
-   a setting, a column's default or codec) moved the live table's
-   metadata time since the twin's columns were checked: a rebuild does not
-   carry it over either. An added column fails the next copy pass (exit 1, no
-   swap), or the run exits 3 once the last verify pass ran.
+   Refuse it too (exit 3), after the verify and after step 6's steps and last
+   delta pass, when an `ALTER` that is not a mutation (an index, a setting, a
+   column's default or codec) moved the live table's metadata time since the
+   twin's columns were checked: a rebuild does not carry it over either. An
+   added column fails the next copy pass (exit 1, no swap), or the run exits 3
+   once the last verify pass ran.
 6. The steps of step 2 again on the live table, a last delta pass, the last
    check of step 5, then `EXCHANGE TABLES`, then the old table becomes
-   `loom.<t>_pre_rebuild`, and its merges are stopped. A delete the old table
-   took during the async-queue flush and the exchange and the live table did
-   not stops the run there (exit 6), its `next:` line naming the statement for
-   the live table. Two delta passes `--settle-s` apart copy what
-   in-flight writers put into it after the swap. The steps then run once more,
-   reading that old table and inserting into the live one, for the rows
-   written in the last seconds before the exchange; a row written after it is
-   on the new key, which they never read.
+   `loom.<t>_pre_rebuild`, and its merges are stopped. Two delta passes
+   `--settle-s` apart copy what in-flight writers put into it after the swap.
+   The steps then run once more, reading that old table and inserting into the
+   live one, for the rows written in the last seconds before the exchange; a
+   row written after it is on the new key, which they never read. Then the run
+   stops (exit 6), its `next:` line naming each statement to run on the live
+   table: a delete or update the old table took after the last check and the
+   live table did not, and one the live table took from the exchange on, which
+   ran before the rows those copies brought. An org deletion reaches both tables
+   under a tag of its own on each, so one in that window is named too.
 7. Check the result: the live table has the target layout and the rollback
    copy exists with the same columns.
 
@@ -73,9 +76,12 @@ is still going, so check no other run is live first (the plan prints when the
 twin was created). A run stopped after its exchange and before both of its
 `post-swap delta rows:` lines may leave rows written in the seconds around the
 exchange in the old table alone: roll it back, drop the new-layout copy, and
-run again. A run stopped after both lines leaves the steps' last run undone:
-`--yes` again finds the table swapped and runs them, reading the old table; a
-repeat writes rows the engine collapses.
+run again. A run stopped after both lines leaves the steps' last run and the
+check of step 6 undone: `--yes` again finds the table swapped, runs the steps,
+reading the old table (a repeat writes rows the engine collapses), and checks
+for a delete the old table took since the new layout's creation and the live
+table did not. A delete the live table took between that run's exchange and its
+stop is not checked: run each one again on the live table.
 
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
@@ -102,15 +108,20 @@ the swap for a mutation the twin did not see, or a later `ALTER` of it, which
 leaves a delete on the old table before that `ALTER` uncompared. Those times
 come from the replicas' clocks, which it takes to agree. A table keeps its
 last `finished_mutations_to_keep` finished mutations (0 keeps all), so it
-refuses when one it needs may have dropped out, until `--history-checked`
-says each delete since the swap was checked by hand. Its first check refuses
+refuses when one it needs may have dropped out: a table that lists that many,
+a new layout whose setting changed since its creation (raising it does not
+bring back what a lower value dropped), or a Replicated one whose oldest listed
+mutation id is not 0000000000. `--history-checked` says each delete since the
+swap was checked by hand (`system.query_log` lists them), and a resume its
+`next:` line names keeps it. Its first check refuses
 (exit 3) and a later one stops it (exit 6), its `next:` line naming the
 statements to run (once it has exchanged, a delete on the old table again too,
 for the rows a copy back wrote after it), the wait on the new layout, and the
 same command again, with `--since` once it has exchanged. A lightweight update
 shows only as a patch part the live table gains after the exchange. A
 rollback whose `SYSTEM START MERGES` failed copies back and exits 7: a delete
-the old table took while its merges were stopped runs only once they start.
+the old table took while its merges were stopped runs only once they start, so
+a later stop's `next:` line names that start first.
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
 long enough. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or `--abort-file`) stops
 the run between batches before the swap; the twin is left for inspection and
@@ -251,6 +262,7 @@ _LIGHTWEIGHT_DELETE = "UPDATE _row_exists = 0 WHERE "
 # (`server/erasure/store/mutations.py`): `erasure:<saga>:<digest>`, the digest its own on
 # each table, or `erasure:<uuid>` outside a saga.
 _ERASURE_DIGEST = re.compile(r"'erasure:([^':]+):[0-9a-f]+'")
+_KEEP = re.compile(r"\bfinished_mutations_to_keep\s*=\s*(\d+)")
 
 
 def mutation_body(command: str) -> str:
@@ -356,6 +368,7 @@ class Rebuild:
         # returns OK has logged `ROLLED BACK:` and reports no next step.
         self.rollback_started = False
         self.rollback_since: int | None = None  # the version its copies back start from
+        self.merges_failed = ""  # why a rollback's SYSTEM START MERGES failed
         self.twin_uuid = ""
         self.live_meta: Any = None
         self.next_step = ""  # the summary's next step, where a refusal decides it
@@ -493,7 +506,13 @@ class Rebuild:
         finished mutations (the table's setting, else the server's for its engine; 0 keeps
         all), dropping the oldest first: listing that many, it may have dropped one; with
         `after`, only one created from then on counts, so one kept from before it shows none
-        did. `--history-checked` says the operator compared those by hand."""
+        did. The new layout (no `after`), which this tool created from the target statement,
+        also counts as cut when that setting changed since (a value raised, or 0, does not
+        bring back what a lower one dropped), and on a Replicated engine, whose mutation ids
+        count from 0000000000, when its oldest listed one is not that. `--history-checked`
+        says the operator compared those by hand."""
+        if self.a.history_checked:
+            return ""
         engine, full, plain, replicated = self.q(
             "SELECT engine, engine_full, (SELECT value FROM system.merge_tree_settings WHERE "
             "name = 'finished_mutations_to_keep'), (SELECT value FROM "
@@ -501,10 +520,12 @@ class Rebuild:
             "FROM system.tables WHERE database = currentDatabase() AND name = {t:String}",
             t=name,
         )[0]
-        own = re.search(r"\bfinished_mutations_to_keep\s*=\s*(\d+)", str(full))
+        own = _KEEP.search(str(full))
+        if after is None and (why := self.cut_since_creation(name, str(engine), own)):
+            return why
         default = replicated if str(engine).startswith("Replicated") else plain
         keep = int(own.group(1) if own else default)
-        if keep == 0 or self.a.history_checked:  # 0 keeps every one
+        if keep == 0:  # 0 keeps every one
             return ""
         older = "is_done AND create_time < {s:DateTime}" if after is not None else "0"
         done, kept_older = self.q(
@@ -517,8 +538,32 @@ class Rebuild:
             return ""
         return (
             f"loom.{name} lists {done} finished mutation(s) and `system.mutations` keeps its "
-            f"last {keep} (`finished_mutations_to_keep`): a delete it took may no longer show"
+            f"last {keep} (`finished_mutations_to_keep`): a delete it took may no longer show, "
+            "and raising the setting does not bring back one it dropped"
         )
+
+    def cut_since_creation(self, name: str, engine: str, own: re.Match[str] | None) -> str:
+        """Why the new layout `loom.<name>` may have lost a mutation from its listing even
+        though it now keeps more than it lists, or '' (`history_cut`)."""
+        declared = _KEEP.search(self.stmt)
+        if (own and own.group(1)) != (declared and declared.group(1)):
+            return (
+                f"loom.{name}'s `finished_mutations_to_keep` changed since the rebuild created "
+                "it: a value raised, or 0, does not bring back a mutation a lower one dropped"
+            )
+        if not engine.startswith("Replicated"):
+            return ""
+        first, listed = self.q(
+            "SELECT min(mutation_id), count() FROM system.mutations "
+            "WHERE database = currentDatabase() AND table = {t:String}",
+            t=name,
+        )[0]
+        if int(listed) and str(first) != "0000000000":
+            return (
+                f"loom.{name}'s oldest listed mutation is {first}, not 0000000000: "
+                "`system.mutations` dropped the ones before it"
+            )
+        return ""
 
     def copy_refusal(
         self, new: str, old: str, since: int, exchanged: bool, patches: set[str] | None = None
@@ -531,11 +576,10 @@ class Rebuild:
         one, on the old table those since the new layout's metadata time, its creation (the
         forward run stops its swap for one it did not see from then on) or a later ALTER of
         it, on the replicas' clocks. One still running on the new layout leaves its rows
-        readable until it is done. Once
-        `exchanged`, a copy back may have written rows back after a delete on the old
-        table, so that delete runs there again too. With `patches`, the old table's patch
-        parts at the exchange, a new one is a lightweight update since, which
-        `system.mutations` does not list."""
+        readable until it is done. Once `exchanged`, a copy back may have written rows back
+        after a delete on the old table, so that delete runs there again too. With
+        `patches`, the old table's patch parts at the exchange, a new one is a lightweight
+        update since, which `system.mutations` does not list."""
         row = self.table_row(new)
         bound = row[2] if row else None
         if why := self.history_cut(new) or self.history_cut(old, bound):
@@ -547,7 +591,8 @@ class Rebuild:
             )
             self.next_step = (
                 f"{kept}Check by hand that each delete since the swap is on both loom.{new} and "
-                f"loom.{old} (run on one what it lacks), then `python -P -m "
+                f"loom.{old} (`system.query_log` lists the statements each took, where "
+                "`system.mutations` dropped them; run on one what it lacks), then `python -P -m "
                 f"scripts.ops.table_rebuild --table {self.t} --rollback{again} --history-checked "
                 "--yes`; or restore a backup taken before the upgrade"
             )
@@ -581,10 +626,9 @@ class Rebuild:
             )
         if not why:
             return ""
-        again = f" --since {since}" if exchanged else ""
         # A delete run again takes the rows its condition matches then, not only the ones
         # it took the first time.
-        statements = "; ".join(f"run `{r}`" for r in run)
+        statements = "; ".join(f"run `{r}`" for r in [*self.merges_start(), *run])
         if statements:
             statements += (
                 " (a delete run again removes every row it matches then: run it before the "
@@ -594,13 +638,25 @@ class Rebuild:
             statements + "wait until `SELECT mutation_id, command, latest_fail_reason FROM "
             f"system.mutations WHERE database = currentDatabase() AND table = '{new}' AND NOT "
             "is_done` returns no row (a failing one names its error: fix its cause, or `KILL "
-            f"MUTATION` it and run it again), then `python -P -m scripts.ops.table_rebuild "
-            f"--table {self.t} --rollback{again} --yes` before an erasure runs"
+            f"MUTATION` it and run it again), then {self.resume(since, exchanged)} before an "
+            "erasure runs"
         )
         return (
             "; ".join(why) + ": a copy back would bring back the rows a delete removed, or "
             "the values an update replaced"
         )
+
+    def resume(self, since: int, exchanged: bool) -> str:
+        """The rollback's command line again, with `--since` once it has exchanged and the
+        `--history-checked` this run was given."""
+        flags = f" --since {since}" if exchanged else ""
+        flags += " --history-checked" if self.a.history_checked else ""
+        return f"`python -P -m scripts.ops.table_rebuild --table {self.t} --rollback{flags} --yes`"
+
+    def merges_start(self) -> list[str]:
+        """The statement that starts the live table's merges, which a rollback could not
+        start, or none: a delete the old table took while they were stopped runs only then."""
+        return [f"SYSTEM START MERGES loom.{self.t}"] if self.merges_failed else []
 
     def sample(self, name: str) -> list[Row]:
         key = ", ".join(self.compared)
@@ -707,8 +763,10 @@ class Rebuild:
             )
 
     def report_state(self) -> str:
-        if self.next_step:
-            return self.next_step
+        return self.next_step or self.state_guidance()
+
+    def state_guidance(self) -> str:
+        """The next step from what the three names hold (`tr.guidance`)."""
         live, twin, pre = (tr.live_layout(self.ch, n) for n in (self.t, self.twin, self.pre))
         return tr.guidance(
             self.t,
@@ -727,10 +785,7 @@ class Rebuild:
         live = tr.live_layout(self.ch, self.t)
         if live == self.target:
             self.plan()
-            if self.steps and tr.live_layout(self.ch, self.pre) not in (None, self.target):
-                return self.steps_after_swap()
-            log("already on the target layout; nothing to do")
-            return OK
+            return self.swapped_before()
         if live is not None:
             self.compared = compared_by(tr.key_columns(live.sorting_key), self.key)
         # Read before refuse() finds no unfinished mutation: one created before this is
@@ -836,6 +891,14 @@ class Rebuild:
                 "steps and delta copy; rerun with --restart"
             )
             return TOUCHED
+        if self.altered():
+            log(
+                f"REFUSED: loom.{self.t} was altered during the last steps and delta copy; no "
+                "swap. Restate the ALTER in the migration's target, then --restart"
+            )
+            return REFUSED
+        # What the live table takes from the exchange on reaches only the parts it holds then.
+        exchanged = (self.q("SELECT now()")[0][0], self.patch_parts(self.twin))
         # Set before the exchange: a signal held over it is raised as the pair ends.
         self.settled = False
         tr.swap_in(self.ch, self.t)
@@ -845,29 +908,85 @@ class Rebuild:
         self.settled = True
         # The old table holds every row written before the exchange, under the old key.
         self.run_steps(self.pre)
-        if code := self.check_swapped():
-            return code
-        return self.missed_at_exchange(started)
+        stop = self.missed_at_exchange(started, patches, exchanged)
+        return self.check_swapped() or stop
 
-    def missed_at_exchange(self, started: Any) -> int:
-        """A delete or update the old table took from `started` on and the live table did
-        not: one created between the last check and the exchange, whose rows the new layout
-        still holds. Erasures after the swap reach the live table, or both."""
-        live = {k for _, k, _ in self.data_mutations(self.t)}
-        missed = self.data_mutations(self.pre, started)
-        run = list(dict.fromkeys(b for b, k, _ in missed if k not in live))
-        if not run:
+    def missed_at_exchange(
+        self,
+        since: Any,
+        patches: set[str] | None = None,
+        exchanged: tuple[Any, set[str]] | None = None,
+    ) -> int:
+        """After an exchange, each delete or update to run on the live table, named as the
+        stop (exit 6): one the old table took from `since` on and the live table did not,
+        created after the run's last check, whose rows the new layout still holds; with
+        `patches`, the old table's patch parts at `since`, a lightweight update too. With
+        `exchanged`, the exchange's time and the twin's patch parts then, also each one the
+        live table took from then on: it ran before the rows the post-swap copies and steps
+        brought in from the old table. An org deletion since the swap reaches both tables
+        under a tag of its own on each, so it is named too; a purge whose scope one table
+        lacks sends that table nothing, so its statement for the other removes nothing
+        more."""
+        live = self.data_mutations(self.t)
+        keys = {k for _, k, _ in live}
+        missed = list(
+            dict.fromkeys(b for b, k, _ in self.data_mutations(self.pre, since) if k not in keys)
+        )
+        meanwhile, updated_live = [], False
+        if exchanged is not None:
+            meanwhile = [b for b, _, _ in self.data_mutations(self.t, exchanged[0])]
+            updated_live = bool(self.patch_parts(self.t) - exchanged[1])
+        updated = patches is not None and bool(self.patch_parts(self.pre) - patches)
+        why = []
+        if missed:
+            why.append(
+                f"{len(missed)} delete(s) or update(s) reached loom.{self.pre} after the "
+                f"swapping run's last check and not loom.{self.t}"
+            )
+        if meanwhile:
+            why.append(
+                f"{len(meanwhile)} delete(s) or update(s) reached loom.{self.t} before the "
+                f"post-swap copies brought rows from loom.{self.pre}"
+            )
+        if updated:
+            why.append(
+                f"a lightweight update reached loom.{self.pre} since the run's last check: run "
+                f"its UPDATE on loom.{self.t} too"
+            )
+        if updated_live:
+            why.append(
+                f"a lightweight update reached loom.{self.t} before the post-swap copies: run "
+                "its UPDATE there again"
+            )
+        if not why:
             return OK
-        self.next_step = (
-            "; ".join(f"run `ALTER TABLE loom.{self.t} {b}`" for b in run)
-            + " (a delete run again removes every row it matches then: run it before the "
-            "application writes there again); the swap is done otherwise"
-        )
-        log(
-            f"STOPPED: {len(run)} delete(s) or update(s) reached loom.{self.pre} during the "
-            f"exchange and not loom.{self.t}"
-        )
+        run = list(dict.fromkeys([*missed, *meanwhile]))
+        statements = "; ".join(f"run `ALTER TABLE loom.{self.t} {b}`" for b in run)
+        if statements:
+            statements += (
+                " (a delete run again removes every row it matches then: run it before the "
+                "application writes there again); "
+            )
+        self.next_step = statements + self.state_guidance()
+        log("STOPPED: " + "; ".join(why))
         return TOUCHED
+
+    def swapped_before(self) -> int:
+        """The live table on the target layout already. With the rollback copy kept, a run
+        may have stopped after its exchange: the steps' run after it, then the check for a
+        delete the old table took and the live table did not, since the new layout's
+        creation, its metadata time."""
+        pre = tr.live_layout(self.ch, self.pre)
+        if pre in (None, self.target):
+            log("already on the target layout; nothing to do")
+            return OK
+        if self.steps and (code := self.steps_after_swap()):
+            return code
+        row = self.table_row(self.t)
+        if code := self.missed_at_exchange(row[2] if row else None):
+            return code
+        log(f"on the target layout; loom.{self.pre} took no delete the live table lacks")
+        return OK
 
     def steps_after_swap(self) -> int:
         """The steps' run after the swap, which a run stopped after its exchange left
@@ -959,12 +1078,11 @@ class Rebuild:
             tr.flush_before_exchange(self.ch, self.t)
             self.ch.command(f"EXCHANGE TABLES loom.{self.t} AND loom.{self.pre}")
         # Stopped since the swap; the live table takes every write from here on.
-        merges = ""
         try:
             self.ch.command(f"SYSTEM START MERGES loom.{self.t}")
         except Exception as e:  # noqa: BLE001 - the copies back go on; the run fails at its end
-            merges = str(e)[:120]
-            log("could not start merges:", merges)
+            self.merges_failed = str(e)[:120]
+            log("could not start merges:", self.merges_failed)
         # The rows at the last version too, which a version in seconds may still have been
         # taking at the exchange; a row copied twice is one the engine collapses.
         at = f"{self.version_int} >= {{v:UInt64}}"
@@ -1000,14 +1118,14 @@ class Rebuild:
         if tr.live_layout(self.ch, self.pre) != self.target:
             log(f"POSTCONDITION FAILED: loom.{self.pre} does not hold the target layout")
             return POSTCONDITION
-        if merges:
+        if self.merges_failed:
             # A delete the old table took while its merges were stopped runs only once they
             # start: until then its rows stay readable.
-            self.next_step = (
-                f"run `SYSTEM START MERGES loom.{self.t}`, then `python -P -m "
-                f"scripts.ops.table_rebuild --table {self.t} --rollback --since {since} --yes`"
+            self.next_step = f"run `{self.merges_start()[0]}`, then {self.resume(since, True)}"
+            log(
+                f"POSTCONDITION FAILED: the merges of loom.{self.t} did not start "
+                f"({self.merges_failed})"
             )
-            log(f"POSTCONDITION FAILED: the merges of loom.{self.t} did not start ({merges})")
             return POSTCONDITION
         log(
             f"ROLLED BACK: loom.{self.t} is the old layout again; "

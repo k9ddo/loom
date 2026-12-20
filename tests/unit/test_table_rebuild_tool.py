@@ -225,14 +225,16 @@ _E = "(`k` String, `ns` String, `v` UInt64)"
 _ORG_E = "(`k` String, `org` String, `namespace` String, `v` UInt64)"
 
 
-def _rebuild_e(tmp_path: Path, cols: str = _E, key: str = "(ns, k)") -> tuple[Path, Path]:
-    """The migrations declaring `loom.e` with `cols` on `key`, and the clickhouse-local
-    data path."""
+def _rebuild_e(
+    tmp_path: Path, cols: str = _E, key: str = "(ns, k)", settings: str = ""
+) -> tuple[Path, Path]:
+    """The migrations declaring `loom.e` with `cols` on `key` (and `settings`), and the
+    clickhouse-local data path."""
     mig, data = tmp_path / "migrations", tmp_path / "ch"
     mig.mkdir()
     (mig / "001_e.sql").write_text(
         f"-- loom: rebuild-if-empty e\nCREATE TABLE loom.e\n{cols}\n"
-        f"ENGINE = ReplacingMergeTree(v)\nORDER BY {key};\n"
+        f"ENGINE = ReplacingMergeTree(v)\nORDER BY {key}{settings};\n"
     )
     return mig, data
 
@@ -241,15 +243,17 @@ def _rebuild_e(tmp_path: Path, cols: str = _E, key: str = "(ns, k)") -> tuple[Pa
 def test_a_table_s_own_mutation_history_limit_refuses_on_a_real_server(
     tmp_path: Path, capsys: Any
 ) -> None:
-    """On clickhouse-local, a new layout that keeps its last finished mutation alone lists
-    the one delete both tables took, and may have dropped another: the rollback refuses."""
-    mig, data = _rebuild_e(tmp_path)
+    """On clickhouse-local, a new layout that keeps its last finished mutation alone, as its
+    target statement declares, lists the one delete both tables took, and may have dropped
+    another: the rollback refuses. Raising the setting then keeps more than the table lists,
+    and the delete it may have dropped stays dropped: the rollback still refuses."""
+    keeps = " SETTINGS finished_mutations_to_keep = 1"
+    mig, data = _rebuild_e(tmp_path, settings=f"\n{keeps.strip()}")
     cols = "(`k` String, `ns` String, `v` UInt64)"
     run(
         [
             f"CREATE TABLE loom.e_pre_rebuild {cols} ENGINE = ReplacingMergeTree(v) ORDER BY k",
-            f"CREATE TABLE loom.e {cols} ENGINE = ReplacingMergeTree(v) ORDER BY (ns, k) "
-            "SETTINGS finished_mutations_to_keep = 1",
+            f"CREATE TABLE loom.e {cols} ENGINE = ReplacingMergeTree(v) ORDER BY (ns, k){keeps}",
             "INSERT INTO loom.e VALUES ('a', 'gone', 1)",
             "INSERT INTO loom.e_pre_rebuild VALUES ('a', 'gone', 1)",
         ],
@@ -264,6 +268,29 @@ def test_a_table_s_own_mutation_history_limit_refuses_on_a_real_server(
     assert tool.main(argv, ch=ch) == tool.REFUSED
     out = capsys.readouterr().out
     assert "loom.e lists 1 finished mutation(s) and `system.mutations` keeps its last 1" in out
+    ch.command("ALTER TABLE loom.e MODIFY SETTING finished_mutations_to_keep = 1000")
+    assert tool.main(argv, ch=ch) == tool.REFUSED
+    assert "`finished_mutations_to_keep` changed since the rebuild" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_the_replicated_default_of_the_mutation_history_is_listed_on_a_real_server(
+    tmp_path: Path,
+) -> None:
+    """`system.replicated_merge_tree_settings` lists the MergeTree settings with the
+    replicated engines' defaults, `finished_mutations_to_keep` among them: a Replicated
+    table without a value of its own reads its limit there (`history_cut`)."""
+    data = tmp_path / "ch"
+    run([], "SELECT 1", path=data)
+    rows = (
+        Client(data)
+        .query(
+            "SELECT value FROM system.replicated_merge_tree_settings "
+            "WHERE name = 'finished_mutations_to_keep'"
+        )
+        .result_rows
+    )
+    assert len(rows) == 1 and int(rows[0][0]) > 0
 
 
 def _org_e(data: Path, early: bool = False) -> Client:
@@ -465,6 +492,9 @@ class _CH:
             t = self.t[name]
             full = t.get("engine_full", t["engine"])
             return _Result([(t["engine"], full, self.keep, self.replicated_keep)])
+        if "min(mutation_id)" in sql:  # a Replicated table's ids count from 0000000000
+            t = self.t[name]
+            return _Result([(t.get("first_mutation", "0000000000"), len(t.get("mutations", [])))])
         if "countIf(is_done)" in sql:  # the finished ones kept, and those from before a time
             done = [before for _, ok, *before in self.t[name].get("mutations", []) if ok]
             return _Result([(len(done), sum(1 for b in done if b) if "<" in sql else 0)])
@@ -561,6 +591,10 @@ _ERASED_AGAIN = (
     "(UPDATE _row_exists = 0 WHERE (namespace = 'n') AND "
     "('erasure:s2:ccc333' = 'erasure:s2:ccc333'))"
 )
+
+# `_ERASED` as the statement that runs it again, and the caveat its next step adds.
+_RAN = "DELETE WHERE (namespace = 'n') AND ('erasure:s1:aaa111' = 'erasure:s1:aaa111')"
+_AGAIN = " (a delete run again removes every row it matches then: run it before the application"
 
 
 def _table(layout: tr.Layout, rows: int, engine: str = "ReplacingMergeTree") -> dict[str, Any]:
@@ -718,31 +752,140 @@ def test_a_mutation_during_the_steps_before_the_exchange_is_never_swapped(
     assert "during the last steps and delta copy" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("on_live", [False, True], ids=["old-alone", "both"])
-def test_a_delete_during_the_exchange_on_the_old_table_alone_stops_the_run(
-    on_live: bool, capsys: Any
+class _ErasedAtExchange(_CH):
+    """The mutations each table lists once the exchange ran: (command, done[, created
+    before the time read]) rows, and with `patch` a lightweight update's patch part."""
+
+    def __init__(
+        self, on_old: list[Any], on_live: list[Any], patch: bool = False, **tables: Any
+    ) -> None:
+        super().__init__(**tables)
+        self.on_old, self.on_live, self.patch = on_old, on_live, patch
+
+    def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
+        super().command(stmt, parameters, settings)
+        if stmt.startswith("RENAME TABLE"):
+            self.t["code_test_facets_pre_rebuild"]["mutations"] = list(self.on_old)
+            self.t["code_test_facets"]["mutations"] = list(self.on_live)
+            if self.patch:
+                self.patches.append("patch-u-all_9_9_0")
+
+
+# An org deletion's lightweight delete, outside a saga: a tag of its own on each table.
+_ORG_GONE = "(UPDATE _row_exists = 0 WHERE (org IN ['o']) AND ('erasure:{0}' = 'erasure:{0}'))"
+_SWAPPED = (
+    "swapped: `python -P -m scripts.ops.table_rebuild --table code_test_facets --rollback "
+    "--yes` undoes it"
+)
+
+
+def _org_ran(tag: str) -> str:
+    return f"DELETE WHERE (org IN ['o']) AND ('erasure:{tag}' = 'erasure:{tag}')"
+
+
+@pytest.mark.parametrize(
+    ("on_old", "on_live", "named"),
+    [
+        ([(_ERASED, 1)], [], [_RAN]),
+        ([(_ERASED, 1)], [(_ERASED_THERE, 1, 1)], []),
+        ([(_ORG_GONE.format("a1"), 1)], [(_ORG_GONE.format("b2"), 1, 1)], [_org_ran("a1")]),
+        ([], [(_ERASED_THERE, 1)], [_ERASED_THERE[1:-1]]),
+        (
+            [(_ORG_GONE.format("a1"), 1)],
+            [(_ORG_GONE.format("b2"), 1)],
+            [_org_ran("a1"), _org_ran("b2")],
+        ),
+        ([], [], []),
+    ],
+    ids=[
+        "old-alone",
+        "one-saga-on-both-before",
+        "org-deletion-on-both-before",
+        "live-after",
+        "org-deletion-on-both-after",
+        "none",
+    ],
+)
+def test_a_delete_around_the_exchange_that_the_live_table_lacks_stops_the_run(
+    on_old: list[Any], on_live: list[Any], named: list[str], capsys: Any
 ) -> None:
     """A delete created between the last check and the exchange reaches the old table and
     not the twin, which is live once the exchange runs: the run stops after the swap and
-    names it for the live table. One that reached both, as an org deletion does, is none."""
-
-    class _ErasedAtExchange(_CH):
-        def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
-            super().command(stmt, parameters, settings)
-            if stmt.startswith("RENAME TABLE"):
-                self.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED, 1)]
-                if on_live:
-                    self.t["code_test_facets"]["mutations"] = [(_ERASED_THERE, 1)]
-
-    ch = _ErasedAtExchange(code_test_facets=_table(OLD, 5))
-    assert _run(ch, "--yes") == (tool.OK if on_live else tool.TOUCHED)
+    names it for the live table. One saga's delete that reached the twin too, as a code
+    purge's does, is none; an org deletion runs outside a saga, with a tag of its own on
+    each table, so its delete on the old table is named. A delete the live table takes
+    after the exchange ran before the rows the post-swap copies bring from the old table,
+    so it is named to run again. The next step goes on with what the swap leaves."""
+    ch = _ErasedAtExchange(on_old, on_live, code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == (tool.TOUCHED if named else tool.OK)
     assert any(c.startswith("EXCHANGE") for c in ch.commands)
-    if not on_live:
-        out = capsys.readouterr().out
-        assert "reached loom.code_test_facets_pre_rebuild during the exchange" in out
-        step = _next(out)
-        assert step.startswith(f"run `ALTER TABLE loom.code_test_facets {_RAN}`{_AGAIN}")
-        assert step.endswith("; the swap is done otherwise")
+    if not named:
+        return
+    out = capsys.readouterr().out
+    if on_old and named[0] == tool.mutation_body(on_old[0][0]):
+        assert (
+            "1 delete(s) or update(s) reached loom.code_test_facets_pre_rebuild after the "
+            "swapping run's last check and not loom.code_test_facets"
+        ) in out
+    if any(not row[2:] for row in on_live):
+        assert (
+            "1 delete(s) or update(s) reached loom.code_test_facets before the post-swap "
+            "copies brought rows from loom.code_test_facets_pre_rebuild"
+        ) in out
+    step = _next(out)
+    assert re.findall(r"run `([^`]+)`", step) == [
+        f"ALTER TABLE loom.code_test_facets {b}" for b in named
+    ]
+    assert _AGAIN in step and _SWAPPED in step
+    assert step.endswith("take this step before one runs")
+
+
+def test_a_lightweight_update_at_the_exchange_stops_the_run(capsys: Any) -> None:
+    """A lightweight update shows only as a patch part, on the old table between the last
+    check and the exchange, or on the live table before the post-swap copies: the run stops
+    after the swap and says so."""
+    ch = _ErasedAtExchange([], [], patch=True, code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == tool.TOUCHED
+    out = capsys.readouterr().out
+    assert (
+        "a lightweight update reached loom.code_test_facets_pre_rebuild since the run's last "
+        "check: run its UPDATE on loom.code_test_facets too"
+    ) in out
+    assert _next(out).startswith(_SWAPPED)
+
+
+def test_a_swap_whose_names_check_fails_still_names_the_delete_it_missed(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """The check of the exchange runs before the check of what the names hold, so a failed
+    one still names the delete to run on the live table."""
+    monkeypatch.setattr(tool.Rebuild, "check_swapped", lambda job: tool.POSTCONDITION)
+    ch = _ErasedAtExchange([(_ERASED, 1)], [], code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == tool.POSTCONDITION
+    assert _next(capsys.readouterr().out).startswith(
+        f"run `ALTER TABLE loom.code_test_facets {_RAN}`"
+    )
+
+
+def test_an_alter_during_the_steps_before_the_exchange_is_never_swapped(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """An ALTER that is not a mutation only moves the live table's metadata time: one during
+    the swap's own steps and last delta copy is not on the twin, so the run checks for it
+    once more just before the exchange."""
+    ch = _CH(code_test_facets=_table(OLD, 5))
+    real, runs = tool.Rebuild.run_steps, []
+
+    def run_steps(job: tool.Rebuild, src: str) -> None:
+        runs.append(src)
+        if len(runs) == 2:  # the swap's, after the last check of the copy
+            ch.t["code_test_facets"]["meta"] = "2000-01-01 00:00:09"
+        real(job, src)
+
+    monkeypatch.setattr(tool.Rebuild, "run_steps", run_steps)
+    assert _run(ch, "--yes") == tool.REFUSED
+    assert not any(c.startswith("EXCHANGE") for c in ch.commands)
+    assert "altered during the last steps and delta copy" in capsys.readouterr().out
 
 
 def test_an_alter_before_the_twin_is_checked_is_never_swapped() -> None:
@@ -876,6 +1019,34 @@ def test_a_run_stopped_after_its_exchange_finishes_with_the_steps(
     # without steps the swapped table has nothing left to do
     ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(OLD, 5))
     assert _run(ch, "--yes") == tool.OK and ch.commands == []
+    assert "took no delete the live table lacks" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
+def test_a_run_stopped_after_its_exchange_names_the_delete_the_old_table_alone_took(
+    stepped: bool, tmp_path: Path, capsys: Any
+) -> None:
+    """A run stopped after its exchange, as during the steps' run reading the old table,
+    never reached its check of the exchange: the run that finds the table swapped makes it,
+    after the steps, for a delete the old table took since the new layout's creation and
+    the live table did not. One from before that creation is not compared."""
+    if stepped:
+        live, argv = "edges", _stepped(tmp_path)
+        layouts = (tr.Layout("k, author", ""), tr.Layout("k", ""))
+        ch = _CH(
+            EDGES_COLS,
+            **{live: _table(layouts[0], 5), f"{live}_pre_rebuild": _table(layouts[1], 5)},
+        )
+    else:
+        live = "code_test_facets"
+        argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
+        ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
+    ch.t[f"{live}_pre_rebuild"]["mutations"] = [(_ERASED, 1), ("(DELETE WHERE org = 'x')", 1, 1)]
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED
+    assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
+    out = capsys.readouterr().out
+    assert f"1 delete(s) or update(s) reached loom.{live}_pre_rebuild after the" in out
+    assert re.findall(r"run `([^`]+)`", _next(out)) == [f"ALTER TABLE loom.{live} {_RAN}"]
 
 
 def test_a_table_with_no_version_column_is_refused(tmp_path: Path) -> None:
@@ -1186,10 +1357,6 @@ def _exchanged(tables: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 # `_ERASED` as a statement runs it, its tag kept.
-_RAN = "DELETE WHERE (namespace = 'n') AND ('erasure:s1:aaa111' = 'erasure:s1:aaa111')"
-_AGAIN = " (a delete run again removes every row it matches then: run it before the application"
-
-
 @pytest.mark.parametrize(
     ("flags", "at", "by_update"),
     [([], 1, False), ([], 2, False), ([], 3, False), ([], 2, True), (["--since", "3"], 1, False)],
@@ -1272,6 +1439,26 @@ def test_a_rollback_whose_merges_did_not_start_fails_and_names_the_start(capsys:
     assert "ROLLED BACK:" in capsys.readouterr().out
 
 
+def test_a_delete_stop_keeps_the_override_and_the_merges_start_the_run_knows(
+    capsys: Any,
+) -> None:
+    """A rollback given `--history-checked` that stops for a delete names its resume with
+    the flag, which would refuse again without it; one whose merges did not start names
+    their start first, which the delete on the old table waits for."""
+    ch = _MergesFail(**_rolled_back_tables())
+    # Both tables list one saga's delete, more than the server keeps: a cut history.
+    ch.keep, ch.mutate_at, ch.erased = 1, 1, _ERASED_AGAIN
+    ch.t["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
+    assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.TOUCHED
+    step = _next(capsys.readouterr().out)
+    assert step.startswith(
+        "run `SYSTEM START MERGES loom.code_test_facets`; run `ALTER TABLE "
+        f"loom.code_test_facets_pre_rebuild {tool.mutation_body(_ERASED_AGAIN)}`"
+    )
+    assert step.endswith(f"{_ROLLBACK} --since 3 --history-checked --yes` before an erasure runs")
+
+
 @pytest.mark.parametrize(("again", "code"), [(_ERASED_AGAIN, tool.TOUCHED), (_ERASED, tool.OK)])
 def test_a_later_erasure_of_the_same_rows_is_not_the_one_both_tables_took(
     again: str, code: int, capsys: Any
@@ -1323,35 +1510,88 @@ def test_a_delete_on_the_old_table_alone_runs_on_the_new_layout_and_after_an_exc
 _CHECK = "Check by hand that each delete since the swap is on both loom.code_test_facets and "
 
 
+_KEEPS = "ReplacingMergeTree SETTINGS finished_mutations_to_keep = "
+_REPLICATED = "ReplicatedReplacingMergeTree"
+
+
 @pytest.mark.parametrize(
-    ("keep", "on_old", "engine", "cut"),
+    ("keep", "on_old", "new", "old", "cut"),
     [
-        ((1, 100), [], "", "code_test_facets lists 1 finished mutation(s)"),
-        ((2, 100), [("(DELETE WHERE org = 'x')", 1)], "", "code_test_facets_pre_rebuild lists 2"),
-        ((2, 100), [("(DELETE WHERE org = 'x')", 1, 1)], "", ""),
-        ((100, 100), [], "SETTINGS finished_mutations_to_keep = 1", "keeps its last 1"),
-        ((100, 1), [], "ReplicatedReplacingMergeTree", "keeps its last 1"),
-        ((0, 0), [], "", ""),
+        ((1, 100), [], {}, {}, "code_test_facets lists 1 finished mutation(s)"),
+        (
+            (2, 100),
+            [("(DELETE WHERE org = 'x')", 1)],
+            {},
+            {},
+            "code_test_facets_pre_rebuild lists 2",
+        ),
+        ((2, 100), [("(DELETE WHERE org = 'x')", 1, 1)], {}, {}, ""),
+        (
+            (100, 100),
+            [],
+            {},
+            {"engine_full": f"{_KEEPS}1"},
+            "code_test_facets_pre_rebuild lists 1 finished mutation(s) and `system.mutations` "
+            "keeps its last 1",
+        ),
+        ((100, 1), [], {"engine": _REPLICATED}, {}, "keeps its last 1"),
+        ((0, 0), [], {}, {}, ""),
+        (
+            (100, 100),
+            [],
+            {"engine_full": f"{_KEEPS}1000"},
+            {},
+            "loom.code_test_facets's `finished_mutations_to_keep` changed since the rebuild "
+            "created it",
+        ),
+        ((0, 0), [], {"engine_full": f"{_KEEPS}0"}, {}, "changed since the rebuild created it"),
+        (
+            (100, 100),
+            [],
+            {"engine": _REPLICATED, "first_mutation": "0000000003"},
+            {},
+            "loom.code_test_facets's oldest listed mutation is 0000000003, not 0000000000",
+        ),
+        ((100, 100), [], {"engine": _REPLICATED}, {}, ""),
     ],
-    ids=["new", "old", "old-kept-from-before", "table-setting", "replicated", "keeps-all"],
+    ids=[
+        "new",
+        "old",
+        "old-kept-from-before",
+        "table-setting",
+        "replicated",
+        "keeps-all",
+        "raised-since",
+        "zeroed-since",
+        "replicated-start-dropped",
+        "replicated-whole",
+    ],
 )
 def test_a_rollback_refuses_when_the_mutation_history_may_have_dropped_one(
-    keep: tuple[int, int], on_old: list[tuple[Any, ...]], engine: str, cut: str, capsys: Any
+    keep: tuple[int, int],
+    on_old: list[tuple[Any, ...]],
+    new: dict[str, str],
+    old: dict[str, str],
+    cut: str,
+    capsys: Any,
 ) -> None:
     """`system.mutations` keeps a table's last `finished_mutations_to_keep` finished
     mutations, the oldest dropped first: a table listing that many may have dropped a delete
     the comparison needs, on the new layout any, on the old table one since the new layout's
     creation, which a kept one from before it shows none was. The table's own setting
     counts over the server's, a replicated table takes the replicated default, and 0 keeps
-    every one. Once checked by hand, `--history-checked` skips this check, and the comparison
-    of what the list holds still runs."""
+    every one. On the new layout, which the rebuild created from its target statement, a
+    setting of its own that the statement does not declare was set since, and a value
+    raised, or 0, does not bring back a mutation a lower one dropped; a Replicated one whose
+    oldest listed mutation id is not 0000000000 lost the ones before it. Once checked by
+    hand, `--history-checked` skips this check, and the comparison of what the list holds
+    still runs."""
     tables = _rolled_back_tables()
-    tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
-    tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1), *on_old]
-    if engine.startswith("SETTINGS"):
-        tables["code_test_facets"]["engine_full"] = f"ReplacingMergeTree {engine}"
-    elif engine:
-        tables["code_test_facets"]["engine"] = engine
+    tables["code_test_facets"] |= {"mutations": [(_ERASED, 1)], **new}
+    tables["code_test_facets_pre_rebuild"] |= {
+        "mutations": [(_ERASED_THERE, 1), *on_old],
+        **old,
+    }
     ch = _CH(**tables)
     ch.keep, ch.replicated_keep = keep
     if not cut:
@@ -1359,7 +1599,7 @@ def test_a_rollback_refuses_when_the_mutation_history_may_have_dropped_one(
         return
     assert _run(ch, "--rollback", "--yes") == tool.REFUSED and _writes(ch) == []
     out = capsys.readouterr().out
-    assert cut in out and "`system.mutations` keeps its last" in out
+    assert cut in out
     step = _next(out)
     assert step.startswith(_CHECK) and "keep it" not in step
     assert step.endswith(
