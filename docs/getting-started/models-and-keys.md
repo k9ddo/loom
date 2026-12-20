@@ -544,37 +544,43 @@ setting names the same model.
 Loom Lite writes the same preset into its data directory's `loom.env`. Three things
 write it:
 
-| Trigger                                                                                     | In the Python SDK                         | Writes the preset                                                                             |
-| ------------------------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------- |
-| The `--local-llm ollama` option                                                             | `loom.lite.ephemeral(local_llm="ollama")` | At every start given it, over any LLM `loom.env` chooses                                      |
-| `LOOM_LOCAL_MODELS=ollama` in Lite's environment                                            | `loom.lite.start(local_llm="ollama")`     | On the first start of a new data directory with no LLM chosen                                 |
-| A yes to the question a start from a terminal asks when Ollama answers on `localhost:11434` | None                                      | On the first start of a new data directory with no LLM chosen, when Lite reads its `loom.env` |
+| Trigger                                                                                     | In the Python SDK                           | Writes the preset                                                                             |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| The `--local-llm ollama` option                                                             | `loom.lite.ephemeral(local_llm="ollama")`   | At every start given it, over any LLM `loom.env` chooses                                      |
+| `LOOM_LOCAL_MODELS=ollama` in Lite's environment                                            | `loom.lite.start(local_llm="ollama")`       | On the first start of a new data directory with no LLM chosen                                 |
+| A yes to the question a start from a terminal asks when Ollama answers on `localhost:11434` | Not offered: the SDK's Lite has no terminal | On the first start of a new data directory with no LLM chosen, when Lite reads its `loom.env` |
 
 No LLM is chosen while neither Lite's environment nor the settings file it reads
 (`loom.env`, or the file `LOOM_ENV_FILE` names) sets `LOOM_LLM_PROVIDER`, a non-empty
 `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`: a key alone chooses its
 provider. The variable and the question wait for a new directory because one Lite has
 served can hold an LLM saved in Models & keys, which a start does not read. Once
-written, the preset is the choice: later starts keep your edits to its lines and the
-model you pulled. `off`, as the option or the variable, writes nothing and never asks.
-A start with no terminal (the user service, the SDK's), in the background of a shell
-(`&`), ephemeral or with `--stop-on-stdin-close` is never asked.
+written, the preset is the choice: later starts with the variable (or
+`local_llm="ollama"`) keep your edits to its lines and the model you pulled; the option
+writes the preset again. `off`, as the option or the variable, writes nothing and never
+asks. A start with no terminal (the user service, the SDK's), in the background of a
+shell (`&`), ephemeral or with `--stop-on-stdin-close` is never asked.
 
 When the variable writes nothing, Lite says why and what to run instead (in `lite.log`
 for a Lite the SDK starts); the
 [Lite architecture page](../architecture/loom-lite.md#process-model) gives when that
-note is left out. Where the preset could not apply, Lite stops the start with exit 2
-(`loom.lite.start()` raises `RuntimeError`):
+note is left out. Where the preset cannot apply:
 
 - With `LOOM_ENV_FILE` naming another file or empty, Lite edits no file: the option, and
   the variable where it would write, print the preset's lines to set in that file or in
-  Lite's environment. Once they are set, start Lite without the option.
+  Lite's environment and stop the start with exit 2 (`loom.lite.start()` and
+  `loom.lite.ephemeral()` raise `RuntimeError`). Once they are set, start Lite without
+  the option. Where the variable would not write, its note names `LOOM_ENV_FILE` and
+  the start goes on.
 - A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` that Lite's environment sets to another LLM
-  wins over `loom.env`: the option stops and names the variable to unset, and the
-  variable writes nothing.
+  wins over `loom.env`: the option stops the start with exit 2
+  (`loom.lite.ephemeral()` raises `RuntimeError`), naming the variable to unset. The
+  variable writes nothing, and the start goes on with a note naming the variable to
+  unset.
 
-An ephemeral start (`--ephemeral`) writes the preset into its new temporary directory:
-it applies to that run alone and is removed with the directory.
+On an ephemeral start (`--ephemeral`), the option, or the variable with no LLM chosen,
+writes the preset into its new temporary directory: it applies to that run alone and is
+removed with the directory.
 
 Lite's server runs on the machine, so its preset sets
 `LOOM_LOCAL_LLM_BASE_URL=http://localhost:11434/v1` and adds no
@@ -582,9 +588,10 @@ Lite's server runs on the machine, so its preset sets
 restricted content without one
 ([model endpoint posture](../architecture/security.md#model-endpoint-posture)), and
 Ollama needs no `OLLAMA_HOST`. Each preset key replaces that key's line in `loom.env`;
-every other line, keys and comments included, stays as it is. On a directory Lite has
-served, a configuration saved in Models & keys wins over `loom.env`; Lite says so when
-it writes the preset.
+every other line, keys and comments included, stays as it is. A preset key that Lite's
+environment sets to another value wins over `loom.env`, and Lite names it when it writes
+the preset. On a directory Lite has served, a configuration saved in Models & keys
+wins over `loom.env`; Lite says so when it writes the preset.
 
 The user service reads `loom.env` when it starts. With the service running, run Lite
 once more with `--local-llm ollama` and `--path` set to the `Data:` directory that
