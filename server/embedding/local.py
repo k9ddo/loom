@@ -21,7 +21,8 @@ A model with a token budget per inference (`PinnedModel.max_batch_tokens`) has i
 split to fit it and runs one inference at a time in the process, on a thread of its own
 (`_inference_executor`), since its activations grow with the square of the input. A query
 within its query lane runs on a second thread beside it (`PinnedModel.query_lane_tokens`),
-where the callers of one org that send the same query share one inference (`_on_query_lane`).
+where the callers of one org, or of one request under private work, that send the same query
+share one inference (`_on_query_lane`).
 
 Outside the backfill's one-thread streams (`share_cpus`), which embed each text alone, a
 model pinned with `PinnedModel.serial_batches` embeds its document batches one at a time in
@@ -46,11 +47,13 @@ from collections.abc import Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import ClassVar, Literal, Protocol
 
+from server.core import request_work
+from server.core.diagnostics import codes_only
 from server.embedding import local_models
 from server.embedding._cache import cached_embed, consume_exception
 from server.embedding._provider import check_size, fit_query
 from server.embedding.normalize import query_text
-from server.observability.genai import cache_org
+from server.observability.genai import admitted_org, cache_org
 from server.settings.catalog import DEFAULT_LOCAL_EMBEDDING_MODEL, LOCAL_EMBEDDING_MODELS
 
 log = logging.getLogger(__name__)
@@ -205,6 +208,23 @@ class _Unwanted(Exception):
     the future each caller left reads it as it lands (`consume_exception`)."""
 
 
+# What the query lane shares an inference under (`_lane_key`): (org, text) or, under private
+# work, ("request", the request's key, text). Their lengths differ, so they never collide.
+type _LaneKey = tuple[str, str] | tuple[Literal["request"], object, str]
+
+
+def _lane_key(text: str) -> _LaneKey | None:
+    """The key the callers that share a query-lane inference of `text` hold
+    (`_on_query_lane`): the org the query cache keys by (`genai.cache_org`), or, under
+    private work, whose vectors that cache keeps none of, the request's own key
+    (`request_work.share_key`). None outside a request (a worker, a rebuild, the CLI)."""
+    if org := cache_org():
+        return (org, text)
+    if codes_only() and admitted_org() and (own := request_work.share_key()) is not None:
+        return ("request", own, text)
+    return None
+
+
 class LocalEmbedder:
     """Synchronous ONNX inference off the event loop, on every thread the process has
     (`onnx_threads`): one inference call per embed (fastembed batches within it), or one
@@ -246,9 +266,9 @@ class LocalEmbedder:
             if self.query_lane_tokens is not None
             else None
         )
-        # The query lane's shared inferences, in flight or kept (`_on_query_lane`), by org
-        # and text sent, under `_lane_guard`.
-        self._lane_flights: dict[tuple[str, str], _LaneFlight] = {}
+        # The query lane's shared inferences, in flight or kept (`_on_query_lane`), by
+        # `_lane_key`, under `_lane_guard`.
+        self._lane_flights: dict[_LaneKey, _LaneFlight] = {}
         self._lane_guard = threading.Lock()
         self._tok: _Tokenizer | None = None
         self._tok_lock = threading.Lock()
@@ -520,12 +540,13 @@ class LocalEmbedder:
         self, lane: ThreadPoolExecutor, embedder: _TextEmbedding, text: str
     ) -> list[float]:
         """The vector of one query, as sent (its prefix on), from an inference on the query
-        `lane`, shared by the callers of the request's org that send the same text while it
-        waits its turn or runs. Each awaits it through `asyncio.shield`, as `_ensure_loaded`
-        shares a load, so a caller cancelled while it waits, as a search's bound cancels a
-        try, leaves it in place, and the try's retry joins it and takes its vector, where a
-        second inference would queue behind it on the lane's one thread and leave the retry
-        the rest of the first plus a whole one within its own bound.
+        `lane`, shared by the callers that send the same text while it waits its turn or
+        runs: those of the org the query cache keys by, or, under private work, those of the
+        one request (`_lane_key`). Each awaits it through `asyncio.shield`, as
+        `_ensure_loaded` shares a load, so a caller cancelled while it waits, as a search's
+        bound cancels a try, leaves it in place, and the try's retry joins it and takes its
+        vector, where a second inference would queue behind it on the lane's one thread and
+        leave the retry the rest of the first plus a whole one within its own bound.
 
         A caller that left still counts for one search bound (`memory_search_embed_bound_s`):
         its retry reaches the lane within that, after the query cache reads it makes first,
@@ -534,24 +555,27 @@ class LocalEmbedder:
         deadline cut) does not run, so a failed search leaves the lane no work once a bound
         has passed, and a caller that comes after that starts another. One that ends with
         all its callers gone keeps its vector, which no query cache holds, while the last
-        of them still counts: a retry that reaches the lane meanwhile, or another caller of
-        the org that sends the same text, takes it, and the first query a request sends to
-        the lane after that drops it. A failure raises in every caller waiting on it, is not
-        kept, and the next call sends the text again.
+        of them still counts: a retry that reaches the lane meanwhile, or another caller with
+        its key that sends the same text, takes it, and the first query a request sends to
+        the lane after that drops it (`_drop_kept`). A failure raises in every caller waiting
+        on it, is not kept, and the next call sends the text again.
 
         Keyed by org as the query cache and its flights are (`genai.cache_org`), so a
-        search's time never tells one org of another's query; a call with no such org (a
-        worker, a rebuild, private work) shares none, and its cancel drops its inference
-        while it waits its turn."""
+        search's time never tells one org of another's query. Private work, whose vectors
+        that cache keeps none of, shares within its request only: the sections of a read of
+        mirrored items run at once and embed the same query, and a try's retry is the same
+        request's. Its kept vector stays no longer than another (`_drop_kept`), and its key
+        holds an object only that request's bag names (`RequestWork.share_key`), so no other
+        request reaches it. A call outside a request (a worker, a rebuild, the CLI) shares
+        none, and its cancel drops its inference while it waits its turn."""
         from server.settings import settings
 
         def infer() -> list[float]:
             (vector,) = _unit_vectors(embedder, [text], 1)
             return vector
 
-        if not (org := cache_org()):
+        if (key := _lane_key(text)) is None:
             return await asyncio.get_running_loop().run_in_executor(lane, infer)
-        key = (org, text)
         rejoin = float(settings.memory_search_embed_bound_s)
         # The closures hold the map and its guard, not the embedder: a future never drops
         # its done callbacks, so a kept vector's `landed` would otherwise keep a replaced

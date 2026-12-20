@@ -162,6 +162,10 @@ class RequestWork:
     # The live legs the request ran, in the order the broker answered them
     # (`note_live_legs`). A leg holds parameters and items: kept out of the repr.
     live_legs: list[Any] = field(default_factory=list, repr=False)
+    # Unique to this bag, the request or worker pass it was bound for, as the key of state
+    # only its own calls share (`share_key`). It equals only itself, and no other object can
+    # be it while a key holds it.
+    share_key: object = field(default_factory=object, compare=False, repr=False)
 
     def mark(self, name: str) -> float:
         now = time.perf_counter()
@@ -257,6 +261,13 @@ def bind(bag: RequestWork) -> Iterator[None]:
 
 def current() -> RequestWork | None:
     return None if codes_only() else _current.get()
+
+
+def share_key() -> object | None:
+    """The key unique to the bag bound to this context (`RequestWork.share_key`), read also
+    under private work, where `current` hides the bag; None where none is bound."""
+    bag = _current.get()
+    return bag.share_key if bag is not None else None
 
 
 def age_s() -> float:

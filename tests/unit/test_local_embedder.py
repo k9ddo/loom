@@ -21,6 +21,7 @@ selection + normalization logic is testable offline.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import gc
 import logging
@@ -2082,28 +2083,133 @@ async def test_two_orgs_sending_one_query_get_an_inference_each(_held_query) -> 
     assert _HeldQuery.calls[1:] == [["q: where is the config"]] * 2
 
 
-@pytest.mark.asyncio
-async def test_private_work_shares_no_query_inference(_held_query) -> None:
-    """Under private work the query cache keeps nothing (`genai.cache_org`), and the lane
-    shares nothing either: two callers of one org that send the same query each wait
-    their own inference."""
+def _private_embed(e: local_mod.LocalEmbedder, text: str) -> asyncio.Task[list[float]]:
+    """A task that embeds `text` as private work, in the request bound when it is made."""
     from server.core.diagnostics import private_work
 
-    e, queries = _held_query
-
-    async def search() -> list[float]:
-        _as_org("acme")
+    async def embed() -> list[float]:
         with private_work():
-            return await e.embed("where is the config")
+            return await e.embed(text)
 
-    first = asyncio.create_task(search())
+    return asyncio.create_task(embed())
+
+
+@pytest.mark.asyncio
+async def test_the_callers_of_one_request_share_its_query_inference_under_private_work(
+    _held_query,
+) -> None:
+    """A read of mirrored items runs its sections as private work, at once, and each embeds
+    the same query. The query cache keeps nothing then (`genai.cache_org`), so the lane
+    shares the inference within the request: the second section joins the first's."""
+    from server.core import request_work
+
+    e, queries = _held_query
+    sent = "q: where is the config"
+    _as_org("acme")
+    bag = request_work.RequestWork()
+    with request_work.bind(bag):
+        first = _private_embed(e, "where is the config")
+        second: asyncio.Task[list[float]] | None = None
+        try:
+            assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+            second = _private_embed(e, "where is the config")
+            flight = e._lane_flights[("request", bag.share_key, sent)]
+            await _until(lambda: flight.waiters == 2, "the second section joins the first's")
+        finally:
+            _HeldQuery.release.set()
+    assert second is not None
+    assert await first == await second == [1.0, 0.0]
+    assert len(queries) == 1, "the request's sections shared one inference"
+    assert _HeldQuery.calls[1:] == [[sent]]
+    assert not e._lane_flights
+
+
+@pytest.mark.asyncio
+async def test_two_requests_of_one_org_under_private_work_get_an_inference_each(
+    _held_query,
+) -> None:
+    """Private work shares within its request only: a read of mirrored items never takes
+    the inference another request of its org started, so neither's time tells of the
+    other's query, and nothing it leaves on the lane is another request's to take."""
+    from server.core import request_work
+
+    e, queries = _held_query
+    _as_org("acme")
+    with request_work.bind(request_work.RequestWork()):
+        first = _private_embed(e, "where is the config")
     second: asyncio.Task[list[float]] | None = None
     try:
         assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
-        second = asyncio.create_task(search())
-        await _until(lambda: len(queries) == 2, "the second caller's query is on the lane")
+        with request_work.bind(request_work.RequestWork()):
+            second = _private_embed(e, "where is the config")
+        await _until(lambda: len(queries) == 2, "the second request's query is on the lane")
     finally:
         _HeldQuery.release.set()
+    assert second is not None
+    assert await first == await second == [1.0, 0.0]
+    assert _HeldQuery.calls[1:] == [["q: where is the config"]] * 2
+    assert not e._lane_flights
+
+
+@pytest.mark.asyncio
+async def test_a_private_search_retry_after_its_bound_takes_the_vector_its_cancelled_try_started(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A search of mirrored items runs as private work: the bound cancels its try while the
+    query holds the lane's one thread, and the retry, the same request's, waits for that
+    inference's vector instead of queueing a second one behind it."""
+    from server.core import request_work
+    from server.core.diagnostics import private_work
+    from server.embedding.bound import bounded_embed
+
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.5)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
+    _as_org("acme")
+    work: dict[str, object] = {}
+
+    async def search() -> list[float]:
+        with private_work():
+            return await bounded_embed(e, "where is the config", work)
+
+    with request_work.bind(request_work.RequestWork()):
+        searching = asyncio.create_task(search())
+    try:
+        await _until(lambda: work.get("embed_timeouts") == 1, "the first try is cancelled")
+        assert _HeldQuery.entered.is_set() and not searching.done()
+    finally:
+        _HeldQuery.release.set()
+    assert await searching == [1.0, 0.0]
+    assert len(queries) == 1, "the retry took the vector of the inference its try started"
+    assert _HeldQuery.calls == [["warm up"], ["q: where is the config"]]
+
+
+@pytest.mark.parametrize("outside", ["nothing bound", "a worker pass"])
+@pytest.mark.asyncio
+async def test_private_work_outside_a_request_shares_no_query_inference(
+    _held_query, outside: str
+) -> None:
+    """Private work outside a request (a worker pass, a call with no request bound) has no
+    request to share within, and the query cache keeps nothing for it: two calls that send
+    the same query each wait their own inference."""
+    from server.core import request_work
+    from server.observability import genai
+
+    e, queries = _held_query
+    genai._identity.set(None)
+    bag = None
+    if outside == "a worker pass":
+        genai.set_worker_identity("toy", org="acme", namespace="ns")
+        bag = request_work.RequestWork()
+    with request_work.bind(bag) if bag is not None else contextlib.nullcontext():
+        first = _private_embed(e, "where is the config")
+        second: asyncio.Task[list[float]] | None = None
+        try:
+            assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+            second = _private_embed(e, "where is the config")
+            await _until(lambda: len(queries) == 2, "the second call's query is on the lane")
+        finally:
+            _HeldQuery.release.set()
     assert second is not None
     assert await first == await second == [1.0, 0.0]
     assert _HeldQuery.calls[1:] == [["q: where is the config"]] * 2

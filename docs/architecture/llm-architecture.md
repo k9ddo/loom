@@ -114,9 +114,10 @@ it before `embed`:
 - `procedure.match`'s goal;
 - `namespace.search_categories`.
 
-The legs of one search that embed the same text share one cached vector (`memory.search`
-may add the dates a query names, a respelled identifier or a HyDE passage), and none
-waits behind a document (`SEARCH_QUERY_CALLS` in
+The legs of one search that embed the same text share one vector, cached for the org,
+or within the request under [private work](live-broker.md#private-work), which caches
+none (`memory.search` may add the dates a query names, a respelled identifier or a HyDE
+passage), and none waits behind a document (`SEARCH_QUERY_CALLS` in
 `tests/unit/test_embed_purpose_census.py`).
 
 Every other query keeps the input limit: `code.ask`'s question, `code.search`'s query (an
@@ -151,11 +152,12 @@ of the other two requests waits it once.
 
 A call waiting its turn holds no thread of the loop's default executor. Each embedder
 loads its session once, however many callers wait for it and whichever of them a
-search's bound cancels meanwhile. The callers of one org that send the same query to the
-query lane share one inference, so a search's retry after its bound takes the vector of
-the inference its cancelled try started, and an inference whose callers have all been
-gone for one search bound (`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`) when its turn comes does
-not run (`_on_query_lane` in `server/embedding/local.py`).
+search's bound cancels meanwhile. The callers of one org, or of one request under private
+work, that send the same query to the query lane share one inference, so a search's
+retry after its bound takes the vector of the inference its cancelled try started, and
+an inference whose callers have all been gone for one search bound
+(`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`) when its turn comes does not run (`_on_query_lane`
+in `server/embedding/local.py`).
 
 `loom code backfill --embed` is the one caller that does not batch. Each of its
 processes embeds one text per inference, each inference on one thread, as many side by
