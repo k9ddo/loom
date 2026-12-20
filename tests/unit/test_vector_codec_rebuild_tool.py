@@ -867,6 +867,38 @@ def test_a_delta_copies_another_key_written_at_the_highest_version_it_holds(
 
 
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_a_copy_back_pass_takes_a_row_landed_at_the_version_the_last_one_reached(
+    tmp_path: Path,
+) -> None:
+    """A write in flight at the exchange may land in the new-layout copy after the first
+    copy-back pass, at the version that pass copied up to, here the same millisecond. Both
+    passes copy the versions above the floor read before the exchange, so the second takes
+    it; a floor read again would stand at that version and leave it out."""
+    run(
+        [
+            f"CREATE TABLE loom.src {_VERSIONED}",
+            f"CREATE TABLE loom.dst {_VERSIONED}",
+            "INSERT INTO loom.src VALUES ('o', 'a', '2026-01-02 03:04:05.123')",
+            "INSERT INTO loom.dst SELECT * FROM loom.src",
+            "INSERT INTO loom.src VALUES ('o', 'b', '2026-01-02 03:04:06.456')",
+        ],
+        "SELECT 1",
+        path=tmp_path,
+    )
+    job = _local_job(tmp_path)
+    floor = job.highest("dst", "ts", 60)
+    assert job.delta_into("dst", "src", _SEL, "ts", ["org", "id"], 60, ties=False, floor=floor)
+    run(
+        ["INSERT INTO loom.src VALUES ('o', 'c', '2026-01-02 03:04:06.456')"],
+        "SELECT 1",
+        path=tmp_path,
+    )
+    job.delta_into("dst", "src", _SEL, "ts", ["org", "id"], 60, ties=False, floor=floor)
+    held = run([], "SELECT id FROM loom.dst FINAL ORDER BY id", path=tmp_path)
+    assert held == [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
 def test_a_copy_back_leaves_a_delete_pending_on_the_old_table_to_apply(tmp_path: Path) -> None:
     """A delete pending on the old table, whose merges the swap stopped, applies only to
     the parts it found. The rollback's copy back takes no row at the old table's highest
@@ -906,18 +938,33 @@ def test_a_copy_back_leaves_a_delete_pending_on_the_old_table_to_apply(tmp_path:
 def test_the_twin_deltas_take_the_highest_version_and_the_copy_back_does_not() -> None:
     """The twin's deltas take the rows at the twin's highest version too, as another key
     written later at that version is among them. The rollback's copy back takes only those
-    above the old table's highest: the checks found no row the new table holds that the
-    old one lacks, and a copy of one at it would bring back a row a mutation pending on the
-    old table deletes (the test above)."""
+    above the old table's highest, read once before its exchange: the checks found no row
+    the new table holds that the old one lacks, and a copy of one at it would bring back a
+    row a mutation pending on the old table deletes
+    (`test_a_copy_back_leaves_a_delete_pending_on_the_old_table_to_apply`), while a write in
+    flight at the exchange may land at the version the first pass reached
+    (`test_a_copy_back_pass_takes_a_row_landed_at_the_version_the_last_one_reached`)."""
     ch = _CH(memory_chunks=_live())
     ch.delta = 2
     assert _run(ch, "--yes") == tr.OK
     forward = [s for s in ch.sequence if "FROM loom.memory_chunks WHERE" in s and "{above:" in s]
     assert forward and all("created_at >= {above:" in s for s in forward)
     ch.sequence.clear()
+    start = len(ch.queries)
     assert _run(ch, "--rollback", "--yes") == tr.OK
     back = [s for s in ch.sequence if "FROM loom.memory_chunks_pre_rebuild WHERE" in s]
     assert len(back) == 4 and all("created_at > {above:" in s for s in back)
+    exchange = ch.sequence.index(
+        "EXCHANGE TABLES loom.memory_chunks AND loom.memory_chunks_pre_rebuild"
+    )
+    highest = [i for i, s in enumerate(ch.sequence) if s.startswith("SELECT max(created_at)")]
+    assert len(highest) == 1 and highest[0] < exchange
+    (floor,) = {
+        ch.params[i]["above"]
+        for i in range(start, len(ch.queries))
+        if "FROM loom.memory_chunks_pre_rebuild WHERE created_at >" in ch.queries[i]
+    }
+    assert floor == ch.t["memory_chunks"]["rows"]  # the old table's, which the fake's max reads
 
 
 @pytest.mark.parametrize("codec", STATES)

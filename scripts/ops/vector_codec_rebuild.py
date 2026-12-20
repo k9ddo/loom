@@ -1033,6 +1033,10 @@ class VectorRebuild:
         row = tr.table_row(self.ch, self.twin)
         return row is not None and row[1] == self.twin_uuid
 
+    def highest(self, table: str, version: str, limit_s: float) -> Any:
+        """The highest `version` loom.`table` holds, read under `limit_s` seconds."""
+        return self.q(f"SELECT max({version}) FROM loom.{table}", max_execution_time=limit_s)[0][0]
+
     def delta_into(
         self,
         dst: str,
@@ -1043,18 +1047,18 @@ class VectorRebuild:
         limit_s: float,
         *,
         ties: bool,
+        floor: Any = None,
     ) -> int:
-        """Copy the rows of `src` that `dst` lacks: the versions above `dst`'s highest, and
-        with `ties` those at it too, or, without `version`, the keys `dst` lacks. The reads
-        that find them and the INSERT each run under `limit_s` seconds. With `ties` the rows
-        at `dst`'s highest version are copied again: another key written later at that
-        version is among them, and a row copied twice collapses under the `FINAL` every
-        check reads with. How many rows, those copied again included."""
+        """Copy the rows of `src` that `dst` lacks: the versions above `floor`, by default
+        `dst`'s highest read now, and with `ties` those at it too, or, without `version`, the
+        keys `dst` lacks. The reads that find them and the INSERT each run under `limit_s`
+        seconds. With `ties`, or a `floor` read before rows landed in `dst`, rows `dst` holds
+        are copied again: another key written later at that version is among them, and a
+        row copied twice collapses under the `FINAL` every check reads with. How many rows,
+        those copied again included."""
         params: dict[str, Any] | None = None
         if version:
-            above = self.q(f"SELECT max({version}) FROM loom.{dst}", max_execution_time=limit_s)[0][
-                0
-            ]
+            above = self.highest(dst, version, limit_s) if floor is None else floor
             if above is None:
                 return 0
             (vtype,) = tr.column_types(tr.columns(self.ch, src), [version])
@@ -1541,21 +1545,23 @@ class VectorRebuild:
             log("plan only: pass --yes to roll back")
             return UNCONFIRMED
         _, version, key = parse_engine(self.ddl(self.pre))
+        # The floor of both passes, read before the exchange. Not the rows at it: the checks
+        # found no row the new table holds that the old one lacks, and a copy of one would
+        # land past a mutation pending on the old table, which then leaves the copy in place
+        # of the row it deletes or changes. Every row above it: a write in flight at the
+        # exchange may land at the version the first pass reached.
+        floor = self.highest(self.pre, version, COPY_EXECUTION_TIME_S) if version else None
         self.cmd(f"EXCHANGE TABLES loom.{self.t} AND loom.{self.pre}")
         # The old layout takes the new one's vectors as they are (an INSERT casts
         # coded arrays to its plain Array column).
         cols = ", ".join(f"`{c}`" for c in tr.insertable_columns(self.ch, self.t))
         sel = f"({cols}) SELECT {cols}"
-        at = " (above the old table's highest version)" if version else ""
+        at = f" (above the old table's highest version, {floor})" if version else ""
         for i in range(2):  # the second pass: writes in flight at the exchange
             if i:
                 time.sleep(self.a.settle_s)
-            # Not the rows at the old table's highest version: the checks found no row the
-            # new table holds that the old one lacks, and a copy of one would land past a
-            # mutation pending on the old table, which then leaves the copy in place of the
-            # row it deletes or changes.
             n = self.delta_into(
-                self.t, self.pre, sel, version, key, COPY_EXECUTION_TIME_S, ties=False
+                self.t, self.pre, sel, version, key, COPY_EXECUTION_TIME_S, ties=False, floor=floor
             )
             log(f"rows copied back{at}:", n)
         try:

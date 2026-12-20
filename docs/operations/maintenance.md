@@ -512,15 +512,17 @@ line's `next` carries the step.
 | The checks could not run: a failed drain or sync, a read past the timeout, or a replica that has not caught up                                                                       | fix the grant, connect directly to one replica, or raise `--statement-timeout-s`, and rerun the action that refused (`--drop-pre-rebuild`, or `--rollback`) |
 
 `--rollback` copies back only the rows the old table may lack: on a table with a version
-column, the versions above the old table's highest, and on `chunks`, which has none, the
-keys the old table lacks. The rows at the old table's highest version stay out: the checks
-before its exchange found no row the new table holds that the old one lacks, and a copy of
-one would land past a mutation pending on the old table, which would then leave the copy in
-place of the row it deletes or changes. A lightweight `DELETE` on the live table leaves no
-row to copy back, a lightweight `UPDATE` or an erasure tombstone there at or below that
-version keeps its key and version, and a version written at or below the old table's
-highest is never copied back, so `--rollback` would lose such a change. It runs the checks above before its exchange and refuses (exit 3),
-exchanging nothing, on every finding whose next step is not `--rollback`. It starts the
+column, the versions above the old table's highest, read before its exchange, in each of
+its two passes, and on `chunks`, which has none, the keys the old table lacks. The rows at
+the old table's highest version stay out: the checks before its exchange found no row the
+new table holds that the old one lacks, and a copy of one would land past a mutation
+pending on the old table, which would then leave the copy in place of the row it deletes
+or changes. A lightweight `DELETE` on the live table leaves no row to copy back, a
+lightweight `UPDATE` or an erasure tombstone there at or below that version keeps its key
+and version, and a version written at or below the old table's highest is never copied
+back, so `--rollback` would lose such a change. It runs the checks above before its
+exchange and refuses (exit 3), exchanging nothing, on every finding whose next step is not
+`--rollback`. It starts the
 old table's merges again, so an unfinished mutation on the rollback copy applies after it,
 and the `--drop-pre-rebuild` that follows shows the keys it touched as differing at one
 version. An unfinished `ALTER UPDATE` on the new-layout copy after a rollback does not
