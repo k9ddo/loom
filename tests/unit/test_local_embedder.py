@@ -2151,6 +2151,20 @@ async def test_two_requests_of_one_org_under_private_work_get_an_inference_each(
     assert not e._lane_flights
 
 
+def test_no_request_bag_can_hold_another_bags_share_key() -> None:
+    """The lane keys a request's private work by its bag's `share_key`: a copy of the bag
+    (`dataclasses.replace`) gets a key of its own, and no caller can hand a bag another's,
+    so two bags never share an inference or a kept vector."""
+    import dataclasses
+
+    from server.core import request_work
+
+    bag = request_work.RequestWork()
+    assert dataclasses.replace(bag).share_key is not bag.share_key
+    with pytest.raises(TypeError, match="share_key"):
+        request_work.RequestWork(share_key=bag.share_key)
+
+
 @pytest.mark.asyncio
 async def test_a_private_search_retry_after_its_bound_takes_the_vector_its_cancelled_try_started(
     _held_query, monkeypatch: pytest.MonkeyPatch

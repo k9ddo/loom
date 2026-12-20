@@ -164,8 +164,9 @@ class RequestWork:
     live_legs: list[Any] = field(default_factory=list, repr=False)
     # Unique to this bag, the request or worker pass it was bound for, as the key of state
     # only its own calls share (`share_key`). It equals only itself, and no other object can
-    # be it while a key holds it.
-    share_key: object = field(default_factory=object, compare=False, repr=False)
+    # be it while a key holds it. Not an init field: no caller can pass another bag's key,
+    # and a copy (`dataclasses.replace`) gets its own.
+    share_key: object = field(default_factory=object, init=False, compare=False, repr=False)
 
     def mark(self, name: str) -> float:
         now = time.perf_counter()
