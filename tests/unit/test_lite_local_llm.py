@@ -1545,6 +1545,67 @@ def test_the_banner_prints_no_credential_a_base_url_carries(
     assert probed == [url]
 
 
+def test_the_banner_probes_with_the_credential_this_start_holds_where_the_server_masks_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With sign-in off the banner reads Ask AI's live settings from the server, which lists
+    a base URL's credential as `***`, and the server's report of the jobs' root leaves out
+    one that carries a credential. Fails when the probe gets the masked value, which the
+    gateway refuses, so both lines would say no server answers; or when a masked value
+    other than this start's, whose credential this start does not know, is probed."""
+    import urllib.request
+
+    from server.core import settings_overrides
+    from server.settings import settings as served
+
+    basic = f"Basic {base64.b64encode(b'user:s3cret').decode()}"
+    sent: list[str | None] = []
+
+    class Gateway(_ModelServer):
+        models = ["qwen3:8b", "gemma3"]
+
+        def do_GET(self) -> None:
+            sent.append(self.headers["Authorization"])
+            if self.headers["Authorization"] != basic:
+                self.send_error(401)
+                return
+            super().do_GET()
+
+    def urlopen(url: Any, timeout: float) -> Any:
+        """The Lite server: its settings as `/v1/admin/settings.list` lists them, and its
+        model setup with the environment's credentialed root left out."""
+        if isinstance(url, urllib.request.Request):
+            listed = settings_overrides.rows(prefix=json.loads(url.data)["prefix"])
+            return io.BytesIO(json.dumps({"settings": listed}).encode())
+        status = {"llm_provider": "local", "llm_source": "environment", "llm_base_url": ""}
+        return io.BytesIO(json.dumps(status).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    health = {"llm_provider": "local", "llm_model": "gemma3", "build_commit": "x"}
+    ask = {"assistant_provider": "local", "assistant_model": "qwen3:8b"}
+    with _serving(Gateway) as server:
+        host = f"127.0.0.1:{server.server_address[1]}"
+        url = f"http://user:s3cret@{host}/v1"
+        for name, value in {**ask, "local_llm_base_url": url}.items():
+            monkeypatch.setattr(served, name, value)
+        start = Settings(  # type: ignore[call-arg]
+            storage="chdb", assistant_enabled=True, chdb_path=str(tmp_path / "lite"), **ask
+        )
+        start = start.model_copy(update={"local_llm_base_url": url})
+        assert settings_overrides.row("local_llm_base_url")["value"] == f"http://***@{host}/v1"
+        lite._banner(start, LITE_URL, health)
+        out = capsys.readouterr().out
+        assert f"  Ask AI runs qwen3:8b at http://{host}/v1\n" in out
+        assert f"  The model jobs run gemma3 at http://{host}/v1\n" in out
+        assert sent == [basic] and "s3cret" not in out
+        # The server holds another credentialed root than this start read: neither line.
+        monkeypatch.setattr(served, "local_llm_base_url", f"http://u:p@{host}/gateway/v1")
+        sent.clear()
+        lite._banner(start, LITE_URL, health)
+        out = capsys.readouterr().out
+        assert sent == [] and "Ask AI runs" not in out and "The model jobs" not in out
+
+
 def test_the_flag_reaches_the_start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     seen: list[str | None] = []
     monkeypatch.setattr(lite, "run", lambda args: seen.append(args.local_llm) or 0)

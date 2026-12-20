@@ -1241,8 +1241,14 @@ def _banner(settings: Any, url: str, health: dict[str, Any], *, ephemeral: bool 
 
 def _held_assistant(settings: Any, url: str) -> Any:
     """`settings` with Ask AI's live settings as the server at `url` holds them, which this
-    process never reads; `settings` as they are when the server does not say."""
+    process never reads; `settings` as they are when the server does not say. The server
+    lists a URL with its credential as `***` (`settings_overrides._shown`), so a held value
+    equal to this start's as the server lists it is taken as this start's own, credential
+    included; a masked one that differs hides a credential this start does not know, and
+    `_local_models` leaves it out."""
     import urllib.request
+
+    from server.core import settings_overrides
 
     held: dict[str, Any] = {}
     for prefix in ("assistant_", "local_llm_"):
@@ -1262,6 +1268,7 @@ def _held_assistant(settings: Any, url: str) -> Any:
             if isinstance(r, dict)
             and r.get("live")
             and r.get("name") in type(settings).model_fields
+            and r.get("value") != settings_overrides._shown(r["name"], getattr(settings, r["name"]))
         }
     return settings.model_copy(update=held)
 
@@ -1278,6 +1285,9 @@ def _local_models(live: Any, health: dict[str, Any], url: str | None) -> list[st
     jobs = str(health.get("llm_model") or "") if health.get("llm_provider") == "local" else ""
     if jobs and url and (root := _jobs_root(live, url)):
         runs.append(("The model jobs run", jobs, root))
+    # A root still masked hides a credential this start does not know (`_held_assistant`):
+    # probed with the mask, it would be refused, and the line would say no server answers.
+    runs = [run for run in runs if "***@" not in run[2]]
     lines = [""] if runs else []
     listed: dict[str, set[str] | None] = {}
     for what, model, base_url in runs:
@@ -1294,7 +1304,8 @@ def _jobs_root(live: Any, url: str) -> str | None:
     server at `url` reports, for a local server saved in Models & keys or the environment's.
     The live settings' base URL, which is this start's when the server would not list its
     own, is taken only for an environment root the report leaves out because it carries a
-    credential. None when the server does not say."""
+    credential; `_held_assistant` gives that credential where it is this start's. None when
+    the server does not say."""
     import urllib.request
 
     try:

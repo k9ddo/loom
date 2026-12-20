@@ -195,9 +195,13 @@ can stop both when it receives Ctrl-C.
   in Models & keys or the environment's, and that base URL only for an environment root
   the report leaves out because it carries a credential. With sign-in on, the start
   holds no token to ask, so that line is left out, as it is when the server does not
-  answer, rather than name a server the jobs may not call. Another process holding the
-  directory stops that start at the preflight: "another process has `<path>` open:
-  Loom Lite is already running there".
+  answer, rather than name a server the jobs may not call. With sign-in off the start
+  reads the live base URL from `/v1/admin/settings.list`, which shows a credential as
+  `***`: a value the server shows as it would show the start's own is probed with the
+  start's credential, and a line whose masked root differs is left out, since the start
+  does not know that credential. Another process holding the directory stops that
+  start at the preflight: "another process has `<path>` open: Loom Lite is already
+  running there".
 - Once the server is ready it writes `lite.json` (`{"pid", "server_pid", "port", "url"}`,
   `0600`, replaced whole) for a second start and for `loom.lite.start` in the Python SDK,
   and removes it on the way out. An extractor that exits is started again, after 2 s,
