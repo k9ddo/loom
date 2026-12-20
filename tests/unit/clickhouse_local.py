@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from clickhouse_connect.driver.binding import bind_query, format_bind_value
 
@@ -64,7 +64,7 @@ def run(
     return _output(setup, sql, params, path=path, fmt="JSONEachRow")
 
 
-class Client:
+class KeptClient:
     """The `query` and `command` of a clickhouse-connect client, over clickhouse-local kept
     under `path`, in the database `loom`, which the tools' client connects to."""
 

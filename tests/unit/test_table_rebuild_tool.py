@@ -25,7 +25,7 @@ from server.core.schema import table_rebuild as tr
 from server.erasure.store import mutations as erasure
 from server.erasure.store import org_scope
 from server.erasure.store.predicates import ORG_NS
-from tests.unit.clickhouse_local import CLICKHOUSE, Client, ddl, run
+from tests.unit.clickhouse_local import CLICKHOUSE, KeptClient, ddl, run
 
 
 def test_batches_cover_a_part_in_offset_ranges() -> None:
@@ -85,7 +85,7 @@ def test_a_rollback_copies_back_to_a_layout_partitioned_by_namespace(tmp_path: P
             f"concat('n', toString(number)), 'm', 'p', generateUUIDv4(), {v} FROM numbers(101)"
         )
 
-    ch, src, dst = Client(tmp_path), "code_chunks_pre_rebuild", "code_chunks"
+    ch, src, dst = KeptClient(tmp_path), "code_chunks_pre_rebuild", "code_chunks"
     run([old, copy, rows(10), rows(3)], "SELECT 1", path=tmp_path)
     at = f"{version} >= {{v:UInt64}}"
     with pytest.raises(AssertionError, match="TOO_MANY_PARTS"):  # as one INSERT
@@ -181,7 +181,7 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
         "SELECT 1",
         path=data,
     )
-    ch = Client(data)
+    ch = KeptClient(data)
     pauses: list[float] = []
 
     def erased_meanwhile(s: float) -> None:  # the pause between the floor copies
@@ -260,7 +260,7 @@ def test_a_table_s_own_mutation_history_limit_refuses_on_a_real_server(
         "SELECT 1",
         path=data,
     )
-    ch = Client(data)
+    ch = KeptClient(data)
     ch.command(*_erasure_step(_gone(erasure.run_lightweight_delete, "e"), saga="s1"))
     mutation = _gone(erasure.run_mutation, "e_pre_rebuild", mutation="DELETE")
     ch.command(*_erasure_step(mutation, saga="s1"))
@@ -283,7 +283,7 @@ def test_the_replicated_default_of_the_mutation_history_is_listed_on_a_real_serv
     data = tmp_path / "ch"
     run([], "SELECT 1", path=data)
     rows = (
-        Client(data)
+        KeptClient(data)
         .query(
             "SELECT value FROM system.replicated_merge_tree_settings "
             "WHERE name = 'finished_mutations_to_keep'"
@@ -293,7 +293,7 @@ def test_the_replicated_default_of_the_mutation_history_is_listed_on_a_real_serv
     assert len(rows) == 1 and int(rows[0][0]) > 0
 
 
-def _org_e(data: Path, early: bool = False) -> Client:
+def _org_e(data: Path, early: bool = False) -> KeptClient:
     """`loom.e_pre_rebuild` on `k` and `loom.e` on `(namespace, k)`, each with rows of
     namespace `n` of org `o` and of namespace `keep`; with `early`, the old table took a
     delete of namespace `early` a second before the new layout was created."""
@@ -312,10 +312,10 @@ def _org_e(data: Path, early: bool = False) -> Client:
         time.sleep(1.1)  # the new layout's metadata time, in seconds, after that delete
     new = f"{_ORG_E} ENGINE = ReplacingMergeTree(v) ORDER BY (namespace, k)"
     run([f"CREATE TABLE loom.e {new}", f"INSERT INTO loom.e VALUES {rows}"], "SELECT 1", path=data)
-    return Client(data)
+    return KeptClient(data)
 
 
-def _keys(ch: Client) -> list[str]:
+def _keys(ch: KeptClient) -> list[str]:
     return [str(r[0]) for r in ch.query("SELECT k FROM loom.e FINAL ORDER BY k").result_rows]
 
 

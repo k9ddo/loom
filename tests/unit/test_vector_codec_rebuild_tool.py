@@ -17,7 +17,7 @@ from scripts.ops import vector_codec_rebuild as vcr
 from server.core.schema import table_rebuild as tr
 from server.core.schema.vector_codec_ddl import CODEC_SETTINGS_SQL
 from server.settings import settings as loom_settings
-from tests.unit.clickhouse_local import CLICKHOUSE, Client, run
+from tests.unit.clickhouse_local import CLICKHOUSE, KeptClient, run
 from tests.unit.codec_states import SENT, STATES, USABLE, codec_rows, settings
 
 ARRAY = """CREATE TABLE loom.memory_chunks
@@ -829,7 +829,7 @@ def _local_job(path: Path) -> vcr.VectorRebuild:
         vcr.parse(["--table", "memory_chunks", "--columns", "embedding"]),
     )
     assert job.codec == settings()  # read before the client below answers
-    job.ch = local = Client(path)
+    job.ch = local = KeptClient(path)
 
     def q(sql: str, parameters: Any = None, **_: Any) -> list[tuple[Any, ...]]:
         rows = local.query(sql, parameters).result_rows
