@@ -161,21 +161,17 @@ async def achat(
 
     payload = build()
     r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-    resent = False
     for _ in range(traits.MAX_NEGOTIATION):
-        if not resent and resend(r, payload):
-            resent = True
-        elif learn(model, r, payload):
+        if not resend(r, payload):
+            if not learn(model, r, payload):
+                break
             payload = build()
-            resent = False
-        else:
-            break
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     r.raise_for_status()
     reply = read(r.json())
     count_usage(usage, reply.usage)
     field = cap_field(payload)
-    if resent or not (reply.starved and field):
+    if not (reply.starved and field):
         traits.note_hidden(model, reply.hidden)
         return reply.text.strip()
     traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
@@ -186,5 +182,8 @@ async def achat(
         r.raise_for_status()
         reply = read(r.json())
         count_usage(usage, reply.usage, calls=0)
-        traits.note_hidden(model, reply.hidden)
+        if reply.starved:
+            traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
+        else:
+            traits.note_hidden(model, reply.hidden)
     return reply.text.strip()

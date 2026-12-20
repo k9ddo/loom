@@ -311,6 +311,23 @@ async def test_a_re_send_whose_refusal_names_the_cut_cap_as_the_limit_is_not_sen
     assert result.answer == ""
 
 
+async def test_a_re_send_cut_again_with_no_count_teaches_the_floors_reserve() -> None:
+    # The re-send, its thinking cut again with no count, is noted as any such reply is: the
+    # reserve rises from the 20 that the first cut's 10 thinking tokens taught to the
+    # floor's, and the turn keeps the cut reply.
+    from server.settings import settings
+
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    limit = LoopLimits().max_tokens
+    thinking = {"type": "thinking", "thinking": "", "signature": "s"}
+    first = _reply(thinking, stop="max_tokens", output_tokens_details={"thinking_tokens": 10})
+    api = _Api(first, _reply(thinking, stop="max_tokens"))
+    result = await _run(api)
+    assert [b["max_tokens"] for b in api.bodies] == [limit, limit + ceiling]
+    assert [r.resent for r in result.requests] == [False, True]
+    assert traits.traits(MODEL).reserve == 2 * traits.STARVED_FLOOR
+
+
 async def test_every_reply_sets_thinking_reserve() -> None:
     # A reply that thinks without starving raises the next request's cap, as in Loom's client.
     thought = _reply(_use("a"), stop="tool_use", output_tokens_details={"thinking_tokens": 3000})

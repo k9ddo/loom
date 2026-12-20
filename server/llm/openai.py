@@ -187,6 +187,17 @@ def resend_starved(
     return True
 
 
+def _noted(model: str, reply: Reply) -> bool:
+    """Whether the reply hit its cap with no visible text, once what it teaches the model's
+    reserve is noted: such a reply through `traits.note_starved`, any other through
+    `traits.note_hidden`."""
+    if reply.starved:
+        traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
+        return True
+    traits.note_hidden(model, reply.hidden)
+    return False
+
+
 # The Responses API refuses a smaller `max_output_tokens`.
 _LEAST_OUTPUT_TOKENS = 16
 
@@ -416,39 +427,32 @@ class OpenAILLMClient:
             "Content-Type": "application/json",
             **customer.headers(who),
         }
+        # Kept across the retries, so a retry sends the cap a re-send raised.
         payload = wire.payload(model, call)
-        # Across the retries: a retry of the re-send is still the re-send.
-        resent = False
         async for attempt in retrying(self.provider):
             with attempt:
                 gen.note_attempt()
                 r = await _post(client, url, headers, payload)
                 for _ in range(traits.MAX_NEGOTIATION):
-                    if not resent and resend_starved(wire, model, call.max_tokens, r, payload):
-                        resent = True
-                    elif learn_from_refusal(wire, model, r, payload):
+                    if not resend_starved(wire, model, call.max_tokens, r, payload):
+                        if not learn_from_refusal(wire, model, r, payload):
+                            break
                         # Without what it refused, at a first send's cap.
                         payload = wire.payload(model, call)
-                        resent = False
-                    else:
-                        break
                     r = await _post(client, url, headers, payload)
                 reply = self._read(url, r)
                 billed.add(reply.usage)
                 cap_field = wire.cap_field(payload)
-                if resent or not (reply.starved and cap_field):
-                    traits.note_hidden(model, reply.hidden)
+                if not (_noted(model, reply) and cap_field):
                     return reply
-                traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
                 room = traits.starved_cap(model, call.max_tokens, int(payload[cap_field]))
                 if room is not None:
                     # Reasoning spent the whole cap: once more with room.
                     payload[cap_field] = room
-                    resent = True
                     r = await _post(client, url, headers, payload)
                     reply = self._read(url, r)
                     billed.add(reply.usage)
-                    traits.note_hidden(model, reply.hidden)
+                    _noted(model, reply)
                 return reply
         raise RuntimeError("LLM retry loop exited without result")
 

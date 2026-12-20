@@ -20,29 +20,26 @@ are learned from provider responses, once per model:
   is added to every caller's cap (`output_cap`). A reply that hit the cap with no
   visible text is re-sent once at the caller's cap plus the ceiling, whatever
   reserve the cut request carried, unless that request already had as much
-  (`starved_cap`); the ceiling bounds it, and a reply bills only the tokens it
-  used. The re-sent reply's count then sets the reserve, and cut again
-  it teaches nothing more, also when a retry after a failed re-send reads it: a
-  client carries whether it has re-sent across its retries. A retry that a
-  refused field, effort or output limit rebuilds goes out at a first send's cap
-  and is read as a first send. A starved reply that reports no count but
-  showed reasoning (a block it opened with `<think>`, a reasoning field or item,
-  thinking blocks) teaches the reserve a count of `STARVED_FLOOR` would and no
-  more, whatever cap it was cut at (`note_starved`): that cap holds the reserve
-  earlier cuts taught, so a reserve taken from it would double at every cut. One
-  that showed none, such as a run of whitespace, teaches nothing.
+  (`starved_cap`), so a re-send or a retry of one, cut again, is not sent again;
+  the ceiling bounds the re-send, and a reply bills only the tokens it used. A
+  request that a refused field, effort or output limit rebuilds goes out at a
+  first send's cap.
+  Every reply sets the reserve by its reasoning count. A cut reply that reports
+  no count but showed reasoning (a block it opened with `<think>`, a reasoning
+  field or item, thinking blocks) teaches the reserve a count of `STARVED_FLOOR`
+  would and no more, whatever cap it was cut at (`note_starved`): that cap holds
+  the reserve earlier cuts taught, so a reserve taken from it would double at
+  every cut. One that showed none, such as a run of whitespace, teaches nothing.
 * **Starved by an error.** Some endpoints answer a cap spent on reasoning with a
   400 ("could not finish the message because max_tokens …") instead of a
-  `length` stop. It reports no count either, so it is read as a starved reply
-  that showed reasoning: it teaches the floor's reserve, and the request is
-  re-sent at the caller's cap plus the ceiling and read as the re-send. A
-  starved 400 to the re-send, or to a request that already had that much, is
-  raised. The OpenAI and local clients send this re-send within their
-  negotiation: a 400 to it that refuses a field or effort, or names the output
-  limit, rebuilds the request at a first send's cap, read as a first send, so a
-  starved 400 to the rebuilt request is re-sent under the same rule. A cut
-  reply's re-send goes out after the negotiation, and the clients raise such a
-  400 to it. The Messages API stops at the cap and sends no starved 400.
+  `length` stop. It reports no count either, so it is read as a cut reply that
+  showed reasoning: it teaches the floor's reserve, and the request is re-sent
+  at the caller's cap plus the ceiling, unless it already had that much: then
+  the 400 is raised. The OpenAI and local clients send this re-send within their
+  negotiation, so a 400 to it that refuses a field or effort, or names the
+  output limit, rebuilds the request at a first send's cap. A cut reply's
+  re-send goes out after the negotiation, and the clients raise any 400 to it.
+  The Messages API stops at the cap and sends no starved 400.
 * **Output limit.** A 400 that says the cap is over the model's maximum names
   the maximum; caps are clamped to it from then on.
 
@@ -190,7 +187,9 @@ def note_starved(model: str, hidden: int, *, reasoned: bool) -> None:
 def starved_cap(model: str, cap: int, sent: int) -> int | None:
     """The cap to re-send a reply that hit `sent`, the cap its request carried, with
     no visible text: `cap`, the caller's own, plus the full reserve ceiling, whatever
-    reserve `sent` carried; None when `sent` already had that much."""
+    reserve `sent` carried; None when `sent` already had that much, as a re-send's
+    request does (`note_hidden` keeps the reserve within the ceiling), so a cut reply is
+    re-sent once."""
     t = traits(model)
     want = cap + max(_reserve_max(), t.reserve)
     room = min(want, t.max_output) if t.max_output else want

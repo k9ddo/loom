@@ -763,39 +763,32 @@ async def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("no_retry_wait")
 @pytest.mark.parametrize(
-    ("failure", "counted"),
-    [
-        (None, False),
-        (httpx.ConnectError("connection reset"), False),
-        (httpx.Response(529, request=_MESSAGES), False),
-        (httpx.Response(529, request=_MESSAGES), True),
-    ],
-    ids=["unretried", "transport", "status", "status-after-a-count"],
+    "failure",
+    [None, httpx.ConnectError("connection reset"), httpx.Response(529, request=_MESSAGES)],
+    ids=["unretried", "transport", "status"],
 )
-async def test_a_re_send_cut_again_teaches_nothing_also_when_retried(
-    monkeypatch: pytest.MonkeyPatch, keyed, failure: object, counted: bool
+async def test_a_re_send_cut_again_teaches_the_floors_reserve_and_is_not_sent_again(
+    monkeypatch: pytest.MonkeyPatch, keyed, failure: object
 ) -> None:
-    """A re-send that fails is retried as the re-send: its reply, starved again with no
-    thinking count, ends the call and leaves the reserve the first cut taught, as an
-    unretried re-send's does. After a first cut that reported 10 thinking tokens, that
-    reserve is 20; a retry read as a first send would raise it to the floor's."""
+    """A re-send carries the caller's cap plus the ceiling, and so does the retry of one that
+    failed: starved again with no thinking count, it ends the call, since its request
+    already had all the room a re-send would ask for, and it teaches the floor's reserve
+    as any such reply does, here over the 20 that a first cut reporting 10 thinking tokens
+    taught."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
-    first = _thought("", 10, stop="max_tokens")
     again = _thought("", 10, stop="max_tokens")
     del again["usage"]["output_tokens_details"]
-    if not counted:
-        del first["usage"]["output_tokens_details"]
-    stub = _Replies([_Response(first), *([failure] if failure else []), _Response(again)])
+    replies = [_Response(_thought("", 10, stop="max_tokens")), _Response(again)]
+    stub = _Replies(replies[:1] + ([failure] if failure else []) + replies[1:])
     monkeypatch.setattr(anthropic_mod, "_http_client", lambda: stub)
 
     result = await AnthropicLLMClient(model="claude-thinker").complete("", "q", max_tokens=10)
 
     assert [c["max_tokens"] for c in stub.calls] == [10, 16394, *([16394] if failure else [])]
     assert (result.text, result.stop_reason) == ("", "max_tokens")
-    taught = 10 if counted else traits.STARVED_FLOOR
-    assert traits.traits("claude-thinker").reserve == 2 * taught
+    assert traits.traits("claude-thinker").reserve == 2 * traits.STARVED_FLOOR
 
 
 @pytest.mark.asyncio

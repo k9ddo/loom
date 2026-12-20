@@ -50,10 +50,8 @@ def _unsupported(param: str) -> dict:
 @pytest.fixture(autouse=True)
 def _fresh_traits(monkeypatch) -> None:
     # A starved reply teaches its model a reserve; each test has its own. A local client
-    # keeps what it learns for its server (`traits.local_traits`); here it learns into this
-    # table, which the tests seed and read through `traits.traits`.
+    # keeps what it learns in its own table instead (`_local`, `_learned`).
     monkeypatch.setattr(traits, "_TRAITS", {})
-    monkeypatch.setattr(traits, "local_traits", lambda _learned: contextlib.nullcontext())
 
 
 class _Resp:
@@ -71,16 +69,41 @@ class _Resp:
             raise httpx.HTTPStatusError("boom", request=self.request, response=self)  # type: ignore[arg-type]
 
 
-def _complete(model: str, monkeypatch, responses: list[_Resp], calls: int = 1) -> list[dict]:
-    sent, _results = _complete_results(model, monkeypatch, responses, calls)
+def _local(model: str) -> LocalLLMClient:
+    """A local client, which keeps what it learns for its server (`traits.local_traits`):
+    its root is set first, so its first send keeps what a test seeds through `_learned`."""
+    client = LocalLLMClient(model)
+    client._traits_root = client._root()
+    return client
+
+
+def _learned(client: LocalLLMClient) -> traits.Traits:
+    """What `client` learned about its model, from its own table."""
+    with traits.local_traits(client._learned):
+        return traits.traits(client.model)
+
+
+def _complete(
+    model: str,
+    monkeypatch,
+    responses: list[_Resp],
+    calls: int = 1,
+    client: LocalLLMClient | None = None,
+) -> list[dict]:
+    sent, _results = _complete_results(model, monkeypatch, responses, calls, client)
     return sent
 
 
 def _complete_results(
-    model: str, monkeypatch, responses: list, calls: int = 1
+    model: str,
+    monkeypatch,
+    responses: list,
+    calls: int = 1,
+    client: LocalLLMClient | None = None,
 ) -> tuple[list[dict], list[LLMResult]]:
-    """The requests `calls` completions sent, and each completion's result. Each request
-    gets the next of `responses`, raised when it is an exception."""
+    """The requests `calls` completions by `client` (a fresh `_local(model)` when None)
+    sent, and each completion's result. Each request gets the next of `responses`, raised
+    when it is an exception."""
     sent: list[dict] = []
     results: list[LLMResult] = []
 
@@ -95,7 +118,7 @@ def _complete_results(
 
     monkeypatch.setattr(oa, "_http_client", lambda: _Client())
     monkeypatch.setattr(oa, "_raise_for_status", lambda r, _label: r.raise_for_status())
-    client = LocalLLMClient(model)
+    client = client or _local(model)
     for _ in range(calls):
         results.append(asyncio.run(client.complete("s", "u", max_tokens=100)))
     return sent, results
@@ -205,9 +228,10 @@ def test_a_400_that_names_a_required_reasoning_field_is_not_a_mandatory_refusal(
 
 
 def test_the_older_cap_name_is_never_dropped(monkeypatch) -> None:
+    client = _local("local-model")
     with pytest.raises(httpx.HTTPStatusError):
-        _complete("local-model", monkeypatch, [_Resp(400, _unsupported("max_tokens"))])
-    assert not traits.traits("local-model").refused
+        _complete("local-model", monkeypatch, [_Resp(400, _unsupported("max_tokens"))], 1, client)
+    assert not _learned(client).refused
 
 
 def test_an_endpoint_that_calls_the_cap_max_tokens_gets_it() -> None:
@@ -284,10 +308,11 @@ def test_starved_400s_are_re_sent_with_room_and_keep_the_floors_reserve(monkeypa
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
     replies = [_Resp(400, _STARVED_400), _Resp(200, _OK)] * 3
-    sent, results = _complete_results("gpt-thinks", monkeypatch, replies, calls=3)
+    client = _local("gpt-thinks")
+    sent, results = _complete_results("gpt-thinks", monkeypatch, replies, 3, client)
     assert [s["max_tokens"] for s in sent] == [100, 16484, 2148, 16484, 2148, 16484]
     assert [r.text for r in results] == ["ok"] * 3
-    assert traits.traits("gpt-thinks").reserve == 2 * traits.STARVED_FLOOR
+    assert _learned(client).reserve == 2 * traits.STARVED_FLOOR
 
 
 @pytest.mark.usefixtures("no_retry_wait")
@@ -299,8 +324,8 @@ def test_a_starved_400_with_no_more_room_to_give_is_raised(monkeypatch, case: st
     """A starved 400 to the re-send, or to a request that already carried the caller's cap
     plus the ceiling, is not sent again: the call raises it. One whose `param` names the
     cap field refuses no field, so the re-send is not rebuilt on `max_tokens`. One to the
-    retry of a failed re-send is the re-send's and teaches nothing, here after a cut in
-    whitespace that taught nothing either."""
+    retry of a failed re-send carries that cap too, and teaches the floor's reserve as any
+    starved 400 does, here after a cut in whitespace that taught nothing."""
     from server.settings import settings
 
     ceiling = settings.llm_hidden_reasoning_reserve_max
@@ -319,17 +344,18 @@ def test_a_starved_400_with_no_more_room_to_give_is_raised(monkeypatch, case: st
                 httpx.ConnectError("connection reset"),
                 starved,
             ],
-            0,
+            2 * traits.STARVED_FLOOR,
         ),
     }[case]
+    client = _local("gpt-thinks")
     if case == "at-the-ceiling":
-        traits.note_hidden("gpt-thinks", ceiling)
+        _learned(client).reserve = ceiling
     replies = [*first, _Resp(200, _OK)]
     with pytest.raises(httpx.HTTPStatusError):
-        _complete("gpt-thinks", monkeypatch, replies)
+        _complete("gpt-thinks", monkeypatch, replies, 1, client)
     assert len(replies) == 1
-    assert traits.traits("gpt-thinks").reserve == reserve
-    assert not traits.traits("gpt-thinks").refused
+    assert _learned(client).reserve == reserve
+    assert not _learned(client).refused
 
 
 def test_the_reply_reads_text_usage_and_stop_reason() -> None:
@@ -509,7 +535,8 @@ def test_repeated_cuts_with_no_count_keep_the_floors_reserve(monkeypatch) -> Non
     counted = _Resp(200, _content("", "length", _usage(1, 2148, 2148)))
     ok = _Resp(200, _OK)
     replies = [cut, ok] * 3 + [counted, ok, ok]
-    sent, results = _complete_results("a-thinking-model", monkeypatch, replies, calls=5)
+    client = _local("a-thinking-model")
+    sent, results = _complete_results("a-thinking-model", monkeypatch, replies, 5, client)
     assert [s["max_tokens"] for s in sent] == [
         100, 16484,
         100 + 2 * 1024, 16484,
@@ -518,7 +545,7 @@ def test_repeated_cuts_with_no_count_keep_the_floors_reserve(monkeypatch) -> Non
         100 + 2 * 2148,
     ]  # fmt: skip
     assert [r.text for r in results] == ["ok"] * 5
-    assert traits.traits("a-thinking-model").reserve == 2 * 2148
+    assert _learned(client).reserve == 2 * 2148
 
 
 class _Span:
@@ -615,34 +642,30 @@ _STATUS_503 = httpx.Response(
 
 @pytest.mark.usefixtures("no_retry_wait")
 @pytest.mark.parametrize(
-    ("failure", "counted"),
-    [
-        (None, False),
-        (httpx.ConnectError("connection reset"), False),
-        (_STATUS_503, False),
-        (_STATUS_503, True),
-    ],
-    ids=["unretried", "transport", "status", "status-after-a-count"],
+    "failure",
+    [None, httpx.ConnectError("connection reset"), _STATUS_503],
+    ids=["unretried", "transport", "status"],
 )
-def test_a_re_send_cut_again_teaches_nothing_also_when_retried(
-    monkeypatch, failure, counted
+def test_a_re_send_cut_again_teaches_the_floors_reserve_and_is_not_sent_again(
+    monkeypatch, failure
 ) -> None:
-    """A re-send that fails is retried as the re-send: its reply, cut again with no
-    count, ends the call and leaves the reserve the first cut taught, as an unretried
-    re-send's does. After a first cut that reported 10 reasoning tokens, that reserve
-    is 20; a retry read as a first send would raise it to the floor's."""
+    """A re-send carries the caller's cap plus the ceiling, and so does the retry of one that
+    failed: cut again inside its reasoning with no count, it ends the call, since its
+    request already had all the room a re-send would ask for, and it teaches the floor's
+    reserve as any such cut does, here over the 20 that a first cut reporting 10 reasoning
+    tokens taught."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
     thinking = "<think>The user wants the facts. First, the"
-    first = _Resp(200, _content(thinking, "length", _usage(1, 100, 10) if counted else _NO_COUNT))
+    first = _Resp(200, _content(thinking, "length", _usage(1, 100, 10)))
     again = _Resp(200, _content(thinking, "length", _NO_COUNT))
     replies = [first, *([failure] if failure else []), again]
-    sent, (result,) = _complete_results("a-thinking-model", monkeypatch, replies)
+    client = _local("a-thinking-model")
+    sent, (result,) = _complete_results("a-thinking-model", monkeypatch, replies, 1, client)
     assert [s["max_tokens"] for s in sent] == [100, 16484, *([16484] if failure else [])]
     assert (result.text, result.stop_reason) == ("", "length")
-    taught = 10 if counted else traits.STARVED_FLOOR
-    assert traits.traits("a-thinking-model").reserve == 2 * taught
+    assert _learned(client).reserve == 2 * traits.STARVED_FLOOR
 
 
 def test_a_cut_request_that_already_carried_the_ceiling_is_not_sent_again(monkeypatch) -> None:
@@ -653,10 +676,11 @@ def test_a_cut_request_that_already_carried_the_ceiling_is_not_sent_again(monkey
     from server.settings import settings
 
     ceiling = settings.llm_hidden_reasoning_reserve_max
-    traits.note_hidden("a-thinking-model", ceiling)
+    client = _local("a-thinking-model")
+    _learned(client).reserve = ceiling
     cut = _Resp(200, _content("<think>The user wants", "length", _usage(40, 100 + ceiling, 90)))
     with cost_accumulator.isolated_op() as acc:
-        sent, (result,) = _complete_results("a-thinking-model", monkeypatch, [cut])
+        sent, (result,) = _complete_results("a-thinking-model", monkeypatch, [cut], 1, client)
     assert [s["max_tokens"] for s in sent] == [100 + ceiling]
     assert (result.text, result.stop_reason) == ("", "length")
     assert (result.tokens_in, result.tokens_out) == (40, 100 + ceiling)
@@ -685,11 +709,12 @@ def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(monkeypatch) -
         _Resp(200, _content("", "length", _usage(40, 300, 300))),
         _Resp(200, _content("ok", "stop", _usage(40, 7, 5))),
     ]
-    sent, (result,) = _complete_results("a-thinking-model", monkeypatch, replies)
+    client = _local("a-thinking-model")
+    sent, (result,) = _complete_results("a-thinking-model", monkeypatch, replies, 1, client)
     assert [s["max_tokens"] for s in sent] == [100, 16484, 16484, 100 + 2 * 100, 8192]
     assert (result.text, result.stop_reason) == ("ok", "stop")
     assert (result.tokens_in, result.tokens_out) == (120, 407)
-    learned = traits.traits("a-thinking-model")
+    learned = _learned(client)
     assert (learned.reserve, learned.max_output) == (2 * 300, 8192)
 
 
@@ -729,8 +754,9 @@ def test_a_starved_reply_whose_re_send_runs_out_of_retries_is_booked_once(monkey
 def test_a_re_sent_reply_sets_the_reserve_by_its_own_reasoning(monkeypatch) -> None:
     starved = _Resp(200, _content("", "length", _usage(40, 100, 100)))
     answer = _Resp(200, _content("ok", "stop", _usage(40, 3007, 3000)))
-    _complete("a-thinking-model", monkeypatch, [starved, answer])
-    assert traits.traits("a-thinking-model").reserve == 2 * 3000
+    client = _local("a-thinking-model")
+    _complete("a-thinking-model", monkeypatch, [starved, answer], 1, client)
+    assert _learned(client).reserve == 2 * 3000
 
 
 def _achat(
@@ -919,6 +945,48 @@ def test_a_judge_cut_with_the_whole_ceiling_is_not_sent_again(
     text, usage, sent = _achat(model, [httpx.Response(200, json=starved)])
     assert (text, usage) == ("", {"tin": 40, "tout": 8, "calls": 1})
     assert [s[cap_field] for s in sent] == [8 + ceiling]
+
+
+@pytest.mark.parametrize(
+    ("model", "first", "again", "cap_field"),
+    [
+        (
+            "a-thinking-judge",
+            (200, _content("", "length", _usage(40, 8, 8))),
+            _content("<think>weigh the answer against the", "length", _usage(40, 8)),
+            "max_completion_tokens",
+        ),
+        (
+            "claude-thinking-judge",
+            (200, _THINKING_STARVED),
+            {**_THINKING_STARVED, "usage": {"input_tokens": 40, "output_tokens": 8}},
+            "max_tokens",
+        ),
+        (
+            "a-thinking-judge",
+            (400, _STARVED_400),
+            _content("<think>weigh the answer against the", "length", _usage(40, 8)),
+            "max_completion_tokens",
+        ),
+    ],
+    ids=["chat-completions", "messages", "after-a-starved-400"],
+)
+def test_a_judge_re_send_cut_again_teaches_the_floors_reserve_and_is_not_sent_again(
+    model: str, first: tuple[int, dict], again: dict, cap_field: str
+) -> None:
+    """A re-send, of a starved verdict or of a starved 400, carries the caller's cap plus
+    the ceiling: cut again in its reasoning with no count, its verdict is read as it is,
+    and it teaches the floor's reserve, here over the 16 a starved verdict that reported 8
+    reasoning tokens taught."""
+    from server.settings import settings
+
+    status, body = first
+    replies = [httpx.Response(status, json=body), httpx.Response(200, json=again)]
+    text, _counted, sent = _achat(model, replies)
+    assert text == ""
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    assert [s[cap_field] for s in sent] == [8, 8 + ceiling]
+    assert traits.traits(model).reserve == 2 * traits.STARVED_FLOOR
 
 
 def test_a_judge_starved_400_is_re_sent_once_with_room() -> None:

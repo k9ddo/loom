@@ -143,6 +143,17 @@ def _thinking_starved(data: dict[str, Any]) -> bool:
     )
 
 
+def _noted(model: str, data: dict[str, Any]) -> bool:
+    """Whether the reply was thinking-starved, once what it teaches the model's reserve is
+    noted: such a reply through `traits.note_starved` (its thinking blocks are reasoning it
+    showed), any other through `traits.note_hidden`."""
+    if _thinking_starved(data):
+        traits.note_starved(model, _thinking_tokens(data), reasoned=True)
+        return True
+    traits.note_hidden(model, _thinking_tokens(data))
+    return False
+
+
 def _payload(
     model: str,
     system: str,
@@ -342,11 +353,10 @@ class AnthropicLLMClient:
         from server.settings import settings
 
         client = _http_client()
+        # Kept across the retries, so a retry sends the cap a re-send raised.
         payload = _payload(self.model, system, user, max_tokens, temperature, schema)
         root = settings.anthropic_base_url.rstrip("/")
         key = await gateway.bearer(self._api_key, root)  # an outage is the provider's
-        # Across the retries: a retry of the re-send is still the re-send.
-        resent = False
         async for attempt in retrying(self.provider):
             with attempt:
                 gen.note_attempt()
@@ -358,27 +368,22 @@ class AnthropicLLMClient:
                         break
                     if refused == _SCHEMA_REJECTED:
                         schema = None  # the directive still names it
-                    payload = _payload(self.model, system, user, max_tokens, temperature, schema)
                     # At a first send's cap, without the re-send's room.
-                    resent = False
+                    payload = _payload(self.model, system, user, max_tokens, temperature, schema)
                     r = await _post(client, self.model, key, payload, who)
                 _raise_for_status(r, "anthropic:messages")
                 data: dict[str, Any] = r.json()
                 billed.add(_usage(data, _asked_one_hour(payload)))
-                if resent or not _thinking_starved(data):
-                    traits.note_hidden(self.model, _thinking_tokens(data))
+                if not _noted(self.model, data):
                     return data
-                # A thinking-starved reply carries thinking blocks: it showed reasoning.
-                traits.note_starved(self.model, _thinking_tokens(data), reasoned=True)
                 room = traits.starved_cap(self.model, max_tokens, int(payload["max_tokens"]))
                 if room is not None:
                     # Thinking used the whole cap: once more with room.
                     payload["max_tokens"] = room
-                    resent = True
                     r = await _post(client, self.model, key, payload, who)
                     _raise_for_status(r, "anthropic:messages")
                     data = r.json()
                     billed.add(_usage(data, _asked_one_hour(payload)))
-                    traits.note_hidden(self.model, _thinking_tokens(data))
+                    _noted(self.model, data)
                 return data
         raise RuntimeError("LLM retry loop exited without result")
