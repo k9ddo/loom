@@ -1058,7 +1058,7 @@ CPU and at most one per GiB of memory, which is too many for these models).
 
 | Alias               | Download | Memory per server process, loaded and at its peak | Input limit | One text, 4 threads (Arm CPU)                         |
 | ------------------- | -------- | ------------------------------------------------- | ----------- | ----------------------------------------------------- |
-| `local:arctic-m-v2` | 1.23 GB  | about 2.3 GB, up to 3.8 GB                        | 512 tokens  | under 0.4 s for 64 tokens, about 1 s for 510          |
+| `local:arctic-m-v2` | 1.23 GB  | about 2.2 GB, up to 3.8 GB                        | 512 tokens  | under 0.4 s for 64 tokens, about 1 s for 510          |
 | `local:qwen3-0.6b`  | 1.12 GB  | about 2 GB, up to 3.2 GB                          | 2048 tokens | about 0.5 s for 63 tokens, 3 s for 511, 27 s for 2048 |
 
 The memory was measured on a 32-CPU Arm (aarch64) machine at 4 threads, in a server
@@ -1067,12 +1067,12 @@ after the boot, and the peak is the process's while it embedded texts of up to 9
 the input limit (16 at a time for `local:arctic-m-v2`) with searches beside them, plus
 what the last 10% added in a bare process. A workers child loads about 0.2 GB less and
 peaks at about 2.8 GB for `local:qwen3-0.6b` and 3.7 GB for `local:arctic-m-v2`. A
-process keeps its peak resident after the embed ends. The embed adds the same at 2
-threads as at 4. In a bare process, `local:qwen3-0.6b` loads at about 1.7 GB and a
-2048-token text adds about 0.9 GB. The times were measured on a shared Arm server and
-are upper bounds. On x86 only `local:arctic-m-v2`'s load is measured: 2 GB in a bare
-process. On a CPU, a long text costs far more than a short one: attention memory and
-time grow with the square of the input.
+process keeps its peak resident after the embed ends. In a bare process,
+`local:qwen3-0.6b` loads at about 1.7 GB and a 2048-token text adds about 0.9 GB, the
+same at 2 threads as at 4. The times were measured on a shared Arm server and are upper
+bounds. On x86 only `local:arctic-m-v2`'s load is measured: 2 GB in a bare process. On
+a CPU, a long text costs far more than a short one: attention memory and time grow with
+the square of the input.
 
 - **Prefetch.** The first check of either model downloads over a gigabyte. Fetch the
   files ahead, checked against their pins, with
@@ -1080,16 +1080,18 @@ time grow with the square of the input.
   into the same `LOOM_LOCAL_EMBEDDING_MODEL_DIR` the server reads.
 - **Batches.** `local:arctic-m-v2` pads a batch to its longest text: a batch of 16 texts
   of 510 tokens (the default `LOOM_LOCAL_EMBEDDING_BATCH_SIZE`, and code chunks come near
-  that length) adds about 1.4 GB to a process on Arm, at 2, 4 or 32 threads, and took
-  11 s at 4. A process embeds one such batch at a time, on every thread it has, so
-  that is its peak whichever requests and workers send batches, plus about 0.1 GB for
-  each query embedded beside it: a query, one text, does not wait for the batch, and a
-  rebuild embeds up to eight stored queries at once. The next batch waits its turn. A
-  lower batch size lowers the peak. `local:qwen3-0.6b`
+  that length) adds about 1.4 GB to a bare process on Arm, at 2, 4 or 32 threads, and
+  took 11 s at 4 (a server process goes from about 2.2 GB to 3.8 GB in the table above).
+  A process embeds one such batch at a time, on every thread it has, so that batch is
+  the most a process adds whichever requests and workers send batches, plus about 0.1 GB
+  for each query embedded beside it: a query, one text, does not wait for the batch,
+  and a rebuild embeds up to eight stored queries at once. The next batch waits its
+  turn. A lower batch size lowers the peak. `local:qwen3-0.6b`
   [splits each batch](../architecture/llm-architecture.md#selection) so it holds at most
   2048 padded tokens and runs one inference at a time in a process, so its activations
-  stay within about one 2048-token text's, the 0.9 GB above, and a search's short query
-  adds little beside them (below). On either model, a batch embedded while serving a
+  stay within about one 2048-token text's: the 0.9 GB above in a bare process, and from
+  about 2 GB to 3.2 GB in a server process (the table). A search's short query adds
+  little beside them (below). On either model, a batch embedded while serving a
   request takes its turn too, one turn per batch of its own: before each, it waits for
   the batches already queued in its process, one for each document embed in flight
   there (other requests' writes and request-time batches, and the background workers'
@@ -1106,7 +1108,8 @@ time grow with the square of the input.
   So a search cuts its query to 96 tokens, its instruction (20 tokens) included, which
   leaves about 60 English words, and runs it on a second thread beside that inference,
   sharing the process's threads with it: a search does not wait behind a document that
-  any request of the process sends. The query adds under 0.05 GB to the 0.9 GB above.
+  any request of the process sends. In a bare process the query adds under 0.05 GB to
+  the 0.9 GB above.
 - **A query's time beside a long text.** Beside a 2048-token text at 4 threads, a query
   of 30 tokens took 0.6 to 1.1 s and one of 96 tokens 1.0 to 1.5 s (2.0 s at 2 threads,
   and 2.1 s at 1 thread with a core to itself, as long as with no text beside it), where
@@ -1143,17 +1146,18 @@ time grow with the square of the input.
   2 CPUs, so the image starts 2 server processes, and the pod that leads the workers runs
   them in a third, a child process that loads its own copy of the model. Any web pod can
   take the lead, so size every web pod for it. Neither model fits: with one server
-  process, it and the workers child held 5.6 GB together at their peaks with
-  `local:qwen3-0.6b` and 7.1 GB with `local:arctic-m-v2`. Give each server process about
-  4 GiB with `local:qwen3-0.6b` and 4.5 GiB with `local:arctic-m-v2`, and the workers
-  child 3.5 GiB and 4 GiB. Each figure is the process's peak above, plus 256 MiB in a
-  server process for its cache of live results (an eighth of its share of the limit, at
-  most 256 MiB; the child serves no requests and fills none), plus 0.5 GiB for what a
-  busy process holds beyond the measured one, rounded up to half a GiB. With the default
-  2 server processes the limit is then 11.5 GiB for `local:qwen3-0.6b` and 13 GiB for
-  `local:arctic-m-v2`. `webWorkers: "1"` lowers the count to one server process, two in
-  the pod that leads the workers: 7.5 GiB and 8.5 GiB. With `workers.enabled` the
-  workers run in their own pods, and a web pod holds only its server processes.
+  process, it and the workers child held 5.6 GB together with `local:qwen3-0.6b` and
+  7.1 GB with `local:arctic-m-v2`, embedding texts up to 90% of the input limit. Give
+  each server process about 4 GiB with `local:qwen3-0.6b` and 4.5 GiB with
+  `local:arctic-m-v2`, and the workers child 3.5 GiB and 4 GiB. Each figure is the
+  process's peak above, plus 256 MiB in a server process for its cache of live results
+  (an eighth of its share of the limit, at most 256 MiB; the child serves no requests
+  and fills none), plus 0.5 GiB for what a busy process holds beyond the measured one,
+  rounded up to half a GiB. With the default 2 server processes the limit is then
+  11.5 GiB for `local:qwen3-0.6b` and 13 GiB for `local:arctic-m-v2`. `webWorkers: "1"`
+  lowers the count to one server process, two in the pod that leads the workers: 7.5 GiB
+  and 8.5 GiB. With `workers.enabled` the workers run in their own pods, and a web pod
+  holds only its server processes.
 - **Rebuilds.** A rebuild to a local model loads the target model beside the one being
   served, in whichever process runs each of its steps (one step at a time in the
   deployment), so leave room for both in one process. A Models & keys save that keeps

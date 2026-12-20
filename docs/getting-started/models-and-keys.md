@@ -213,7 +213,7 @@ already the embedder ([keep it](#recommended-use-the-dashboard)).
 | `local:qwen3-0.6b`         | Qwen/Qwen3-Embedding-0.6B, 8-bit        | 1024  | 2048                 | multilingual | 1.12 GB  | Apache-2.0 | 32 to 1024        |
 
 The two multilingual models are larger and slower. `local:arctic-m-v2` takes about
-2.3 GB in each server process once loaded, and its files state 512 tokens, not the 8192
+2.2 GB in each server process once loaded, and its files state 512 tokens, not the 8192
 its card names. `local:qwen3-0.6b` takes about 2 GB in each server process and pins 2048
 of the 32,768 tokens its files state, since a longer input needs gigabytes of memory on a
 CPU. Size the memory for them by the

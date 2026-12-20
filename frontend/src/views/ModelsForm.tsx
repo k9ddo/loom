@@ -317,10 +317,10 @@ export function ModelsForm({ status, onValidate, onSave }: Props) {
         {configuration.embedding.provider === "local" && (
           <p className="text-sm text-text-muted">
             Enter local (bge-small, 384 dimensions), local:bge-base (768 dimensions, slower and larger), local:minilm
-            (384 dimensions), local:arctic-m-v2 (768 dimensions, multilingual, a 1.23 GB download and about 2 GB of
-            memory in each server process, more while it embeds long texts) or local:qwen3-0.6b (1024 dimensions,
-            multilingual, a 1.12 GB download and about 1.7 GB of memory in each server process, up to 0.9 GB more while
-            it embeds). The model runs on this server with no key. A check of another model loads one copy; once
+            (384 dimensions), local:arctic-m-v2 (768 dimensions, multilingual, a 1.23 GB download and about 2.2 GB of
+            memory in each server process, up to 3.8 GB while it embeds long texts) or local:qwen3-0.6b (1024
+            dimensions, multilingual, a 1.12 GB download and about 2 GB of memory in each server process, up to 3.2 GB
+            while it embeds). The model runs on this server with no key. A check of another model loads one copy; once
             applied, every server process loads its own, so set LOOM_WEB_WORKERS to the processes the server&apos;s
             memory holds copies for. The image carries local; the first check of another model downloads it into
             LOOM_LOCAL_EMBEDDING_MODEL_DIR, which must be writable.
