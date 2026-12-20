@@ -545,9 +545,14 @@ traits once per model per process:
   as a run of whitespace, is re-sent but teaches nothing;
 - a 400 that says the cap ran out before the reply finished reports no count either, and
   is read as a cut reply that showed reasoning: it raises the reserve to 2,048 tokens, at
-  most the ceiling, when the reserve is lower, and the call is re-sent once at the
-  caller's cap plus the ceiling and read as the re-send, unless the refused request
-  already had that much.
+  most the ceiling, when the reserve is lower, and the request is re-sent at the caller's
+  cap plus the ceiling and read as the re-send, unless the refused request already had
+  that much. A starved 400 to that re-send is raised. The re-send goes out within the
+  negotiation: a 400 to it that refuses a field or an effort, or names the output limit,
+  rebuilds the request at a first send's cap, read as a first send, so a starved 400 to
+  the rebuilt request is re-sent under the same rule. A cut reply's re-send goes out
+  after the negotiation, and a 400 to it is raised. The Messages API never sends a
+  starved 400.
 
 On a local server the lowest effort, `none`, is the thinking switch, on the servers and
 versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)
