@@ -542,9 +542,9 @@ def restore_cleanup(args: argparse.Namespace) -> int:
 def move(args: argparse.Namespace) -> int:
     """`loom lite --move`: `loom deployment move` from a stopped Lite's data directory to a
     ClickHouse server, with Postgres beside it or not (docs/operations/deployment-moves.md).
-    A dry run unless `--apply`. Nothing is served, and nothing in the directory changes but
-    the record that it moved. With `--release-source`, that record is set released, so
-    the directory serves again."""
+    A dry run unless `--apply`. Nothing is served; in the directory only the record that it
+    moved changes, and the roll-ups of the refreshes that come due when the engine opens.
+    With `--release-source`, that record is set released, so the directory serves again."""
     if args.release_source:
         return _under_lite(args, [["deployment", "move", "--release-source"]])
     if not args.to_clickhouse:

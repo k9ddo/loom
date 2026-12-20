@@ -401,6 +401,7 @@ def _release_source() -> int:
             f"{database}.{MOVES_TABLE}",
             [[m[c] for c in MOVE_COLUMNS]],
             column_names=list(MOVE_COLUMNS),
+            settings={"async_insert": 0},
         )
         print(f"✓ released: this copy serves again (it moved to {m['target']})")
     return 0
@@ -766,9 +767,13 @@ def _print_next(source: Side, target: Side, steps: Steps) -> None:
     else:
         print("  LOOM_JWT_SECRET=<the same root secret as the source>")
     if steps.copy_clickhouse:
-        release = moved_away.LITE_RELEASE if source.shape == LITE else moved_away.RELEASE
+        release = (
+            moved_away.lite_release(settings.chdb_path)
+            if source.shape == LITE
+            else moved_away.RELEASE
+        )
         print(
-            f"The source keeps its copy, and refuses to serve it from now on: `{release}` "
+            f"The source keeps its copy, and refuses to serve it from now on: {release} "
             "lets it serve again."
         )
     elif steps.copy_postgres:

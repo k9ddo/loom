@@ -9,6 +9,8 @@ import asyncio
 import base64
 import itertools
 import re
+import shlex
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -1110,6 +1112,7 @@ class _MoveStore:
     def __init__(self, *rows: dict[str, Any]) -> None:
         self.rows = [dict(_MOVE_ROW, **r) for r in rows]
         self.inserts: list[dict[str, Any]] = []
+        self.insert_settings: list[dict[str, Any] | None] = []
 
     def query(self, sql: str, parameters: Any = None) -> Any:
         from server.identity.store.deployment_moves import MOVE_COLUMNS
@@ -1119,9 +1122,15 @@ class _MoveStore:
         return type("R", (), {"result_rows": [tuple(r[c] for c in MOVE_COLUMNS) for r in found]})
 
     def insert(
-        self, table: str, rows: list[list[Any]], *, column_names: list[str], **_: Any
+        self,
+        table: str,
+        rows: list[list[Any]],
+        *,
+        column_names: list[str],
+        settings: dict[str, Any] | None = None,
     ) -> None:
         self.inserts.extend(dict(zip(column_names, r, strict=True)) for r in rows)
+        self.insert_settings.append(settings)
 
 
 _MOVE_ROW = {
@@ -1264,17 +1273,29 @@ def test_the_settings_after_a_move_clear_the_source_s_second_compute(
 
 
 def test_the_settings_after_a_move_name_the_release_the_source_takes(
-    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A moved source refuses to serve its copy: the release named after a move from a Lite
-    directory runs under Lite, and after a server's under its own settings."""
+    directory runs under Lite, with the Lite package's command and the `loom` CLI's, on that
+    directory; after a server's under its own settings."""
     target = _side(dm.CLICKHOUSE, "b")
+    monkeypatch.setattr(settings, "chdb_path", "~/.loom/lite")
+    lite = "--move --release-source"
     for source, release in (
-        (_side(dm.LITE), "loom lite --move --release-source"),
-        (_side(dm.CLICKHOUSE, "a"), "loom deployment move --release-source"),
+        (_side(dm.LITE), f"`clickhouse-loom-lite {lite}` (`loom lite {lite}` with the `loom` CLI)"),
+        (_side(dm.CLICKHOUSE, "a"), "`loom deployment move --release-source`"),
     ):
         dm._print_next(source, target, dm.steps_for(source, target))
-        assert f"`{release}` lets it serve again" in capsys.readouterr().out
+        assert f"{release} lets it serve again" in capsys.readouterr().out
+    # A directory other than the default, which a release without `--path` would miss.
+    data = tmp_path / "team lite"
+    monkeypatch.setattr(settings, "chdb_path", str(data))
+    dm._print_next(_side(dm.LITE), target, dm.steps_for(_side(dm.LITE), target))
+    path = shlex.quote(str(data.resolve()))
+    assert f"`clickhouse-loom-lite {lite} --path {path}` (`loom lite {lite} --path {path}`" in (
+        capsys.readouterr().out
+    )
+    assert moved_away.lite_flags("~/.loom/lite") == ""
 
 
 def test_a_rerun_after_the_target_recorded_the_move_writes_the_source_s_record_alone(
@@ -1315,6 +1336,8 @@ def test_a_release_keeps_where_the_move_went_and_when(
     assert dm._release_source() == 0
     (released,) = there.inserts
     assert released["state"] == "released"
+    # Written before it says so: the next boot reads the row.
+    assert there.insert_settings == [{"async_insert": 0}]
     for kept in ("move_id", "target", "from_shape", "to_shape", "started_at"):
         assert released[kept] == there.rows[0][kept]
     assert released["updated_at"] > there.rows[0]["updated_at"]
@@ -1341,9 +1364,11 @@ def test_a_boot_refuses_stores_moved_away_from_and_names_where_they_went(
     with pytest.raises(RuntimeError, match="moved to ClickHouse https://default@new:8443/loom"):
         asyncio.run(boot.refuse_moved_away(moved))
     # The release that lets the copy serve again: a Lite directory's runs under Lite.
-    for storage, release in (("clickhouse", moved_away.RELEASE), ("chdb", moved_away.LITE_RELEASE)):
+    lite = moved_away.lite_release(settings.chdb_path)
+    for storage, release in (("clickhouse", moved_away.RELEASE), ("chdb", lite)):
         monkeypatch.setattr(settings, "storage", storage)
-        assert f"run `{release}` to serve" in str(asyncio.run(moved_away.moved_refusal(moved)))
+        assert f"run {release} to serve" in str(asyncio.run(moved_away.moved_refusal(moved)))
+    assert "`clickhouse-loom-lite --move --release-source" in lite
     for serving in (_Moves(None), _Moves(Exception("Code: 60. Unknown table"))):
         asyncio.run(boot.refuse_moved_away(serving))
     with pytest.raises(Exception, match="Code: 241"):

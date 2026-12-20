@@ -38,21 +38,24 @@ def shape_of(storage: str, authority: str) -> Shape:
     return POSTGRES if authority == "postgres" else CLICKHOUSE
 
 
-def next_moves(shape: str) -> list[NextMove]:
+def next_moves(shape: str, lite_flags: str = "") -> list[NextMove]:
     """The moves open to a deployment of `shape`, each with its command, a dry run until
     `--apply` is added. A password goes in LOOM_MOVE_CH_PASSWORD and the DSN may go in
-    LOOM_MOVE_PG_DSN instead of the command line."""
+    LOOM_MOVE_PG_DSN instead of the command line. A Lite directory moves with the Lite
+    package's command (`loom lite` with the `loom` CLI) and `lite_flags`, the `--path` of a
+    directory other than the default."""
     if shape == LITE:
+        move = f"clickhouse-loom-lite --move{lite_flags} --to-clickhouse {_CH_URL}"
         return [
             NextMove(
                 CLICKHOUSE,
                 "onto a ClickHouse server: the bundled one, self-managed or ClickHouse Cloud",
-                f"loom lite --move --to-clickhouse {_CH_URL}",
+                move,
             ),
             NextMove(
                 POSTGRES,
                 "onto a ClickHouse server with the Postgres memory authority beside it",
-                f"loom lite --move --to-clickhouse {_CH_URL} --to-postgres {_PG_DSN}",
+                f"{move} --to-postgres {_PG_DSN}",
             ),
         ]
     if shape == CLICKHOUSE:

@@ -552,3 +552,46 @@ def test_an_absorb_refuses_while_a_first_boot_step_is_open_on_either_side(
     )
     with pytest.raises(instance_absorb.AbsorbRefused, match=re.escape(words)):
         instance_absorb.source_orgs(request)
+
+
+@pytest.mark.parametrize("fails", ["connect", "work", "close"])
+def test_each_postgres_connection_is_closed_whatever_fails(
+    monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """The absorb's two connections, the source's and this deployment's: a second connect
+    that fails closes the first, work that fails closes both, and a close that fails still
+    closes the other."""
+    from server.cli import move_pg
+
+    closed: list[str] = []
+
+    class Conn:
+        def __init__(self, dsn: str) -> None:
+            self.dsn = dsn
+
+        async def close(self) -> None:
+            closed.append(self.dsn)
+            if fails == "close" and self.dsn.startswith("postgres://here"):
+                raise RuntimeError("close failed")
+
+    async def connect(dsn: str, *, password: str | None = None) -> Conn:
+        if fails == "connect" and dsn.startswith("postgres://here"):
+            raise OSError("refused")
+        return Conn(dsn)
+
+    async def work(conn: Conn, here: Conn) -> int:
+        if fails == "work":
+            raise ValueError("work failed")
+        return 1
+
+    monkeypatch.setattr(move_pg, "connect", connect)
+    side = instance_absorb._PgSide("postgres://loom@there/loom", None, "postgres://here/loom")
+    if fails == "connect":
+        with pytest.raises(instance_absorb.AbsorbRefused, match="could not be reached"):
+            side._run(work)
+        assert closed == ["postgres://loom@there/loom"]
+    else:
+        failed = (ValueError, "work failed") if fails == "work" else (RuntimeError, "close failed")
+        with pytest.raises(failed[0], match=failed[1]):
+            side._run(work)
+        assert closed == ["postgres://here/loom", "postgres://loom@there/loom"]

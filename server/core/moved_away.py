@@ -2,14 +2,18 @@
 of the move's time, and a process that served them again would take writes the moved
 deployment never sees. The move records itself in the source's `loom.deployment_moves`
 (role `source`, state `moved`); a boot reads it and refuses, naming where the deployment
-went, until `loom deployment move --release-source` (`loom lite --move --release-source`
-for a Loom Lite directory) sets the row `released` (docs/architecture/deployment-moves.md)."""
+went, until `loom deployment move --release-source` (`clickhouse-loom-lite --move
+--release-source` for a Loom Lite directory) sets the row `released`
+(docs/architecture/deployment-moves.md)."""
 
 from __future__ import annotations
 
+import shlex
+from pathlib import Path
 from typing import Any
 
 from server.core.ch_errors import UNKNOWN_TABLE_CODE, error_code
+from server.settings import Settings, settings
 
 _MOVED = (
     "SELECT target, updated_at FROM loom.deployment_moves FINAL "
@@ -17,15 +21,29 @@ _MOVED = (
 )
 
 
-# The command that sets the row `released`: a Lite directory's runs under Lite's settings.
-RELEASE = "loom deployment move --release-source"
-LITE_RELEASE = "loom lite --move --release-source"
+# The command that sets the row `released`; a Lite directory's runs under Lite's settings.
+RELEASE = "`loom deployment move --release-source`"
 
 
-def refusal(target: str, moved_at: Any, release: str = RELEASE) -> str:
+def lite_flags(path: str) -> str:
+    """` --path <dir>` for a Lite data directory other than the default, which a Lite
+    command run without it acts on, else ''."""
+    here = Path(path).expanduser().resolve()
+    default = Path(Settings.model_fields["chdb_path"].default).expanduser().resolve()
+    return "" if here == default else f" --path {shlex.quote(str(here))}"
+
+
+def lite_release(path: str) -> str:
+    """The release of the Lite directory `path`: the Lite package's command, which a pipx or
+    uv install puts on PATH alone, and the `loom` CLI's."""
+    flags = f"--move --release-source{lite_flags(path)}"
+    return f"`clickhouse-loom-lite {flags}` (`loom lite {flags}` with the `loom` CLI)"
+
+
+def refusal(target: str, moved_at: Any, release: str) -> str:
     return (
         f"this deployment moved to {target} at {moved_at}: these stores hold its copy of "
-        f"that time. Point this process at the target's stores, or run `{release}` to serve "
+        f"that time. Point this process at the target's stores, or run {release} to serve "
         "this copy again"
     )
 
@@ -41,7 +59,5 @@ async def moved_refusal(ch: Any) -> str | None:
         raise
     if not row:
         return None
-    from server.settings import settings
-
-    release = LITE_RELEASE if settings.storage == "chdb" else RELEASE
+    release = lite_release(settings.chdb_path) if settings.storage == "chdb" else RELEASE
     return refusal(str(row["target"]), row["updated_at"], release)

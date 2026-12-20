@@ -119,6 +119,7 @@ def _args(action: str, data: Path, port: int = 7777) -> argparse.Namespace:
             "--export, --out, --org, --namespace",
         ),
         (["--restore-cleanup", "--apply"], "--apply, --restore-cleanup"),
+        (["--move", "--release-source"], "--move, --release-source"),
     ],
 )
 def test_a_service_refuses_the_flags_of_a_run_that_serves_nothing(

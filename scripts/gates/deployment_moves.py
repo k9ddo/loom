@@ -808,6 +808,29 @@ def lite(stores: Stores, work: Path) -> None:
     _check(
         dst, exp, {}, ch, took, _lite_token(dst), shape="clickhouse+postgres", secret=key, code=code
     )
+    dst.stop()
+    # The moved directory refuses to serve and names its release on that directory; once
+    # released it serves again, every item as it was (the target thrown away, say).
+    before = src.log.stat().st_size
+    try:
+        src.serve(lite_path=path)
+    except GateFailed:
+        said = src.log.read_text(errors="replace")[before:]
+        if f"clickhouse-loom-lite --move --release-source --path {path.resolve()}" not in said:
+            raise GateFailed(
+                f"the moved Lite directory exited, not naming its release:\n{said[-3000:]}"
+            ) from None
+        print("✓ the moved Lite directory refuses to serve, naming its release on that directory")
+    else:
+        src.stop()
+        raise GateFailed("the moved Lite directory served")
+    print(src.loom("lite", "--move", "--release-source", "--path", str(path))[-500:])
+    src.serve(lite_path=path)
+    try:
+        scenario("verify", src.url, "", "--expect", str(exp))
+    finally:
+        src.stop()
+    print("✓ released, the Lite directory serves every item again")
 
 
 def _lite_token(d: Deployment) -> str:

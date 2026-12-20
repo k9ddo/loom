@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from server import __version__
 from server.auth import authz
-from server.core import pg, pg_profile
+from server.core import moved_away, pg, pg_profile
 from server.core.ch_target import ch_secure
 from server.core.repo_base import _default_client
 from server.identity.api.models_deployment import (
@@ -52,7 +52,7 @@ async def deployment_status(moves_limit: int) -> DeploymentStatusOutput:
         moves=[DeploymentMove(**row) for row in await store.recent(moves_limit, ch=ch)],
         next_moves=[
             DeploymentNextMove(to_shape=m.to_shape, what=m.what, command=m.command)
-            for m in shapes.next_moves(shape)
+            for m in shapes.next_moves(shape, moved_away.lite_flags(settings.chdb_path))
         ],
         bring_in=[
             DeploymentBringIn(what=b.what, command=b.command) for b in shapes.bring_in(shape)

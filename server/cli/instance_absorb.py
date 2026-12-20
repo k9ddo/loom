@@ -648,13 +648,9 @@ class _PgSide:
         from server.cli import move_pg
 
         async def go() -> Any:
-            conn = await move_pg.connect(str(self.dsn), password=self.password)
-            here = await move_pg.connect(self.here)
-            try:
+            pair = move_pg.connected_pair(str(self.dsn), self.here, password=self.password)
+            async with pair as (conn, here):
                 return await work(conn, here)
-            finally:
-                await conn.close()
-                await here.close()
 
         try:
             return asyncio.run(go())

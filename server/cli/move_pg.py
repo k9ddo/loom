@@ -93,6 +93,20 @@ async def connect(dsn: str, *, password: str | None = None) -> Any:
     )
 
 
+@contextlib.asynccontextmanager
+async def connected_pair(
+    first: str, second: str, *, password: str | None = None
+) -> AsyncIterator[tuple[Any, Any]]:
+    """Two connections of the copy's own (`password` for the first), each closed whatever
+    fails: the second's connect, or the first's close."""
+    async with contextlib.AsyncExitStack() as stack:
+        a = await connect(first, password=password)
+        stack.push_async_callback(a.close)
+        b = await connect(second)
+        stack.push_async_callback(b.close)
+        yield a, b
+
+
 async def inventory(conn: Any) -> dict[str, PgTable]:
     """Schema `loom`'s tables, partitions left out (their parent is copied)."""
     rows = await conn.fetch(
@@ -252,8 +266,7 @@ class _Pipe:
 
 
 async def _copy_table(src_dsn: str, dst_dsn: str, table: PgTable, fmt: str) -> tuple[int, int]:
-    src, dst = await connect(src_dsn), await connect(dst_dsn)
-    try:
+    async with connected_pair(src_dsn, dst_dsn) as (src, dst):
         pipe = _Pipe()
         cols = ", ".join(_ident(c) for c in table.columns)
         query = f"SELECT {cols} FROM {_qualified(table.name)}"
@@ -277,9 +290,6 @@ async def _copy_table(src_dsn: str, dst_dsn: str, table: PgTable, fmt: str) -> t
             if table.triggers:
                 await dst.execute(f"ALTER TABLE {_qualified(table.name)} ENABLE TRIGGER USER")
         return int(str(status).rsplit(" ", 1)[-1] or 0), pipe.bytes
-    finally:
-        await src.close()
-        await dst.close()
 
 
 async def _sequences(src: Any, dst: Any) -> int:
@@ -302,8 +312,7 @@ async def copy_all_async(
 ) -> PgReport:
     began = time.monotonic()
     report = PgReport()
-    src, dst = await connect(source_dsn), await connect(target_dsn)
-    try:
+    async with connected_pair(source_dsn, target_dsn) as (src, dst):
         source, target = await inventory(src), await inventory(dst)
         placed = [
             t for t in CELL_TABLES if t in source and await _check(src, source[t], False) != (0, 0)
@@ -347,9 +356,6 @@ async def copy_all_async(
             raise MoveRefused(
                 "the Postgres copy does not match its source: " + ", ".join(mismatched)
             )
-    finally:
-        await src.close()
-        await dst.close()
     report.seconds = time.monotonic() - began
     return report
 

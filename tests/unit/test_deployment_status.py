@@ -40,15 +40,25 @@ def test_the_settings_give_the_shape(storage: str, authority: str, shape: str) -
 
 
 @pytest.mark.parametrize("shape", [shapes.LITE, shapes.CLICKHOUSE, shapes.POSTGRES])
-def test_each_move_open_goes_up_or_sideways_with_a_command_the_cli_takes(shape: str) -> None:
-    moves = shapes.next_moves(shape)
+@pytest.mark.parametrize("path", ["", "/data/team lite"])
+def test_each_move_open_goes_up_or_sideways_with_a_command_the_cli_takes(
+    shape: str, path: str
+) -> None:
+    """A Lite directory moves with the Lite package's command, `loom lite` (which a pipx or
+    uv install of Loom Lite alone puts on PATH), on the directory it serves."""
+    moves = shapes.next_moves(shape, f" --path {shlex.quote(path)}" if path else "")
     assert moves
     parser = _parser()
     for m in moves:
         assert shapes.RANK[m.to_shape] >= shapes.RANK[shape]
         argv = shlex.split(m.command)
-        assert argv[0] == "loom"
-        args = parser.parse_args(argv[1:])
+        if shape == shapes.LITE:
+            assert argv[0] == "clickhouse-loom-lite"
+            args = parser.parse_args(["lite", *argv[1:]])
+            assert args.path == (path or None)
+        else:
+            assert argv[0] == "loom"
+            args = parser.parse_args(argv[1:])
         # A dry run: the person adds --apply once the plan reads right.
         assert args.apply is False
         if shape == shapes.LITE:

@@ -79,12 +79,13 @@ Every command below prints its plan and writes nothing without `--apply`.
 
 ## Loom Lite to a ClickHouse server
 
-Stop Lite, then move its data directory with `loom lite --move`, which runs the move
-under Lite's own settings file and root secret:
+Stop Lite, then move its data directory with `clickhouse-loom-lite --move`
+(`loom lite --move` with the `loom` CLI), which runs the move under Lite's own settings
+file and root secret:
 
 ```bash
 LOOM_MOVE_CH_PASSWORD=... \
-  loom lite --move --to-clickhouse https://default@abc123.us-east-1.aws.clickhouse.cloud --apply
+  clickhouse-loom-lite --move --to-clickhouse https://default@abc123.us-east-1.aws.clickhouse.cloud --apply
 ```
 
 Add `--to-postgres DSN` (or set `LOOM_MOVE_PG_DSN`) to move straight to ClickHouse with
@@ -195,9 +196,10 @@ target was thrown away, say):
 loom deployment move --release-source
 ```
 
-A Loom Lite source is a data directory this process's settings do not name: release it
-with `loom lite --move --release-source` (`clickhouse-loom-lite --move --release-source`),
-with the `--path` Lite runs on, while Lite is stopped.
+A Loom Lite source is released under Lite's own settings, while Lite is stopped:
+`clickhouse-loom-lite --move --release-source` (`loom lite --move --release-source` with
+the `loom` CLI), with the `--path` Lite runs on when it is not the default. Lite's refusal
+and the move's last line name that command with the directory.
 
 A move onto another ClickHouse server or database (`--to-clickhouse`) leaves the users of
 the [SQL surface](../reference/sql-surface.md) behind: they are ClickHouse users of the

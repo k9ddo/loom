@@ -215,8 +215,10 @@ the source's alone. Two fences keep two copies of one deployment from serving at
 - **The source's ClickHouse.** At boot, before Postgres or the migrations, a server whose
   ClickHouse records itself the source of a completed move refuses to start, naming the
   target (`server/core/moved_away.py`). `loom deployment move --release-source` writes
-  `released`; on a Loom Lite directory `loom lite --move --release-source` runs it under
-  Lite's settings, and Lite's refusal names that command.
+  `released`; on a Loom Lite directory `clickhouse-loom-lite --move --release-source`
+  (`loom lite --move --release-source` with the `loom` CLI) runs it under Lite's settings,
+  and Lite's refusal names that command, with `--path` for a directory other than the
+  default.
 - **The authority epoch.** A Postgres copy gives the target's authority record the next
   epoch, in the target ClickHouse first and then the target Postgres. A process pointed at
   the target ClickHouse and the source Postgres (one setting changed, another forgotten)
