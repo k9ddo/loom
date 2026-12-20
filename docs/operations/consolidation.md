@@ -196,7 +196,11 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   records of removals serve restores of the source's own backups, so keep its stores for
   as long as those backups. Grants to the source's SQL users stay behind, since this
   deployment's ClickHouse may hold a user of the same name for someone else: grant each
-  one again here (`loom sql-access grant`).
+  one again here (`loom sql-access grant`). On the source those users go on reading the
+  orgs' rows, which no later erasure here reaches: after an absorb of every org, revoke
+  each with the source's settings (`loom sql-access revoke --user <user>`, which takes its
+  grants there and drops it); with `--org`, deleting the org on the source takes their
+  rows of it.
 - **The audit trail.** Each copied audit row keeps its time and hash; this deployment's
   audit verifier reports the windows they land in as late inserts, not as tampering.
 

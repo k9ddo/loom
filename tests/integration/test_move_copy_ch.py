@@ -3,7 +3,8 @@ unmerged source parts, a collapsing engine keeps the one their block order decid
 last without a version or at a version tie, and `anyLast`. The copy keeps that row too,
 whatever order a read on several threads would deliver the parts in, and its check reads
 the copy with FINAL. The SLI roll-up's database beside the schema is copied with it. An
-absorb's last pass waits on the marks of this build's ledger roll-ups.
+absorb's last pass waits on the marks of this build's ledger roll-ups. The stop check
+names the processes that beat in its window and did not stop.
 
 Databases of their own on the test's ClickHouse stand for the source and the target; each
 is dropped after."""
@@ -325,3 +326,42 @@ def test_a_roll_up_refreshed_before_the_source_s_last_postgres_beat_is_behind(
     beat = int((now + timedelta(hours=1)).timestamp() * 1000)
     views = sorted(view for views in _LEDGER_VIEWS.values() for view in views)
     assert move_ch.unsettled_views(src, db, tel, beat) == views
+
+
+def test_the_stop_check_names_each_process_that_beat_in_the_window_and_did_not_stop(
+    ch_client: Any,
+) -> None:
+    """The processes a move's or an absorb's stop check names on a ClickHouse source: a
+    stopped row and one that beat before the window are not among them."""
+    db = f"it_instances_{uuid.uuid4().hex[:12]}"
+    ch_client.command("CREATE DATABASE {db:Identifier}", parameters={"db": db})
+    try:
+        # This build's columns on a MergeTree: a KeeperMap would share the live table's path.
+        ch_client.command(
+            f"CREATE TABLE `{db}`.instances AS loom.instances "
+            "ENGINE = MergeTree ORDER BY instance_id"
+        )
+        now = ch_client.query("SELECT now64(3)").result_rows[0][0].replace(tzinfo=UTC)
+        ch_client.insert(
+            f"{db}.instances",
+            [
+                ["b", "h2", "blue", "abc", 0, now],
+                ["g", "h1", "green", "abc", 0, now - timedelta(seconds=5)],
+                ["s", "h1", "stopped", "abc", 1, now],
+                ["o", "h3", "stale", "old", 0, now - timedelta(minutes=10)],
+            ],
+            column_names=[
+                "instance_id",
+                "host",
+                "label",
+                "build_commit",
+                "stopped",
+                "heartbeat_at",
+            ],
+        )
+        assert move_ch.live_processes(move_ch.connect(_endpoint(db)), db, 30) == [
+            ("h1", "green", "abc"),
+            ("h2", "blue", "abc"),
+        ]
+    finally:
+        ch_client.command("DROP DATABASE IF EXISTS {db:Identifier} SYNC", parameters={"db": db})

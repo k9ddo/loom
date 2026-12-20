@@ -150,8 +150,8 @@ decodes a row, so no datetime is read in the host's zone.
   the SLI roll-up's included (`move_ch.settle_roll_ups`): until each refreshed past the
   processes' last beat, in the ClickHouse `instances` table or, under the Postgres
   authority, in the source's Postgres (`move_pg.last_beat_ms`). The checks that the
-  source's processes have stopped read both stores the same way
-  (`move_pg.live_processes`).
+  source's processes have stopped read both stores the same way, the move's and the
+  absorb's alike (`move_ch.live_processes`, `move_pg.live_processes`).
 - **Recorded.** Each verified partition is recorded on the target in
   `loom.move_partitions` with the hash of the source part set it was read from. A later run
   of the same move copies only partitions whose part set changed, and drops target

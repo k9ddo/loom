@@ -191,10 +191,13 @@ target was thrown away, say):
 loom deployment move --release-source
 ```
 
-The users of the [SQL surface](../reference/sql-surface.md) are ClickHouse users of the
-source's server, which no table holds: their grants move with the rows, and the users
+A move onto another ClickHouse server or database (`--to-clickhouse`) leaves the users of
+the [SQL surface](../reference/sql-surface.md) behind: they are ClickHouse users of the
+source's server, which no table holds, so their grants move with the rows while the users
 stay on that server, still reading the source's copy, which no later erasure on the
-target reaches. Before the move, `loom sql-access list` on the source names each user
+target reaches. A move that keeps the ClickHouse (`--to-postgres` alone) leaves them
+reading the live database as before, with nothing to do. Before a move to another
+ClickHouse, `loom sql-access list` on the source names each user
 with its views. After it, `loom sql-access revoke --user <user>` with the source's
 settings takes the user's grants there and drops the user, also when the target is on
 the same server, and then
