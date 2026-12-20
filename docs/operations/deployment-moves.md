@@ -195,6 +195,10 @@ target was thrown away, say):
 loom deployment move --release-source
 ```
 
+A Loom Lite source is a data directory this process's settings do not name: release it
+with `loom lite --move --release-source` (`clickhouse-loom-lite --move --release-source`),
+with the `--path` Lite runs on, while Lite is stopped.
+
 A move onto another ClickHouse server or database (`--to-clickhouse`) leaves the users of
 the [SQL surface](../reference/sql-surface.md) behind: they are ClickHouse users of the
 source's server, which no table holds, so their grants move with the rows while the users

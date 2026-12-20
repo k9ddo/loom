@@ -2,8 +2,8 @@
 of the move's time, and a process that served them again would take writes the moved
 deployment never sees. The move records itself in the source's `loom.deployment_moves`
 (role `source`, state `moved`); a boot reads it and refuses, naming where the deployment
-went, until `loom deployment move --release-source` sets the row `released`
-(docs/architecture/deployment-moves.md)."""
+went, until `loom deployment move --release-source` (`loom lite --move --release-source`
+for a Loom Lite directory) sets the row `released` (docs/architecture/deployment-moves.md)."""
 
 from __future__ import annotations
 
@@ -17,11 +17,16 @@ _MOVED = (
 )
 
 
-def refusal(target: str, moved_at: Any) -> str:
+# The command that sets the row `released`: a Lite directory's runs under Lite's settings.
+RELEASE = "loom deployment move --release-source"
+LITE_RELEASE = "loom lite --move --release-source"
+
+
+def refusal(target: str, moved_at: Any, release: str = RELEASE) -> str:
     return (
         f"this deployment moved to {target} at {moved_at}: these stores hold its copy of "
-        "that time. Point this process at the target's stores, or run "
-        "`loom deployment move --release-source` to serve this copy again"
+        f"that time. Point this process at the target's stores, or run `{release}` to serve "
+        "this copy again"
     )
 
 
@@ -34,4 +39,9 @@ async def moved_refusal(ch: Any) -> str | None:
         if error_code(e) == UNKNOWN_TABLE_CODE:
             return None
         raise
-    return refusal(str(row["target"]), row["updated_at"]) if row else None
+    if not row:
+        return None
+    from server.settings import settings
+
+    release = LITE_RELEASE if settings.storage == "chdb" else RELEASE
+    return refusal(str(row["target"]), row["updated_at"], release)

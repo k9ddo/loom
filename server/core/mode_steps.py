@@ -408,8 +408,8 @@ def json_time(at: datetime | None) -> str | None:
 
 async def open_steps(steps: Sequence[str], conn: Any = None) -> list[str]:
     """The steps of `steps` with no passed record, in their order: every one while
-    `loom.mode_step_passes` is not migrated yet. On `conn`, another deployment's Postgres,
-    when given."""
+    `loom.mode_step_passes` is not migrated yet. Read on `conn` when given, else on this
+    process's pool."""
     import asyncpg
 
     if not steps:

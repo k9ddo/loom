@@ -472,6 +472,30 @@ def test_a_partition_a_lightweight_delete_masked_expects_the_rows_a_read_returns
     assert plain.sent == []
 
 
+class _Unhashed:
+    """A source whose hash read raises `error` and whose count() answers 7."""
+
+    def __init__(self, error: str) -> None:
+        self.error = error
+
+    def query(self, sql: str, parameters: dict[str, Any], settings: Any = None) -> Any:
+        if "count()," in sql:
+            raise RuntimeError(self.error)
+        return _Rows([[7]])
+
+
+def test_a_partition_whose_hash_takes_a_type_it_cannot_read_is_counted_alone() -> None:
+    """Only ILLEGAL_TYPE_OF_ARGUMENT (43) leaves a partition counted without its hash: a
+    code that starts with 43 is another error, raised as it is."""
+    t = _table("t", ("k", "UInt64", ""))
+    illegal = "Code: 43. DB::Exception: Illegal type (ILLEGAL_TYPE_OF_ARGUMENT)"
+    counted = move_ch.tally(_Unhashed(illegal), "loom", t, "all", hashed=True)
+    assert counted == move_ch.Tally(7, None)
+    busy = "Code: 439. DB::Exception: Cannot schedule a task (CANNOT_SCHEDULE_TASK)"
+    with pytest.raises(RuntimeError, match="Code: 439"):
+        move_ch.tally(_Unhashed(busy), "loom", t, "all", hashed=True)
+
+
 class _Rows:
     def __init__(self, rows: list[list[Any]]) -> None:
         self.result_rows = rows
@@ -1239,6 +1263,20 @@ def test_the_settings_after_a_move_clear_the_source_s_second_compute(
         assert (line in capsys.readouterr().out.splitlines()) is named
 
 
+def test_the_settings_after_a_move_name_the_release_the_source_takes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A moved source refuses to serve its copy: the release named after a move from a Lite
+    directory runs under Lite, and after a server's under its own settings."""
+    target = _side(dm.CLICKHOUSE, "b")
+    for source, release in (
+        (_side(dm.LITE), "loom lite --move --release-source"),
+        (_side(dm.CLICKHOUSE, "a"), "loom deployment move --release-source"),
+    ):
+        dm._print_next(source, target, dm.steps_for(source, target))
+        assert f"`{release}` lets it serve again" in capsys.readouterr().out
+
+
 def test_a_rerun_after_the_target_recorded_the_move_writes_the_source_s_record_alone(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1296,10 +1334,16 @@ class _Moves:
         return self.answer
 
 
-def test_a_boot_refuses_stores_moved_away_from_and_names_where_they_went() -> None:
+def test_a_boot_refuses_stores_moved_away_from_and_names_where_they_went(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     moved = _Moves({"target": "ClickHouse https://default@new:8443/loom", "updated_at": "now"})
     with pytest.raises(RuntimeError, match="moved to ClickHouse https://default@new:8443/loom"):
         asyncio.run(boot.refuse_moved_away(moved))
+    # The release that lets the copy serve again: a Lite directory's runs under Lite.
+    for storage, release in (("clickhouse", moved_away.RELEASE), ("chdb", moved_away.LITE_RELEASE)):
+        monkeypatch.setattr(settings, "storage", storage)
+        assert f"run `{release}` to serve" in str(asyncio.run(moved_away.moved_refusal(moved)))
     for serving in (_Moves(None), _Moves(Exception("Code: 60. Unknown table"))):
         asyncio.run(boot.refuse_moved_away(serving))
     with pytest.raises(Exception, match="Code: 241"):

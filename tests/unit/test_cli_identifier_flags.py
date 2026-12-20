@@ -36,6 +36,7 @@ EXCEPTIONS = frozenset(
         # A switch that names no source: the deployment's own stores, moved away from,
         # serve again.
         ("loom deployment move", "--release-source"),
+        ("loom lite", "--release-source"),
     }
 )
 

@@ -35,6 +35,7 @@ _SERVICE_REFUSES = {
     "move": "--move",
     "to_clickhouse": "--to-clickhouse",
     "to_postgres": "--to-postgres",
+    "release_source": "--release-source",
     "export": "--export",
     "out": "--out",
     "orgs": "--org",

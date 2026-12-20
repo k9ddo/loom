@@ -61827,6 +61827,7 @@
         "move",
         "to_clickhouse",
         "to_postgres",
+        "release_source",
         "apply",
         "export",
         "out",
@@ -62002,6 +62003,21 @@
        "required": false,
        "help": "With --move: the target Postgres, or set LOOM_MOVE_PG_DSN to keep the password out of the process list",
        "metavar": "DSN"
+      },
+      {
+       "option_strings": [
+        "--release-source"
+       ],
+       "dest": "release_source",
+       "action": "_StoreTrueAction",
+       "default": false,
+       "const": true,
+       "choices": null,
+       "nargs": 0,
+       "type": null,
+       "required": false,
+       "help": "With --move, after a move: let this data directory serve again (the target thrown away, say): `loom deployment move --release-source` under Lite's settings; serves nothing",
+       "metavar": null
       },
       {
        "option_strings": [

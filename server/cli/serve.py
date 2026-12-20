@@ -114,8 +114,11 @@ def _lite_misplaced(args: argparse.Namespace) -> str:
         return "--ephemeral goes without --path, --restore-cleanup, --move and --export"
     if args.apply and not (args.restore_cleanup or args.move):
         return "--apply goes with --restore-cleanup or --move"
-    if (args.to_clickhouse or args.to_postgres) and not args.move:
-        return "--to-clickhouse and --to-postgres go with --move"
+    if (args.to_clickhouse or args.to_postgres or args.release_source) and not args.move:
+        return "--to-clickhouse, --to-postgres and --release-source go with --move"
+    if args.release_source and (args.to_clickhouse or args.to_postgres or args.apply):
+        # A release writes one row in the directory: there is no target and no plan.
+        return "--release-source goes without --to-clickhouse, --to-postgres and --apply"
     if (args.out or args.orgs or args.namespaces) and not args.export:
         return "--out, --org and --namespace go with --export"
     if (args.open or args.ready_file or args.stop_on_stdin_close) and (
@@ -285,6 +288,13 @@ def _add_serve_and_migrate_parsers(sub: Any) -> None:
         metavar="DSN",
         help="With --move: the target Postgres, or set LOOM_MOVE_PG_DSN to keep the "
         "password out of the process list",
+    )
+    p_lite.add_argument(
+        "--release-source",
+        action="store_true",
+        help="With --move, after a move: let this data directory serve again (the target "
+        "thrown away, say): `loom deployment move --release-source` under Lite's settings; "
+        "serves nothing",
     )
     p_lite.add_argument(
         "--apply",

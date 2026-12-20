@@ -477,6 +477,41 @@ def test_the_first_boot_s_open_steps_are_read_on_the_postgres_named() -> None:
     assert asyncio.run(open_mode_steps(half)) == [steps[0], threads_boot.STEP, saved_boot.STEP]
 
 
+def test_an_absorb_reads_each_side_s_first_boot_steps_on_that_side_s_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The source's open steps come from the source's DSN and this deployment's from its
+    own, so the refusal names the side whose step is open."""
+    from server import boot
+    from server.cli import move_pg
+
+    steps = list(boot.MODE_STEPS)
+    conns = {
+        "postgres://loom@there/loom": _StepsConn(set(steps[1:]), threads=True, saved=True),
+        "postgres://here/loom": _StepsConn(set(steps), threads=False, saved=True),
+    }
+
+    class _Closing:
+        def __init__(self, conn: _StepsConn) -> None:
+            self.conn = conn
+
+        async def fetch(self, sql: str, steps: list[str]) -> list[dict[str, str]]:
+            return await self.conn.fetch(sql, steps)
+
+        async def fetchval(self, sql: str) -> bool:
+            return await self.conn.fetchval(sql)
+
+        async def close(self) -> None:
+            pass
+
+    async def connect(dsn: str, password: str | None = None) -> _Closing:
+        return _Closing(conns[dsn])
+
+    monkeypatch.setattr(move_pg, "connect", connect)
+    side = instance_absorb._PgSide("postgres://loom@there/loom", None, "postgres://here/loom")
+    assert side.open_steps() == ([steps[0]], ["threads_copied"])
+
+
 @pytest.mark.parametrize(
     ("there", "here", "words"),
     [

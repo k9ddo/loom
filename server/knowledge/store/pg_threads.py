@@ -595,7 +595,7 @@ async def end_walk(conn: Any) -> None:
 
 async def copy_ended(conn: Any = None) -> bool:
     """Whether the copy of ClickHouse's thread rows has ended; no row is a copy not
-    ended. On `conn`, another deployment's Postgres, when given."""
+    ended. Read on `conn` when given, else on this process's pool."""
     db = pg if conn is None else conn
     return bool(await db.fetchval("SELECT copied_through IS NOT NULL FROM loom.threads_backfill"))
 

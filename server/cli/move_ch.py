@@ -35,6 +35,7 @@ from datetime import UTC, datetime
 from functools import cache, partial
 from typing import Any
 
+from server.core.ch_errors import ILLEGAL_TYPE_OF_ARGUMENT_CODE, error_code
 from server.core.ch_names import SCHEMA, TELEMETRY, NamedClient
 from server.core.schema.staging_tables import codec_settings, staging_ddl
 from server.core.schema.table_rebuild import PRE_SUFFIX, TWIN_SUFFIX
@@ -761,7 +762,7 @@ def tally(
             ).result_rows[0]
             return Tally(int(n), int(h))
         except Exception as e:
-            if "Code: 43" not in str(e) and "ILLEGAL_TYPE" not in str(e):
+            if error_code(e) != ILLEGAL_TYPE_OF_ARGUMENT_CODE:
                 raise
     n = client.query(
         f"SELECT count() FROM {source}{where}", parameters=params, settings=dict(READ_SETTINGS)

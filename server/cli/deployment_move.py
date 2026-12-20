@@ -40,7 +40,7 @@ from typing import Any
 
 from server.cli import move_ch, move_pg
 from server.cli.move_ch import Endpoint, MoveRefused, ServerAddress
-from server.core import ch_errors
+from server.core import ch_errors, moved_away
 from server.identity.domain.deployment_shapes import CLICKHOUSE, LITE, POSTGRES, RANK
 
 # A table or database a store does not hold: it holds none of the rows read there.
@@ -766,9 +766,10 @@ def _print_next(source: Side, target: Side, steps: Steps) -> None:
     else:
         print("  LOOM_JWT_SECRET=<the same root secret as the source>")
     if steps.copy_clickhouse:
+        release = moved_away.LITE_RELEASE if source.shape == LITE else moved_away.RELEASE
         print(
-            "The source keeps its copy, and refuses to serve it from now on: "
-            "`loom deployment move --release-source` lets it serve again."
+            f"The source keeps its copy, and refuses to serve it from now on: `{release}` "
+            "lets it serve again."
         )
     elif steps.copy_postgres:
         print("The source's Postgres keeps its copy; a process pointed at it refuses to start.")

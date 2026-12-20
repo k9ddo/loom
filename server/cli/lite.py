@@ -543,7 +543,10 @@ def move(args: argparse.Namespace) -> int:
     """`loom lite --move`: `loom deployment move` from a stopped Lite's data directory to a
     ClickHouse server, with Postgres beside it or not (docs/operations/deployment-moves.md).
     A dry run unless `--apply`. Nothing is served, and nothing in the directory changes but
-    the record that it moved."""
+    the record that it moved. With `--release-source`, that record is set released, so
+    the directory serves again."""
+    if args.release_source:
+        return _under_lite(args, [["deployment", "move", "--release-source"]])
     if not args.to_clickhouse:
         print("✗ loom lite --move needs --to-clickhouse URL", file=sys.stderr)
         return 2

@@ -215,7 +215,8 @@ the source's alone. Two fences keep two copies of one deployment from serving at
 - **The source's ClickHouse.** At boot, before Postgres or the migrations, a server whose
   ClickHouse records itself the source of a completed move refuses to start, naming the
   target (`server/core/moved_away.py`). `loom deployment move --release-source` writes
-  `released`.
+  `released`; on a Loom Lite directory `loom lite --move --release-source` runs it under
+  Lite's settings, and Lite's refusal names that command.
 - **The authority epoch.** A Postgres copy gives the target's authority record the next
   epoch, in the target ClickHouse first and then the target Postgres. A process pointed at
   the target ClickHouse and the source Postgres (one setting changed, another forgotten)
@@ -460,7 +461,11 @@ instead of replacing:
   namespace with retention of its own, whose rows this deployment's TTLs would expire by
   its defaults until its reconcile installed the source's values. Under the Postgres
   authority that check reads the source's Postgres: its ClickHouse keeps no org retention
-  past the upgrade's copy and mirrors its namespaces a delivery behind. The Postgres copy
+  past the upgrade's copy and mirrors its namespaces a delivery behind. Under that
+  authority it also refuses while a one-time step of the first Postgres-mode boot has not
+  passed on either side (`_check_mode_steps`, the steps `loom`'s commands refuse on): the
+  copy carries the source's Postgres rows as those steps left them, and no step runs again
+  over the copied rows. The Postgres copy
   carries the org's retention row (`org_retention`) with its other settings, and its own
   SCIM tokens (`org_scim_tokens`, hashes, revoked ones too) with its sign-in connection.
 - **Token revocations** (`server/cli/absorb_revocations.py`). `loom.revoked_tokens` has no

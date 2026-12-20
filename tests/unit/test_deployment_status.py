@@ -190,6 +190,12 @@ async def test_with_auth_on_a_token_that_does_not_wield_platform_admin_is_refuse
         (["lite", "--export", "--move"], "separate runs"),
         (["lite", "--to-clickhouse", "https://h"], "go with --move"),
         (["lite", "--export", "--to-postgres", "postgres://h/db"], "go with --move"),
+        (["lite", "--release-source"], "go with --move"),
+        (["lite", "--move", "--release-source", "--apply"], "--release-source goes without"),
+        (
+            ["lite", "--move", "--release-source", "--to-clickhouse", "https://h"],
+            "--release-source goes without",
+        ),
         (["lite", "--apply"], "goes with --restore-cleanup or --move"),
         (["lite", "--export", "--apply"], "goes with --restore-cleanup or --move"),
         (["lite", "--export"], "needs --out DIR"),
@@ -211,3 +217,15 @@ def test_loom_lite_takes_each_mode_s_flags_only_with_that_mode(
     args = _parser().parse_args(argv)
     assert args.func(args) == 2
     assert said in capsys.readouterr().err
+
+
+def test_loom_lite_releases_a_moved_directory_under_lite(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A moved Lite directory is one this process's settings do not name: its release runs
+    `loom deployment move --release-source` under Lite's settings, on that directory."""
+    from server.cli import lite
+
+    ran: list[list[list[str]]] = []
+    monkeypatch.setattr(lite, "_under_lite", lambda args, steps: ran.append(steps) or 0)
+    args = _parser().parse_args(["lite", "--move", "--release-source"])
+    assert args.func(args) == 0
+    assert ran == [[["deployment", "move", "--release-source"]]]

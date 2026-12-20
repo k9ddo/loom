@@ -399,8 +399,8 @@ async def check_mode_steps() -> None:
 
 async def open_mode_steps(conn: Any = None) -> list[str]:
     """The first boot's one-time steps that have not passed, then the thread copy's and the
-    saved-message copy's names while each has not ended; on `conn`, another deployment's
-    Postgres, when given (an absorb's source)."""
+    saved-message copy's names while each has not ended; read on `conn` when given (an
+    absorb reads both sides'), else on this process's pool."""
     from server import boot
     from server.core import mode_steps
     from server.knowledge.app import saved_boot, threads_boot
