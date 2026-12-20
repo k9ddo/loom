@@ -571,7 +571,8 @@ With neither the option nor the variable, the first start of a new data director
 from a terminal asks when Ollama answers on `localhost:11434`, no LLM is chosen and Lite
 reads the data directory's `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A
 "no" writes nothing, and a start without a terminal, such as the user service or the
-SDK's, never asks; nor does a start run in the background of a shell (`&`).
+SDK's, never asks; nor does a start run in the background of a shell (`&`), an
+ephemeral start (`--ephemeral`) or a start with `--stop-on-stdin-close`.
 
 Lite's server runs on the machine, so its preset sets
 `LOOM_LOCAL_LLM_BASE_URL=http://localhost:11434/v1` and adds no

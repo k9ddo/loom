@@ -9,13 +9,14 @@ a time runs on a data directory. Before it takes the lock, it writes the local-L
 preset (`server.cli.local_llm_preset`) into the directory's `SETTINGS_FILE` when
 `--local-llm ollama` asks; on the first start of a new directory with no LLM chosen,
 when `LOOM_LOCAL_MODELS=ollama` asks or, on a terminal that finds Ollama answering, the
-person says yes. Before the server starts, the data directory gets its secret
-(`SECRET_FILE`) and the local embedding model is fetched once. While the server serves,
-`RUNNING_FILE` names it, so a second `loom lite` or `loom.lite.start()` on the same
-directory finds it. `--ready-file` names a second copy of it, for a start whose
-directory the caller does not know: `--ephemeral` serves a new temporary directory, on
-a free port unless one is named, and removes it on the way out. `--stop-on-stdin-close`
-ties a start to the caller that holds a pipe to it.
+person says yes; an ephemeral start, and one that stops on stdin close, never ask.
+Before the server starts, the data directory gets its secret (`SECRET_FILE`) and the
+local embedding model is fetched once. While the server serves, `RUNNING_FILE` names
+it, so a second `loom lite` or `loom.lite.start()` on the same directory finds it.
+`--ready-file` names a second copy of it, for a start whose directory the caller does
+not know: `--ephemeral` serves a new temporary directory, on a free port unless one is
+named, and removes it on the way out. `--stop-on-stdin-close` ties a start to the
+caller that holds a pipe to it.
 """
 
 from __future__ import annotations
@@ -718,10 +719,14 @@ def _llm_kept(settings: Any, env_file: str | None, data: Path) -> str | None:
     return None
 
 
-def _offered_local_llm() -> bool:
+def _offered_local_llm(args: argparse.Namespace) -> bool:
     """Whether the person takes the local-LLM preset, asked only on a terminal while
     Ollama answers. Enter or an answer starting with y takes it, the blanks around it
-    dropped as install.sh's `read` drops them; end of input declines."""
+    dropped as install.sh's `read` drops them; end of input declines. Never asked of an
+    ephemeral start, whose answer would go with its directory and be asked again at the
+    next, or of one that stops on stdin close, whose standard input is its caller's."""
+    if getattr(args, "ephemeral", False) or getattr(args, "stop_on_stdin_close", False):
+        return False
     if not _on_terminal() or not local_llm_preset.ollama_answers():
         return False
     try:
@@ -824,7 +829,7 @@ def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | No
             file=sys.stderr,
         )
         return None
-    if not choice and not _offered_local_llm():
+    if not choice and not _offered_local_llm(args):
         return False
     return _write_local_llm(data, target)
 

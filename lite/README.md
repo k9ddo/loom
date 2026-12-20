@@ -183,7 +183,7 @@ start with the option.
 
 The first start of a new data directory, run from a terminal, asks when Ollama is
 running and no LLM is set; a start from the SDK, the user service or the background of
-a shell never asks, nor does `--local-llm off`.
+a shell never asks, nor does `--local-llm off`, `--ephemeral` or `--stop-on-stdin-close`.
 
 Run Ollama with `OLLAMA_CONTEXT_LENGTH=32768`, since extraction prompts are longer than
 its default window. Ask AI keeps `qwen3:8b`, so Ollama loads both models, about 18 GB

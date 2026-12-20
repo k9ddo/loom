@@ -28,7 +28,7 @@ from server.core.llm_provider import DEFAULT_MODEL_BY_PROVIDER, KEY_ENV_BY_PROVI
 from server.core.paths import REPO_ROOT
 from server.settings import Settings
 from server.settings.catalog import url_host
-from tests.unit.test_lite_launcher import _UP, _lite
+from tests.unit.test_lite_launcher import _EPHEMERAL, _PIPED, _UP, _ephemeral, _lite, _stdin
 
 LITE_PRESET = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL)
 MODEL = DEFAULT_MODEL_BY_PROVIDER["local"]
@@ -736,6 +736,32 @@ def test_no_one_is_asked_without_a_terminal_a_new_directory_ollama_or_with_an_ll
     _, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env, ollama=case != "no ollama")
     assert code == 0 and asked == []
     assert (data / lite.SETTINGS_FILE).read_text() == before
+
+
+@pytest.mark.parametrize(
+    ("flags", "asks"),
+    [({}, True), (_EPHEMERAL, False), (_PIPED, False), (_EPHEMERAL | _PIPED, False)],
+    ids=["foreground", "ephemeral", "stop on stdin close", "both"],
+)
+def test_an_ephemeral_start_or_one_that_stops_on_stdin_close_is_never_asked(
+    monkeypatch: pytest.MonkeyPatch,
+    data: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    flags: dict[str, Any],
+    asks: bool,
+) -> None:
+    """On a terminal, with Ollama answering and no LLM chosen. An ephemeral start's
+    answer would go with its directory; the standard input of a start that stops on
+    stdin close is its caller's stop request, which a question must not read."""
+    asked = _on_terminal(monkeypatch, "y")
+    _stdin(monkeypatch, lambda: False)
+    if flags.get("ephemeral"):
+        data = _ephemeral(monkeypatch, tmp_path)
+    started, _, code = _lite(monkeypatch, data, health=[None, _UP], ollama=True, flags=flags)
+    assert code == 0 and len(started) == 2
+    assert asked == ([local_llm_preset.OFFER.format(model=MODEL)] if asks else [])
+    assert (local_llm_preset.CHOSEN.format(model=MODEL) in capsys.readouterr().out) is asks
 
 
 class _Tty:

@@ -140,7 +140,10 @@ can stop both when it receives Ctrl-C.
     reads the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A
     decline, or the end of input, writes nothing. The user service and
     `loom.lite.start` have no terminal and are never asked. On Unix neither is a start
-    outside the terminal's foreground process group, which a read would stop.
+    outside the terminal's foreground process group, which a read would stop. An
+    ephemeral start is never asked either: its answer would go with its directory, so
+    every start would ask again. Nor is a start with `--stop-on-stdin-close`, whose
+    standard input is its caller's stop request, even on a terminal.
   - **The environment's LLM.** A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` the environment
     sets to another LLM wins over `loom.env`. That a name spelled in another letter case
     wins too follows the server's current load order, not a design. With the variable,

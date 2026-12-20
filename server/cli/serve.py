@@ -258,7 +258,7 @@ def _add_serve_and_migrate_parsers(sub: Any) -> None:
         "start of a new data directory with no LLM chosen: no LOOM_LLM_PROVIDER, "
         "non-empty LOOM_LLM_MODEL, OPENAI_API_KEY or ANTHROPIC_API_KEY set, since a key "
         "alone chooses its provider; unset, that start asks on a terminal when Ollama "
-        "answers)",
+        "answers, unless --ephemeral or --stop-on-stdin-close)",
     )
     p_lite.set_defaults(func=_cmd_lite)
     _add_lite_service(p_lite)
