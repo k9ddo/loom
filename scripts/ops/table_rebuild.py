@@ -730,14 +730,11 @@ class Rebuild:
         flags += " --history-checked" if history_checked or self.a.history_checked else ""
         return f"`python -P -m scripts.ops.table_rebuild --table {self.t} --rollback{flags} --yes`"
 
-    def merges_start(self) -> list[str]:
-        """The statement that starts the live table's merges, which a rollback could not
-        start, or none: a delete the old table took while they were stopped runs only then."""
-        return [f"SYSTEM START MERGES loom.{self.t}"] if self.merges_failed else []
-
     def started_merges(self) -> str:
-        """`merges_start` as the first clause of a next step, or ''."""
-        return "".join(f"run `{m}`; " for m in self.merges_start())
+        """The start of the live table's merges, which a rollback could not start, as the
+        first clause of a next step, or '': a delete the old table took while they were
+        stopped runs only then."""
+        return f"run `SYSTEM START MERGES loom.{self.t}`; " if self.merges_failed else ""
 
     def sample(self, name: str) -> list[Row]:
         key = ", ".join(self.compared)
@@ -1375,7 +1372,9 @@ class Rebuild:
         if self.merges_failed:
             # A delete the old table took while its merges were stopped runs only once they
             # start: until then its rows stay readable.
-            self.next_step = f"run `{self.merges_start()[0]}`, then {self.resume(since, True)}"
+            self.next_step = (
+                f"run `SYSTEM START MERGES loom.{self.t}`, then {self.resume(since, True)}"
+            )
             log(
                 f"POSTCONDITION FAILED: the merges of loom.{self.t} did not start "
                 f"({self.merges_failed})"

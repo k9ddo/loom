@@ -253,11 +253,11 @@ exchange; the rollback refuses (exit 3) or stops (exit 6) while one ran on a sin
 and a run that finds the table swapped, after one interrupted past its exchange, runs the
 steps again, if any, and makes the same check. Each names the statements to run. The checks
 read `system.mutations`, which keeps a table's last `finished_mutations_to_keep` finished
-mutations. While a listing may be cut, the rollback refuses until `--history-checked`,
-after which its checks no longer look for a cut; the resume's first check refuses, until
-the same flag, on a cut of the old table's listing, or of the live table's on a table with
-steps; and the swap or a later check of the resume stops (exit 6), naming what to check or
-run by hand. Step 2 of the
+mutations. While a listing may be cut, the rollback's first check refuses (exit 3) and a
+later one stops it (exit 6) until `--history-checked`, after which its checks no longer look
+for a cut; the resume's first check refuses, until the same flag, on a cut of the old
+table's listing, or of the live table's on a table with steps; and the swap or a later check
+of the resume stops (exit 6), naming what to check or run by hand. Step 2 of the
 [upgrade procedure](../operations/upgrades.md#upgrade-procedure) gives each case, its
 refusal and what to run, as `python -P -m scripts.ops.table_rebuild --help` does.
 
