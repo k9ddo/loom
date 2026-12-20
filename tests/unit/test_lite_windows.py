@@ -544,7 +544,7 @@ def test_sign_in_runs_the_local_llm_step_with_no_option_and_no_stdin(
     stdin, so the step reads LOOM_LOCAL_MODELS alone and never asks."""
     config = service._Config(tmp_path / "store", lite._free_port())
     write_private(manager.path, manager.definition(config))
-    preset = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL)
+    preset = local_llm_preset.lite_preset()
     for name in ("LOOM_ENV_FILE", "LOOM_LLM_PROVIDER", "LOOM_LLM_MODEL", "LOOM_JWT_SECRET"):
         monkeypatch.delenv(name, raising=False)
     for name in (*KEY_ENV_BY_PROVIDER.values(), *preset):

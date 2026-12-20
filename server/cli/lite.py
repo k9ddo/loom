@@ -652,7 +652,7 @@ def _local_chosen(settings: Any, env_file: str | None) -> bool:
     either place, runs without the preset's other lines."""
     if settings.llm_provider != "local":
         return False
-    keys = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL)
+    keys = local_llm_preset.lite_preset()
     # The settings read a key in any letter case, the later spelling winning, and the
     # environment's over the file's.
     read = {key.upper(): value for key, value in _file_values(env_file).items()}
@@ -685,7 +685,7 @@ def _reads_as_preset(key: str, value: str) -> bool:
     from server.core.llm_provider import resolve_llm_provider
     from server.settings import Settings
 
-    values = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL)
+    values = local_llm_preset.lite_preset()
 
     def runs(pair: dict[str, str]) -> tuple[str, str]:
         resolved = resolve_llm_provider(pair["LOOM_LLM_PROVIDER"], pair["LOOM_LLM_MODEL"])
@@ -774,7 +774,7 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
     # directory it is written in, which a symlink can put outside the data directory.
     for directory in dict.fromkeys((data, path.parent)):
         _check_private(directory)
-    values = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL)
+    values = local_llm_preset.lite_preset()
     try:
         with path.open(encoding="utf-8", newline="") as f:
             old = f.read()
@@ -857,7 +857,7 @@ def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | No
         # The option refuses here whatever that place holds; a start without it reads them.
         if flag:
             there += " and start without the `--local-llm` option"
-        lines = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL).items()
+        lines = local_llm_preset.lite_preset().items()
         print(
             f"✗ {elsewhere}: unset LOOM_ENV_FILE, or set these lines {there}:\n"
             + "\n".join(f"  {k}={v}" for k, v in lines),

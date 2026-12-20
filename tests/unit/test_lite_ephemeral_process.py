@@ -668,7 +668,7 @@ def test_an_ephemeral_lite_on_the_local_llm_takes_the_preset_for_that_run_alone(
     Lite made, its server reads it there, and it goes with the directory."""
     from dotenv import dotenv_values
 
-    from server.cli.local_llm_preset import LITE_BASE_URL, PULL, model, preset
+    from server.cli.local_llm_preset import PULL, lite_preset, model
 
     run = _Run(tmp_path)
     del run.env["LOOM_ENV_FILE"]  # Lite writes the preset into its own directory's file
@@ -680,7 +680,7 @@ def test_an_ephemeral_lite_on_the_local_llm_takes_the_preset_for_that_run_alone(
         (data,) = run.directories()
         assert data == Path(known["path"]) and _answers(known["url"])
         settings_file = data.resolve() / "loom.env"
-        assert dotenv_values(settings_file) == preset(LITE_BASE_URL)
+        assert dotenv_values(settings_file) == lite_preset()
         (output,) = run.tmp.glob("loom-lite-sdk-*/lite.log")
         # The banner ends with a flush, after the ready file is written.
         said = run.until("no banner", lambda: "Ctrl-C" in (t := output.read_text()) and t, holder)

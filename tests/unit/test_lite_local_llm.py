@@ -32,7 +32,7 @@ from server.settings import Settings
 from server.settings.catalog import url_host
 from tests.unit.test_lite_launcher import _EPHEMERAL, _PIPED, _UP, _ephemeral, _lite, _stdin
 
-LITE_PRESET = local_llm_preset.preset(local_llm_preset.LITE_BASE_URL)
+LITE_PRESET = local_llm_preset.lite_preset()
 MODEL = DEFAULT_MODEL_BY_PROVIDER["local"]
 
 
@@ -76,6 +76,7 @@ def test_the_preset_names_settings_and_follows_the_default_local_model(
     assert LITE_PRESET["LOOM_LLM_MODEL"] == MODEL
     monkeypatch.setitem(DEFAULT_MODEL_BY_PROVIDER, "local", "another:1b")
     assert local_llm_preset.preset("http://h/v1")["LOOM_LLM_MODEL"] == "another:1b"
+    assert local_llm_preset.lite_preset()["LOOM_LLM_MODEL"] == "another:1b"
 
 
 def test_lite_loads_the_preset_from_its_settings_file(

@@ -89,6 +89,12 @@ def preset(base_url: str) -> dict[str, str]:
     }
 
 
+def lite_preset() -> dict[str, str]:
+    """The preset Lite writes, for Ollama on loopback: a call, so its model follows the
+    default as `model()` does."""
+    return preset(LITE_BASE_URL)
+
+
 def _ending(line: str) -> str:
     return line[len(line.rstrip("\r\n")) :]
 
