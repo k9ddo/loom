@@ -253,8 +253,9 @@ async def held_bots(conn: Any, orgs: list[str]) -> list[str]:
 
 async def _hold_bot_saves(conn: Any, orgs: list[str]) -> None:
     """Hold off bot saves on this Postgres until the copy commits, and refuse a name both
-    `orgs` and another org now hold. A save takes no lock here (`pg_machines.save`), so
-    another org may have saved a name this copy brought since `held_bots` read; a name is
+    `orgs` and another org now hold: another org may have saved a name this copy brought
+    since `held_bots` read. A save waiting on this lock reads the bots the copy landed once
+    it commits, and refuses a name another org holds then (`pg_machines.save`), so a name is
     one org's at a time. Reads go on: the lock holds off only writes of the table."""
     table = move_pg._qualified(BOTS)
     await conn.execute(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE")
@@ -682,8 +683,6 @@ async def absorb_postgres(
                     raise MoveRefused(
                         "the Postgres copy does not match its source: " + ", ".join(mismatched)
                     )
-                if BOTS in names:
-                    await _hold_bot_saves(dst, orgs)
                 await dst.execute(
                     "INSERT INTO loom.absorb_copies (absorb_id, orgs, held_bots, tallies) "
                     "VALUES ($1, $2, $3, $4::jsonb)",
@@ -695,6 +694,8 @@ async def absorb_postgres(
                 if relocation is not None:
                     await asyncio.to_thread(relocation.landed)
                 report.sequences = await _raise_sequences(src, dst)
+                if BOTS in names:  # late, as bot saves wait on it to the commit
+                    await _hold_bot_saves(dst, orgs)
                 # Last, as it holds the revocation counter until the commit.
                 report.revocations = await absorb_revocations_pg.carry(src, dst, orgs, bots)
         finally:

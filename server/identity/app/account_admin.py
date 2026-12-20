@@ -736,9 +736,9 @@ async def _save_checked(
     name, org = bot["name"], bot["org"]
     saving = saved = False
 
-    async def save() -> None:
+    async def save(replaces: str | None) -> None:
         nonlocal saved
-        await machines.save(bot, by=by, active=True)
+        await machines.save(bot, by=by, active=True, replaces=replaces)
         saved = True
 
     try:
@@ -769,11 +769,12 @@ async def _save_checked(
             if bot["issuer"]:
                 await _refuse_shared_tokens(bot, may_name)
             saving = True
-            await to_its_end_within_claims(save(), name=f"bot-save {name}")
+            replaces = existing["org"] if existing else None
+            await to_its_end_within_claims(save(replaces), name=f"bot-save {name}")
     except BaseException as e:  # a cancellation too
         if saved and isinstance(e, Exception):  # only the bound ran out once the save answered
             return existing
-        if not saving:
+        if not saving or isinstance(e, machines.Moved):  # a Moved save wrote nothing
             raise
         tokens_left = False
         try:

@@ -258,7 +258,9 @@ def test_a_replace_whose_cutoff_waits_on_another_revocation_hands_back_its_key(
     async def get(name: str, *, active_only: bool = True) -> Any:
         return bots.get(name)
 
-    async def save(m: machines.Machine, *, by: str, active: bool = True) -> None:
+    async def save(
+        m: machines.Machine, *, by: str, active: bool = True, replaces: str | None = None
+    ) -> None:
         bots[m["name"]] = dict(m)
 
     async def busy(subject: str, **kw: Any) -> None:

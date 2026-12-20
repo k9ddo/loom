@@ -74,7 +74,9 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def get(name: str, *, active_only: bool = True, ch: Any = None) -> Any:
         return state["bots"].get(name)
 
-    async def save(bot: machines.Machine, *, by: str, active: bool = True, ch: Any = None) -> None:
+    async def save(
+        bot: machines.Machine, *, by: str, active: bool = True, ch: Any = None, **_: Any
+    ) -> None:
         state["bots"][bot["name"]] = {**bot, "updated_by": by}
 
     async def listed() -> list[dict[str, Any]]:

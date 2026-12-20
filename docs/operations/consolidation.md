@@ -194,7 +194,9 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   people sign in here again, and agents and bots take new tokens here. A bot whose name
   another org's bot holds here, or one that wields `platform_admin`, stays behind. Under
   the Postgres authority a name another org's bot takes here while the copy runs refuses
-  the copy, which a rerun leaves out, and bot saves here wait for the copy's commit. Crawl
+  the copy, which a rerun leaves out. Bot saves here wait for the copy's commit, for at
+  most their statement timeout, and one that waited for a name the copy brought answers
+  "moved to another org; send this again". Crawl
   approvals are cleared, so each crawled source is approved again. Caches, leases, the
   source's own move records and its governance outbox stay behind too: the outbox's
   records of removals serve restores of the source's own backups, so keep its stores for

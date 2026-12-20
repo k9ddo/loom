@@ -2,9 +2,9 @@
 migrated from empty: a repository token, a document source's credential and webhook secret
 and a push source's secret land sealed under this deployment's root, a source's crawl
 approval is cleared, the org's repositories are marked changed under this deployment's
-sequence, a machine identity whose name another org holds here stays behind, and one
-another org saved here while the copy ran refuses its commit, and the org's
-grants, groups with their members and collection tree land in this deployment's heads as
+sequence, a machine identity whose name another org holds here stays behind, one
+another org saved here while the copy ran refuses its commit, and a save that waited on the
+copy refuses a name the copy brought; the org's grants, groups with their members and collection tree land in this deployment's heads as
 the source held them, revoked, pending and deleted rows too; the token revocations of the
 org and its bots land past this deployment's revocation counter; a value
 the source's root does not open refuses the copy and leaves nothing of it; a run that
@@ -15,6 +15,7 @@ side, once the source wrote since; and rows of the org that no absorb copy wrote
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -566,8 +567,8 @@ async def test_a_copy_an_earlier_run_committed_is_taken_or_refused_and_never_del
 async def test_a_bot_name_another_org_saved_while_the_copy_ran_refuses_its_commit(
     pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The names other orgs hold here are read before the copy, and a bot save takes no lock:
-    a name another org saved after that read refuses the commit, which leaves nothing of the
+    """The names other orgs hold here are read before the copy: a name another org saved
+    after that read, before the copy's lock, refuses the commit, which leaves nothing of the
     copy, and a rerun leaves the name out."""
     source, target = pair
     await _seed(source, SOURCE_ROOT)
@@ -597,6 +598,73 @@ async def test_a_bot_name_another_org_saved_while_the_copy_ran_refuses_its_commi
     await absorb_postgres(source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB)
     bots = await _fetch(target, "SELECT org, name FROM loom.machine_identities ORDER BY org, name")
     assert [tuple(b) for b in bots] == [(ORG, "deploy-bot"), ("other", "ci-bot")]
+
+
+async def test_a_bot_save_that_waited_on_the_copy_refuses_a_name_it_brought(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A save of another org's bot that read the name in no org before the copy committed
+    waits on the copy's lock, then finds the name in the absorbed org and writes nothing:
+    the absorbed bot is neither deleted nor joined by a second row of its name."""
+    from server.auth import pg_machines
+    from server.core import mode_steps, pg
+
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    await pg.close_pool()
+    monkeypatch.setattr(settings, "storage_authority", "postgres")
+    monkeypatch.setattr(settings, "pg_dsn", target)
+    monkeypatch.setattr(pg, "_expected", None)
+    monkeypatch.setattr(mode_steps, "_passed", {pg_machines.STEP})
+    row = {
+        "org": "other",
+        "name": "deploy-bot",
+        "ns_roles": [("team", "writer")],
+        "public_keys": "",
+        "issuer": "",
+        "audience": "",
+        "claims": {},
+        "active": 1,
+        "updated_by": "cli:test",
+        "updated_at": datetime.now(UTC),
+        "agent_claim": "",
+        "jwks_uri": "",
+        "max_token_s": 3600,
+        "max_agents": 1000,
+        "platform_admin": 0,
+        "max_access_token_s": 3600,
+    }
+    hold = consolidate_pg._hold_bot_saves
+    saves: list[asyncio.Task[bool]] = []
+
+    async def save_while_held(conn: Any, orgs: list[str]) -> None:
+        await hold(conn, orgs)
+        saves.append(asyncio.create_task(pg_machines.save(row)))
+        for _ in range(200):
+            (waiting,) = await _fetch(
+                target,
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND wait_event_type = 'Lock'",
+            )
+            if waiting[0]:
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError("the save never waited on the copy's lock")
+
+    monkeypatch.setattr(consolidate_pg, "_hold_bot_saves", save_while_held)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    try:
+        await absorb_postgres(
+            source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+        )
+        assert await saves[0] is False
+    finally:
+        for task in saves:
+            task.cancel()
+        await pg.close_pool()
+    bots = await _fetch(target, "SELECT org, name FROM loom.machine_identities ORDER BY org, name")
+    assert [tuple(b) for b in bots] == [(ORG, "ci-bot"), (ORG, "deploy-bot")]
 
 
 async def test_a_rerun_compares_only_the_bots_the_copy_brought(

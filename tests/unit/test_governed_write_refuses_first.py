@@ -397,7 +397,7 @@ async def _save_bot(updated_by: str, ch: Any = None) -> None:
 async def test_a_bot(postgres: Log, monkeypatch: pytest.MonkeyPatch) -> None:
     _stored(monkeypatch, {**_bot("admin"), "active": 1})
     await _refused(postgres, _save_bot(NUL))
-    _head(monkeypatch, postgres, pg_machines, "save")
+    _head(monkeypatch, postgres, pg_machines, "save", True)
     await _save_bot("admin")
     assert postgres == [
         ("journal", "loom.machine_identities"),

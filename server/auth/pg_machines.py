@@ -1,6 +1,7 @@
 """Bots and workload trusts under the Postgres authority (`server.auth.machines`):
 `loom.machine_identities` holds a row per (org, name), and a name is held in one org at a
-time, as a save deletes its row in any other org in the same transaction. Read by name on
+time: a save that moves a bot deletes its row in the org it moves from, in the same
+transaction, and a save refuses a name another org holds. Read by name on
 every proof, by issuer on an exchange that names no client, by (org, namespace) when a
 namespace is released, and copied from ClickHouse at the upgrade's boot. Every function but
 the copy's refuses until the step that copies the table has passed (`mode_steps.ready`)."""
@@ -141,24 +142,38 @@ def refuse(row: dict[str, Any]) -> dict[str, Any]:
     return stored
 
 
-async def save(row: dict[str, Any]) -> None:
-    """Write bot `row` in place under (org, name), after deleting the name's row in any
-    other org: a replace that moves a bot leaves one row. Called under the name's claim."""
+async def save(row: dict[str, Any], *, replaces: str | None = None) -> bool:
+    """Write bot `row` in place under (org, name), after deleting the name's row in org
+    `replaces`, the one the caller read: a replace that moves a bot leaves one row. False,
+    writing nothing, when another org holds the name: an absorb landed it since the caller
+    read. Called under the name's claim."""
     await mode_steps.ready(STEP)
     stored = refuse(row)
     updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in COLUMNS[2:])
     async with pg.transaction() as conn:
-        await conn.execute(
-            "DELETE FROM loom.machine_identities WHERE name = $1 AND org <> $2",
+        # A statement of its own, so it waits out an absorb's lock to its commit and the
+        # read below sees the bots that absorb landed.
+        await conn.execute("LOCK TABLE loom.machine_identities IN ROW EXCLUSIVE MODE")
+        others = await conn.fetch(
+            "SELECT DISTINCT org FROM loom.machine_identities WHERE name = $1 AND org <> $2",
             row["name"],
             row["org"],
         )
+        if any(r["org"] != replaces for r in others):
+            return False
+        if others:
+            await conn.execute(
+                "DELETE FROM loom.machine_identities WHERE name = $1 AND org = $2",
+                row["name"],
+                replaces,
+            )
         await conn.execute(
             f"INSERT INTO loom.machine_identities ({', '.join(COLUMNS)}) "
             f"VALUES ({', '.join(f'${i}' for i in range(1, len(COLUMNS) + 1))}) "
             f"ON CONFLICT (org, name) DO UPDATE SET {updates}",
             *[stored[c] for c in COLUMNS],
         )
+    return True
 
 
 async def export_rows(orgs: list[str]) -> AsyncIterator[dict[str, Any]]:
