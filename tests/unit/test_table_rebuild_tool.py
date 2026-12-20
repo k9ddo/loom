@@ -858,6 +858,69 @@ def test_a_delete_around_the_exchange_that_the_live_table_lacks_stops_the_run(
     assert step.endswith("take this step before one runs")
 
 
+@pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
+def test_a_swap_whose_live_listing_may_be_cut_names_what_to_check_by_hand(
+    stepped: bool, tmp_path: Path, capsys: Any
+) -> None:
+    """The swapping run reads the live table's listing after its exchange too. Once that
+    may be cut, a delete the old table took that it does not name is named to run only if
+    the live table took no such statement, unless the steps brought back its rows (the old
+    table had not finished it); and the run again by hand of each delete the live table
+    took since the exchange that the listing no longer names follows what it names."""
+    old, live = [(_ERASED, 0 if stepped else 1)], [("(MATERIALIZE INDEX i)", 1)]
+    if stepped:
+        name = "edges"
+        ch = _ErasedAtExchange(
+            old, live, live=name, cols=EDGES_COLS, edges=_table(tr.Layout("k", ""), 5)
+        )
+        ch.keep = 1
+        assert tool.main([*_stepped(tmp_path), "--yes"], ch=ch) == tool.TOUCHED
+    else:
+        name = "code_test_facets"
+        ch = _ErasedAtExchange(old, live, code_test_facets=_table(OLD, 5))
+        ch.keep = 1
+        assert _run(ch, "--yes") == tool.TOUCHED
+    out = capsys.readouterr().out
+    assert f"loom.{name}'s listing may not name each delete or update it took since" in out
+    step = _next(out)
+    assert re.findall(r"run `([^`]+)`", step) == (
+        [f"ALTER TABLE loom.{name} {_RAN}"] if stepped else []
+    )
+    asked = f"(it took one when {tool._TAKEN}): `ALTER TABLE loom.{name} {_RAN}`{tool._AGAIN}; "
+    assert (asked in step) is not stepped
+    late = (
+        f"`system.mutations` may have dropped a delete or update loom.{name} took since "
+        f"{tool._EXCHANGED_AT}, which ran before the rows the post-swap copies or the steps "
+        f"brought: run again on loom.{name} each one this `next:` line does not name "
+        f"({tool._QUERY_LOG}){tool._AGAIN}; "
+    )
+    assert late in step
+
+
+def test_a_delete_the_old_table_finishes_while_the_steps_run_is_named_to_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """The steps bring back the rows of a delete the old table had not finished when they
+    began, even if it finishes as they run (its merges stop at the exchange, unless that
+    stop failed): with the live listing cut, it is named to run, not only if the live
+    table lacks it."""
+    ch, argv = _swapped_edges(tmp_path)
+    ch.t["edges_pre_rebuild"]["mutations"] = [(_ERASED, 0)]
+    ch.t["edges"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
+    ch.keep = 1
+    real = tool.Rebuild.run_steps
+
+    def run_steps(job: tool.Rebuild, src: str) -> None:
+        real(job, src)
+        ch.t["edges_pre_rebuild"]["mutations"] = [(_ERASED, 1)]
+
+    monkeypatch.setattr(tool.Rebuild, "run_steps", run_steps)
+    assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.TOUCHED
+    step = _next(capsys.readouterr().out)
+    assert re.findall(r"run `([^`]+)`", step) == [f"ALTER TABLE loom.edges {_RAN}"]
+    assert "each of these it did not take" not in step
+
+
 def test_a_lightweight_update_at_the_exchange_stops_the_run(capsys: Any) -> None:
     """A lightweight update shows only as a patch part, on the old table between the last
     check and the exchange, or on the live table before the post-swap copies: the run stops
@@ -1331,7 +1394,7 @@ def test_a_cut_live_listing_names_an_old_table_s_delete_only_if_the_live_table_l
     assert named == ([f"ALTER TABLE loom.{live} {_RAN}"] if stepped else [])
     asked = (
         f"run on loom.{live} each of these it did not take, which its listing may no longer "
-        f"name ({tool._QUERY_LOG}): "
+        f"name (it took one when {tool._TAKEN}): "
         + ", ".join(f"`ALTER TABLE loom.{live} {b}`" for b in unsure)
         + f"{tool._AGAIN}; "
     )

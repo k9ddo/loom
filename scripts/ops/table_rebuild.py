@@ -67,7 +67,10 @@ and stops. The steps of a rebuild:
    copies and steps brought, the run stops (exit 6), its `next:` line naming
    each statement to run on the live table, and a lightweight update as one to
    run again by hand. An org deletion reaches both tables under a tag of its own
-   on each, so one in that window is named too.
+   on each, so one in that window is named too. With the live table's listing
+   cut, as the resume below reads it, the step names the run again by hand of
+   each live delete it no longer names, and an old-table delete the listing
+   does not name only to run if the live table took no such statement.
 7. Check the result: the live table has the target layout and the rollback
    copy exists with the same columns.
 
@@ -92,18 +95,18 @@ deletes are checked by hand from the times on the swapping run's `swap:` line,
 and with a cut listing on the understanding that each live delete its `next:`
 line does not name is run again by hand after it, as that line says; a listing
 cut while the steps run stops the run (exit 6) with the same step. With a cut
-listing, a delete the old table took that the live table's listing does not
-name is named to run only if the query log shows the live table did not take
-it, unless the old table had not finished it and the steps brought its rows
-back, with or without steps. Another ALTER since the swap (an index, a setting,
-a TTL, a column's comment) moves that time with no column difference: its
-`next:` line names the time it read from, and when that is later than the
-exchange time on the `swap:` line, check by hand that each delete or update
-since the time that line says its checks cover from is on both tables. On a
-table without steps it checks the old table alone: run again on the live table
-each delete it took between that exchange time and the interruption. A `--yes`
-run that exited 6 made the check: the statements its `next:` line names finish
-it, not `--yes`.
+listing, on a table with steps or without, a delete the old table took that the
+live table's listing does not name is named to run only if the query log shows
+the live table took no such statement, unless the old table had not finished it
+when the steps began, which brought its rows back. Another ALTER since the swap
+(an index, a setting, a TTL, a column's comment) moves that time with no column
+difference: its `next:` line names the time it read from, and when that is
+later than the exchange time on the `swap:` line, check by hand that each
+delete or update since the time that line says its checks cover from is on both
+tables. On a table without steps it checks the old table alone: run again on
+the live table each delete it took between that exchange time and the
+interruption. A `--yes` run that exited 6 made the check: the statements its
+`next:` line names finish it, not `--yes`.
 
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
@@ -302,6 +305,12 @@ _QUERY_LOG = (
     "its table had when it ran, which the exchange swapped; on a cluster read "
     "`clusterAllReplicas('<cluster>', system.query_log)`"
 )
+# When the query log shows the live table took a delete its listing may no longer name.
+_TAKEN = (
+    "the query log holds a delete or update of it with the same condition: an erasure "
+    "step's carries the same `erasure:<saga>:` tag with a digest of its own, and a "
+    f"lightweight one reads `DELETE FROM` ({_QUERY_LOG})"
+)
 # The times a check by hand counts from, on the swapping run's `swap:` line (`swap`): a delete
 # the old table took between that run's last check and its exchange reached it alone.
 _CHECKS_FROM = "the time the swapping run's `swap:` line says its checks cover from"
@@ -413,6 +422,7 @@ class Rebuild:
         self.rollback_since: int | None = None  # the version its copies back start from
         self.merges_failed = ""  # why a rollback's SYSTEM START MERGES failed
         self.steps_done = False  # this run ran the steps after a swap, reading the old table
+        self.unfinished: set[str] = set()  # the old table's deletes unfinished as they did
         self.checked = False  # this run made the check after a swap (`missed_at_exchange`)
         # What a run that finds the table swapped leaves to check or run by hand, the run again
         # of the live table's deletes without steps once the check is made, and the flag its
@@ -983,8 +993,7 @@ class Rebuild:
             log("post-swap delta rows:", self.copy_new(self.pre, self.t))
         self.settled = True
         # The old table holds every row written before the exchange, under the old key.
-        self.run_steps(self.pre)
-        self.steps_done = True
+        self.run_steps_after_swap()
         stop = self.missed_at_exchange(started, patches, exchange_time, twin_patches)
         return self.check_swapped() or stop
 
@@ -1008,7 +1017,7 @@ class Rebuild:
         at its creation. The live table's listing is checked after this read (`history_cut`):
         when it may be cut, a delete of the old table's it does not name is named to run only
         if the live table did not take it, unless the steps brought back its rows (the old
-        table had not finished it, and its merges stop at the exchange); and, when the live
+        table had not finished it when they began, `unfinished`); and, when the live
         table's own are named, so are the runs again by hand of those it may not name, unless
         `named_cut` says the next step names them already. An org deletion since the
         swap reaches both tables under a tag of its own on each, so it is named too; a purge
@@ -1023,7 +1032,11 @@ class Rebuild:
         # the last of one run twice says whether its rows are still there.
         lacking = {b: done for b, k, done in self.data_mutations(self.pre, since) if k not in keys}
         brought = bool(self.steps) and self.steps_done
-        missed = [b for b, done in lacking.items() if not cut or (brought and not done)]
+        missed = [
+            b
+            for b, done in lacking.items()
+            if not cut or (brought and (not done or b in self.unfinished))
+        ]
         meanwhile = []
         if live_all:
             meanwhile = [b for b, _, _ in live]
@@ -1077,7 +1090,7 @@ class Rebuild:
         if unsure:
             steps.append(
                 f"run on loom.{self.t} each of these it did not take, which its listing may no "
-                f"longer name ({_QUERY_LOG}): "
+                f"longer name (it took one when {_TAKEN}): "
                 + ", ".join(f"`ALTER TABLE loom.{self.t} {b}`" for b in unsure)
                 + _AGAIN
             )
@@ -1181,9 +1194,17 @@ class Rebuild:
         if not self.a.yes:
             log("plan only: pass --yes to run them")
             return UNCONFIRMED
+        self.run_steps_after_swap()
+        return OK
+
+    def run_steps_after_swap(self) -> None:
+        """The steps' run after the exchange, reading the old table, and first the deletes
+        it has not finished: they bring back those rows, even if a delete finishes while
+        they run (its merges stop at the exchange, unless that stop failed)."""
+        if self.steps:
+            self.unfinished = {b for b, _, done in self.data_mutations(self.pre) if not done}
         self.run_steps(self.pre)
         self.steps_done = True
-        return OK
 
     def check_swapped(self) -> int:
         live = tr.live_layout(self.ch, self.t)
