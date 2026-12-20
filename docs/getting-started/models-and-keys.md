@@ -512,14 +512,14 @@ setting names the same model.
   more with the call's cap plus `LOOM_LLM_HIDDEN_REASONING_RESERVE_MAX` (16,384 tokens by
   default), so on a CPU the call holds one request cut at its cap and a second that can
   run to the request timeout (`LOOM_LLM_REQUEST_TIMEOUT_S`). The model's later calls ask
-  for 2,048 tokens of room over their cap, however often a reply is cut; on a server that
-  reports reasoning tokens, the room is twice the most a reply spent when that is more,
-  up to that setting. A call whose first request already carries the whole setting is
-  not sent again when cut. Each Loom process keeps the room it learned (the server, and
-  the worker process it starts by default) until that process restarts, and Loom fits no
-  request to the model server's context window: on a server that refuses a request whose
-  prompt and cap pass its window, a call whose prompt, cap and room pass it is refused,
-  and fails or goes to a configured fallback model.
+  for 2,048 tokens of room over their cap (that setting, when it is lower), however often
+  a reply is cut; on a server that reports reasoning tokens, the room is twice the most a
+  reply spent when that is more, up to that setting. A call whose first request already
+  carries the whole setting is not sent again when cut. Each Loom process keeps the room
+  it learned (the server, and the worker process it starts by default) until that process
+  restarts, and Loom fits no request to the model server's context window: on a server
+  that refuses a request whose prompt and cap pass its window, a call whose prompt, cap
+  and room pass it is refused, and fails or goes to a configured fallback model.
 - **A larger model.** With 16 GB of memory or more, `LOOM_LLM_MODEL=qwen3:8b` (a 5.2 GB
   pull, about 10 GB of memory at a 32,768-token window) is the model Loom Lite's Ask AI
   runs, so where the assistant runs on the same Ollama, one loaded model serves both. It

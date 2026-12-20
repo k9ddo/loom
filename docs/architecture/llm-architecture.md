@@ -539,14 +539,15 @@ traits once per model per process:
   to it is re-sent under the same rule. When the cut reply reports no reasoning tokens
   but showed reasoning (a block it opened with `<think>`, a `reasoning` or
   `reasoning_content` field, a Responses reasoning item, thinking blocks), it raises the
-  reserve to 2,048 tokens when the reserve is lower, whatever cap the reply was cut at:
-  with no count the cut says the cap ran out, not what the model needs, and the re-send
-  gives that call its room. A reply cut with nothing to show, such as a run of
-  whitespace, is re-sent but teaches nothing;
+  reserve to 2,048 tokens, at most the ceiling, when the reserve is lower, whatever cap
+  the reply was cut at: with no count the cut says the cap ran out, not what the model
+  needs, and the re-send gives that call its room. A reply cut with nothing to show, such
+  as a run of whitespace, is re-sent but teaches nothing;
 - a 400 that says the cap ran out before the reply finished reports no count either, and
-  is read as a cut reply that showed reasoning: it raises the reserve to 2,048 tokens when
-  the reserve is lower, and the call is re-sent once at the caller's cap plus the ceiling
-  and read as the re-send, unless the refused request already had that much.
+  is read as a cut reply that showed reasoning: it raises the reserve to 2,048 tokens, at
+  most the ceiling, when the reserve is lower, and the call is re-sent once at the
+  caller's cap plus the ceiling and read as the re-send, unless the refused request
+  already had that much.
 
 On a local server the lowest effort, `none`, is the thinking switch, on the servers and
 versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)
