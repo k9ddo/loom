@@ -270,6 +270,7 @@ async def _clickgap_dry_run_report(
     counts, and probe the environment's embedder: a dry run reads no Loom store, so no
     configuration saved in Settings → Models & keys is loaded. Writes nothing."""
     from server.embedding import get_embedder
+    from server.embedding.embedder import KEY_ENVS, EmbedderKeyMissing, missing_key_reason
     from server.settings import settings
 
     kind_ttl: dict[str, list[int]] = {}
@@ -306,6 +307,17 @@ async def _clickgap_dry_run_report(
         live_model = embedder.model_name
         probe = await _clickgap_embed_texts(embedder, [str(lesson_rows[0]["text"] or "x")])
         print(f"  embedder: {live_model} (dim={len(probe[0]) if probe else 0}) — reachable")
+    except EmbedderKeyMissing as e:
+        # The refusal's own fix names Settings → Models & keys, where the key may already
+        # be: the dry run never loads that configuration, and the import does.
+        keys = KEY_ENVS.get(str(e.extra.get("provider", "")), ())
+        reason = missing_key_reason(live_model, keys) if keys else str(e)
+        print(
+            f"  embedder: {live_model} — UNREACHABLE: {reason}, which this environment does "
+            "not set. The dry run loads no configuration saved in Settings → Models & keys; "
+            "the import reads a key saved there.",
+            file=sys.stderr,
+        )
     except Exception as e:  # noqa: BLE001 — the dry run reports an embedder it cannot use
         print(f"  embedder: {live_model} — UNREACHABLE: {e}", file=sys.stderr)
     print("(dry-run; no writes)")

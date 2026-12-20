@@ -553,9 +553,10 @@ def test_a_dry_run_without_the_embedder_s_key_reports_it_unreachable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A dry run reads no Loom store and loads no saved configuration: an embedder whose
-    key is missing is printed as one that does not answer, and the report ends. Fails with
-    the embedder built outside the probe: the dry run then raises `EmbedderKeyMissing`,
-    which the CLI answers with exit 2, before its report."""
+    key is missing is printed as one that does not answer, with the key the environment
+    lacks and that the import reads one saved in Settings → Models & keys, and the report
+    ends. Fails with the embedder built outside the probe: the dry run then raises
+    `EmbedderKeyMissing`, which the CLI answers with exit 2, before its report."""
     import server.core.ch as ch_mod
     from server.cli import import_clickgap as cli
 
@@ -572,8 +573,12 @@ def test_a_dry_run_without_the_embedder_s_key_reports_it_unreachable(
     out = capsys.readouterr()
     assert (
         "embedder: text-embedding-3-small — UNREACHABLE: LOOM_EMBEDDING_MODEL="
-        "text-embedding-3-small needs OPENAI_API_KEY, which is not set"
+        "text-embedding-3-small needs OPENAI_API_KEY, which this environment does not set. "
+        "The dry run loads no configuration saved in Settings → Models & keys; the import "
+        "reads a key saved there."
     ) in out.err
+    # The refusal's own fix, which sends the operator to save the key there, is not printed.
+    assert "Set it in the server's environment" not in out.err
     assert "(dry-run; no writes)" in out.out
     assert connected == []
 
