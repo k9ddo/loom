@@ -83,11 +83,13 @@ swapped, runs the steps, reading the old table (a repeat writes rows the engine
 collapses), and names each delete the old table took since the new layout's
 creation and the live table did not, and each one the live table took since
 then, which ran before the rows those steps brought. It reads from the new
-layout's metadata time, which an ALTER since the swap moves, and refuses when
-the two tables differ on a column, or, with steps, while `system.mutations` may
-have dropped a delete of the live table's; `--history-checked` runs it once
-those are checked by hand, from the time of the swapping run's `EXCHANGED:`
-line, as its `next:` line says. On a table without steps it checks the old table
+layout's metadata time, which an ALTER since the swap moves: it refuses when the
+two tables differ on a column, as after an ALTER that added, dropped or changed
+one, or, with steps, while `system.mutations` may have dropped a delete of the
+live table's; `--history-checked` runs it once those are checked by hand, from
+the times on the swapping run's `swap:` line, as its `next:` line says. After
+another ALTER since the swap (an index, a setting, a TTL), make those checks and
+pass `--history-checked` too. On a table without steps it checks the old table
 alone: run again on the live table each delete it took between that line and the
 interruption. A `--yes` run that exited 6 made the check: the statements its
 `next:` line names finish it, not `--yes`.
@@ -394,9 +396,10 @@ class Rebuild:
         self.merges_failed = ""  # why a rollback's SYSTEM START MERGES failed
         self.steps_done = False  # this run ran the steps after a swap, reading the old table
         self.checked = False  # this run made the check after a swap (`missed_at_exchange`)
-        # What a run that finds the table swapped leaves to check or run by hand, and the flag
-        # its `--yes` then takes (`swapped_before`).
-        self.by_hand, self.forward_flags = "", ""
+        # What a run that finds the table swapped leaves to check or run by hand, the run again
+        # of the live table's deletes without steps once the check is made, and the flag its
+        # `--yes` then takes (`swapped_before`).
+        self.by_hand, self.rerun_live, self.forward_flags = "", "", ""
         self.twin_uuid = ""
         self.live_meta: Any = None
         self.next_step = ""  # the summary's next step, where a refusal decides it
@@ -814,6 +817,8 @@ class Rebuild:
         return (
             self.started_merges()
             + self.by_hand
+            # Until the check is made the guidance names the run again after its `--yes`.
+            + ("" if left else self.rerun_live)
             + tr.guidance(
                 self.t,
                 f"python -P -m scripts.ops.table_rebuild --table {self.t}",
@@ -951,6 +956,8 @@ class Rebuild:
             return REFUSED
         # What the live table takes from the exchange on reaches only the parts it holds then.
         exchange_time, twin_patches = self.q("SELECT now()")[0][0], self.patch_parts(self.twin)
+        # On the server's clock, with the date: what a resume asks to check by hand counts from it.
+        log(f"swap: at {exchange_time} on the server's clock; the checks cover from {started}")
         # Set before the exchange: a signal held over it is raised as the pair ends.
         self.settled = False
         tr.swap_in(self.ch, self.t)
@@ -1040,24 +1047,27 @@ class Rebuild:
         a column) or `system.mutations` may have dropped one of the live table's (`history_cut`,
         with steps), until `--history-checked` says the operator checks those by hand; what
         is left to check or run by hand goes first in the next step (`by_hand`), counted from
-        the swapping run's `EXCHANGED:` line, as does, without steps, the run again of each
-        delete the live table took before the rows the post-swap copies brought."""
+        the times on the swapping run's `swap:` line, as does, without steps and once the
+        guidance no longer names the `--yes` that makes the check, the run again of each delete
+        the live table took before the rows the post-swap copies brought (`rerun_live`)."""
         pre = tr.live_layout(self.ch, self.pre)
         if pre in (None, self.target):
             log("already on the target layout; nothing to do")
             return OK
         row = self.table_row(self.t)
         created = row[2] if row else None
-        since = "the swapping run's `EXCHANGED:` line"
+        since = "the time on the swapping run's `swap:` line"
         diff = tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre))
         cut = self.history_cut(self.t) if self.steps else ""
         hand = []
         if diff:
+            # From the run's start: a delete between its last check and the exchange reached
+            # the old table alone, and one on both tables is no difference.
             hand.append(
                 f"an ALTER since the swap moved loom.{self.t}'s metadata time, from which the "
                 f"check after the swap reads: check by hand that each delete or update "
-                f"loom.{self.pre} took since {since} is on loom.{self.t} ({_QUERY_LOG}; run "
-                "there what it lacks)"
+                f"loom.{self.pre} took from the time the swapping run's `swap:` line says its "
+                f"checks cover is on loom.{self.t} ({_QUERY_LOG}; run there what it lacks)"
             )
         if self.steps and (diff or cut or self.a.history_checked):
             hand.append(
@@ -1067,10 +1077,10 @@ class Rebuild:
                 f"run does not name ({_QUERY_LOG}){_AGAIN}"
             )
         if not self.steps:
-            hand.append(
+            self.rerun_live = (
                 "if the swapping run was interrupted before its check, run again on "
                 f"loom.{self.t} each delete or update it took from {since} until then, which ran "
-                f"before the rows the post-swap copies brought ({_QUERY_LOG}){_AGAIN}"
+                f"before the rows the post-swap copies brought ({_QUERY_LOG}){_AGAIN}; "
             )
         self.by_hand = "".join(f"{h}; " for h in hand)
         if diff or cut or self.a.history_checked:
@@ -1304,9 +1314,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         "--history-checked",
         action="store_true",
         help="with --rollback: each delete since the swap was checked by hand to be on both "
-        "tables; with --yes on a swapped table with steps: each delete the live table took "
-        "since the swap is run again by hand after the steps. The refusal for a mutation "
-        "history `system.mutations` may have cut names it",
+        "tables; with --yes on a swapped table: what its refusal names to check or run again "
+        "by hand is done or will be, after the steps where there are some: the old table's "
+        "deletes after an ALTER that changed a column, the live table's deletes "
+        "`system.mutations` may have dropped",
     )
     ap.add_argument("--restart", action="store_true", help="drop a twin left by an earlier run")
     ap.add_argument("--batch-rows", type=int, default=500_000)

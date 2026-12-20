@@ -777,11 +777,13 @@ Upgrading to the first release after 1.4 does not roll: it is
    which compares the old table from the new layout's metadata time: its creation, unless
    an ALTER since the swap moved it. On a table with steps it runs them again and names
    each delete the live table took since that time too. It refuses when the two tables
-   differ on a column, as after an ALTER since the swap, or, with steps, while
-   `system.mutations` may have dropped one of the live table's deletes; `--history-checked`
-   then runs it once those are checked by hand, from the time of the swapping run's
-   `EXCHANGED:` line, as its `next:` line says. On a table without steps, run again by hand
-   each delete the live table took between that line and the interruption.
+   differ on a column, as after an ALTER that added, dropped or changed one, or, with
+   steps, while `system.mutations` may have dropped one of the live table's deletes;
+   `--history-checked` then runs it once those are checked by hand, from the times on the
+   swapping run's `swap:` line (the server's, with the date), as its `next:` line says.
+   After another ALTER since the swap (an index, a setting, a TTL), make those checks and
+   pass `--history-checked` too. On a table without steps, run again by hand each delete
+   the live table took between that line and the interruption.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

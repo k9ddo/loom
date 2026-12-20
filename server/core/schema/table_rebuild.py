@@ -630,9 +630,9 @@ def guidance(
             then = (
                 ""
                 if steps
-                else f"; then run again on loom.{table} each delete it took from that run's "
-                "`EXCHANGED:` line to the interruption, before the rows the post-swap copies "
-                "brought"
+                else f"; then run again on loom.{table} each delete or update it took from the "
+                "time on that run's `swap:` line to the interruption, before the rows the "
+                "post-swap copies brought"
             )
             kept += (
                 f"; a run interrupted {after}, before its check, is finished first by "

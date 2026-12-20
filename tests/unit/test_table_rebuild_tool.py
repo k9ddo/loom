@@ -652,9 +652,13 @@ def test_replicated_twin_matches_the_preview(capsys: Any) -> None:
     assert create in preview
 
 
-def test_a_confirmed_rebuild_copies_swaps_and_checks_the_result() -> None:
+def test_a_confirmed_rebuild_copies_swaps_and_checks_the_result(capsys: Any) -> None:
     ch = _CH(code_test_facets=_table(OLD, 5))
     assert _run(ch, "--yes") == tool.OK
+    # The times a resume counts what it asks to check by hand from, dated, before the exchange.
+    out = capsys.readouterr().out
+    swap = "swap: at 2000-01-01 00:00:00 on the server's clock; the checks cover from 2000-01-01"
+    assert swap in out and out.index(swap) < out.index("EXCHANGED: loom.code_test_facets")
     assert ch.t["code_test_facets"]["layout"] == NEW and ch.t["code_test_facets"]["rows"] == 5
     assert ch.t["code_test_facets_pre_rebuild"]["layout"] == OLD
     assert "code_test_facets_rebuild" not in ch.t
@@ -1091,11 +1095,39 @@ def test_a_run_stopped_after_its_exchange_names_the_delete_the_old_table_alone_t
 # What a run that finds `edges` swapped leaves to run by hand once the steps' run may undo
 # a delete `system.mutations` no longer names.
 _STEPS_BY_HAND = (
-    "`system.mutations` may not name each delete or update loom.edges took since the swapping "
-    "run's `EXCHANGED:` line, which ran before the rows the steps' run with `--history-checked` "
-    "brings: after it, run again on loom.edges each one the `next:` line of that run does not "
-    f"name ({tool._QUERY_LOG}){tool._AGAIN}; "
+    "`system.mutations` may not name each delete or update loom.edges took since the time on "
+    "the swapping run's `swap:` line, which ran before the rows the steps' run with "
+    "`--history-checked` brings: after it, run again on loom.edges each one the `next:` line of "
+    f"that run does not name ({tool._QUERY_LOG}){tool._AGAIN}; "
 )
+
+
+def _checked_by_hand(live: str) -> str:
+    """The check by hand a resume asks for after an ALTER that changed one of `live`'s columns."""
+    return (
+        f"an ALTER since the swap moved loom.{live}'s metadata time, from which the check after "
+        f"the swap reads: check by hand that each delete or update loom.{live}_pre_rebuild took "
+        "from the time the swapping run's `swap:` line says its checks cover is on "
+        f"loom.{live} ({tool._QUERY_LOG}; run there what it lacks); "
+    )
+
+
+def _rerun_live(live: str) -> str:
+    """The run again by hand a swapped table without steps leaves once its check is made."""
+    return (
+        "if the swapping run was interrupted before its check, run again on "
+        f"loom.{live} each delete or update it took from the time on the swapping run's `swap:` "
+        "line until then, which ran before the rows the post-swap copies brought "
+        f"({tool._QUERY_LOG}){tool._AGAIN}; "
+    )
+
+
+def _then_rerun(live: str) -> str:
+    """The guidance's run again by hand after the `--yes` that makes the check, without steps."""
+    return (
+        f"then run again on loom.{live} each delete or update it took from the time on that "
+        "run's `swap:` line to the interruption, before the rows the post-swap copies brought"
+    )
 
 
 def _swapped_edges(tmp_path: Path) -> tuple[_CH, list[str]]:
@@ -1128,10 +1160,11 @@ def test_a_history_checked_resume_names_what_to_run_by_hand_when_nothing_else_is
 def test_a_resume_after_an_alter_of_the_live_table_asks_for_the_check_by_hand(
     stepped: bool, tmp_path: Path, capsys: Any
 ) -> None:
-    """An ALTER of the live table since the swap, as a later migration file's, moves the
-    metadata time the check after the swap reads from: a run that finds the two tables
-    differ on a column refuses, names the check by hand from the swapping run's
-    `EXCHANGED:` line, and runs once `--history-checked` says it was made."""
+    """An ALTER that adds a column to the live table since the swap, as a later migration
+    file's, moves the metadata time the check after the swap reads from: a run that finds the
+    two tables differ on a column refuses, names the check by hand from the time the swapping
+    run's checks cover, and runs once `--history-checked` says it was made. Without steps the
+    run again by hand is named once: after the `--yes`, then on its own once nothing is left."""
     if stepped:
         ch, argv = _swapped_edges(tmp_path)
         live = "edges"
@@ -1144,15 +1177,36 @@ def test_a_resume_after_an_alter_of_the_live_table_asks_for_the_check_by_hand(
     out = capsys.readouterr().out
     assert f"REFUSED: loom.{live} and loom.{live}_pre_rebuild differ on columns ['added']" in out
     step = _next(out)
-    assert step.startswith(
-        f"an ALTER since the swap moved loom.{live}'s metadata time, from which the check "
-        f"after the swap reads: check by hand that each delete or update loom.{live}_pre_rebuild "
-        f"took since the swapping run's `EXCHANGED:` line is on loom.{live} ({tool._QUERY_LOG}; "
-        "run there what it lacks); "
-    )
+    assert step.startswith(_checked_by_hand(live))
     assert f"--table {live} --history-checked --yes`" in step
+    assert "if the swapping run was interrupted" not in step
+    assert step.count("then run again") == (0 if stepped else 1)
+    assert stepped or _then_rerun(live) in step
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
     assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
+    step = _next(capsys.readouterr().out)
+    left = _STEPS_BY_HAND if stepped else _rerun_live(live)
+    assert step.startswith(_checked_by_hand(live) + left + "swapped: ")
+    assert "then run again" not in step and "--yes`, which" not in step
+
+
+def test_an_altered_swapped_table_s_steps_name_the_deletes_they_undid_then_the_checks_by_hand(
+    tmp_path: Path, capsys: Any
+) -> None:
+    """A `--history-checked` resume after an ALTER of the live table whose steps undo a
+    delete names that delete to run again first, then the checks by hand it still leaves."""
+    ch, argv = _swapped_edges(tmp_path)
+    ch.t["edges"]["cols"] = [*ch.cols, ("added", "String", "", "", "")]
+    ch.t["edges"]["mutations"] = [(_ERASED_AGAIN, 1)]
+    ch.keep = 1
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.REFUSED and ch.commands == []
+    capsys.readouterr()
+    assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.TOUCHED
+    assert ch.commands == [STEP_AFTER_SWAP]
+    step = _next(capsys.readouterr().out)
+    ran = f"run `ALTER TABLE loom.edges {tool.mutation_body(_ERASED_AGAIN)}`{tool._AGAIN}; "
+    assert step.startswith(ran + _checked_by_hand("edges") + _STEPS_BY_HAND + "swapped: ")
+    assert "--yes`, which" not in step
 
 
 def test_a_swapped_table_s_steps_wait_while_its_mutation_history_may_be_cut(
@@ -1225,6 +1279,9 @@ def test_a_run_interrupted_in_its_check_after_the_exchange_names_the_run_that_ma
         f"`python -P -m scripts.ops.table_rebuild --table {live} --yes`, which {again}checks "
         f"for a delete loom.{live}_pre_rebuild took that loom.{live} lacks"
     ) in step
+    # Without steps the run again by hand follows, from the run's `swap:` line, once.
+    assert step.count("run again on") == (0 if stepped else 1)
+    assert stepped or f"lacks; {_then_rerun(live)}" in step
 
 
 def test_a_rollback_interrupted_before_its_exchange_keeps_its_history_flag(
@@ -1267,12 +1324,7 @@ def test_a_dry_run_on_a_swapped_table_names_the_yes_only_for_steps_left_to_run(
     if not stepped:
         # Nothing is left to `--yes`; a run interrupted before its check leaves its rerun.
         assert "--yes`, which" not in step
-        assert step.startswith(
-            "if the swapping run was interrupted before its check, run again on "
-            f"loom.{live} each delete or update it took from the swapping run's `EXCHANGED:` "
-            f"line until then, which ran before the rows the post-swap copies brought "
-            f"({tool._QUERY_LOG}){tool._AGAIN}; "
-        )
+        assert step.startswith(_rerun_live(live) + "swapped: ")
 
 
 def test_a_rollback_of_a_table_with_steps_names_no_forward_run(tmp_path: Path, capsys: Any) -> None:
@@ -2084,9 +2136,8 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     # Without steps, the check alone; with neither, no `--yes`; the rollback's flag kept.
     alone = tr.guidance("t", "run", True, None, False, unchecked=True)
     assert (
-        "`run --yes`, which checks for a delete loom.t_pre_rebuild took that loom.t lacks; then "
-        "run again on loom.t each delete it took from that run's `EXCHANGED:` line to the "
-        "interruption, before the rows the post-swap copies brought"
+        "`run --yes`, which checks for a delete loom.t_pre_rebuild took that loom.t lacks; "
+        + _then_rerun("t")
     ) in alone
     flag = " --history-checked"
     forward = tr.guidance("t", "run", True, None, False, steps=True, forward_flags=flag)
