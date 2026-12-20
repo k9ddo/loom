@@ -442,7 +442,7 @@ def test_the_local_embedder_without_fastembed_stays_an_error_beside_a_builtin_lo
         LOOM_EMBEDDING_MODEL="local",
         LOOM_EMBEDDING_DIM="384",
         LOOM_LLM_PROVIDER="fake",
-        LOOM_LOCAL_RERANKERS="minilm-l6",
+        LOOM_LOCAL_RERANKERS="jina-v1-tiny",
         **{setting: "builtin:local"},
     )
     fastembed_installed(False)
@@ -458,7 +458,7 @@ def test_the_local_embedder_without_fastembed_stays_an_error_beside_a_builtin_lo
     assert "another reranker" in p.fix
     # The boot step refuses on the same check.
     monkeypatch.setattr(settings, setting.removeprefix("LOOM_").lower(), "builtin:local")
-    monkeypatch.setattr(settings, "local_rerankers", "minilm-l6")
+    monkeypatch.setattr(settings, "local_rerankers", "jina-v1-tiny")
     with pytest.raises(RuntimeError) as refused:
         boot.require_local_rerank_package()
     assert str(refused.value) == f"refusing to start: {refusal}"

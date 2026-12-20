@@ -121,7 +121,7 @@ def test_the_local_embedder_and_reranker_read_one_fastembed_check(
 
     monkeypatch.setattr(catalog, "fastembed_installed", lambda: installed)
     assert (embedder.cannot_embed("local") is None) is installed
-    assert (local_rerank_refusal("builtin:local", ("minilm-l6",)) == "") is installed
+    assert (local_rerank_refusal("builtin:local", ("jina-v1-tiny",)) == "") is installed
 
 
 def test_openai_behind_a_keyless_gateway_needs_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
