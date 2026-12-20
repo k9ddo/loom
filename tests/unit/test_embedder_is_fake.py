@@ -40,6 +40,56 @@ def test_the_answer_matches_the_embedder_served(
 
 
 @pytest.mark.parametrize(
+    ("model", "provider", "env"),
+    [
+        # At 512 wide: not the catalog's 3072, which the spec's suffix names, nor the
+        # fake embedder's own default, 1024.
+        ("fake-ngram-3072", "", {}),
+        ("Text-Embedding-3-Small", "fake", {}),
+        ("local", "", {}),
+        ("local:bge-base", "", {}),
+        ("text-embedding-3-small", "local", {}),
+        ("text-embedding-3-large", "", {"OPENAI_API_KEY": "sk-test-not-real"}),
+        ("text-embedding-3-Large", "", {"OPENAI_API_KEY": "sk-test-not-real"}),
+        ("gemini-embedding-001", "", {"GEMINI_API_KEY": "test-not-real"}),
+        ("gemini-Embedding-001", "", {"GOOGLE_API_KEY": "test-not-real"}),
+        ("BAAI/bge-M3", "compatible", {}),
+        ("bedrock:cohere.embed-v4:0", "", {}),
+        ("bedrock:application-inference-profile/EmbedProfile", "", {}),
+    ],
+)
+def test_the_served_label_is_the_built_embedder_s_model_name(
+    monkeypatch: pytest.MonkeyPatch, model: str, provider: str, env: dict[str, str]
+) -> None:
+    """The commands that embed nothing read `served_model_label(settings.embedding_model)`
+    where the others read `get_embedder().model_name`, and both name the same rows. Fails
+    when an embedder normalises its spec (its case, a prefix, the fake's width): the two
+    reads would then name different rows."""
+    import sys
+    import types
+
+    from server.core import provider_keys
+
+    # The local embedder imports `fastembed` when it is built and loads its model on the
+    # first embed: a stand-in module builds it on a host without the extra.
+    fastembed = types.ModuleType("fastembed")
+    fastembed.TextEmbedding = object  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "fastembed", fastembed)
+    for name in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(provider_keys, "_keys", {})
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    monkeypatch.setattr(settings, "embedding_model", model)
+    monkeypatch.setattr(settings, "embedding_provider", provider)
+    monkeypatch.setattr(settings, "embedding_dim", 512)  # a width Cohere Embed v4 serves
+    monkeypatch.setattr(settings, "embedding_base_url", "https://embeddings.example.com/v1")
+    monkeypatch.setattr(embedder, "_cached", None)
+    assert embedder.get_embedder().model_name == embedder.served_model_label(model)
+
+
+@pytest.mark.parametrize(
     ("model", "provider", "keys"),
     [
         ("text-embedding-3-small", "openai", "OPENAI_API_KEY"),

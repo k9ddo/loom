@@ -265,11 +265,13 @@ async def _clickgap_dry_run_report(
     cat_rows: list[Any],
     cat_meta_by_loom_id: dict[str, dict[str, str]],
     entities_by_lesson: dict[int, list[tuple[str, str]]],
-    embedder: Any,
-    live_model: str,
 ) -> None:
     """--dry-run: print the kind/TTL crosstab, parse checks and category/entity
-    counts, and probe the embedder. Writes nothing."""
+    counts, and probe the environment's embedder: a dry run connects to nothing, so no
+    configuration saved in Settings → Models & keys is loaded. Writes nothing."""
+    from server.embedding import get_embedder
+    from server.settings import settings
+
     kind_ttl: dict[str, list[int]] = {}
     unparsable = 0
     no_reasoning = 0
@@ -296,11 +298,15 @@ async def _clickgap_dry_run_report(
         f"(from {len(cat_rows)} source rows)"
     )
     print(f"  distinct entities: {len({e for v in entities_by_lesson.values() for e, _ in v})}")
-    # Embedder reachability probe.
+    # Embedder reachability probe. Built here, so an embedder that cannot be built, such
+    # as one whose key is missing, is reported as one that does not answer.
+    live_model = settings.embedding_model
     try:
+        embedder = get_embedder()
+        live_model = embedder.model_name
         probe = await _clickgap_embed_texts(embedder, [str(lesson_rows[0]["text"] or "x")])
         print(f"  embedder: {live_model} (dim={len(probe[0]) if probe else 0}) — reachable")
-    except Exception as e:  # noqa: BLE001 — the dry run reports an unreachable embedder
+    except Exception as e:  # noqa: BLE001 — the dry run reports an embedder it cannot use
         print(f"  embedder: {live_model} — UNREACHABLE: {e}", file=sys.stderr)
     print("(dry-run; no writes)")
 
@@ -844,7 +850,6 @@ def _cmd_import_clickgap(args: argparse.Namespace) -> int:
 
     from server.cli._ch import disconnect
     from server.core.ch import get_client
-    from server.embedding import get_embedder
     from server.memory.app.provenance import writer_actor
     from server.memory.store import insert_embedding_rows, insert_memory_versions
 
@@ -875,9 +880,6 @@ def _cmd_import_clickgap(args: argparse.Namespace) -> int:
             sdb, org, ns
         )
 
-        embedder = get_embedder()
-        live_model = embedder.model_name
-
         lesson_rows = sdb.execute(
             "SELECT id, text, source, created_at, kind, expires_at, "
             "evidence_count, recall_count, last_recalled_at, reasoning "
@@ -886,13 +888,14 @@ def _cmd_import_clickgap(args: argparse.Namespace) -> int:
 
         if dry:
             await _clickgap_dry_run_report(
-                lesson_rows, cat_rows, cat_meta_by_loom_id, entities_by_lesson, embedder, live_model
+                lesson_rows, cat_rows, cat_meta_by_loom_id, entities_by_lesson
             )
             sdb.close()
             return 0
 
         ch = get_client()
-        # Enroll first: it is the one place the command connects and verifies its stores.
+        # Enroll first: it is the one place the command connects and verifies its stores,
+        # and the embedder is built there once the saved configuration's keys are loaded.
         embedder = await _clickgap_enroll(command_stack, args.org)
         if await _clickgap_held(ch, sdb, org, ns, agent, lesson_rows):
             return 1

@@ -11,6 +11,10 @@ merging a suppression memory into a positive one.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -380,7 +384,6 @@ def test_the_imports_categories_take_the_lease_and_a_version_above_the_row_they_
     from collections.abc import AsyncIterator
     from contextlib import asynccontextmanager
     from datetime import datetime
-    from typing import Any
 
     from server.cli.import_clickgap import _clickgap_write_categories, _ClickgapWrite
     from server.identity.app import namespace_catalog as catalog
@@ -436,24 +439,10 @@ def test_the_imports_categories_take_the_lease_and_a_version_above_the_row_they_
     assert all(r["embedding"] == [0.1, 0.2] and r["embedding_dim"] == 2 for _, r in written)
 
 
-@pytest.mark.suite_gate
-def test_a_run_with_a_held_lesson_exits_1_with_the_count_and_writes_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Fails when the importer writes any row, or embeds anything, in a run one of whose
-    lessons a required regression suite of the destination holds, when a run with no
-    held lesson is stopped too, or when the suites are read before the command connected
-    and verified its stores."""
-    import json
+def _export(tmp_path: Path, lessons: Iterable[tuple[int, str]]) -> str:
+    """A ClickGap export at `tmp_path` holding `lessons`, each an (id, text), and no
+    entities or categories."""
     import sqlite3
-    from types import SimpleNamespace
-    from typing import Any
-
-    import server.core.ch as ch_mod
-    from server.cli import import_clickgap as cli
-    from server.core.hashing import sha256_value
-    from server.memory.domain.suite_gate import Check, SuiteAnswer
-    from server.memory.store import suite_gate
 
     path = tmp_path / "memory.db"
     sdb = sqlite3.connect(path)
@@ -464,7 +453,7 @@ def test_a_run_with_a_held_lesson_exits_1_with_the_count_and_writes_nothing(
         "CREATE TABLE lesson_categories (id INTEGER, name TEXT, description TEXT, summary TEXT)"
     )
     sdb.execute("CREATE TABLE lesson_category_items (lesson_id INTEGER, category_id INTEGER)")
-    for lesson_id, text in ((7, _LESSON["text"]), (8, "never OPTIMIZE FINAL in a loop")):
+    for lesson_id, text in lessons:
         row = {**_LESSON, "id": lesson_id, "text": text}
         sdb.execute(
             f"INSERT INTO lessons ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
@@ -472,7 +461,140 @@ def test_a_run_with_a_held_lesson_exits_1_with_the_count_and_writes_nothing(
         )
     sdb.commit()
     sdb.close()
+    return str(path)
 
+
+def _args(path: str, *, dry_run: bool) -> SimpleNamespace:
+    return SimpleNamespace(
+        sqlite=path,
+        org="o",
+        namespace="n",
+        agent=None,
+        dry_run=dry_run,
+        batch_size=10,
+        seed_recall_events=False,
+    )
+
+
+def _no_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An OpenAI embedder whose key is neither in the environment nor installed."""
+    from server.core import provider_keys
+    from server.embedding import embedder
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-small")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_dim", 1536)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(provider_keys, "_keys", {})
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    monkeypatch.setattr(embedder, "_cached", None)
+
+
+async def _nothing(*_a: object, **_k: object) -> None:
+    return None
+
+
+def test_a_run_builds_its_embedder_once_the_saved_configuration_s_key_is_loaded(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The OpenAI key is in the saved configuration alone, which `model_command` loads, and
+    the run reaches its first write with the embedder built from it. Fails with the
+    embedder built before the command enrolls: that build raises `EmbedderKeyMissing`."""
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+
+    import server.core.ch as ch_mod
+    from server.cli import import_clickgap as cli
+    from server.core.provider_keys import install_provider_keys
+    from server.embedding import embedder
+
+    _no_openai_key(monkeypatch)
+
+    @asynccontextmanager
+    async def _model_command() -> AsyncIterator[None]:
+        # What applying a saved configuration does: its keys installed, the embedder reset.
+        install_provider_keys({"openai": "sk-test-not-real"})
+        embedder.reset()
+        yield
+
+    class _Reached(Exception):
+        """The run went on to its first write."""
+
+    written: list[Any] = []
+
+    async def _first_write(w: Any, _meta: Any) -> None:
+        written.append(w)
+        raise _Reached
+
+    async def _not_held(*_a: object, **_k: object) -> bool:
+        return False
+
+    monkeypatch.setattr(ch_mod, "get_client", lambda: SimpleNamespace())
+    monkeypatch.setattr("server.cli._ch.connect_verified", _nothing)
+    monkeypatch.setattr("server.cli._ch.check_acceptance", _nothing)
+    monkeypatch.setattr("server.cli._ch.disconnect", _nothing)
+    monkeypatch.setattr("server.core.background.register_buffer_drainer", lambda *_a: None)
+    monkeypatch.setattr("server.insights.app.provider_command.model_command", _model_command)
+    monkeypatch.setattr(cli, "_clickgap_held", _not_held)
+    monkeypatch.setattr(cli, "_clickgap_write_categories", _first_write)
+    try:
+        with pytest.raises(_Reached):
+            cli._cmd_import_clickgap(_args(_export(tmp_path, [(7, "x")]), dry_run=False))
+    finally:
+        embedder.reset()
+    (w,) = written
+    assert type(w.embedder).__name__ == "OpenAIEmbedder"
+    assert w.embedder._api_key == "sk-test-not-real"
+    assert w.live_model == "text-embedding-3-small"
+
+
+def test_a_dry_run_without_the_embedder_s_key_reports_it_unreachable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dry run connects to nothing and loads no saved configuration: an embedder whose
+    key is missing is printed as one that does not answer, and the report ends. Fails with
+    the embedder built outside the probe: the dry run then raises `EmbedderKeyMissing`,
+    which the CLI answers with exit 2, before its report."""
+    import server.core.ch as ch_mod
+    from server.cli import import_clickgap as cli
+
+    _no_openai_key(monkeypatch)
+    connected: list[str] = []
+
+    async def _connect(*_a: object, **_k: object) -> None:
+        connected.append("connect")
+
+    monkeypatch.setattr(ch_mod, "get_client", lambda: SimpleNamespace())
+    monkeypatch.setattr("server.cli._ch.connect_verified", _connect)
+    monkeypatch.setattr("server.cli._ch.disconnect", _nothing)
+    assert cli._cmd_import_clickgap(_args(_export(tmp_path, [(7, "x")]), dry_run=True)) == 0
+    out = capsys.readouterr()
+    assert (
+        "embedder: text-embedding-3-small — UNREACHABLE: LOOM_EMBEDDING_MODEL="
+        "text-embedding-3-small needs OPENAI_API_KEY, which is not set"
+    ) in out.err
+    assert "(dry-run; no writes)" in out.out
+    assert connected == []
+
+
+@pytest.mark.suite_gate
+def test_a_run_with_a_held_lesson_exits_1_with_the_count_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when the importer writes any row, or embeds anything, in a run one of whose
+    lessons a required regression suite of the destination holds, when a run with no
+    held lesson is stopped too, or when the suites are read before the command connected
+    and verified its stores."""
+    import json
+
+    import server.core.ch as ch_mod
+    from server.cli import import_clickgap as cli
+    from server.core.hashing import sha256_value
+    from server.memory.domain.suite_gate import Check, SuiteAnswer
+    from server.memory.store import suite_gate
+
+    path = _export(tmp_path, ((7, str(_LESSON["text"])), (8, "never OPTIMIZE FINAL in a loop")))
     held_sha = sha256_value(json.loads(_clickgap_value_json(str(_LESSON["text"]), None)))
     satisfied: set[str] = set()
     asked: list[list[tuple[str, str]]] = []
@@ -510,20 +632,11 @@ def test_a_run_with_a_held_lesson_exits_1_with_the_count_and_writes_nothing(
     inserts: list[str] = []
     ch = SimpleNamespace(connected=False, insert=lambda table, *_a, **_k: inserts.append(table))
     monkeypatch.setattr(ch_mod, "get_client", lambda: ch)
-    monkeypatch.setattr("server.embedding.get_embedder", lambda: SimpleNamespace(model_name="m"))
     monkeypatch.setattr("server.cli._ch.disconnect", _disconnect)
     monkeypatch.setattr("server.memory.store.memory_rows_by_identity_keys", _no_heads)
     monkeypatch.setattr(cli, "_clickgap_enroll", _enroll)
     monkeypatch.setattr(cli, "_clickgap_write_categories", _first_write)
-    args = SimpleNamespace(
-        sqlite=str(path),
-        org="o",
-        namespace="n",
-        agent=None,
-        dry_run=False,
-        batch_size=10,
-        seed_recall_events=False,
-    )
+    args = _args(path, dry_run=False)
     before = suite_gate._reader
     suite_gate.use_reader(_required)
     try:

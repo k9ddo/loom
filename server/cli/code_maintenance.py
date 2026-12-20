@@ -229,7 +229,7 @@ async def _reembed(args: argparse.Namespace) -> int:
     embedder = get_secondary_embedder(args.embedding_model)
     await connect_code_plane(get_client(), args)
     org, ns = _identity(args)
-    # The served model's label, not its embedder: only the second model embeds here.
+    # The source rows' label, not an embedder: reading them embeds nothing.
     source = args.source_model or served_model_label(settings.embedding_model)
     print(
         f"re-embedding {org}/{ns} {source!r} -> {embedder.model_name!r} ({embedder.dim}-d)"

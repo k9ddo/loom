@@ -49,7 +49,10 @@ loom import-clickgap \
   --org <org> --namespace clickgap --dry-run
 ```
 
-Confirm the crosstab matches the source and that the embedder is reachable.
+Confirm the crosstab matches the source and that the embedder is reachable. The dry run
+connects to nothing, so it probes the embedder the environment configures: where the key is
+saved only in Settings → Models & keys, it prints the embedder as `UNREACHABLE` with the
+missing key, and the import, which loads that configuration, embeds with it.
 
 ## 2. Import
 
