@@ -1460,7 +1460,8 @@ class VectorRebuild:
                 why.append(same)
             return (
                 "; ".join(why) + ". --rollback would drop a change the new table holds, "
-                "since it copies back only newer versions and absent keys"
+                "since it copies back only the versions at or above the old table's highest "
+                "and absent keys"
             ), False
         # a delete in the new table after the swap also leaves keys only in the copy
         if live_mutations := self.mutations_since(self.t, since):
@@ -1512,8 +1513,8 @@ class VectorRebuild:
             )
             log(f"REFUSED: loom.{self.t} is not on the layout this line names; {self.next_step}")
             return REFUSED
-        # the copy back takes only newer versions or absent keys, so a change only the
-        # new table holds, or a mutation on it, would be lost
+        # the copy back takes only the versions at or above the old table's highest, or absent
+        # keys, so a change only the new table holds, or a mutation on it, would be lost
         try:
             why, restores = self.swapped_change()
         except Exception as e:  # noqa: BLE001 - checks that cannot run refuse the rollback

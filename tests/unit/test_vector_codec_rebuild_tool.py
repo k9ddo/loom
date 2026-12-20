@@ -706,8 +706,9 @@ def test_a_second_rollback_on_the_target_layout_refuses() -> None:
 def test_a_rollback_that_would_lose_a_change_in_the_new_table_refuses(
     mutations: int, cons: tuple[int, int, int], capsys: Any
 ) -> None:
-    """--rollback copies back only newer versions and absent keys, so an erasure tombstone,
-    a lightweight UPDATE or a write on the new table after the swap would be lost: it runs
+    """--rollback copies back only the versions at or above the old table's highest and
+    absent keys, so an erasure tombstone, a lightweight UPDATE or a write on the new table
+    after the swap would be lost: it runs
     the checks --drop-pre-rebuild runs and exchanges nothing when they find such a change."""
     coded = ARRAY.replace("CODEC(NONE)", f"CODEC(Quantized('rabitq', {DIM}, 0))")
     ch = _CH(
@@ -1171,8 +1172,9 @@ def test_an_in_place_change_after_the_checks_keeps_both_tables_without_a_rollbac
 ) -> None:
     """A lightweight UPDATE after the last check keeps the row count and the version; the
     row hash of the rollback copy against the new table shows it, whether or not a merge
-    has moved its patch part. Either table may hold it, and --rollback copies back only
-    newer versions and absent keys, so the next step is inspection, not --rollback."""
+    has moved its patch part. Either table may hold it, and --rollback copies back only the
+    versions at or above the old table's highest and absent keys, so the next step is
+    inspection, not --rollback."""
     ch = _CH(memory_chunks=_live())
     ch.cons_first = [(0, 0, 0), (0, 0, 0)]  # the two gate reads before the swap
     ch.cons = (1, 0, 0)
@@ -1742,8 +1744,9 @@ def test_a_delete_in_the_new_table_after_the_swap_never_names_the_rollback(
 def test_drop_pre_rebuild_after_a_rollback_keeps_a_change_only_the_new_layout_copy_holds(
     capsys: Any,
 ) -> None:
-    """A rollback copies back only newer versions and absent keys: a same-version change
-    made in the new table stays only in the new-layout copy, which is then not dropped."""
+    """A rollback copies back only the versions at or above the old table's highest and
+    absent keys: a same-version change below that made in the new table stays only in the
+    new-layout copy, which is then not dropped."""
     coded = ARRAY.replace("CODEC(NONE)", f"CODEC(Quantized('rabitq', {DIM}, 0))")
     ch = _CH(
         memory_chunks={"ddl": coded, "rows": 5, "uuid": "a"}, memory_chunks_pre_rebuild=_live()

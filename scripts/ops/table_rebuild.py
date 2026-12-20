@@ -601,7 +601,8 @@ class Rebuild:
         again, and its listing may be full (`listing_full`)."""
         _, _, keep = self.mutations_kept(name)
         row = self.table_row(name)
-        if row is not None and row[2] > since:  # a delete or an update leaves the time alone
+        assert row is not None  # every caller found it
+        if row[2] > since:  # a delete or an update leaves the time alone
             return (
                 f"loom.{name} was altered after {since}: a `finished_mutations_to_keep` lowered "
                 "and raised again since would hide a delete it dropped"
