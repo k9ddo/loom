@@ -189,24 +189,27 @@ async def find_embedding_stubs(
     #            column's minmax index (migration 173). A key the worker has since
     #            embedded still holds its stub version until a merge collapses it. A
     #            held row is no holder: a key this read returns has a due stub as its
-    #            newest row, so a refused org's held stubs neither fill the key set
-    #            nor lower the floor below.
+    #            newest row. A hold rewrites the stub at its version + 1
+    #            (_carry_signals in the embedding worker), and the earlier due row
+    #            stays a holder until a merge drops it. Once it has, the held stubs of
+    #            an org whose key was refused neither fill the key set nor lower the
+    #            floor below.
     #   stubs    no FINAL, the narrow columns of the holders' rows, each key judged by
     #            its newest version. A key whose newest row carries a vector, a
     #            tombstone, a poison mark or a later retry time is dropped here,
     #            before the LIMIT, so however many wait for a merge they take no slot
     #            from a stub: one write queues thousands (an import, a restore), and
     #            the versions the worker has filled are newer than those it has not.
-    #            The newest `batch_size` x 4 by version. The holders' keys prune
-    #            this read through the primary index up to _INDEX_SET_MAX_KEYS of
-    #            them. Past that, the holders' (org, namespace) pairs prune it to
-    #            their namespaces, and the oldest holder row's version prunes those
-    #            through the `version` minmax index: a row older than every holder
-    #            row is never a holder's newest, so no verdict changes. The read
-    #            takes the rows those namespaces gained since the oldest due stub;
-    #            one floor serves them all, so a due stub as old as the namespaces
-    #            (one the orphan scan queued at its memory's version) makes it read
-    #            them whole, never the vectors.
+    #            The newest `batch_size` x 4 by version. The holders' keys prune this
+    #            read through the primary index up to _INDEX_SET_MAX_KEYS of them (the
+    #            batch, when that is larger). Past that, the holders' (org, namespace)
+    #            pairs prune it to their namespaces, and the oldest holder row's
+    #            version prunes those through the `version` minmax index: a row older
+    #            than every holder row is never a holder's newest, so no verdict
+    #            changes. The read takes the rows those namespaces gained since the
+    #            oldest due stub; one floor serves them all, so a due stub as old as
+    #            the namespaces (one the orphan scan queued at its memory's version)
+    #            makes it read them whole, never the vectors.
     # The second is the FINAL read of those keys, pruned by the primary index to their
     # granules: the oldest `batch_size` by `created_at`.
     holding = f"""
@@ -279,7 +282,8 @@ async def _stub_rows(
     params: dict[str, Any],
     extra_where: str,
 ) -> list[dict[str, Any]]:
-    """Read confirmed stubs oldest first, rechecking their retry time under FINAL."""
+    """Read the chosen keys' stubs oldest first, rechecking under FINAL that each key's
+    newest row is still a due stub."""
     rows: list[dict[str, Any]] = await ch.query_all(
         f"""
         SELECT org, namespace, agent, user_id, session_id, memory_key,
@@ -293,10 +297,8 @@ async def _stub_rows(
                source_class, verified, conflict_checked_at, content_sha256,
                version
         FROM loom.memory_embeddings FINAL
-        WHERE (org, namespace, agent, user_id, session_id, scope,
-               embedding_model, memory_key)
-              IN {{keys:Array(Tuple(String, String, String, String,
-                                    String, String, String, String))}}
+        WHERE ({_STUB_KEY}) IN {{keys:Array(Tuple(String, String, String, String,
+                                                  String, String, String, String))}}
           AND embedding_dim = 0
           AND tombstoned_at IS NULL
           AND embed_failed_at IS NULL
