@@ -780,15 +780,18 @@ Upgrading to the first release after 1.4 does not roll: it is
    each delete the live table took since its creation too, which its `system.mutations`
    listing starts at. It refuses when the two tables differ on a column, as after an ALTER
    that added, dropped or changed one, or, with steps, while `system.mutations` may have
-   dropped one of the live table's deletes; `--history-checked` then runs it once those are
-   checked by hand, from the times on the swapping run's `swap:` line (the server's, with
-   the date), as its `next:` line says. Another ALTER since the swap (an index, a setting,
-   a TTL, a column's comment) moves that time with no column difference, and the run does
-   not refuse: its `next:` line names the time it read from, and when that is later than
-   the exchange time on the `swap:` line, check by hand that each delete or update since
-   the time that line says its checks cover from is on both tables. On a table without
-   steps, run again by hand each delete the live table took between that exchange time and
-   the interruption.
+   dropped one of the live table's deletes. `--history-checked` then runs it: after a
+   column difference once the old table's deletes are checked by hand, from the times on
+   the swapping run's `swap:` line (the server's, with the date), and with a cut listing
+   on the understanding that each live delete its `next:` line does not name is run again
+   by hand after it, as that line says. A listing cut while the steps run stops the run
+   (exit 6) with the same step. Another ALTER since the swap (an index, a setting, a TTL,
+   a column's comment) moves that time with no column difference, and the run does not
+   refuse: its `next:` line names the time it read from, and when that is later than the
+   exchange time on the `swap:` line, check by hand that each delete or update since the
+   time that line says its checks cover from is on both tables. On a table without steps,
+   run again by hand each delete the live table took between that exchange time and the
+   interruption.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

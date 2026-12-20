@@ -1258,6 +1258,39 @@ def test_a_resume_names_the_time_its_check_reads_from_for_an_alter_it_cannot_see
         assert step.startswith(_moved(live, altered) + _rerun_live(live) + "swapped: ")
 
 
+def test_a_mutation_listing_cut_while_the_steps_run_stops_the_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """The listing the resume reads after the steps is whole only while the live table lists
+    fewer finished mutations than it keeps: one that reaches the limit while they run may
+    have dropped a delete since the exchange, whose rows they brought back, so the run stops
+    (exit 6) and names the run again by hand after what the listing still names."""
+    ch, argv = _swapped_edges(tmp_path)
+    ch.keep = 2
+    ch.t["edges"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]  # below the limit: whole
+    real = tool.Rebuild.steps_after_swap
+
+    def steps(job: tool.Rebuild) -> int:
+        code = real(job)
+        ch.t["edges"]["mutations"] = [("(MATERIALIZE INDEX j)", 1), (_ERASED_AGAIN, 1)]
+        return code
+
+    monkeypatch.setattr(tool.Rebuild, "steps_after_swap", steps)
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED
+    assert ch.commands == [STEP_AFTER_SWAP]
+    out = capsys.readouterr().out
+    assert "loom.edges lists 2 finished mutation(s)" in out
+    assert "since this run's check before its steps" in out
+    ran = f"run `ALTER TABLE loom.edges {tool.mutation_body(_ERASED_AGAIN)}`{tool._AGAIN}; "
+    late = (
+        "`system.mutations` may have dropped a delete or update loom.edges took since the "
+        "exchange time on the swapping run's `swap:` line while this run's steps ran, which ran "
+        "before the rows they brought: run again on loom.edges each one this `next:` line does "
+        f"not name ({tool._QUERY_LOG}){tool._AGAIN}; "
+    )
+    assert _next(out).startswith(ran + _moved("edges") + late + "swapped: ")
+
+
 def test_an_altered_swapped_table_s_steps_name_the_deletes_they_undid_then_the_checks_by_hand(
     tmp_path: Path, capsys: Any
 ) -> None:

@@ -241,8 +241,10 @@ live table took between the exchange time on the run's `swap:` line and the inte
 The check reads from the new layout's metadata time, so it refuses when the two tables
 differ on a column, as after an ALTER that added, dropped or changed one, and, before the
 steps, while `system.mutations` may have dropped a delete the live table took since the
-swap, which the steps would undo; `--history-checked` runs it once those are checked by
-hand from the query log. Another ALTER since the swap moves that time with no column
+swap, which the steps would undo. `--history-checked` runs it: after a column difference
+once the old table's deletes are checked by hand from the query log, and with a cut listing
+on the understanding that each live delete its `next:` line does not name is run again by
+hand after it; a listing cut while the steps run stops the run (exit 6) with that step. Another ALTER since the swap moves that time with no column
 difference: the `next:` line names the time the check read from, and one later than the
 exchange time asks for the same check by hand.
 A `--yes` run that exited 6 made the check: run the statements its `next:` line names
