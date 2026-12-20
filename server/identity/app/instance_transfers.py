@@ -251,7 +251,9 @@ async def handle_absorb(inp: InstanceAbsorbInput) -> Transfer:
     transfer until the pass ends."""
     actor = _admin()
     if settings.storage == "chdb":
-        raise ValidationError(deployment_versions.absorb_on_lite(lite_flags(settings.chdb_path)))
+        flags = lite_flags(settings.chdb_path)
+        postgres = bool(inp.from_postgres)
+        raise ValidationError(deployment_versions.absorb_on_lite(flags, postgres=postgres))
     if settings.cell:
         raise ValidationError("a cell of a cells deployment places orgs with `loom cell`")
     try:

@@ -182,11 +182,11 @@ def _newest(client: Any, database: str, keys: Sequence[str]) -> dict[str, tuple[
     return found
 
 
-def ch_bots(src: Any, source_db: str, dst: Any, target_db: str, orgs: Sequence[str]) -> list[str]:
-    """The source bots the ClickHouse copy carries (`consolidate_ch.bot_filter`)."""
+def ch_bots(src: Any, source_db: str, orgs: Sequence[str], held: Sequence[str]) -> list[str]:
+    """The source bots the ClickHouse copy carries (`consolidate_ch.bot_filter`), past the
+    names other orgs' bots hold here (`held`)."""
     from server.cli import consolidate_ch as cc
 
-    held = cc.held_bots(dst, target_db, orgs)
     rows = src.query(
         f"SELECT name FROM {move_ch.quoted(source_db)}.{cc.BOTS} FINAL "
         "WHERE org IN {orgs:Array(String)} AND platform_admin = 0",
@@ -196,17 +196,20 @@ def ch_bots(src: Any, source_db: str, dst: Any, target_db: str, orgs: Sequence[s
     return [str(r[0]) for r in rows if r[0] not in held]
 
 
-def carry_ch(src: Any, source_db: str, dst: Any, target_db: str, orgs: Sequence[str]) -> int:
+def carry_ch(
+    src: Any, source_db: str, dst: Any, target_db: str, orgs: Sequence[str], held: Sequence[str]
+) -> int:
     """Copy the source's revocations of the orgs and their bots into this ClickHouse, each
     over this deployment's revocation of its key (`union`); a key this deployment holds as
-    the union keeps it is not written, so a later pass writes only what changed. How many
-    this deployment holds."""
-    bots = ch_bots(src, source_db, dst, target_db, orgs)
+    the union keeps it is not written, so a later pass writes only what changed. `held` is
+    the read the bot copy leaves out (`consolidate_ch.Absorb.held`), so the two carry the
+    same bots. How many this deployment holds."""
+    bots = ch_bots(src, source_db, orgs, held)
     rows = carried(ch_rows(src, source_db), orgs, bots)
-    held = _newest(dst, target_db, [r.key for r in rows]) if rows else {}
+    here = _newest(dst, target_db, [r.key for r in rows]) if rows else {}
     changed = []
     for theirs in rows:
-        newest, live = held.get(theirs.key, (None, False))
+        newest, live = here.get(theirs.key, (None, False))
         ours = newest if live else None
         merged = union(theirs, ours)
         if merged == ours:
@@ -231,5 +234,7 @@ def ch_refusal(
     src: Any, source_db: str, dst: Any, target_db: str, orgs: Sequence[str]
 ) -> str | None:
     """`refusal` over the two ClickHouse."""
-    bots = ch_bots(src, source_db, dst, target_db, orgs)
+    from server.cli import consolidate_ch as cc
+
+    bots = ch_bots(src, source_db, orgs, cc.held_bots(dst, target_db, orgs))
     return refusal(ch_rows(src, source_db), orgs, bots, ch_rows(dst, target_db))

@@ -359,7 +359,8 @@ def _refuse_this_deployment(request: Request) -> bool:
     from server.settings import settings
 
     if settings.storage == "chdb":
-        raise AbsorbRefused(rules.absorb_on_lite(lite_flags(settings.chdb_path)))
+        flags = lite_flags(settings.chdb_path)
+        raise AbsorbRefused(rules.absorb_on_lite(flags, postgres=bool(request.postgres)))
     if settings.cell:
         raise AbsorbRefused("a cell of a cells deployment places orgs with `loom cell`")
     here_pg = pg.enabled()
@@ -501,7 +502,7 @@ class _Landing:
             a.commit = lambda: side.copy(a, reseal)
             a.after_copy = frozenset(absorb_objects.CH_TABLES)
         else:
-            a.commit = lambda: self._revocations(say)
+            a.commit = lambda: self._revocations(say, a.held)
         if not request.live:
             self._settle(say, stop)
         row = self._row(request, source, target)
@@ -530,13 +531,14 @@ class _Landing:
         self.fence.write(landed, orgs)
         return Outcome(orgs, rows=report.rows, landed=True)
 
-    def _revocations(self, say: Say) -> None:
+    def _revocations(self, say: Say, held: list[str]) -> None:
         """With ClickHouse alone, copy the orgs' token revocations before the identity
-        tables land (`absorb_revocations.carry_ch`); each last pass copies them again."""
+        tables land (`absorb_revocations.carry_ch`), past the bots `held` leaves out; each
+        last pass copies them again."""
         from server.cli import absorb_revocations as ar
 
         (src, source), (dst, target) = self.there, self.here
-        n = ar.carry_ch(src, source.database, dst, target.database, self.orgs)
+        n = ar.carry_ch(src, source.database, dst, target.database, self.orgs, held)
         say(f"  ✓ revoked_tokens: {n:,} revocation(s) of the orgs and their bots")
 
     def _settle(self, say: Say, stop: Callable[[], bool]) -> None:

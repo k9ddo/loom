@@ -1308,12 +1308,20 @@ def test_a_lite_directory_moved_without_its_settings_is_named_in_the_lite_move(
     monkeypatch.setattr(settings, "chdb_path", str(data))
     monkeypatch.setattr(dm, "source_side", lambda: _side(dm.LITE))
     monkeypatch.setattr(type(settings), "jwt_secret_is_dev_default", lambda self: True)
-    with pytest.raises(dm.MoveRefused) as refused:
-        dm._sides(argparse.Namespace())
-    move = f"--move --path {shlex.quote(str(data.resolve()))} --to-clickhouse URL"
-    assert f"with `clickhouse-loom-lite {move}` (`loom lite {move}` with the `loom` CLI)" in (
-        str(refused.value)
-    )
+    monkeypatch.delenv(dm.PG_DSN_ENV, raising=False)
+    path = f"--move --path {shlex.quote(str(data.resolve()))}"
+    # A move that names a target Postgres is named as the Lite move to ClickHouse and
+    # Postgres, which it asked for.
+    for dsn, to in (
+        (None, "--to-clickhouse URL"),
+        ("postgres://pg/loom", "--to-clickhouse URL --to-postgres DSN"),
+    ):
+        with pytest.raises(dm.MoveRefused) as refused:
+            dm._sides(argparse.Namespace(to_postgres=dsn))
+        move = f"{path} {to}"
+        assert f"with `clickhouse-loom-lite {move}` (`loom lite {move}` with the `loom` CLI)" in (
+            str(refused.value)
+        )
 
 
 def test_a_lite_directory_on_windows_is_named_in_double_quotes(

@@ -3537,8 +3537,8 @@ PG_NO_MEMORY_CONTENT: dict[str, str] = {
     ),
     "loom.authority_mover_copy": "the id of the pre-copy this Postgres holds; no tenant data.",
     "loom.absorb_copies": (
-        "the orgs an absorb's Postgres copy brought, and per table the count and hash sum of "
-        "the source's rows of them; no content."
+        "the orgs an absorb's Postgres copy brought, the bot names other orgs held here, "
+        "and per table the count and hash sum of the source's rows of them; no content."
     ),
     "loom.cell_first": "whether this cell is the deployment's first, and its name; no tenant data.",
     "loom.tenancy_mode": "the cell's tenancy mode (recording or enforced); no tenant data.",

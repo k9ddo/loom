@@ -43,7 +43,7 @@ async def moved_refusal(ch: Any) -> str | None:
     store before the migration that adds the table was never moved."""
     try:
         row = await ch.query_one(_MOVED)
-    except Exception as e:
+    except Exception as e:  # only a store without the table is judged here; the rest raise
         if error_code(e) == UNKNOWN_TABLE_CODE:
             return None
         raise

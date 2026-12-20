@@ -155,10 +155,13 @@ def move_command(lower: str, upper: str, lite_flags: str = "") -> str:
     return named(f"loom deployment move{MOVES[lower, upper]}")
 
 
-def absorb_on_lite(lite_flags: str) -> str:
+def absorb_on_lite(lite_flags: str, *, postgres: bool = False) -> str:
     """Why Loom Lite takes in no absorb, with the move of its directory (`lite_flags`) that
-    settles it: an absorb lands in a deployment that serves from a ClickHouse server."""
+    settles it: an absorb lands in a deployment that serves from a ClickHouse server, under
+    the Postgres authority when it names the source's Postgres (`postgres`), as both
+    deployments are of one type."""
+    upper = POSTGRES if postgres else CLICKHOUSE
     return (
         "an absorb runs on a deployment that serves from a ClickHouse server: move this one "
-        f"first ({move_command(LITE, CLICKHOUSE, lite_flags)})"
+        f"first ({move_command(LITE, upper, lite_flags)})"
     )

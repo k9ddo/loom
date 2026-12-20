@@ -484,9 +484,11 @@ instead of replacing:
   rows of the orgs and of the bots it carries before the identity tables: in the last
   pass's Postgres transaction under the Postgres authority, last, as each row takes the
   next revocation seq that this deployment's delta reads follow; with ClickHouse alone,
-  just before the first identity table, in each last pass. An org admin removal counts
-  for every org its key starts with, as an org name kept from before the DNS-label rule
-  may hold `/`. A key this deployment revokes already keeps both revocations: outright when
+  just before the first identity table, the bots', in each last pass. The bot copy and the
+  revocation copy take one read of the names other orgs' bots hold here
+  (`consolidate_ch.Absorb.held`), so both leave out the same source bots. An org admin
+  removal counts for every org its key starts with, as an org name kept from before the
+  DNS-label rule may hold `/`. A key this deployment revokes already keeps both revocations: outright when
   either is, else the later cutoff, and the later expiry. A lapsed row here is replaced by
   the source's under a version past it, so its outright revocation or later cutoff does not
   come back. A cutoff that names neither is copied: it ends only tokens issued before it,

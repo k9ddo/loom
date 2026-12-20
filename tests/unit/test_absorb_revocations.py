@@ -10,6 +10,7 @@ import pytest
 
 from server.auth import revocation
 from server.cli import absorb_revocations as ar
+from server.cli import consolidate_ch as cc
 
 _AT = datetime(2026, 1, 1)
 _LATER = datetime(2026, 6, 1)
@@ -159,8 +160,9 @@ def test_the_revocation_reads_send_the_condition_cache_off() -> None:
     src, dst = _Recorder(), _Recorder()
     assert ar.ch_rows(src, "loom") == []
     assert ar._newest(src, "loom", ["k1", "k2"]) == {}
-    assert ar.ch_bots(src, "loom", dst, "loom", ["acme"]) == []
+    assert ar.ch_bots(src, "loom", ["acme"], []) == []
     assert len(src.sent) == 3
     assert [settings for _, settings in src.sent] == [{"use_query_condition_cache": 0}] * 3
     # The names other orgs' bots hold here, which `ch_bots` and `bot_filter` leave out.
+    assert cc.held_bots(dst, "loom", ["acme"]) == []
     assert [settings for _, settings in dst.sent] == [{"use_query_condition_cache": 0}]

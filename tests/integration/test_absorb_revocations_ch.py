@@ -20,6 +20,7 @@ import pytest
 
 from server.auth import revocation
 from server.cli import absorb_revocations as ar
+from server.cli import consolidate_ch as cc
 
 ORGS = ["acme"]
 _TOKEN = "0123456789abcdef0123456789abcdef"
@@ -93,7 +94,10 @@ def test_the_orgs_revocations_land_over_this_deployments(
     _revoke(
         ch_client, here, ("sa:ci-bot", True, 48, "rotated", 7), ("acme/user:u-1", False, -2, "", 9)
     )
-    assert ar.carry_ch(ch_client, there, ch_client, here, ORGS) == 6
+    assert (
+        ar.carry_ch(ch_client, there, ch_client, here, ORGS, cc.held_bots(ch_client, here, ORGS))
+        == 6
+    )
     rows = {r.key: r for r in ar.ch_rows(ch_client, here)}
     person = revocation.CUTOFF_PREFIX + "bob@a.example"
     assert sorted(rows) == sorted(
@@ -112,7 +116,10 @@ def test_the_orgs_revocations_land_over_this_deployments(
     assert rows["acme/user:u-1"].version == 10
     assert (rows[person].issued_before is not None, rows[person].reason) == (True, "")
     # A later pass copies them again, to the same rows.
-    assert ar.carry_ch(ch_client, there, ch_client, here, ORGS) == 6
+    assert (
+        ar.carry_ch(ch_client, there, ch_client, here, ORGS, cc.held_bots(ch_client, here, ORGS))
+        == 6
+    )
     assert {r.key: r for r in ar.ch_rows(ch_client, here)}["acme/user:u-1"] == rows["acme/user:u-1"]
 
 
@@ -147,6 +154,9 @@ def test_more_token_ids_than_one_parameter_carries_land(
     ids = [uuid.uuid4().hex for _ in range(6000)]
     _revoke(ch_client, there, *((i, False, 24, "logout", 1) for i in ids))
     _revoke(ch_client, here, (ids[0], False, 48, "here", 3))
-    assert ar.carry_ch(ch_client, there, ch_client, here, ORGS) == 6000
+    assert (
+        ar.carry_ch(ch_client, there, ch_client, here, ORGS, cc.held_bots(ch_client, here, ORGS))
+        == 6000
+    )
     rows = {r.key: r for r in ar.ch_rows(ch_client, here)}
     assert set(ids) <= set(rows) and rows[ids[0]].reason == "here"

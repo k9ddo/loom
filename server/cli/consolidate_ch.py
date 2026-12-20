@@ -51,10 +51,11 @@ BOTS = "machine_identities"
 # Copied after the content tables, so nobody signs in to, or is granted, an org whose
 # content is still landing; in this order.
 IDENTITY_LAST: tuple[str, ...] = (
-    "service_accounts",
     # A bot's roles are on its own row (`ns_roles`) and it needs no org directory entry
     # to mint a token, so a bot copied early would reach the orgs' content still landing.
+    # First, right after the read of the names other orgs' bots hold here (`absorb_all`).
     BOTS,
+    "service_accounts",
     "principal_groups",
     "namespace_invites",
     "namespace_grants",
@@ -270,6 +271,10 @@ class Absorb:
     # The source's tables a refreshable view appends to (`move_ch.appended_tables`), read by
     # `absorb_all`: their views write them, stopped or not.
     appended: frozenset[str] = frozenset()
+    # The bot names other orgs' bots hold here, read once in the last pass before `commit`
+    # (`absorb_all`): the bot copy and, with ClickHouse alone, the revocation copy leave
+    # out the same source bots.
+    held: list[str] = field(default_factory=list)
 
     def key(self, table: str) -> str:
         """A table's name in the absorb's records."""
@@ -316,18 +321,18 @@ def held_bots(dst: Any, database: str, orgs: Sequence[str]) -> list[str]:
     ]
 
 
-def bot_filter(dst: Any, database: str, source_database: str, orgs: Sequence[str]) -> Filter:
-    """The source bots an absorb copies: those under a name no other org's bot holds here,
-    and none that wields platform_admin, which reaches every org. A name is judged by its
-    latest version there, as a read with FINAL keeps it, so an older version of a bot since
-    made an admin, or moved to another org, is not copied as a bot of the orgs either."""
-    held = held_bots(dst, database, orgs)
+def bot_filter(source_database: str, orgs: Sequence[str], held: Sequence[str]) -> Filter:
+    """The source bots an absorb copies: those under a name no other org's bot holds here
+    (`held`, from `held_bots`), and none that wields platform_admin, which reaches every
+    org. A name is judged by its latest version there, as a read with FINAL keeps it, so an
+    older version of a bot since made an admin, or moved to another org, is not copied as a
+    bot of the orgs either."""
     theirs = f"{move_ch.quoted(source_database)}.{BOTS}"
     return (
         f"platform_admin = 0 AND name IN (SELECT name FROM {theirs} FINAL "
         "WHERE org IN {orgs:Array(String)} AND platform_admin = 0 "
         "AND name NOT IN {held_bots:Array(String)})",
-        {"held_bots": held},
+        {"held_bots": list(held)},
     )
 
 
@@ -348,24 +353,31 @@ def absorb_all(a: Absorb) -> AbsorbReport:
     done = recorded(dst, a.records or a.target.database, a.absorb_id)
     report = AbsorbReport()
     names = ordered((n for n in source_tables if n in target_tables), a.after_copy)
-    first = a.commit if a.final else None
+    pending = a.final  # the last pass's step before its first identity table
+
+    def before_identity() -> None:
+        if BOTS in names:
+            # Read right before the bot copy, and once for it and `commit`: a name another
+            # org's bot took here since an earlier read would otherwise be copied over,
+            # under the newest row the name keeps.
+            a.held = held_bots(dst, a.target.database, a.orgs)
+            a.filters[BOTS] = bot_filter(a.source.database, a.orgs, a.held)
+        if a.commit is not None:
+            a.commit()
+
     for name in names if a.final else [n for n in names if n not in a.late]:
         a.check_stop()
-        if first is not None and name in a.late:
-            hook, first = first, None
-            hook()
-        if name == BOTS:
-            # Read right before the copy: a name another org's bot took here since an earlier
-            # read would otherwise be copied over, under the newest row the name keeps.
-            a.filters[BOTS] = bot_filter(dst, a.target.database, a.source.database, a.orgs)
+        if pending and name in a.late:
+            pending = False
+            before_identity()
         tr = TableReport(name)
         report.tables.append(tr)
         unit = _Unit(a, src, dst, source_tables[name], target_tables[name], sealed.get(name))
         unit.absorb({k[1]: v for k, v in done.items() if k[0] == a.key(name)}, tr)
         if tr.rows or tr.partitions:
             a.progress(f"  ✓ {a.key(name)}: {tr.rows:,} rows, {tr.partitions} partition(s) copied")
-    if first is not None:
-        first()
+    if pending:
+        before_identity()
     return report
 
 

@@ -329,7 +329,7 @@ def test_a_bot_is_judged_by_its_latest_version_on_the_source(
     parts = f"SELECT count() FROM system.parts WHERE database = '{there.database}' AND active"
     assert src.query(f"{parts} AND table = '{cc.BOTS}'").result_rows == [(3,)]
     a = cc.Absorb(there, here, ORGS, uuid.uuid4().hex[:8], "absorb:it:*", None, progress=print)
-    a.filters[cc.BOTS] = cc.bot_filter(dst, here.database, there.database, ORGS)
+    a.filters[cc.BOTS] = cc.bot_filter(there.database, ORGS, cc.held_bots(dst, here.database, ORGS))
     source = move_ch.inventory(src, there.database)[cc.BOTS]
     target = move_ch.inventory(dst, here.database)[cc.BOTS]
     tr = cc.TableReport(cc.BOTS)

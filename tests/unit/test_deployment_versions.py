@@ -193,6 +193,12 @@ def test_a_consolidation_refusal_names_the_lite_directory_in_the_lite_move() -> 
         "first (`clickhouse-loom-lite --move --path /data/team --to-clickhouse URL` (`loom lite "
         "--move --path /data/team --to-clickhouse URL` with the `loom` CLI))"
     )
+    # One that names the source's Postgres lands under the Postgres authority.
+    to = "--to-clickhouse URL --to-postgres DSN"
+    assert rules.absorb_on_lite(flags, postgres=True).endswith(
+        f"first (`clickhouse-loom-lite --move --path /data/team {to}` (`loom lite "
+        f"--move --path /data/team {to}` with the `loom` CLI))"
+    )
 
 
 def test_an_import_into_a_lite_directory_names_the_move_of_that_directory(

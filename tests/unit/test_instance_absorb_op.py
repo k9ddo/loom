@@ -272,6 +272,17 @@ async def test_an_absorb_names_the_store_each_authority_reads_its_live_memory_fr
         match=r"\(`clickhouse-loom-lite --move --path /data/team-lite --to-clickhouse URL`",
     ):
         await h.handle_absorb(InstanceAbsorbInput(from_clickhouse=URL))
+    # An absorb of a source's Postgres lands under the Postgres authority, so Lite names
+    # the move to it.
+    with pytest.raises(
+        ValidationError, match=r"--path /data/team-lite --to-clickhouse URL --to-postgres DSN`"
+    ):
+        await h.handle_absorb(
+            InstanceAbsorbInput(from_clickhouse=URL, from_postgres="postgres://pg/loom")
+        )
+    for postgres, to in ((None, "URL`"), ("postgres://pg/loom", "URL --to-postgres DSN`")):
+        with pytest.raises(ia.AbsorbRefused, match=f"--path /data/team-lite --to-clickhouse {to}"):
+            ia._refuse_this_deployment(ia.Request(clickhouse=URL, postgres=postgres))
     assert fleet.rows == {}
 
 
@@ -472,6 +483,7 @@ def test_a_live_pass_holds_back_the_bots_with_the_accounts_and_grants(
     monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
     monkeypatch.setattr(cc, "sealed_columns", dict)
     monkeypatch.setattr(move_ch, "appended_tables", lambda client, db: frozenset())
+    monkeypatch.setattr(cc, "held_bots", lambda *args: [])
     monkeypatch.setattr(cc, "bot_filter", lambda *args: cc.NO_FILTER)
 
     class Unit:
@@ -490,6 +502,53 @@ def test_a_live_pass_holds_back_the_bots_with_the_accounts_and_grants(
     copied.clear()
     cc.absorb_all(dataclasses.replace(a, final=True))
     assert copied == ["memory", cc.BOTS, "namespace_grants", "org_directory"]
+
+
+def test_the_last_pass_reads_the_names_other_orgs_bots_hold_once_for_bots_and_revocations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With ClickHouse alone, the revocation copy (`commit`) and the bot copy leave out the
+    bots of one read of the names other orgs' bots hold here, taken right before both: a
+    name another org's bot took between two reads would land its source bot's revocations
+    and not the bot, or the other way round."""
+    steps: list[Any] = []
+    tables = {n: object() for n in ("memory", "service_accounts", cc.BOTS, "namespaces")}
+    monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
+    monkeypatch.setattr(cc, "org_tables", lambda client, db: tables)
+    monkeypatch.setattr(move_ch, "check_columns", lambda source, target, alias: [])
+    monkeypatch.setattr(cc, "recorded", lambda client, db, absorb_id: {})
+    monkeypatch.setattr(cc, "sealed_columns", dict)
+    monkeypatch.setattr(move_ch, "appended_tables", lambda client, db: frozenset())
+    reads = iter([["deployer"], ["taken-since"]])
+
+    def held_bots(client: Any, database: str, orgs: Any) -> list[str]:
+        names = next(reads)
+        steps.append(("read", names))
+        return names
+
+    monkeypatch.setattr(cc, "held_bots", held_bots)
+
+    class Unit:
+        def __init__(self, a: Any, src: Any, dst: Any, st: Any, t: Any, sealed: Any) -> None:
+            self.a, self.name = a, next(n for n, v in tables.items() if v is t)
+
+        def absorb(self, done: Any, tr: Any) -> None:
+            steps.append((self.name, dict(self.a.filters.get(self.name, cc.NO_FILTER)[1])))
+
+    monkeypatch.setattr(cc, "_Unit", Unit)
+    endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
+    a = cc.Absorb(endpoint, endpoint, ["globex"], "r", "absorb:d:globex", None, final=True)
+    a.commit = lambda: steps.append(("revocations", list(a.held)))
+    a.progress = lambda line: None
+    cc.absorb_all(a)
+    assert steps == [
+        ("memory", {}),
+        ("read", ["deployer"]),
+        ("revocations", ["deployer"]),
+        (cc.BOTS, {"held_bots": ["deployer"]}),
+        ("service_accounts", {}),
+        ("namespaces", {}),
+    ]
 
 
 def test_a_job_written_before_the_absorb_columns_reads_them_empty() -> None:

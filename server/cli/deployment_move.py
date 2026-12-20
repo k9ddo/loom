@@ -167,8 +167,13 @@ def source_side() -> Side:
     return Side(shape, move_ch.server_endpoint(address), address, pg_dsn)
 
 
+def target_dsn(args: argparse.Namespace) -> str:
+    """The target Postgres the move names, or ''."""
+    return str(args.to_postgres or os.environ.get(PG_DSN_ENV, ""))
+
+
 def target_side(args: argparse.Namespace, source: Side) -> Side:
-    pg_dsn = args.to_postgres or os.environ.get(PG_DSN_ENV, "")
+    pg_dsn = target_dsn(args)
     if args.to_clickhouse:
         address = move_ch.parse_clickhouse_url(
             args.to_clickhouse, os.environ.get(CH_PASSWORD_ENV, "")
@@ -418,7 +423,8 @@ def _sides(args: argparse.Namespace) -> tuple[Side, Side, Steps]:
         # sealed Lite's saved credentials and signs its tokens.
         from server.identity.domain.deployment_versions import move_command
 
-        move = move_command(LITE, CLICKHOUSE, lite_flags(settings.chdb_path))
+        upper = POSTGRES if target_dsn(args) else CLICKHOUSE
+        move = move_command(LITE, upper, lite_flags(settings.chdb_path))
         raise MoveRefused(
             "Loom Lite keeps its settings and root secret in its data directory: move it "
             f"with {move}, which runs this command under them"
