@@ -197,6 +197,8 @@ class _CH:
             return _Result([(f"p{i}",) for i in range(self.partitions)])
         if "in_copy" in sql:  # the keys the copy holds newer
             return _Result(list(self.newer))
+        if sql.startswith("SELECT count()") and " IN {keys:" in sql:  # two rows a key
+            return _Result([(2 * len(p["keys"]),)])
         if "name = '_migrations'" in sql:
             ledger = self.t.get("_migrations")
             return _Result([(ledger["engine"],)] if ledger else [])
@@ -726,8 +728,10 @@ def test_a_rollback_copies_back_the_keys_its_copy_holds_newer(capsys: Any) -> No
     ch.newer = list(newer)
     assert _run(ch, "--rollback", "--yes") == tool.OK
     out = capsys.readouterr().out
-    assert "keys the copy held newer, copied back: 3" in out
+    assert "keys the copy held newer, copied back: 3 (6 rows)" in out
     assert "ROLLED BACK:" in out
+    # Two floor copies of the copy's 5 rows, and the 6 rows of the keys.
+    assert json.loads(out.rsplit("summary ", 1)[1])["rows_copied"] == 16
     floor, *by_key = _copies_back(ch)[1:]
     assert ">= {v:UInt64}" in floor and len(by_key) == 2
     bound = (

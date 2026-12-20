@@ -725,7 +725,9 @@ class Rebuild:
             self.rows_copied += n
             log("rows copied back:", n)
         key = tr.key_columns(old.sorting_key)
-        log("keys the copy held newer, copied back:", self.copy_newer(key, old.partition_key))
+        keys, rows = self.copy_newer(key, old.partition_key)
+        self.rows_copied += rows
+        log(f"keys the copy held newer, copied back: {keys} ({rows} rows)")
         if left := self.q(newer_sql(self.t, self.pre, key, self.version_int)):
             log(
                 f"POSTCONDITION FAILED: loom.{self.pre} still holds {len(left)} key(s) at a newer "
@@ -741,19 +743,23 @@ class Rebuild:
         )
         return OK
 
-    def copy_newer(self, key: list[str], partition_key: str) -> int:
+    def copy_newer(self, key: list[str], partition_key: str) -> tuple[int, int]:
         """Copy into the live table, the old layout again, the rows of each old key the
         new-layout copy holds at a newer version, or the live table lacks: a row written
         after the swap below the floor, as an edge that `memory.move` carries to a new key
         keeps its `created_at`. The keys come back first and each INSERT binds a batch of
-        them (`tr.keys_in`). How many keys."""
+        them (`tr.keys_in`). How many keys, and how many rows of the copy they select."""
         keys = self.q(newer_sql(self.t, self.pre, key, self.version_int))
         if not keys:
-            return 0
+            return 0, 0
         types = tr.column_types(tr.columns(self.ch, self.t), key)
+        rows = 0
         for where, params in tr.keys_in(key, types, keys):
+            rows += int(
+                self.q(f"SELECT count() FROM loom.{self.pre} WHERE {where}", **params)[0][0]
+            )
             copy_back(self.ch, self.pre, self.t, partition_key, where, params)
-        return len(keys)
+        return len(keys), rows
 
     def drop_pre(self) -> int:
         if self.target not in (tr.live_layout(self.ch, self.t), tr.live_layout(self.ch, self.pre)):
