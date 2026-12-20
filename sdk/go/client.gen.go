@@ -11,6 +11,9 @@ import (
 // AbsorbSource is a model used by Loom operations.
 type AbsorbSource = wire.AbsorbSource
 
+// AccessListIn is a model used by Loom operations.
+type AccessListIn = wire.AccessListIn
+
 // ActiveRun is a model used by Loom operations.
 type ActiveRun = wire.ActiveRun
 
