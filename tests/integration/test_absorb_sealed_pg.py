@@ -303,6 +303,50 @@ async def test_the_orgs_scim_tokens_land_revoked_ones_too(
     assert [tuple(r) for r in await _fetch(target, read + " ORDER BY 2")] == held
 
 
+async def test_the_orgs_record_heads_land_one_for_each_writer_with_their_fields(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A requirement key holds one head for each writer, and a head's field rows reference
+    it: both writers' heads of one key land with their fields, column for column, and
+    another org's stay behind."""
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    head = (
+        "INSERT INTO loom.records (org, namespace, schema_name, memory_key, record_id, "
+        "schema_id, identity_agent, user_id, session_id, record_json, created_at, "
+        "updated_at, version) VALUES ($1, 'team', 'requirement', 'req-1', $2, $3, $4, $5, "
+        "'-', $6, now(), now(), 1)"
+    )
+    field = (
+        "INSERT INTO loom.record_fields (org, namespace, record_id, field_name, field_type, "
+        "value_string) VALUES ($1, 'team', $2, 'title', 'string', $3)"
+    )
+    schema_id = uuid.uuid4()
+    writers = [(ORG, uuid.uuid4(), "agent-a", "alice"), (ORG, uuid.uuid4(), "agent-b", "bob")]
+    other = ("other", uuid.uuid4(), "agent-a", "carol")
+    await _execute(
+        source,
+        *(
+            (head, (org, rid, schema_id, agent, user, json.dumps({"title": user})))
+            for org, rid, agent, user in [*writers, other]
+        ),
+        *((field, (org, rid, json.dumps(user))) for org, rid, _, user in [*writers, other]),
+    )
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    report = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    assert (report.tables["records"], report.tables["record_fields"]) == (2, 2)
+    for read in (
+        "SELECT * FROM loom.records ORDER BY org, identity_agent",
+        "SELECT * FROM loom.record_fields ORDER BY org, value_string",
+    ):
+        held = [tuple(r) for r in await _fetch(source, read) if r["org"] == ORG]
+        assert len(held) == 2
+        assert [tuple(r) for r in await _fetch(target, read)] == held
+
+
 async def test_the_orgs_revocations_land_past_this_deployments_revocation_counter(
     pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
