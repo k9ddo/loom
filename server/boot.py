@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from server.core.cell_probe import Listener
     from server.core.leases import Lease
     from server.core.mode_steps import Split, Step
+    from server.embedding.embedder import EmbedderKeyMissing
     from server.erasure.domain.scopes import Unfinished
 
 # What a process that skipped the boot step is serving without — the pending migration files
@@ -96,7 +97,8 @@ class InsecureBindRefused(RuntimeError):
 
 
 class EmbedderRefused(RuntimeError):
-    """The served embedder cannot embed in this process, so the process does not start."""
+    """The served embedder is the local one and this process lacks the `fastembed` package
+    of the local-embedder extra, so the process does not start."""
 
 
 def require_safe_bind(
@@ -1970,7 +1972,7 @@ def install_drain_on_sigterm() -> bool:
     return True
 
 
-def embedder_refusal() -> Exception | None:
+def embedder_refusal() -> EmbedderKeyMissing | EmbedderRefused | None:
     """Why the configured embedder cannot embed in this process: a provider that needs a
     key this process lacks (`EmbedderKeyMissing`; an OpenAI model behind a keyless
     inference gateway needs none), or the local embedder without the `fastembed` package
@@ -2006,7 +2008,7 @@ def embedder_refusal() -> Exception | None:
     return None
 
 
-def _refuse_embedder(refused: Exception) -> NoReturn:
+def _refuse_embedder(refused: EmbedderKeyMissing | EmbedderRefused) -> NoReturn:
     """Logged first, so the reason heads the startup failure's traceback."""
     logging.getLogger(__name__).error("Embedder: %s", refused)
     raise refused
