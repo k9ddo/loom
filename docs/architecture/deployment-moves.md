@@ -501,8 +501,10 @@ instead of replacing:
   a person a subject of that form, an undashed UUID, and the row records no kind, so a
   key that reads as an undashed UUID and never lapses, as a person revoked for good does,
   refuses as below: one random token id in eight reads as one, so a token id the source
-  revoked for good may refuse too, which revoking it here settles. A person revoked until
-  a given time is copied, and the copy lapses then. Both copies leave their reason and revoker behind, as
+  revoked for good may refuse too, which revoking it here settles. Such a key revoked
+  until a given time is copied, and the copy lapses then. A person's subject of that form
+  that is no UUID (a digest, say) revoked for good is copied as a token id, and revokes
+  the person in every org here. Both copies leave their reason and revoker behind, as
   this deployment's org admins list such rows. An `sa:` subject of no bot the absorb
   carries is a token the source minted or another org's bot here, so it stays behind. A
   subject revoked outright that names no org (a person, by an operator or by SCIM, or

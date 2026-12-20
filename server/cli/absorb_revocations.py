@@ -19,7 +19,8 @@ the source revoked reaches the orgs here. Of the rest:
   does, refuses as below. The row records no kind: one random token id in eight reads as
   an undashed UUID, so a token id the source revoked for good may refuse too, and
   revoking it here settles it. Such a key revoked until a given time is copied, and the
-  copy lapses then;
+  copy lapses then, as is a person's subject of that form that is no UUID (a digest, say)
+  revoked for good, which revokes the person in every org here;
 - any other outright revocation (a person's subject, another issuer's token id) refuses the
   absorb until this deployment revokes the same subject outright (`refusal`). The person
   would sign in here again, and a copy would revoke the subject in every org of this
@@ -142,7 +143,7 @@ def refusal(
     )
     if not any(revocation.never_lapses({"expires_at": r.expires_at}) for r in owed):
         why += ", or wait until the source's revocations lapse"
-    if any(TOKEN_ID.fullmatch(n) for n in names):
+    if any(TOKEN_ID.fullmatch(r.key) for r in owed):  # a SCIM key is a person's
         why += (
             ". A name of 32 hex characters may be a person's subject or a token id the "
             "source revoked for good; revoking it here settles either"

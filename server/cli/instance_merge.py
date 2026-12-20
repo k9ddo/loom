@@ -257,10 +257,15 @@ def _prepare(src: Source, work: Path, map_text: str, token_file: Path | None) ->
     bundle = work / BUNDLE if fetched else Path(src.where)
     if not fetched:  # before `work` changes: a refused run keeps the last dry run
         _bundle_orgs(src, bundle)
+    if bundle == work / BUNDLE and not fetched:
+        _discard(work, fetched=False)  # the bundle this run reads, whoever fetched it
+    else:
+        clear(work)
+    # after the clear, which removes `work` once it holds nothing else
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
-    clear(work)
-    if fetched and bundle.exists():
-        raise MergeRefused(f"{bundle} is not a merge's: remove it, or pass another --work")
+    for stray in (bundle, work / _TAR) if fetched else ():
+        if stray.exists():  # the clear at the apply would remove it
+            raise MergeRefused(f"{stray} is not a merge's: remove it, or pass another --work")
     try:
         if fetched:
             fetch(src, bundle, token_file)

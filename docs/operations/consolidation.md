@@ -39,7 +39,8 @@ directory (`./loom-merge` unless `--work` names another), plans the import, and 
 the plan and its digest, writing nothing. Run it again with `--apply --expect-plan
 <digest>` to write that plan from the bundle the dry run fetched; the command then
 removes the bundle it fetched, which holds password hashes, and the map it wrote. A
-`--from-bundle` directory stays where it is, in the work directory too.
+`--from-bundle` directory stays where it is, in the work directory too, as does a bundle
+an earlier dry run fetched there once `--from-bundle` names it.
 
 | Source                                      | Flags                               | Exported by                                                                                                                                                       |
 | ------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -81,9 +82,10 @@ to that deployment's type.
   with `clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI).
 - **The review.** `--apply` refuses a work directory whose dry run fetched from another
   source, or selected other orgs or another map, and the import refuses a plan whose
-  digest changed since. A dry run fetches the bundle again, replacing the one it kept;
-  an apply that stopped part way resumes from the same bundle when run again
-  ([running it again](#running-it-again)).
+  digest changed since. A dry run fetches the bundle again, replacing the one it kept,
+  and refuses before the fetch a `bundle` or `bundle.tar` in the work directory that no
+  dry run of the merge wrote; an apply that stopped part way resumes from the same bundle
+  when run again ([running it again](#running-it-again)).
 
 To merge several installations, run the command once for each. What a merge brings and
 what stays behind is the import's ([what moves](#what-moves)): to keep every row of one
@@ -193,6 +195,8 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   each of the team's revocations lapses, the refusal says that waiting for them works too.
   A token id revoked for good that reads as an undashed UUID, which an issuer may give a
   person as a subject, is refused as a person is; revoking it here settles it either way.
+  A person's subject of 32 hex characters that is no UUID, revoked for good, is copied as
+  a token id, which revokes the person in every org here.
 - **What stays behind.** Tokens and sign-in sessions, which the source's keys signed:
   people sign in here again, and agents and bots take new tokens here. A bot whose name
   another org's bot holds here, or one that wields `platform_admin`, stays behind. Under

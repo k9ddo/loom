@@ -382,6 +382,64 @@ def test_a_refused_bundle_dry_run_leaves_the_work_directory_as_it_was(
     assert merge.run_merge(_parse(*flags, "--apply", "--expect-plan", "0" * 16)) == 0
 
 
+def test_a_bundle_dry_run_run_again_on_its_own_work_directory_goes_through(
+    tmp_path: Path, imports: _Imports
+) -> None:
+    """The clear removes the work directory once it held only the last dry run's files, so
+    the dry run makes it again, private, after the clear."""
+    bundle, work = tmp_path / "b", tmp_path / "work"
+    bundle.mkdir()
+    flags = ["--from-bundle", str(bundle), "--work", str(work)]
+    assert merge.run_merge(_parse(*flags)) == 0
+    assert merge.run_merge(_parse(*flags, "--org", "acme=beta")) == 0
+    assert sorted(p.name for p in work.iterdir()) == [merge.MAP, merge.STATE]
+    assert work.stat().st_mode & 0o777 == 0o700
+    applied = [*flags, "--org", "acme=beta", "--apply", "--expect-plan", "0" * 16]
+    assert merge.run_merge(_parse(*applied)) == 0
+    assert imports.calls[-1]["map"] == "orgs:\n  acme: beta\n"
+    assert not work.exists()
+
+
+@pytest.mark.usefixtures("lite_here")
+def test_a_bundle_an_earlier_dry_run_fetched_may_be_named_with_from_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imports: _Imports
+) -> None:
+    """`--from-bundle <work>/bundle` after a dry run that fetched it there reads that bundle:
+    the clear leaves it, and from then on the bundle is the operator's."""
+    work = tmp_path / "work"
+
+    def exported(s: merge.Source, out: Path, token_file: Path | None) -> None:
+        out.mkdir()
+        (out / "manifest.json").write_text("{}")
+
+    monkeypatch.setattr(merge, "fetch", exported)
+    assert merge.run_merge(_parse("--from-lite", str(tmp_path / "lite"), "--work", str(work))) == 0
+    flags = ["--from-bundle", str(work / merge.BUNDLE), "--org", "dev=beta", "--work", str(work)]
+    assert merge.run_merge(_parse(*flags)) == 0
+    assert merge.run_merge(_parse(*flags, "--apply", "--expect-plan", "0" * 16)) == 0
+    assert imports.calls[-1]["bundle"] == (work / merge.BUNDLE).resolve()
+    assert (work / merge.BUNDLE / "manifest.json").exists()
+
+
+@pytest.mark.usefixtures("lite_here")
+def test_a_download_no_dry_run_wrote_is_refused_before_the_fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imports: _Imports
+) -> None:
+    """A fetch would write its download over `work/bundle.tar` and the apply would remove
+    it, so a file there that no dry run wrote refuses the run, which leaves it."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "bundle.tar").write_bytes(b"mine")
+
+    def never(s: merge.Source, out: Path, token_file: Path | None) -> None:
+        raise AssertionError("fetched")
+
+    monkeypatch.setattr(merge, "fetch", never)
+    with pytest.raises(merge.MergeRefused, match="bundle.tar is not a merge's"):
+        merge.run_merge(_parse("--from-lite", str(tmp_path / "lite"), "--work", str(work)))
+    assert (work / "bundle.tar").read_bytes() == b"mine"
+
+
 def test_a_map_file_where_the_merge_writes_its_own_is_refused(
     tmp_path: Path, imports: _Imports
 ) -> None:
@@ -520,6 +578,24 @@ def test_a_running_source_exports_and_its_bundle_arrives_whole(tmp_path: Path, s
     assert server.calls[-1] == ("instance.transfer.delete", {"transfer_id": "t1"})
     assert [op for op, _ in server.calls].count("instance.bundle.get_part") == 2
     assert not (tmp_path / "bundle.tar").exists()
+
+
+def test_a_running_source_s_dry_run_run_again_exports_anew(
+    tmp_path: Path, source: Any, imports: _Imports
+) -> None:
+    """The second dry run's clear removes the first one's bundle and, with it, the work
+    directory, which the download needs again."""
+    token = tmp_path / "admin.jwt"
+    token.write_text("admin-token")
+    work = tmp_path / "work"
+    server = _Server(_tar({"manifest.json": b'{"orgs": ["acme"]}'}))
+    source(server)
+    flags = ["--from", "https://src", "--from-token-file", str(token), "--org", "acme"]
+    assert merge.run_merge(_parse(*flags, "--work", str(work))) == 0
+    assert merge.run_merge(_parse(*flags, "--work", str(work))) == 0
+    assert [op for op, _ in server.calls].count("instance.export") == 2
+    assert sorted(p.name for p in work.iterdir()) == [merge.BUNDLE, merge.MAP, merge.STATE]
+    assert (work / merge.BUNDLE / "manifest.json").exists()
 
 
 def test_a_source_on_another_release_is_refused_before_it_exports(

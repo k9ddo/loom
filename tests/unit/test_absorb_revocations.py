@@ -83,6 +83,9 @@ def test_a_token_id_revoked_for_good_that_reads_as_an_undashed_uuid_refuses() ->
     assert ar.verdict(_row(_UUID, _AT, expires_at=forever), ["acme"], []) is True
     why = ar.refusal([_row(_UUID, expires_at=forever)], ["acme"], [], [])
     assert why is not None and "32 hex characters may be a person's subject" in why
+    # A SCIM deactivation is a person's, whatever the subject's form.
+    why = ar.refusal([_row(revocation.SCIM_PREFIX + _TOKEN, expires_at=forever)], ["acme"], [], [])
+    assert why is not None and repr(_TOKEN) in why and "32 hex" not in why
     assert all(ar.UUID_FORM.fullmatch(uuid.uuid4().hex) for _ in range(100))
 
 
