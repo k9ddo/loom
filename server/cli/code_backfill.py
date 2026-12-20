@@ -132,6 +132,15 @@ def write_failed(counters: dict[str, int]) -> str:
     return "a write failed" if unwritten(counters) else ""
 
 
+def _served_label() -> str:
+    """The served model's stored label, read without building its provider, so a run that
+    only indexes needs no embedding key."""
+    from server.embedding.embedder import served_model_label
+    from server.settings import settings
+
+    return served_model_label(settings.embedding_model)
+
+
 @dataclass
 class _Run:
     """What the index phase's cursor batches and its edge pass run with: one in the CLI
@@ -164,7 +173,6 @@ class _Run:
     ) -> _Run:
         from server.code.app.index import gitrepo
         from server.code.app.index.denylist import load_denylist
-        from server.embedding.embedder import get_embedder
 
         return cls(
             repo=repo,
@@ -173,8 +181,7 @@ class _Run:
             org=org,
             ns=ns,
             head=head,
-            model_name=get_embedder().model_name
-            + str(getattr(args, "embedding_model_suffix", "") or ""),
+            model_name=_served_label() + str(getattr(args, "embedding_model_suffix", "") or ""),
             embedder=embedder,
             denylist=await load_denylist(cfg, head, gitrepo.show_file),
             sem=asyncio.Semaphore(max(1, args.concurrency)),
@@ -501,8 +508,7 @@ async def _backfill_run(args: argparse.Namespace, stack: contextlib.AsyncExitSta
             return 2
         print(f"embedding inline with {embedder.model_name}")
     else:
-        model = get_embedder().model_name
-        print(f"chunks stored as dim=0 stubs for model {model}; run --phase embed after")
+        print(f"chunks stored as dim=0 stubs for model {_served_label()}; run --phase embed after")
 
     suffix = str(getattr(args, "embedding_model_suffix", "") or "")
     cursor_key = f"backfill_cursor:index{suffix}"
