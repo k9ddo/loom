@@ -103,9 +103,10 @@ table's. `--history-checked` runs it: after a column difference or an old-table
 cut once the old table's deletes are checked by hand from the times on the
 swapping run's `swap:` line, and with a cut live listing on the understanding
 that each live delete its `next:` line does not name is run again by hand after
-it, as that line says. A listing cut while the steps run stops the
-run (exit 6): the live table's with the same step, the old table's naming its
-check by hand in place of the one on a condition.
+it, as that line says. A listing found cut after the resume's first check stops
+the run (exit 6): the live table's, on a table with steps, with the same step,
+and the old table's, with steps or without, naming the check by hand of both
+tables.
 
 With a cut live listing, on a table with steps or without, a delete the old
 table took that the live table's listing does not name is named to run only if
@@ -667,10 +668,9 @@ class Rebuild:
                 if exchanged
                 else ""
             )
+            check = self.both_check()
             self.next_step = (
-                f"{self.started_merges()}{kept}Check by hand that each delete or update since "
-                f"{_CHECKS_FROM} is on both loom.{new} and loom.{old} ({_QUERY_LOG}; run on one "
-                "what it lacks), "
+                f"{self.started_merges()}{kept}{check[0].upper()}{check[1:]}, "
                 f"then {self.resume(since, exchanged, history_checked=True)}; or restore a "
                 "backup taken before the upgrade"
             )
@@ -1038,7 +1038,7 @@ class Rebuild:
         whose scope one table lacks sends that table nothing, so its statement for the other
         removes nothing more. With `recheck_old`, a resume whose check before the steps found the
         old table's listing whole checks it again after reading it: a cut since stops the run,
-        with that check by hand in place of the one on a condition."""
+        with that check by hand in place of the one on a condition (`swapped_before`)."""
         live = self.data_mutations(self.t)
         meanwhile = []
         if live_all:
@@ -1229,7 +1229,7 @@ class Rebuild:
         )
 
     def old_cut_check(self) -> str:
-        """The check by hand a resume names first once the old table's listing may be cut."""
+        """The check by hand a resume names once the old table's listing may be cut."""
         return f"loom.{self.pre}'s listing may not name each delete it took: {self.both_check()}"
 
     def steps_after_swap(self) -> int:
@@ -1300,9 +1300,7 @@ class Rebuild:
                 "code_chunks from 1.4), restore a backup taken before the upgrade instead: what "
                 "that file wrote is not on the copy. After an ALTER of your own, run it on the "
                 "other first. An ALTER moves a table's metadata time, from which the rollback "
-                "compares the old table's deletes, so then check by hand that each delete or "
-                f"update since {_CHECKS_FROM} is on both loom.{new} and loom.{old_name} "
-                f"({_QUERY_LOG}; run on one what it lacks), and run "
+                f"compares the old table's deletes, so then {self.both_check()}, and run "
                 f"{self.resume(self.a.since, exchanged, history_checked=True)} before an erasure "
                 "runs"
             )

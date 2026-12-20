@@ -975,23 +975,34 @@ def _old_cut(live: str) -> str:
     )
 
 
-def test_an_old_table_listing_cut_after_the_steps_began_stops_the_resume(
-    tmp_path: Path, capsys: Any
+@pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
+def test_an_old_table_listing_cut_after_the_first_check_stops_the_resume(
+    stepped: bool, tmp_path: Path, capsys: Any
 ) -> None:
     """The resume checks the old table's listing for a cut before the steps and again
     after reading it, which follows them: one that reaches the limit it keeps meanwhile, even
     right after that read (a restart starts its stopped merges), stops the run (exit 6),
-    its check by hand in place of the one on a condition."""
-    ch, argv = _swapped_edges(tmp_path, _GainsAfterRead)
-    assert isinstance(ch, _GainsAfterRead)
-    ch.gain, ch.reads, ch.keep = "edges_pre_rebuild", "create_time >=", 2
-    ch.t["edges"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]  # below the limit: whole
-    ch.t["edges_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
+    naming the check by hand of both tables, on a table with steps or without."""
+    if stepped:
+        live, argv = "edges", _stepped(tmp_path)
+        ch = _GainsAfterRead(
+            EDGES_COLS,
+            edges=_table(tr.Layout("k, author", ""), 5),
+            edges_pre_rebuild=_table(tr.Layout("k", ""), 5),
+        )
+    else:
+        live = "code_test_facets"
+        argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
+        ch = _GainsAfterRead(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
+    ch.gain, ch.reads, ch.keep = f"{live}_pre_rebuild", "create_time >=", 2
+    ch.t[live]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]  # below the limit: whole
+    ch.t[f"{live}_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
     assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED
-    assert ch.commands == [STEP_AFTER_SWAP]
+    assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
     out = capsys.readouterr().out
-    assert "STOPPED: loom.edges_pre_rebuild lists 2 finished mutation(s)" in out
-    assert _next(out).startswith(_old_cut("edges") + "swapped: ")
+    assert f"STOPPED: loom.{live}_pre_rebuild lists 2 finished mutation(s)" in out
+    left = "" if stepped else _rerun_live(live)
+    assert _next(out).startswith(_old_cut(live) + left + "swapped: ")
 
 
 def test_a_delete_the_old_table_finishes_while_the_steps_run_is_named_to_run(
@@ -1319,9 +1330,9 @@ def _then_rerun(live: str) -> str:
     )
 
 
-def _swapped_edges(tmp_path: Path, fake: type[_CH] = _CH) -> tuple[_CH, list[str]]:
+def _swapped_edges(tmp_path: Path) -> tuple[_CH, list[str]]:
     """`edges` swapped onto its target layout, the old table kept; the tool's arguments."""
-    ch = fake(
+    ch = _CH(
         EDGES_COLS,
         edges=_table(tr.Layout("k, author", ""), 5),
         edges_pre_rebuild=_table(tr.Layout("k", ""), 5),
@@ -1965,13 +1976,9 @@ def test_a_rollback_refuses_while_the_two_tables_differ_on_a_column(
     assert step.endswith(
         "run it on the other first. An ALTER moves a table's metadata time, from which the "
         "rollback compares the old table's deletes, so then check by hand that each delete or "
-        f"update since {_CHECKS_FROM} is on both loom.code_test_facets"
-        + (
-            "_pre_rebuild and loom.code_test_facets"
-            if flags
-            else " and loom.code_test_facets_pre_rebuild"
-        )
-        + f" ({tool._QUERY_LOG}; run on one what it lacks), and run {_ROLLBACK}{again} "
+        f"update since {_CHECKS_FROM} is on both loom.code_test_facets and "
+        f"loom.code_test_facets_pre_rebuild ({tool._QUERY_LOG}; run on one what it lacks), and "
+        f"run {_ROLLBACK}{again} "
         "--history-checked --yes` before an erasure runs"
     )
     assert _run(ch, "--rollback", *flags, "--history-checked", "--yes") == tool.REFUSED
@@ -2305,7 +2312,7 @@ def test_a_history_cut_after_the_exchange_keeps_the_copy_and_names_the_override(
     assert step.startswith(
         f"{start}loom.code_test_facets_pre_rebuild alone holds the rows written since the swap: keep "
         f"it. Check by hand that each delete or update since {_CHECKS_FROM} is on both "
-        "loom.code_test_facets_pre_rebuild and loom.code_test_facets"
+        "loom.code_test_facets and loom.code_test_facets_pre_rebuild"
     )
     assert f"{_ROLLBACK} --since 3 --history-checked --yes`" in step
 

@@ -799,9 +799,9 @@ Upgrading to the first release after 1.4 does not roll: it is
    the old table's deletes are checked by hand, from the times on the swapping run's
    `swap:` line (the server's, with the date), and with a cut live listing on the
    understanding that each live delete its `next:` line does not name is run again by hand
-   after it, as that line says. A listing cut while the steps run stops the run (exit 6):
-   the live table's with the same step, the old table's naming its check by hand in place
-   of the one on a condition.
+   after it, as that line says. A listing found cut after the resume's first check stops
+   the run (exit 6): the live table's, on a table with steps, with the same step, and the
+   old table's, with steps or without, naming the check by hand of both tables.
 
    With a cut live listing, on a table with steps or without, a delete the old table took
    that the live table's listing does not name is named to run only if the query log shows
