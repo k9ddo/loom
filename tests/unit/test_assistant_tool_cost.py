@@ -927,8 +927,8 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
 ) -> None:
     # A tool's model call under the answer's tool budget, whose reply reasoning starved:
     # the re-send answers, is refused, or fails once and is retried, the retry's reply
-    # answering or starved again. A retry sends the re-send's request, which already
-    # carries the caller's cap plus the ceiling, so a reply starved again ends the call.
+    # answering or starved again. A retry is read as the re-send, so a reply starved
+    # again ends the call.
     # Each billed reply settles the send that bought it, so none is refused and a known
     # charge leaves no reservation estimate behind.
     from server.llm import anthropic, openai, traits
