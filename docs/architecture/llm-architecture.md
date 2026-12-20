@@ -151,18 +151,11 @@ of the other two requests waits it once.
 
 A call waiting its turn holds no thread of the loop's default executor. Each embedder
 loads its session once, however many callers wait for it and whichever of them a
-search's bound cancels meanwhile. A query on the query lane is shared the same way by
-the callers of one org that send the same text while it waits its turn or runs, so a
-search's retry after its bound takes the vector of the inference its cancelled try
-queued. A cancelled caller still counts as waiting for one search bound
-(`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`): its retry reads the query cache first and reaches
-the lane within that bound, or the bound cancels it. An inference that ends with all its
-callers gone keeps its vector, which no query cache holds, until the last of them has
-been gone that long: the retry takes it also when it ended during the retry's read of
-the query cache, and so does another caller of the org that sends the same text
-meanwhile. The first query a request sends to the lane after that drops it. An inference
-whose callers have all been gone that long when its turn comes, as when a search failed
-at its last try or a request's deadline cut a section, does not run.
+search's bound cancels meanwhile. The callers of one org that send the same query to the
+query lane share one inference, so a search's retry after its bound takes the vector of
+the inference its cancelled try started, and an inference whose callers have all been
+gone for one search bound (`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`) when its turn comes does
+not run (`_on_query_lane` in `server/embedding/local.py`).
 
 `loom code backfill --embed` is the one caller that does not batch. Each of its
 processes embeds one text per inference, each inference on one thread, as many side by

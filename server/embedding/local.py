@@ -21,13 +21,7 @@ A model with a token budget per inference (`PinnedModel.max_batch_tokens`) has i
 split to fit it and runs one inference at a time in the process, on a thread of its own
 (`_inference_executor`), since its activations grow with the square of the input. A query
 within its query lane runs on a second thread beside it (`PinnedModel.query_lane_tokens`),
-and the callers of one org that send the same query while it waits or runs share its
-inference (`_on_query_lane`). One that ends with all its callers gone keeps its vector until
-the last of them has been gone for a search bound. A search's retry after its bound
-cancelled a try thus takes the vector of the inference that try started, whether it still
-waits, runs or ended during the retry's query-cache read, instead of queueing a second one
-behind it. An inference whose callers have all been gone for a search bound by its turn
-does not run.
+where the callers of one org that send the same query share one inference (`_on_query_lane`).
 
 Outside the backfill's one-thread streams (`share_cpus`), which embed each text alone, a
 model pinned with `PinnedModel.serial_batches` embeds its document batches one at a time in
@@ -191,9 +185,9 @@ _monotonic = time.monotonic
 
 
 class _LaneFlight:
-    """A query-lane inference its callers share (`_on_query_lane`), in flight or ended with
-    its vector kept, how many of them await it and when one that joined it in flight last
-    left (`_monotonic`), under the embedder's `_lane_guard`."""
+    """A query-lane inference its callers share (`_on_query_lane`): its future, how many of
+    them await it and when one that joined it in flight last left (`_monotonic`), under the
+    embedder's `_lane_guard`."""
 
     def __init__(self, future: Future[list[float]]) -> None:
         self.future = future
@@ -207,9 +201,8 @@ def _failed(future: Future[list[float]]) -> bool:
 
 
 class _Unwanted(Exception):
-    """A query-lane inference whose callers had all left a search bound before its turn: it
-    does not run. No caller awaits this; the future each caller left reads it as it lands
-    (`consume_exception`)."""
+    """A query-lane inference that does not run (`_on_query_lane`). No caller awaits this;
+    the future each caller left reads it as it lands (`consume_exception`)."""
 
 
 class LocalEmbedder:
@@ -253,8 +246,8 @@ class LocalEmbedder:
             if self.query_lane_tokens is not None
             else None
         )
-        # The query-lane inferences in flight, and those ended with their vector kept for
-        # callers that left (`_on_query_lane`), by org and text sent, under `_lane_guard`.
+        # The query lane's shared inferences, in flight or kept (`_on_query_lane`), by org
+        # and text sent, under `_lane_guard`.
         self._lane_flights: dict[tuple[str, str], _LaneFlight] = {}
         self._lane_guard = threading.Lock()
         self._tok: _Tokenizer | None = None
@@ -606,10 +599,8 @@ class LocalEmbedder:
                     flight.left = _monotonic()
 
     def _drop_kept(self, rejoin: float) -> None:
-        """Drops the query-lane vectors kept for callers that left (`_on_query_lane`) once
-        the last of them has been gone longer than `rejoin`, under `_lane_guard`: the map
-        holds the inferences in flight and those kept for at least one search bound, until
-        the next query a request sends to the lane."""
+        """Drops the query-lane vectors kept for callers that left once the last of them has
+        been gone longer than `rejoin` (`_on_query_lane`), under `_lane_guard`."""
         now = _monotonic()
         for key, flight in list(self._lane_flights.items()):
             if flight.future.done() and not flight.waiters and now - flight.left > rejoin:

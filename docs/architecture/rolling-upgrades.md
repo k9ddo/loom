@@ -13054,7 +13054,7 @@ in ClickHouse as before.
 
 579. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
      vectors embedded as documents** (no migration): N lists two local aliases N-1 does
-     not. A model configuration saved with either one (Admin › Models,
+     not. A model configuration saved with either one (Settings › Models & keys,
      `POST /v1/admin/models`) is one N-1's `EmbeddingSetup` rejects, so N-1 behaves as
      under rule 177: a process refuses to start, one already running logs a refresh
      failure and keeps its earlier model settings, and an N-1 coordinator that takes
