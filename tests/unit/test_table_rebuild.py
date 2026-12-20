@@ -442,8 +442,9 @@ def test_a_key_list_is_split_by_count_and_by_bytes(char: str) -> None:
 
 
 def test_a_literal_names_each_type_a_sort_key_holds_and_refuses_others() -> None:
-    """A date, a datetime to the microsecond and a bool each read back as their value; a
-    value with no literal, None among them, refuses instead of naming something else."""
+    """A date, a datetime to the microsecond, a bool, bytes (a FixedString) and a UUID each
+    read back as their value; a value with no literal, None among them, refuses instead of
+    naming something else."""
     when = datetime.datetime(2026, 1, 2, 3, 4, 5)
     assert tr.sql_literal(when) == "toDateTime('2026-01-02 03:04:05')"
     assert tr.sql_literal(when.replace(microsecond=123000)) == (
@@ -451,7 +452,9 @@ def test_a_literal_names_each_type_a_sort_key_holds_and_refuses_others() -> None
     )
     assert tr.sql_literal(datetime.date(2026, 1, 2)) == "toDate('2026-01-02')"
     assert tr.sql_literal(True) == "true" and tr.sql_literal(7) == "7"
-    for value in (None, b"x", [1]):
+    assert tr.sql_literal(b"a'\\\xff") == "'\\x61\\x27\\x5c\\xff'"
+    assert tr.sql_literal(uuid.UUID(int=1)) == "toUUID('00000000-0000-0000-0000-000000000001')"
+    for value in (None, [1], object()):
         with pytest.raises(TypeError, match="no ClickHouse literal"):
             tr.sql_literal(value)
 
@@ -459,22 +462,27 @@ def test_a_literal_names_each_type_a_sort_key_holds_and_refuses_others() -> None
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
 def test_the_literals_of_a_key_match_its_rows() -> None:
     """Each literal `keys_in` writes matches the row it names in ClickHouse: a Date, a
-    DateTime64(3) with its milliseconds, a Bool, a UUID and a string with a quote."""
-    key = ["d", "ts", "b", "id", "s"]
+    DateTime64(3) with its milliseconds, a Bool, a UUID, a string with a quote and a
+    FixedString as the driver returns it, bytes padded with NULs (`memory_chunks` sorts by
+    one)."""
+    key = ["d", "ts", "b", "id", "s", "h"]
     row = (
         datetime.date(2026, 1, 2),
         datetime.datetime(2026, 1, 2, 3, 4, 5, 123000),
         True,
         uuid.UUID(int=1),
         "it's",
+        b"it's" + bytes(60),
     )
     setup = [
-        "CREATE TABLE loom.t (d Date, ts DateTime64(3), b Bool, id UUID, s String) "
-        "ENGINE = MergeTree ORDER BY tuple()",
+        "CREATE TABLE loom.t (d Date, ts DateTime64(3), b Bool, id UUID, s String, "
+        "h FixedString(64)) ENGINE = MergeTree ORDER BY tuple()",
         "INSERT INTO loom.t VALUES ('2026-01-02', '2026-01-02 03:04:05.123', true, "
-        "'00000000-0000-0000-0000-000000000001', 'it\\'s'), "
+        "'00000000-0000-0000-0000-000000000001', 'it\\'s', 'it\\'s'), "
         "('2026-01-02', '2026-01-02 03:04:05.124', true, "
-        "'00000000-0000-0000-0000-000000000001', 'it\\'s')",
+        "'00000000-0000-0000-0000-000000000001', 'it\\'s', 'it\\'s'), "
+        "('2026-01-02', '2026-01-02 03:04:05.123', true, "
+        "'00000000-0000-0000-0000-000000000001', 'it\\'s', 'its')",
     ]
     (where,) = tr.keys_in(key, [row])
     assert run(setup, f"SELECT count() AS n FROM loom.t WHERE {where}") == [{"n": 1}]

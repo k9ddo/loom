@@ -223,8 +223,10 @@ def live_layout(ch: Any, table: str) -> Layout | None:
 
 
 def sql_literal(v: Any) -> str:
-    """A string, number, bool, date or datetime (to the microsecond) as a ClickHouse
-    literal for a WHERE; TypeError for any other value, None included. Pure."""
+    """A value of a sort key or a version column as a ClickHouse literal for a WHERE: a
+    string, bytes (a FixedString, which the driver returns as bytes), a number, a bool, a
+    UUID, a date or a datetime to the microsecond; TypeError for any other value, None
+    included. Pure."""
     if isinstance(v, _dt.datetime):
         if v.microsecond:
             return f"toDateTime64('{v:%Y-%m-%d %H:%M:%S.%f}', 6)"
@@ -233,18 +235,15 @@ def sql_literal(v: Any) -> str:
         return f"toDate('{v:%Y-%m-%d}')"
     if isinstance(v, str):  # repr() may pick double quotes, which ClickHouse reads as an identifier
         return "'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    if isinstance(v, bytes):
+        return "'" + "".join(f"\\x{b:02x}" for b in v) + "'"
+    if isinstance(v, uuid.UUID):
+        return f"toUUID('{v}')"
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int | float | decimal.Decimal):
         return str(v)
     raise TypeError(f"no ClickHouse literal for a {type(v).__name__}")
-
-
-def key_literal(v: Any) -> str:
-    """A sorting-key value as a ClickHouse literal for an INSERT's key list. Pure."""
-    if isinstance(v, uuid.UUID):
-        return f"toUUID('{v}')"
-    return sql_literal(v)
 
 
 # Keys per INSERT that names them as literals: on a shared cluster an `IN (subquery)`
@@ -257,7 +256,7 @@ REPAIR_BYTES = 128 * 1024
 
 
 def keys_in(key: list[str], keys: Iterable[Iterable[Any]]) -> list[str]:
-    """`(<key>) IN (...)` conditions naming `keys` as literals (`key_literal`), at most
+    """`(<key>) IN (...)` conditions naming `keys` as literals (`sql_literal`), at most
     `REPAIR_BATCH` keys and `REPAIR_BYTES` bytes of UTF-8 literals to each, or one key
     longer than that alone. Pure."""
     head = f"({', '.join(key)}) IN ("
@@ -265,7 +264,7 @@ def keys_in(key: list[str], keys: Iterable[Iterable[Any]]) -> list[str]:
     batch: list[str] = []
     size = 0
     for k in keys:
-        lit = "(" + ", ".join(key_literal(v) for v in k) + ")"
+        lit = "(" + ", ".join(sql_literal(v) for v in k) + ")"
         n = len(lit.encode())  # `max_query_size` counts bytes
         if batch and (len(batch) == REPAIR_BATCH or size + n > REPAIR_BYTES):
             out.append(head + ", ".join(batch) + ")")

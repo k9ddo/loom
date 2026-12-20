@@ -5,6 +5,7 @@ the sort-key tool's do."""
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 from pathlib import Path
@@ -16,6 +17,7 @@ from scripts.ops import vector_codec_rebuild as vcr
 from server.core.schema import table_rebuild as tr
 from server.core.schema.vector_codec_ddl import CODEC_SETTINGS_SQL
 from server.settings import settings as loom_settings
+from tests.unit.clickhouse_local import CLICKHOUSE, run
 from tests.unit.codec_states import SENT, STATES, USABLE, codec_rows, settings
 
 ARRAY = """CREATE TABLE loom.memory_chunks
@@ -751,8 +753,8 @@ def test_a_repair_names_the_diverged_keys_as_literals() -> None:
     grants is refused."""
     import uuid
 
-    assert tr.key_literal(uuid.UUID(int=1)) == "toUUID('00000000-0000-0000-0000-000000000001')"
-    assert tr.key_literal("o'k") == "'o\\'k'" and tr.key_literal(7) == "7"
+    assert tr.sql_literal(uuid.UUID(int=1)) == "toUUID('00000000-0000-0000-0000-000000000001')"
+    assert tr.sql_literal("o'k") == "'o\\'k'" and tr.sql_literal(7) == "7"
     job = vcr.VectorRebuild(
         _CH(memory_chunks=_live()),
         vcr.parse(["--table", "memory_chunks", "--columns", "embedding"]),
@@ -764,6 +766,48 @@ def test_a_repair_names_the_diverged_keys_as_literals() -> None:
     n = job.repair_into("SELECT *", "created_at", ["org", "namespace"])
     assert n == tr.REPAIR_BATCH + 1 and len(cmds) == 2
     assert all("IN (('o', 'n')" in c and "SELECT" not in c.split(" IN ", 1)[1] for c in cmds)
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_a_delta_copies_another_key_written_at_the_highest_version_it_holds(
+    tmp_path: Path,
+) -> None:
+    """A row of another key written after the copy at the twin's highest version, here the
+    same millisecond of a DateTime64 version, is copied by the delta; the row it copies
+    again collapses under `FINAL`."""
+    table = (
+        "(org String, id String, ts DateTime64(3, 'UTC')) "
+        "ENGINE = ReplacingMergeTree(ts) ORDER BY (org, id)"
+    )
+    run(
+        [
+            f"CREATE TABLE loom.src {table}",
+            f"CREATE TABLE loom.dst {table}",
+            "INSERT INTO loom.src VALUES ('o', 'a', '2026-01-02 03:04:05.123')",
+            "INSERT INTO loom.dst SELECT * FROM loom.src",
+            "INSERT INTO loom.src VALUES ('o', 'b', '2026-01-02 03:04:05.123')",
+        ],
+        "SELECT 1",
+        path=tmp_path,
+    )
+    job = vcr.VectorRebuild(
+        _CH(memory_chunks=_live()),
+        vcr.parse(["--table", "memory_chunks", "--columns", "embedding"]),
+    )
+    assert job.codec == settings()  # read before `q` below answers from clickhouse-local
+
+    def q(sql: str, **_: Any) -> list[tuple[Any, ...]]:
+        rows = [tuple(r.values()) for r in run([], sql, path=tmp_path)]
+        if sql.startswith("SELECT max("):  # the driver returns a DateTime64 as a datetime
+            return [(datetime.datetime.fromisoformat(rows[0][0]),)]
+        return rows
+
+    job.q = q  # type: ignore[method-assign]
+    job.cmd = lambda sql, **_: run([sql], "SELECT 1", path=tmp_path)  # type: ignore[method-assign]
+    sel = "(org, id, ts) SELECT org, id, ts"
+    assert job.delta_into("dst", "src", sel, "ts", ["org", "id"], 60) == 2
+    held = run([], "SELECT id FROM loom.dst FINAL ORDER BY id", path=tmp_path)
+    assert held == [{"id": "a"}, {"id": "b"}]
 
 
 @pytest.mark.parametrize("codec", STATES)
