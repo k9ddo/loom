@@ -347,6 +347,49 @@ async def test_the_orgs_record_heads_land_one_for_each_writer_with_their_fields(
         assert [tuple(r) for r in await _fetch(target, read)] == held
 
 
+async def test_the_orgs_knowledge_reports_land_with_their_words_and_person_keys(
+    pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A knowledge report lands column for column: its words as the JSON text the codec
+    stores, a NUL and a non-ASCII letter included, and its evidence and person keys as
+    arrays; another org's report stays behind."""
+    source, target = pair
+    await _seed(source, SOURCE_ROOT)
+    insert = (
+        "INSERT INTO loom.knowledge_reports (org, namespace, report_id, version, kind, "
+        "state, problem, evidence, reporter, created_at, updated_at, person_keys, "
+        "copied_at) VALUES ($1, 'team', $2, 3, 'incorrect', 'open', $3, $4, $5, now(), "
+        "now(), $6, now())"
+    )
+    await _execute(
+        source,
+        *(
+            (
+                insert,
+                (
+                    org,
+                    str(uuid.uuid4()),
+                    json.dumps(f"wrong \x00 é: {who}"),
+                    ["m-1"],
+                    who,
+                    [f"{org}/{who}"],
+                ),
+            )
+            for org, who in ((ORG, "alice"), (ORG, "bob"), ("other", "carol"))
+        ),
+    )
+    monkeypatch.setattr(settings, "jwt_secret", TARGET_ROOT)
+    resealer = lambda purpose, enc: secrets_at_rest.sealed_from(purpose, enc, SOURCE_ROOT)  # noqa: E731
+    report = await absorb_postgres(
+        source, target, [ORG], reseal=resealer, progress=_quiet, absorb_id=ABSORB
+    )
+    assert report.tables["knowledge_reports"] == 2
+    read = "SELECT * FROM loom.knowledge_reports ORDER BY org, reporter"
+    held = [tuple(r) for r in await _fetch(source, read) if r["org"] == ORG]
+    assert len(held) == 2
+    assert [tuple(r) for r in await _fetch(target, read)] == held
+
+
 async def test_the_orgs_revocations_land_past_this_deployments_revocation_counter(
     pair: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
