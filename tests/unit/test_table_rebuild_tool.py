@@ -1124,6 +1124,25 @@ def _checked_by_hand(live: str) -> str:
     )
 
 
+def _moved(live: str, steps: bool = False, created: str = "2000-01-01 00:00:00") -> str:
+    """The check by hand a resume names for an ALTER that changed no column, which moves the
+    time its check reads from unseen; with steps, the run again after them, unless the
+    `system.mutations` step names it."""
+    text = (
+        f"if {created}, loom.{live}'s metadata time, from which the check after the swap reads, "
+        "is later than the exchange time on the swapping run's `swap:` line, an ALTER moved it: "
+        f"check by hand that each delete or update since {_CHECKS_FROM} is on both loom.{live} "
+        f"and loom.{live}_pre_rebuild ({tool._QUERY_LOG}; run on one what it lacks)"
+    )
+    if steps:
+        text += (
+            f", and after the steps' run, run again on loom.{live} each delete or update it took "
+            f"from that exchange time to {created}, which ran before the rows the steps brought "
+            f"({tool._QUERY_LOG}){tool._AGAIN}"
+        )
+    return text + "; "
+
+
 def _rerun_live(live: str) -> str:
     """The run again by hand a swapped table without steps leaves once its check is made."""
     return (
@@ -1161,11 +1180,13 @@ def test_a_history_checked_resume_names_what_to_run_by_hand_when_nothing_else_is
     ch, argv = _swapped_edges(tmp_path)
     assert tool.main([*argv, "--dry-run", "--history-checked"], ch=ch) == tool.OK
     step = _next(capsys.readouterr().out)
-    assert step.startswith(_STEPS_BY_HAND) and "--table edges --history-checked --yes`" in step
+    assert step.startswith(_moved("edges") + _STEPS_BY_HAND)
+    assert "--table edges --history-checked --yes`" in step
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
     assert ch.commands == [STEP_AFTER_SWAP]
     step = _next(capsys.readouterr().out)
-    assert step.startswith(_STEPS_BY_HAND + "swapped: ") and "--yes`, which" not in step
+    assert step.startswith(_moved("edges") + _STEPS_BY_HAND + "swapped: ")
+    assert "--yes`, which" not in step
 
 
 @pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
@@ -1202,19 +1223,29 @@ def test_a_resume_after_an_alter_of_the_live_table_asks_for_the_check_by_hand(
     assert "then run again" not in step and "--yes`, which" not in step
 
 
-def test_a_resume_logs_the_time_its_check_reads_from(capsys: Any) -> None:
+@pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
+def test_a_resume_names_the_time_its_check_reads_from_for_an_alter_it_cannot_see(
+    stepped: bool, tmp_path: Path, capsys: Any
+) -> None:
     """An ALTER that changes no column, as an index, moves the metadata time the check after
-    the swap reads from without a refusal: the run logs that time, for the operator to set
-    against the exchange time on the swapping run's `swap:` line."""
-    live = "code_test_facets"
-    ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
-    ch.t[live]["meta"] = "2000-01-01 00:00:09"  # ALTER ... ADD INDEX since the swap
-    assert _run(ch, "--yes") == tool.OK and ch.commands == []
-    assert (
-        f"check: from 2000-01-01 00:00:09, loom.{live}'s metadata time; one later than the "
-        "exchange time on the swapping run's `swap:` line was moved by an ALTER: then check by "
-        f"hand that each delete or update since {_CHECKS_FROM} is on both tables\n"
-    ) in capsys.readouterr().out
+    the swap reads from without a refusal: the next step names that time, to set against the
+    exchange time on the swapping run's `swap:` line, with the check by hand when it is later,
+    and, with steps, the run again after them of each delete the live table took between the
+    two, whose rows the steps brought back."""
+    if stepped:
+        ch, argv = _swapped_edges(tmp_path)
+        live = "edges"
+    else:
+        live = "code_test_facets"
+        argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
+        ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
+    altered = "2000-01-01 00:00:09"
+    ch.t[live]["meta"] = altered  # ALTER ... ADD INDEX since the swap
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.OK
+    assert ch.commands == ([STEP_AFTER_SWAP] if stepped else [])
+    step = _next(capsys.readouterr().out)
+    left = "" if stepped else _rerun_live(live)
+    assert step.startswith(_moved(live, stepped, altered) + left + "swapped: ")
 
 
 def test_an_altered_swapped_table_s_steps_name_the_deletes_they_undid_then_the_checks_by_hand(
@@ -1254,7 +1285,7 @@ def test_a_swapped_table_s_steps_wait_while_its_mutation_history_may_be_cut(
     assert tool.main(argv, ch=ch) == tool.REFUSED and ch.commands == []
     out = capsys.readouterr().out
     assert "REFUSED: loom.edges lists 1 finished mutation(s)" in out
-    by_hand = _STEPS_BY_HAND
+    by_hand = _moved("edges") + _STEPS_BY_HAND
     step = _next(out)
     # What the swap leaves follows, its `--yes` with the flag; no rollback takes it.
     assert step.startswith(by_hand + "swapped: ")
@@ -1351,7 +1382,7 @@ def test_a_dry_run_on_a_swapped_table_names_the_yes_only_for_steps_left_to_run(
     if not stepped:
         # Nothing is left to `--yes`; a run interrupted before its check leaves its rerun.
         assert "--yes`, which" not in step
-        assert step.startswith(_rerun_live(live) + "swapped: ")
+        assert step.startswith(_moved(live) + _rerun_live(live) + "swapped: ")
 
 
 def test_a_rollback_of_a_table_with_steps_names_no_forward_run(tmp_path: Path, capsys: Any) -> None:

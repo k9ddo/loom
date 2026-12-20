@@ -243,8 +243,9 @@ differ on a column, as after an ALTER that added, dropped or changed one, and, b
 steps, while `system.mutations` may have dropped a delete the live table took since the
 swap, which the steps would undo; `--history-checked` runs it once those are checked by
 hand from the query log. Another ALTER since the swap moves that time with no column
-difference: the run logs the time it reads from, and one later than the exchange time asks
-for the same check by hand.
+difference: the `next:` line names the time the check read from, and one later than the
+exchange time asks for the same check by hand and, with steps, the run again after them of
+each delete the live table took between the two times.
 A `--yes` run that exited 6 made the check: run the statements its `next:` line names
 instead.
 `--rollback` copies back the rows of the new layout at or above the old table's newest

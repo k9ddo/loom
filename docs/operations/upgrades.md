@@ -783,10 +783,11 @@ Upgrading to the first release after 1.4 does not roll: it is
    `--history-checked` then runs it once those are checked by hand, from the times on the
    swapping run's `swap:` line (the server's, with the date), as its `next:` line says.
    Another ALTER since the swap (an index, a setting, a TTL, a column's comment) moves that
-   time with no column difference, and the run does not refuse: it logs the time it reads
-   from, and when that is later than the exchange time on the `swap:` line, check by hand
-   that each delete or update since the time that line says its checks cover from is on
-   both tables. On a table without steps, run again by hand each delete the live table
+   time with no column difference, and the run does not refuse: its `next:` line names the
+   time it read from, and when that is later than the exchange time on the `swap:` line,
+   check by hand that each delete or update since the time that line says its checks cover
+   from is on both tables, and on a table with steps run again after them each delete or
+   update the live table took between the two times. On a table without steps, run again by hand each delete the live table
    took between that exchange time and the interruption.
 
    A deployment of the Postgres authority moving to a build that keeps
