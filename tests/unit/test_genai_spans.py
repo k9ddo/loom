@@ -146,7 +146,7 @@ def test_the_span_prices_a_call_as_its_ledger_rows_do(monkeypatch: pytest.Monkey
         yield genai._Generation(span, kw["model"])
 
     monkeypatch.setattr(genai, "generation_span", _span)
-    monkeypatch.setattr("server.llm.local.is_free_local_server", lambda: True)
+    monkeypatch.setattr("server.llm.local.is_free_local_server", lambda _root=None: True)
 
     async def call() -> Any:
         transport = httpx.MockTransport(lambda _request: replies.pop(0))

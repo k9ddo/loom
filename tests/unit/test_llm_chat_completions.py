@@ -49,8 +49,11 @@ def _unsupported(param: str) -> dict:
 
 @pytest.fixture(autouse=True)
 def _fresh_traits(monkeypatch) -> None:
-    # A starved reply teaches its model a reserve; each test has its own.
+    # A starved reply teaches its model a reserve; each test has its own. A local client
+    # keeps what it learns for its server (`traits.local_traits`); here it learns into this
+    # table, which the tests seed and read through `traits.traits`.
     monkeypatch.setattr(traits, "_TRAITS", {})
+    monkeypatch.setattr(traits, "local_traits", lambda _learned: contextlib.nullcontext())
 
 
 class _Resp:
@@ -696,7 +699,7 @@ def test_a_starved_reply_whose_re_send_is_refused_is_still_booked(monkeypatch) -
     from server.observability import cost_accumulator
 
     # A local server a gateway bills, so the call is priced as the model it serves.
-    monkeypatch.setattr("server.llm.local.is_free_local_server", lambda: False)
+    monkeypatch.setattr("server.llm.local.is_free_local_server", lambda _root=None: False)
     span = _spanned(monkeypatch)
     starved = _Resp(200, _content("", "length", _usage(40, 100, 100)))
     refused = _Resp(400, {"error": {"message": "bad request"}})

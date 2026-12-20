@@ -15,6 +15,7 @@ import httpx
 from server.clients._http import KEY_HEADERS
 from server.core.errors import ModelEndpointInsecure
 from server.llm import customer, endpoint_posture, gateway, traits
+from server.llm.billing import Billed
 from server.llm.chat_completions import ChatCompletions
 from server.llm.openai import Call, OpenAILLMClient, Reply, Wire
 from server.observability.cost_accumulator import LOCAL_MODEL_PRICE
@@ -86,7 +87,7 @@ class LocalLLMClient(OpenAILLMClient):
     def _root(self) -> str:
         return self._base_url if self._base_url is not None else settings.local_llm_root()
 
-    async def _send(self, call: Call, who: customer.Customer, gen: Any) -> Reply:
+    async def _send(self, call: Call, who: customer.Customer, gen: Any, billed: Billed) -> Reply:
         root = self._root()
         if (
             self._base_url or settings._dashboard_local_llm_root
@@ -100,7 +101,7 @@ class LocalLLMClient(OpenAILLMClient):
         if root != self._traits_root:
             self._traits_root, self._learned = root, {}
         with traits.local_traits(self._learned):
-            return await super()._send(call, who, gen)
+            return await super()._send(call, who, gen, billed)
 
     async def _headers(self, url: str) -> dict[str, str]:
         # No key of its own: behind an inference gateway the workload's token, which
