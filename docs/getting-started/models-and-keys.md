@@ -541,49 +541,40 @@ setting names the same model.
 
 #### On Loom Lite
 
-Loom Lite writes the same preset into its data directory's `loom.env`. Lite started with
-the `--local-llm ollama` option (`clickhouse-loom-lite --local-llm ollama`) writes it,
-over any LLM `loom.env` chooses; `--local-llm off` never offers it.
-`LOOM_LOCAL_MODELS=ollama` in Lite's environment, and `local_llm="ollama"` passed to
-`loom.lite.start()` in the Python SDK, write it only on the first start of a new data
-directory with no LLM chosen: no `LOOM_LLM_PROVIDER`, non-empty `LOOM_LLM_MODEL`,
-`OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in the environment or in the settings file Lite
-reads (`loom.env`, or the file `LOOM_ENV_FILE` names instead). A key alone chooses its
-provider, so with one in the environment they write nothing and extraction runs on that
-provider. Once written, the preset is the choice, so a start that passes them again
-keeps your edits to its lines and the model you pulled.
+Loom Lite writes the same preset into its data directory's `loom.env`. Three things
+write it:
 
-Lite edits only the data directory's own `loom.env`: with `LOOM_ENV_FILE` naming another
-file or empty, the option, and the variable where it would write, print the preset's
-lines to set in that file or in Lite's environment and stop the start with exit 2
-(`loom.lite.start()` raises `RuntimeError`). The option stops the start whatever that
-file or the environment holds, so once the lines are set there, start Lite without the
-option. A directory Lite has served can hold an LLM saved in Models & keys, which a
-start does not read, so there the variable and `local_llm` write nothing. When they
-write nothing, Lite prints a note naming the `--local-llm ollama` option, or
-`LOOM_ENV_FILE` when that names another file or is empty (in `lite.log` for a Lite the
-SDK starts), unless Lite runs the local provider and every line of the preset is set,
-with its value or one you edited, in Lite's environment or in the settings file Lite
-reads. The preset written into `loom.env` sets them all, and so do the lines you set in
-the environment where Lite says to set them when `LOOM_ENV_FILE` is empty. A bare
-`LOOM_LLM_PROVIDER=local`, in the environment or in that file, gets the note: that
-provider runs without the preset's other lines. Since Lite's environment wins over `loom.env`, a
-`LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` set there to another LLM stops a start given the
-option with exit 2, and the variable writes nothing; both then name that variable to
-unset, and the variable's note says to start with the option after, or names
-`LOOM_ENV_FILE` as above.
+| Trigger                                                                                     | In the Python SDK                         | Writes the preset                                                                             |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------- |
+| The `--local-llm ollama` option                                                             | `loom.lite.ephemeral(local_llm="ollama")` | At every start given it, over any LLM `loom.env` chooses                                      |
+| `LOOM_LOCAL_MODELS=ollama` in Lite's environment                                            | `loom.lite.start(local_llm="ollama")`     | On the first start of a new data directory with no LLM chosen                                 |
+| A yes to the question a start from a terminal asks when Ollama answers on `localhost:11434` | None                                      | On the first start of a new data directory with no LLM chosen, when Lite reads its `loom.env` |
 
-With neither the option nor the variable, the first start of a new data directory run
-from a terminal asks when Ollama answers on `localhost:11434`, no LLM is chosen and Lite
-reads the data directory's `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A
-"no" writes nothing, and a start without a terminal, such as the user service or the
-SDK's, never asks; nor does a start run in the background of a shell (`&`), an
-ephemeral start (`--ephemeral`) or a start with `--stop-on-stdin-close`.
+No LLM is chosen while neither Lite's environment nor the settings file it reads
+(`loom.env`, or the file `LOOM_ENV_FILE` names) sets `LOOM_LLM_PROVIDER`, a non-empty
+`LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`: a key alone chooses its
+provider. The variable and the question wait for a new directory because one Lite has
+served can hold an LLM saved in Models & keys, which a start does not read. Once
+written, the preset is the choice: later starts keep your edits to its lines and the
+model you pulled. `off`, as the option or the variable, writes nothing and never asks.
+A start with no terminal (the user service, the SDK's), in the background of a shell
+(`&`), ephemeral or with `--stop-on-stdin-close` is never asked.
 
-An ephemeral start serves a new temporary directory, so `--local-llm ollama`, or
-`LOOM_LOCAL_MODELS=ollama` with no LLM chosen, writes the preset into that directory:
+When the variable writes nothing, Lite says why and what to run instead (in `lite.log`
+for a Lite the SDK starts); the
+[Lite architecture page](../architecture/loom-lite.md#process-model) gives when that
+note is left out. Where the preset could not apply, Lite stops the start with exit 2
+(`loom.lite.start()` raises `RuntimeError`):
+
+- With `LOOM_ENV_FILE` naming another file or empty, Lite edits no file: the option, and
+  the variable where it would write, print the preset's lines to set in that file or in
+  Lite's environment. Once they are set, start Lite without the option.
+- A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` that Lite's environment sets to another LLM
+  wins over `loom.env`: the option stops and names the variable to unset, and the
+  variable writes nothing.
+
+An ephemeral start (`--ephemeral`) writes the preset into its new temporary directory:
 it applies to that run alone and is removed with the directory.
-`loom.lite.ephemeral(local_llm="ollama")` in the Python SDK passes the option.
 
 Lite's server runs on the machine, so its preset sets
 `LOOM_LOCAL_LLM_BASE_URL=http://localhost:11434/v1` and adds no
@@ -591,17 +582,16 @@ Lite's server runs on the machine, so its preset sets
 restricted content without one
 ([model endpoint posture](../architecture/security.md#model-endpoint-posture)), and
 Ollama needs no `OLLAMA_HOST`. Each preset key replaces that key's line in `loom.env`;
-every other line, keys and comments included, stays as it is. A variable set in Lite's
-environment wins over `loom.env`, and on a directory Lite has served, a configuration
-saved in Models & keys wins over both; Lite says so when it writes the preset.
+every other line, keys and comments included, stays as it is. On a directory Lite has
+served, a configuration saved in Models & keys wins over `loom.env`; Lite says so when
+it writes the preset.
 
 The user service reads `loom.env` when it starts. With the service running, run Lite
-once more with the `--local-llm ollama` option and with `--path` set to the `Data:`
-directory that `service status` prints: it writes the preset and says to restart the
-service with the `service restart` subcommand of the command that runs Lite
-(`loom lite`, `clickhouse-loom-lite` or `npx @clickhouse/loom-lite`). With
-the service stopped, the same command writes it and then starts Lite in the foreground:
-stop that with Ctrl-C before `service start`.
+once more with `--local-llm ollama` and `--path` set to the `Data:` directory that
+`service status` prints, then the `service restart` subcommand of the command that runs
+Lite (`loom lite`, `clickhouse-loom-lite` or `npx @clickhouse/loom-lite`). With the
+service stopped, that command writes the preset and starts Lite in the foreground: stop
+it with Ctrl-C before `service start`.
 
 Ask AI keeps its own model, `qwen3:8b`, while the model jobs run the default local
 model, so Ollama loads two models: about 18 GB of memory together at a 32,768-token
