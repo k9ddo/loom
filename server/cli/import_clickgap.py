@@ -310,8 +310,7 @@ async def _clickgap_dry_run_report(
     except EmbedderKeyMissing as e:
         # The refusal's own fix names Settings → Models & keys, where the key may already
         # be: the dry run never loads that configuration, and the import does.
-        keys = KEY_ENVS.get(str(e.extra.get("provider", "")), ())
-        reason = missing_key_reason(live_model, keys) if keys else str(e)
+        reason = missing_key_reason(live_model, KEY_ENVS[e.extra["provider"]])
         print(
             f"  embedder: {live_model} — UNREACHABLE: {reason}, which this environment does "
             "not set. The dry run loads no configuration saved in Settings → Models & keys; "

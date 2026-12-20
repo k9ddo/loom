@@ -224,12 +224,22 @@ def _run(name: str, coro: asyncio.Future[int] | Coroutine[Any, Any, int]) -> int
         if isinstance(e, Terminated):
             log.warning("cli.code.%s: terminated", name)
             raise SystemExit(rc) from None
-        # An exit says its own why; `_dispatch` prints a failed shutdown in one line.
-        if not isinstance(e, KeyboardInterrupt | SystemExit) and not unfinished(e):
+        # An exit says its own why, and `_dispatch` prints these in one line.
+        if not isinstance(e, KeyboardInterrupt | SystemExit) and not _printed_in_one_line(e):
             log.exception("cli.code.%s: failed", name)
         raise
     finally:
         _close_run_span(name, span_cm, span, otel_mod, rc=rc, started=started)
+
+
+def _printed_in_one_line(e: BaseException) -> bool:
+    """Whether `_dispatch` prints this error as one line in place of a traceback: a failed
+    shutdown, a store the command cannot use yet, or an embedder without its key."""
+    from server.core.mode_steps import StepOpen
+    from server.core.pg import AuthorityMismatch
+    from server.embedding.embedder import EmbedderKeyMissing
+
+    return unfinished(e) or isinstance(e, AuthorityMismatch | StepOpen | EmbedderKeyMissing)
 
 
 def _close_run_span(

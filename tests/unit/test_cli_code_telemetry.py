@@ -137,6 +137,57 @@ def test_a_failed_shutdown_is_one_line_with_no_traceback(cli_spans: Any, capsys:
     assert dict(span.attributes or {})["loom.cli.exit_code"] == 1
 
 
+def test_loom_code_backfill_without_the_embedders_key_is_one_line_with_no_traceback(
+    cli_spans: Any, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`loom code backfill --phase embed` without the embedder's key exits 2 with the
+    refusal on one line, as `loom reembed` does. Fails while `_run` logs the refusal's
+    traceback before `_dispatch` prints it."""
+    import argparse
+
+    from server.cli.dispatch import _dispatch
+    from server.embedding import embedder
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    embedder.reset()
+    parser = argparse.ArgumentParser()
+    code.register_code_cli(parser.add_subparsers(dest="cmd"))
+    args = parser.parse_args(
+        ["code", "backfill", "--phase", "embed", "--org", "acme", "--namespace", "repo"]
+    )
+
+    assert _dispatch(args) == 2
+    err = capsys.readouterr().err
+    assert "cli.code.backfill: start" in err  # this run's logging is captured
+    assert "Traceback" not in err and "cli.code.backfill: failed" not in err
+    (line,) = [ln for ln in err.splitlines() if "✗" in ln]
+    assert line.strip().startswith(
+        "✗ LOOM_EMBEDDING_MODEL=text-embedding-3-large needs OPENAI_API_KEY, which is not set."
+    )
+
+
+def test_a_loom_code_command_refused_for_another_deployment_is_one_line(
+    cli_spans: Any, capsys: Any
+) -> None:
+    import argparse
+
+    from server.cli.dispatch import _dispatch
+    from server.core.pg import AuthorityMismatch
+
+    async def _sub() -> int:
+        raise AuthorityMismatch("this deployment's memory authority is postgres")
+
+    args = argparse.Namespace(cmd="code", func=lambda _: code_run._run("backfill", _sub()))
+    assert _dispatch(args) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "cli.code.backfill: failed" not in err
+    assert err.count("✗ this deployment's memory authority is postgres") == 1
+
+
 def test_cli_logging_goes_to_stderr_once(fresh_cli_logging: None) -> None:
     code_run._setup_cli_logging()
     code_run._setup_cli_logging()
