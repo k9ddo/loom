@@ -387,6 +387,37 @@ def test_drop_pre_rebuild_without_the_copy_refuses_while_a_twin_exists(capsys: A
     assert "RENAME TABLE loom.memory_chunks_rebuild TO loom.memory_chunks_pre_rebuild" in step
 
 
+def test_the_statements_a_next_step_names_name_the_configured_database(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """The tool's own statements say `loom.`, which its client maps to the configured
+    database; a statement it names for the operator names that database itself."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "ch_database", "loom_b")
+    coded = ARRAY.replace("CODEC(NONE)", f"CODEC(Quantized('rabitq', {DIM}, 0))")
+    old = {"ddl": ARRAY, "rows": 5, "uuid": "old", "created": TWIN_CREATED}
+    new = {"ddl": coded, "rows": 5, "uuid": "live", "created": COPY_STARTED}
+    ch = _CH(memory_chunks=new, memory_chunks_rebuild=old)
+    assert _run(ch, "--drop-pre-rebuild", "--yes") == tr.REFUSED
+    step = json.loads(capsys.readouterr().out.rsplit("summary ", 1)[1])["next"]
+    assert "RENAME TABLE loom_b.memory_chunks_rebuild TO loom_b.memory_chunks_pre_rebuild" in step
+    # A twin the tool created and never exchanged in is a leftover to drop.
+    twin = {"ddl": coded, "rows": 3, "uuid": "ours", "created": TWIN_CREATED}
+    ch = _CH(memory_chunks=dict(new), memory_chunks_rebuild=twin)
+    ch.db_engine = "Shared"
+    Path("memory_chunks_rebuild.uuid").write_text("ours live")
+    assert _run(ch, "--dry-run", "--require-patch-free") == tr.REFUSED
+    step = json.loads(capsys.readouterr().out.rsplit("summary ", 1)[1])["next"]
+    assert "DROP TABLE loom_b.memory_chunks_rebuild SYNC" in step
+    # A source with no vector to probe keeps its layout and drops the twin.
+    ch = _CH(memory_chunks=_live())
+    ch.no_probes = True
+    assert _run(ch, "--yes") == tr.GATE_FAILED
+    step = json.loads(capsys.readouterr().out.rsplit("summary ", 1)[1])["next"]
+    assert "run DROP TABLE loom_b.memory_chunks_rebuild SYNC" in step
+
+
 def test_a_twin_older_than_a_plain_live_table_is_a_leftover() -> None:
     """An ALTER of the live table after an aborted run moves its metadata time past the
     twin's; with the live table still off the target layout no exchange ran, so

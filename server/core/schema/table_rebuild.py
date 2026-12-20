@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from server.core import ch_params
+from server.core import ch_names, ch_params
 from server.core.paths import MIGRATIONS_DIR
 from server.core.schema.journal import sorted_migrations, split_statements
 from server.core.schema.vector_codec_ddl import (
@@ -64,6 +64,17 @@ from server.core.schema.vector_codec_ddl import (
 
 TWIN_SUFFIX = "_rebuild"
 PRE_SUFFIX = "_pre_rebuild"  # the old table after the tool's swap, kept for rollback
+
+
+def statement_db() -> str:
+    """The configured database as a statement the tools print for the operator names it:
+    bare when it is a plain identifier, else in double quotes, since the line that prints
+    a statement wraps it in backticks. The tools' own statements say `loom.`, which their
+    client maps there."""
+    name = ch_names.database()
+    return name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) else f'"{name}"'
+
+
 TOOL = "scripts/ops/table_rebuild.py"
 
 _DIRECTIVE_RE = re.compile(
@@ -565,6 +576,7 @@ def guidance(
     twin: bool | None,
     pre: bool | None,
     *,
+    db: str,
     steps: bool = False,
     unchecked: bool = False,
     forward_flags: str = "",
@@ -575,7 +587,8 @@ def guidance(
 ) -> str:
     """The next step from what the three names hold. `live` / `twin` / `pre`: None
     when the name is absent, else whether it holds the target layout; `run` is the
-    tool's command line up to its flags; `steps`: the declaring file has steps on the
+    tool's command line up to its flags; `db` the database a statement it names for the
+    operator names (`statement_db`); `steps`: the declaring file has steps on the
     old layout, whose run after a swap reads the rollback copy, and this run has not both
     run them and made the check after them; `unchecked`: this run did not make the check
     after a swap for a delete the old table took and the live one lacks; `forward_flags`
@@ -590,9 +603,10 @@ def guidance(
         return f"loom.{table} is absent: inspect {tw} and {pr} by hand before anything else"
     if live and twin is False and pre is None:
         # an exchange swaps the target layout in, so a twin off it is the old table
+        old, kept = f"{db}.{table}{TWIN_SUFFIX}", f"{db}.{table}{PRE_SUFFIX}"
         return (
             f"the exchange ran but the rename did not: {tw} is the old table; run "
-            f"`RENAME TABLE {tw} TO {pr}`, then `SYSTEM STOP MERGES {pr}`"
+            f"`RENAME TABLE {old} TO {kept}`, then `SYSTEM STOP MERGES {kept}`"
         )
     if live and twin and pre is None:
         return (

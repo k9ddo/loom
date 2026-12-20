@@ -329,12 +329,6 @@ def _notes_once(step: str) -> str:
     return head + note + rest.replace(_AGAIN, "")
 
 
-def _db() -> str:
-    """The configured database as a statement the operator runs names it: the tool's own
-    statements say `loom.`, which its client maps there."""
-    return ch_names.quote(ch_names.database())
-
-
 # When the query log shows the live table took a delete its listing may no longer name.
 _TAKEN = (
     "the query log holds a delete or update of it with the same condition: an erasure "
@@ -688,7 +682,8 @@ class Rebuild:
         `patches`, the old table's patch parts at the exchange, a new one is a lightweight
         update since, which `system.mutations` does not list."""
         row = self.table_row(new)
-        bound = row[2] if row else None
+        assert row is not None  # the caller found it
+        bound = row[2]
         on_new = self.data_mutations(new)
         on_old = self.data_mutations(old, bound)
         # Checked after the reads: below the count then, each listing read was whole.
@@ -717,14 +712,14 @@ class Rebuild:
             why.append(
                 f"{len(to_old)} delete(s) or update(s) ran on loom.{new} and not on loom.{old}"
             )
-            run += [f"ALTER TABLE {_db()}.{old} {b}" for b in to_old]
+            run += [f"ALTER TABLE {tr.statement_db()}.{old} {b}" for b in to_old]
         if to_new:
             why.append(
                 f"{len(to_new)} delete(s) or update(s) ran on loom.{old} and not on loom.{new}"
             )
-            run += [f"ALTER TABLE {_db()}.{new} {b}" for b in to_new]
+            run += [f"ALTER TABLE {tr.statement_db()}.{new} {b}" for b in to_new]
             if exchanged:
-                run += [f"ALTER TABLE {_db()}.{old} {b}" for b in to_new]
+                run += [f"ALTER TABLE {tr.statement_db()}.{old} {b}" for b in to_new]
         if running:
             why.append(f"{len(running)} delete(s) or update(s) on loom.{new} are not done yet")
         if updated:
@@ -766,7 +761,11 @@ class Rebuild:
         """The start of the live table's merges, which a rollback could not start, as the
         first clause of a next step, or '': a delete the old table took while they were
         stopped runs only then."""
-        return f"run `SYSTEM START MERGES {_db()}.{self.t}`; " if self.merges_failed else ""
+        return (
+            f"run `SYSTEM START MERGES {tr.statement_db()}.{self.t}`; "
+            if self.merges_failed
+            else ""
+        )
 
     def sample(self, name: str) -> list[Row]:
         key = ", ".join(self.compared)
@@ -894,6 +893,7 @@ class Rebuild:
                 None if live is None else live == self.target,
                 None if twin is None else twin == self.target,
                 None if pre is None else pre == self.target,
+                db=tr.statement_db(),
                 steps=bool(self.steps) and left,
                 unchecked=left,
                 forward_flags=self.forward_flags,
@@ -1134,14 +1134,14 @@ class Rebuild:
             self.hand[0] = self.old_cut_check()
         if not why:
             return OK
-        steps = [f"run `ALTER TABLE {_db()}.{self.t} {b}`" for b in run]
+        steps = [f"run `ALTER TABLE {tr.statement_db()}.{self.t} {b}`" for b in run]
         if steps:
             steps[-1] += _AGAIN
         if unsure:
             steps.append(
                 f"run on loom.{self.t} each of these it did not take, which its listing may no "
                 f"longer name (it took one when {_TAKEN}): "
-                + ", ".join(f"`ALTER TABLE {_db()}.{self.t} {b}`" for b in unsure)
+                + ", ".join(f"`ALTER TABLE {tr.statement_db()}.{self.t} {b}`" for b in unsure)
                 + _AGAIN
             )
         if late:
@@ -1181,12 +1181,13 @@ class Rebuild:
             log("already on the target layout; nothing to do")
             return OK
         row = self.table_row(self.t)
-        created = row[2] if row else None
+        assert row is not None  # run() found it on the target layout
+        created = row[2]
         diff = tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre))
         cut = self.new_layout_cut(self.t) if self.steps else ""
         # The old table's deletes come from its listing since that time, which the rollback
         # checks too: one it dropped leaves a delete it took alone unnamed.
-        old_cut = self.old_table_cut(self.pre, created) if created is not None else ""
+        old_cut = self.old_table_cut(self.pre, created)
         flagged = bool(diff or cut or old_cut or self.a.history_checked)
         check = self.both_check()
         if diff:

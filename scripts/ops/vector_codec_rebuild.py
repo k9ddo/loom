@@ -746,14 +746,14 @@ class VectorRebuild:
         if not self.exists(self.pre) and self.exists(self.t) and self.exists(self.twin):
             twin = self.twin_after_exchange()
             if twin is not None:
-                return tr.guidance(self.t, self.run_line, True, twin, None)
+                return tr.guidance(self.t, self.run_line, True, twin, None, db=tr.statement_db())
             if self.twin_never_exchanged():
                 # a twin never exchanged in is not the old table, whatever layout this
                 # run names
                 return (
                     f"not swapped; loom.{self.twin} is a leftover never exchanged in: "
                     f"`{self.run_line} --restart --yes` copies again, or "
-                    f"DROP TABLE loom.{self.twin} SYNC"
+                    f"DROP TABLE {tr.statement_db()}.{self.twin} SYNC"
                 )
         return tr.guidance(
             self.t,
@@ -761,6 +761,7 @@ class VectorRebuild:
             self.target_state(self.t),
             self.target_state(self.twin),
             self.target_state(self.pre),
+            db=tr.statement_db(),
         )
 
     # -- preconditions ---------------------------------------------------------
@@ -1282,7 +1283,8 @@ class VectorRebuild:
             # a rerun fails the same way, so the table keeps its layout until it holds embeddings
             self.next_step = (
                 f"not swapped; loom.{self.t} holds no real vectors to probe, so keep its layout: "
-                f"run DROP TABLE loom.{self.twin} SYNC and skip its line until it holds embeddings"
+                f"run DROP TABLE {tr.statement_db()}.{self.twin} SYNC and skip its line until it "
+                "holds embeddings"
             )
             log(f"GATE FAILED: no probe rows with a full-length vector; {self.next_step}")
             return GATE_FAILED

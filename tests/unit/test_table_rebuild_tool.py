@@ -2082,6 +2082,49 @@ def test_the_statements_a_next_step_names_name_the_configured_database(
     assert step.startswith(f"run `ALTER TABLE loom_b.code_test_facets_pre_rebuild {_RAN}`")
     assert "WHERE database = 'loom_b' AND table = 'code_test_facets' AND NOT is_done" in step
     assert "`ALTER TABLE loom." not in step
+    # A rollback whose merges did not start names the start.
+    ch = _MergesFail(**_rolled_back_tables())
+    assert _run(ch, "--rollback", "--yes") == tool.POSTCONDITION
+    assert _next(capsys.readouterr().out).startswith(
+        "run `SYSTEM START MERGES loom_b.code_test_facets`; then "
+    )
+    # A swap that missed a delete the old table took names it for the live table.
+    monkeypatch.setattr(tool.Rebuild, "check_swapped", lambda job: tool.POSTCONDITION)
+    ch = _ErasedAtExchange([(_ERASED, 1)], [], code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == tool.POSTCONDITION
+    assert _next(capsys.readouterr().out).startswith(
+        f"run `ALTER TABLE loom_b.code_test_facets {_RAN}`"
+    )
+    monkeypatch.undo()
+    monkeypatch.setattr(settings, "ch_database", "loom_b")
+    # A resume whose live listing may be cut asks for each delete the live table may lack.
+    ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(OLD, 5))
+    ch.t["code_test_facets_pre_rebuild"]["engine_full"] = f"{_KEEPS}100"
+    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED, 0)]
+    ch.t["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
+    ch.keep = 1
+    assert _run(ch, "--yes") == tool.TOUCHED
+    assert f"`ALTER TABLE loom_b.code_test_facets {_RAN}`" in _next(capsys.readouterr().out)
+    # The guidance after an exchange whose rename did not run names the rename.
+    ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_rebuild=_table(OLD, 5))
+    assert _run(ch, "--dry-run") == tool.OK
+    assert (
+        "`RENAME TABLE loom_b.code_test_facets_rebuild TO loom_b.code_test_facets_pre_rebuild`"
+        in capsys.readouterr().out
+    )
+
+
+def test_a_database_name_that_is_not_plain_is_double_quoted_inside_the_printed_backticks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A next: line wraps each statement in backticks, so a name such as `loom-prod` goes in
+    double quotes, which ClickHouse reads as an identifier too."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "ch_database", "loom-prod")
+    assert tr.statement_db() == '"loom-prod"'
+    monkeypatch.setattr(settings, "ch_database", "loom_b")
+    assert tr.statement_db() == "loom_b"
 
 
 def test_a_rollback_refuses_a_delete_the_new_layout_took_and_the_old_one_did_not(
@@ -2481,8 +2524,16 @@ def test_an_abort_file_after_the_exchange_leaves_the_delta_copies_to_finish(
 
 
 def test_the_next_step_follows_what_the_three_names_hold() -> None:
-    g = lambda live, twin, pre: tr.guidance("t", "run", live, twin, pre)  # noqa: E731
+    guide = functools.partial(tr.guidance, "t", "run", db="loom")
+    g = lambda live, twin, pre: guide(live, twin, pre)  # noqa: E731
     assert "RENAME TABLE loom.t_rebuild TO loom.t_pre_rebuild" in g(True, False, None)
+    # The statements name the database they are given; the prose keeps the tool's names.
+    other = tr.guidance("t", "run", True, False, None, db="loom_b")
+    assert other == (
+        "the exchange ran but the rename did not: loom.t_rebuild is the old table; run "
+        "`RENAME TABLE loom_b.t_rebuild TO loom_b.t_pre_rebuild`, then "
+        "`SYSTEM STOP MERGES loom_b.t_pre_rebuild`"
+    )
     both = g(True, True, None)
     assert "compare" in both and "RENAME" not in both and "--restart" not in both
     assert "`run --rollback --yes`" in g(True, None, False)
@@ -2491,7 +2542,7 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     assert "--since" not in g(False, None, True)
     # An erasure of the live table does not reach the old one, which a rollback brings back.
     for settled in (True, False, None):
-        swapped = tr.guidance("t", "run", True, None, False, settled=settled)
+        swapped = guide(True, None, False, settled=settled)
         assert swapped.endswith(
             "An erasure does not clear loom.t_pre_rebuild: take this step before one runs"
         )
@@ -2501,36 +2552,36 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     assert "blocks a new run" in g(False, None, False)
     # Steps on the old layout run after a swap reading the rollback copy: a run stopped
     # after its exchange finishes with them, before the copy is dropped.
-    swapped = tr.guidance("t", "run", True, None, False, steps=True)
+    swapped = guide(True, None, False, steps=True)
     assert "`run --rollback --yes`" in swapped and "`run --yes`" in swapped
     assert "`run --yes`" not in g(True, None, False)
     # The run that swapped knows whether its post-swap deltas ran; another names the drop
     # with that condition, and with steps finishes a run stopped after them.
-    _rollback_first(tr.guidance("t", "run", True, None, False, steps=True, settled=False))
-    later = tr.guidance("t", "run", True, None, False, steps=True, settled=None)
+    _rollback_first(guide(True, None, False, steps=True, settled=False))
+    later = guide(True, None, False, steps=True, settled=None)
     assert "keeps it once the run that swapped logged both" in later
     assert (
         "a run interrupted after them, before its check, is finished first by `run --yes`, "
         "which runs the steps on the old layout again, reading loom.t_pre_rebuild, and checks"
     ) in later
     # Without steps, the check alone; with neither, no `--yes`; the rollback's flag kept.
-    alone = tr.guidance("t", "run", True, None, False, unchecked=True)
+    alone = guide(True, None, False, unchecked=True)
     assert (
         "`run --yes`, which checks for a delete loom.t_pre_rebuild took that loom.t lacks; "
         + _then_rerun("t")
     ) in alone
     flag = " --history-checked"
-    forward = tr.guidance("t", "run", True, None, False, steps=True, forward_flags=flag)
+    forward = guide(True, None, False, steps=True, forward_flags=flag)
     assert "`run --history-checked --yes`, which runs the steps" in forward
     assert "then run again" not in forward and "--rollback --history-checked" not in forward
-    flagged = tr.guidance("t", "run", True, None, False, rollback_flags=" --history-checked")
+    flagged = guide(True, None, False, rollback_flags=" --history-checked")
     assert "`run --rollback --history-checked --yes` undoes it" in flagged
     assert "`run --yes`" not in flagged
     # Likewise the rollback that exchanged knows whether its copies back ran.
-    back = tr.guidance("t", "run", False, None, True, rolled_back=False, since=7)
+    back = guide(False, None, True, rolled_back=False, since=7)
     assert "`run --rollback --since 7 --yes`, before an erasure runs" in back
     assert back.index("--since") < back.index("`run --drop-pre-rebuild --yes`")
-    later = tr.guidance("t", "run", False, None, True, rolled_back=None)
+    later = guide(False, None, True, rolled_back=None)
     assert later.startswith("rolled back: `run --drop-pre-rebuild --yes`")
     assert "once the rollback logged `ROLLED BACK:`" in later
     assert "`run --rollback --since <v> --yes`" in later and "<v> from its `rollback:`" in later
