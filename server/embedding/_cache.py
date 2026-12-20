@@ -16,6 +16,7 @@ import contextvars
 import hashlib
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
+from typing import Any
 
 from server.core import request_work
 from server.core.background import TaskSet
@@ -177,7 +178,7 @@ class _OwnerGone(RuntimeError):
     """The task embedding a text was cancelled; its waiters embed it themselves."""
 
 
-def consume_exception(fut: asyncio.Future[list[float]]) -> None:
+def consume_exception(fut: asyncio.Future[Any]) -> None:
     if not fut.cancelled():
         fut.exception()  # a failure nobody awaited is not a loop warning
 

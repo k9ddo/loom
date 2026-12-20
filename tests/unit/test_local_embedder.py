@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import gc
 import logging
 import math
 import sys
@@ -1563,8 +1564,12 @@ async def test_waiters_cancelled_during_a_load_leave_one_load_for_the_next_calle
 
 @pytest.mark.asyncio
 async def test_a_failed_load_raises_in_its_caller_and_the_next_call_loads_again(
-    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """A caller cancelled while the load runs leaves its failure read too: the loop reports
+    no future whose exception nobody retrieved."""
+    started, release = threading.Event(), threading.Event()
+
     class _FailsOnce(_StubTextEmbedding):
         failures = [OSError("the model file is unreadable")]
 
@@ -1576,25 +1581,49 @@ async def test_a_failed_load_raises_in_its_caller_and_the_next_call_loads_again(
             threads: int | None = None,
         ):
             if type(self).failures:
+                started.set()
+                release.wait(timeout=30)
                 raise type(self).failures.pop()
             super().__init__(model_name, specific_model_path, cache_dir, threads)
 
+    caplog.set_level(logging.ERROR, logger="asyncio")
     monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _FailsOnce)
     e = _toy(monkeypatch)
+    first = asyncio.create_task(e.embed_many(["a"]))
+    try:
+        assert await asyncio.to_thread(started.wait, 30)
+        gone = asyncio.create_task(e._ensure_loaded())
+        await asyncio.sleep(0)  # it awaits the load
+        gone.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await gone
+    finally:
+        release.set()
     with pytest.raises(OSError, match="unreadable"):
-        await e.embed_many(["a"])
+        await first
     assert len(await e.embed_many(["a"])) == 1
     assert _FailsOnce.instantiated_with == ["org/toy"]
+    del first, gone  # their tracebacks hold the load, which holds every waiter's future
+    assert not _never_retrieved(caplog)
+
+
+def _never_retrieved(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The loop's reports of a future whose exception nobody read, once the futures left
+    behind are collected."""
+    gc.collect()
+    said = [r.getMessage() for r in caplog.records if r.name == "asyncio"]
+    return [m for m in said if "never retrieved" in m]
 
 
 class _HeldQuery(_StubTextEmbedding):
     """A session whose query inference (a text after the toy's `q: ` prefix) waits for
-    `release`, as a query beside a long text can outlast a search's bound, and whose
-    queries fail while `failures` holds one."""
+    `release`, as a query beside a long text can outlast a search's bound, then for its
+    event in `holds` where it has one, and whose queries fail while `failures` holds one."""
 
     entered = threading.Event()
     release = threading.Event()
     failures: list[Exception] = []
+    holds: dict[str, threading.Event] = {}
 
     def embed(self, texts, *, batch_size):
         import array
@@ -1605,6 +1634,8 @@ class _HeldQuery(_StubTextEmbedding):
                 raise type(self).failures.pop()
             type(self).entered.set()
             type(self).release.wait(timeout=30)
+            if (hold := type(self).holds.get(texts[0])) is not None:
+                hold.wait(timeout=30)
         return [array.array("f", [1.0, 0.0]) for _ in texts]
 
 
@@ -1618,6 +1649,7 @@ async def _held_query(_stub_fastembed, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(_HeldQuery, "entered", threading.Event())
     monkeypatch.setattr(_HeldQuery, "release", threading.Event())
     monkeypatch.setattr(_HeldQuery, "failures", [])
+    monkeypatch.setattr(_HeldQuery, "holds", {})
     monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _HeldQuery)
     monkeypatch.setattr(settings, "embedding_cache_shared", False)
     e = _toy(monkeypatch, query_prefix="q: ", max_batch_tokens=512, query_lane_tokens=16)
@@ -1628,6 +1660,8 @@ async def _held_query(_stub_fastembed, monkeypatch: pytest.MonkeyPatch):
         yield e, queries
     finally:
         _HeldQuery.release.set()
+        for hold in _HeldQuery.holds.values():
+            hold.set()
         genai._identity.set(None)
         query_cache._cache.clear()
 
@@ -1693,14 +1727,17 @@ async def test_a_search_retry_joins_the_inference_its_cancelled_try_left_queued(
 
 @pytest.mark.asyncio
 async def test_a_queued_inference_whose_callers_all_left_does_not_run(
-    _held_query, monkeypatch: pytest.MonkeyPatch
+    _held_query, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Another org's query holds the query lane while one search fails at its last try
-    (503 `EMBED_TIMEOUT`) and another's client goes away. Neither leaves its inference for
-    the lane to run once it is free, so a later search waits for no one's."""
+    (503 `EMBED_TIMEOUT`) and a request's deadline cuts another's leg. Once a bound has
+    passed, neither leaves its inference for the lane to run when it is free, so a later
+    search waits for no one's, and the futures the cancelled callers left read the dropped
+    turn's error: the loop reports none unretrieved."""
     from server.core.errors import EmbedTimeoutError
     from server.embedding.bound import bounded_embed
 
+    caplog.set_level(logging.ERROR, logger="asyncio")
     e, queries = _held_query
     monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.05)
     monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
@@ -1711,17 +1748,61 @@ async def test_a_queued_inference_whose_callers_all_left_does_not_run(
         _as_org("acme")
         with pytest.raises(EmbedTimeoutError):
             await bounded_embed(e, "a search that gives up", {})
-        gone = asyncio.create_task(e.embed("a search whose client left"))
+        cut = asyncio.create_task(e.embed("a leg its deadline cuts"))
         await _until(lambda: len(queries) == 3, "the second search's query is queued")
-        gone.cancel()
+        cut.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await gone
+            await cut
+        await asyncio.sleep(0.1)  # past the bound a caller that left still counts for
     finally:
         _HeldQuery.release.set()
     assert await blocker == [1.0, 0.0]
     assert await e.embed("a later search") == [1.0, 0.0]
     assert _HeldQuery.calls[1:] == [["q: what holds the lane"], ["q: a later search"]]
     assert not e._lane_flights
+    assert not _never_retrieved(caplog)
+
+
+@pytest.mark.asyncio
+async def test_a_search_retry_that_reaches_the_lane_after_its_inferences_turn_joins_it(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry reads the shared query cache before it reaches the lane, and the lane can
+    come to its cancelled try's inference meanwhile. A caller that left still counts for
+    one bound, so that inference runs, and the retry joins it instead of queueing a second
+    inference behind the queries sent since."""
+    from server.embedding import _cache as query_cache
+    from server.embedding.bound import bounded_embed
+
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.5)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
+    query, sent = "where is the config", "q: where is the config"
+    monkeypatch.setattr(_HeldQuery, "holds", {sent: threading.Event()})
+    reads: list[str] = []
+
+    async def shared_read(model: str, key: str, text: str, dim: int) -> None:
+        reads.append(text)
+        if reads.count(query) == 2:  # the retry's, while the lane frees and runs the first
+            _HeldQuery.release.set()
+            await _until(lambda: [sent] in _HeldQuery.calls, "the first try's turn comes")
+
+    monkeypatch.setattr(query_cache, "_shared_get", shared_read)
+    _as_org("org-b")
+    blocker = asyncio.create_task(e.embed("what holds the lane"))
+    assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+    _as_org("acme")
+    work: dict[str, object] = {}
+    search = asyncio.create_task(bounded_embed(e, query, work))
+    flights = e._lane_flights
+    await _until(lambda: flights.get(("acme", sent)) is not None, "the first try is queued")
+    flight = flights[("acme", sent)]
+    await _until(lambda: work.get("embed_timeouts") == 1, "the first try is cancelled")
+    await _until(lambda: flight.waiters == 1, "the retry joins the running inference")
+    _HeldQuery.holds[sent].set()
+    assert await search == await blocker == [1.0, 0.0]
+    assert len(queries) == 2, "the retry joined the inference its try left"
+    assert _HeldQuery.calls[1:] == [["q: what holds the lane"], [sent]]
 
 
 @pytest.mark.asyncio

@@ -24,7 +24,7 @@ within its query lane runs on a second thread beside it (`PinnedModel.query_lane
 and the callers of one org that send the same query while it waits or runs share its
 inference (`_on_query_lane`): a search's retry after its bound cancelled a try takes the
 vector of the inference that try started, instead of queueing a second one behind it. An
-inference whose callers have all gone by its turn does not run.
+inference whose callers have all been gone for a search bound by its turn does not run.
 
 Outside the backfill's one-thread streams (`share_cpus`), which embed each text alone, a
 model pinned with `PinnedModel.serial_batches` embeds its document batches one at a time in
@@ -44,12 +44,13 @@ import asyncio
 import logging
 import math
 import threading
+import time
 from collections.abc import Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import ClassVar, Literal, Protocol
 
 from server.embedding import local_models
-from server.embedding._cache import cached_embed
+from server.embedding._cache import cached_embed, consume_exception
 from server.embedding._provider import check_size, fit_query
 from server.embedding.normalize import query_text
 from server.observability.genai import request_org
@@ -182,17 +183,19 @@ class _QueryTokens:
 
 
 class _LaneFlight:
-    """A query-lane inference its callers share (`_on_query_lane`), and how many of them
-    await it, under the embedder's `_lane_guard`."""
+    """A query-lane inference its callers share (`_on_query_lane`), how many of them await
+    it and when one last left (`time.monotonic`), under the embedder's `_lane_guard`."""
 
     def __init__(self, future: Future[list[float]]) -> None:
         self.future = future
         self.waiters = 0
+        self.left = 0.0
 
 
 class _Unwanted(Exception):
-    """A query-lane inference whose callers all left before its turn: it does not run, and
-    no caller is left to read this."""
+    """A query-lane inference whose callers had all left a search bound before its turn: it
+    does not run. No caller awaits this; the future each caller left reads it as it lands
+    (`consume_exception`)."""
 
 
 class LocalEmbedder:
@@ -334,7 +337,9 @@ class LocalEmbedder:
                     self._loading = _LOADS.submit(self._load)
                 loading = self._loading
             if loading is not None:
-                await asyncio.shield(asyncio.wrap_future(loading))
+                waiting = asyncio.wrap_future(loading)
+                waiting.add_done_callback(consume_exception)  # read once its waiter is cancelled
+                await asyncio.shield(waiting)
         embedder = self._embedder
         assert embedder is not None  # _load set it, or the wait raised
         return embedder
@@ -511,17 +516,22 @@ class LocalEmbedder:
         `lane`, shared by the callers of the request's org that send the same text while it
         waits its turn or runs. Each awaits it through `asyncio.shield`, as `_ensure_loaded`
         shares a load, so a caller cancelled while it waits, as a search's bound cancels a
-        try, leaves it in place: the try's retry joins it at once and takes its vector,
-        where a second inference would queue behind it on the lane's one thread and leave
-        the retry the rest of the first plus a whole one within its own bound. An inference
-        whose callers have all gone when its turn comes (a search that failed at its last
-        try, a client that left) does not run, so failed searches leave the lane no work,
-        and a caller that comes after that starts another. A failure raises in every caller
-        waiting on it, and the next call sends the text again.
+        try, leaves it in place, and the try's retry joins it and takes its vector, where a
+        second inference would queue behind it on the lane's one thread and leave the retry
+        the rest of the first plus a whole one within its own bound.
+
+        A caller that left still counts for one search bound (`memory_search_embed_bound_s`):
+        its retry reaches the lane within that, after the query cache reads it makes first,
+        or its own bound cancels it. An inference whose callers have all been gone that long
+        when its turn comes (a search that failed at its last try, a leg its request's
+        deadline cut) does not run, so a failed search leaves the lane no work once a bound
+        has passed, and a caller that comes after that starts another. A failure raises in
+        every caller waiting on it, and the next call sends the text again.
 
         Keyed by org as the query cache and its flights are, so a search's time never tells
         one org of another's query; a call with no org (a worker, a rebuild) shares none,
         and its cancel drops its inference while it waits its turn."""
+        from server.settings import settings
 
         def infer() -> list[float]:
             (vector,) = _unit_vectors(embedder, [text], 1)
@@ -530,12 +540,14 @@ class LocalEmbedder:
         if not (org := request_org()):
             return await asyncio.get_running_loop().run_in_executor(lane, infer)
         key = (org, text)
+        rejoin = float(settings.memory_search_embed_bound_s)
 
         def turn() -> list[float]:
             # The key holds this flight until it ends: it is stored with the submit, under
             # the guard this takes first.
             with self._lane_guard:
-                if not self._lane_flights[key].waiters:
+                mine = self._lane_flights[key]
+                if not mine.waiters and time.monotonic() - mine.left > rejoin:
                     del self._lane_flights[key]
                     raise _Unwanted
             return infer()
@@ -553,8 +565,11 @@ class LocalEmbedder:
             flight.waiters += 1
         if started:  # outside the guard: a finished flight runs `landed` here and now
             flight.future.add_done_callback(landed)
+        waiting = asyncio.wrap_future(flight.future)
+        waiting.add_done_callback(consume_exception)  # read once its caller is cancelled
         try:
-            return await asyncio.shield(asyncio.wrap_future(flight.future))
+            return await asyncio.shield(waiting)
         finally:
             with self._lane_guard:
                 flight.waiters -= 1
+                flight.left = time.monotonic()
