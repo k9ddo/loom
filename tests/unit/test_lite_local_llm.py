@@ -839,17 +839,29 @@ def test_an_ephemeral_start_with_an_llm_chosen_writes_no_settings_file(
     assert "Settings:   no settings file (read at start)" in out
 
 
+@pytest.mark.parametrize("how", ["option", "variable"])
 def test_an_ephemeral_start_never_writes_the_file_loom_env_file_names(
-    monkeypatch: pytest.MonkeyPatch, data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    data: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    how: str,
 ) -> None:
-    """Lite edits only its directory's own file, an ephemeral one's too: the option
-    refuses, and the directory goes."""
+    """Lite edits only its directory's own file, an ephemeral one's too: the option, and
+    the variable with no LLM chosen, refuse, and the directory goes."""
     scratch = _ephemeral(monkeypatch, tmp_path)
     other = tmp_path / "other.env"
     other.write_text("LOOM_DEFAULT_NAMESPACE=mine\n")
     env = {"LOOM_ENV_FILE": str(other)}
+    if how == "variable":
+        env["LOOM_LOCAL_MODELS"] = "ollama"
     started, _, code = _lite(
-        monkeypatch, scratch, health=[None, _UP], env=env, flags=_EPHEMERAL, local_llm="ollama"
+        monkeypatch,
+        scratch,
+        health=[None, _UP],
+        env=env,
+        flags=_EPHEMERAL,
+        local_llm="ollama" if how == "option" else None,
     )
     assert (started, code) == ([], 2)
     assert other.read_text() == "LOOM_DEFAULT_NAMESPACE=mine\n" and not scratch.exists()
