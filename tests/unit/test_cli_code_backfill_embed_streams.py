@@ -1,5 +1,6 @@
 """`loom code backfill --embed` gives a local model each process's share of the CPUs to
-embed on, as one-thread streams; a hosted model's calls are left as they are."""
+embed on, as one-thread streams; a hosted model's calls are left as they are. A run
+without `--embed` builds no embedder at all."""
 
 from __future__ import annotations
 
@@ -85,6 +86,33 @@ def test_a_run_that_does_not_embed_or_embeds_with_a_hosted_model_shares_nothing(
     assert local.shares == []
     monkeypatch.setattr(embedder, "get_embedder", _Hosted)
     assert _backfill(embed=True) == 0
+
+
+def test_a_run_that_only_indexes_labels_its_rows_without_the_embedder_s_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Without `--embed` the run sends no embedding call: its rows and its stub line carry
+    the served model's label, read without building the embedder, which refuses for a
+    missing key."""
+    _harness(monkeypatch, tmp_path, ["a.py"])
+
+    def refused() -> Any:
+        raise embedder.EmbedderKeyMissing("text-embedding-3-large", "openai")
+
+    labels: list[str] = []
+    held = code_backfill._held_batch
+
+    async def labelled(*a: Any, **k: Any) -> str:
+        labels.append(k["embedding_model"])
+        return await held(*a, **k)
+
+    monkeypatch.setattr(code_backfill, "_held_batch", labelled)
+    monkeypatch.setattr(embedder, "get_embedder", refused)
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    monkeypatch.setattr(settings, "embedding_provider", "")
+    assert _backfill(embed=False) == 0
+    assert labels == ["text-embedding-3-large"]
+    assert "stubs for model text-embedding-3-large;" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

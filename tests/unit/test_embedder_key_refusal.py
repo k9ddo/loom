@@ -52,31 +52,6 @@ def test_a_provider_without_its_key_refuses_and_logs_why(
     assert keys in record.getMessage() and "LOOM_EMBEDDING_MODEL=local" in record.getMessage()
 
 
-async def test_a_backfill_that_only_indexes_labels_its_stubs_without_the_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`loom code backfill` without `--embed` sends no embedding call: its rows carry the
-    served model's label, read without building the provider, so it needs no key where
-    building the embedder refuses."""
-    import argparse
-
-    from server.cli import code_backfill
-    from server.code.app.index import denylist
-
-    async def no_patterns(*_args: Any) -> None:
-        return None
-
-    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
-    monkeypatch.setattr(denylist, "load_denylist", no_patterns)
-    args = argparse.Namespace(embed=False, concurrency=1, embedding_model_suffix="")
-    run = await code_backfill._Run.open(
-        object(), object(), args, "head", org="o", ns="ns", embedder=None
-    )
-    assert run.model_name == "text-embedding-3-large"
-    with pytest.raises(embedder.EmbedderKeyMissing):
-        embedder.get_embedder()
-
-
 def test_an_environment_key_lets_it_start(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
