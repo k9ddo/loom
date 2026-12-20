@@ -1036,11 +1036,12 @@ class VectorRebuild:
     def delta_into(
         self, dst: str, src: str, sel: str, version: str | None, key: list[str], limit_s: float
     ) -> int:
-        """Copy the rows of `src` that `dst` lacks (the versions at or above `dst`'s highest,
-        or absent keys); the reads that find them and the INSERT each run under `limit_s`
-        seconds. The rows at `dst`'s highest version are copied again: another key written
-        later at that version is among them, and a row copied twice collapses under the
-        `FINAL` every check reads with. How many rows, those copied again included."""
+        """Copy the rows of `src` that `dst` lacks: the versions at or above `dst`'s highest,
+        or, without `version`, the keys `dst` lacks. The reads that find them and the INSERT
+        each run under `limit_s` seconds. The rows at `dst`'s highest version are copied
+        again: another key written later at that version is among them, and a row copied
+        twice collapses under the `FINAL` every check reads with. How many rows, those
+        copied again included."""
         params: dict[str, Any] | None = None
         if version:
             above = self.q(f"SELECT max({version}) FROM loom.{dst}", max_execution_time=limit_s)[0][
@@ -1461,7 +1462,7 @@ class VectorRebuild:
             return (
                 "; ".join(why) + ". --rollback would drop a change the new table holds, "
                 "since it copies back only the versions at or above the old table's highest "
-                "and absent keys"
+                "(on a table without a version column, the keys the old table lacks)"
             ), False
         # a delete in the new table after the swap also leaves keys only in the copy
         if live_mutations := self.mutations_since(self.t, since):
@@ -1513,8 +1514,9 @@ class VectorRebuild:
             )
             log(f"REFUSED: loom.{self.t} is not on the layout this line names; {self.next_step}")
             return REFUSED
-        # the copy back takes only the versions at or above the old table's highest, or absent
-        # keys, so a change only the new table holds, or a mutation on it, would be lost
+        # the copy back takes only the versions at or above the old table's highest (the keys
+        # it lacks on a table without a version column), so a change only the new table
+        # holds, or a mutation on it, would be lost
         try:
             why, restores = self.swapped_change()
         except Exception as e:  # noqa: BLE001 - checks that cannot run refuse the rollback
