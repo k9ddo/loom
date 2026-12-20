@@ -8,7 +8,6 @@ import dataclasses
 import json
 import re
 import subprocess
-from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 
@@ -42,12 +41,10 @@ EXAMPLE = Path(__file__).resolve().parents[2] / "bench" / "design_rationale" / "
 
 
 @pytest.fixture(autouse=True)
-def _fresh_traits() -> Iterator[None]:
+def _fresh_traits(monkeypatch: pytest.MonkeyPatch) -> None:
     """A model call here can teach its model a reserve, which lives in the process's
-    learned traits: each test starts and leaves them empty."""
-    traits.reset_for_tests()
-    yield
-    traits.reset_for_tests()
+    learned traits: each test has its own."""
+    monkeypatch.setattr(traits, "_TRAITS", {})
 
 
 # ---------------------------------------------------------------- task set

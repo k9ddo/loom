@@ -48,8 +48,9 @@ def _refused(value: str, supported: str) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_traits() -> None:
-    traits.reset_for_tests()
+def _fresh_traits(monkeypatch) -> None:
+    # A starved reply teaches its model a reserve; each test has its own.
+    monkeypatch.setattr(traits, "_TRAITS", {})
 
 
 class _Resp:

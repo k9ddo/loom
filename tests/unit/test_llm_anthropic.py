@@ -62,8 +62,9 @@ def keyed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_traits() -> None:
-    traits.reset_for_tests()
+def _fresh_traits(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A starved reply teaches its model a reserve; each test has its own.
+    monkeypatch.setattr(traits, "_TRAITS", {})
 
 
 @pytest.mark.asyncio

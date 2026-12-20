@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -912,18 +911,7 @@ def _reasoning_bodies(client: str) -> tuple[dict, dict]:
     return starved, answer
 
 
-@pytest.fixture
-def fresh_traits() -> Iterator[None]:
-    """A starved reply teaches its model a reserve, which lives in the process's learned
-    traits: the test starts and leaves them empty."""
-    from server.llm import traits
-
-    traits.reset_for_tests()
-    yield
-    traits.reset_for_tests()
-
-
-@pytest.mark.usefixtures("no_retry_wait", "fresh_traits")
+@pytest.mark.usefixtures("no_retry_wait")
 @pytest.mark.parametrize(
     ("client", "price"),
     [
@@ -943,10 +931,12 @@ def test_each_billed_reply_of_a_re_sent_call_settles_on_its_own_send(
     # carries the caller's cap plus the ceiling, so a reply starved again ends the call.
     # Each billed reply settles the send that bought it, so none is refused and a known
     # charge leaves no reservation estimate behind.
-    from server.llm import anthropic, openai
+    from server.llm import anthropic, openai, traits
     from server.llm.local import LocalLLMClient
     from server.observability import genai, provider_budget
 
+    # A starved reply teaches its model a reserve; this test's alone.
+    monkeypatch.setattr(traits, "_TRAITS", {})
     monkeypatch.setattr(settings, "local_llm_base_url", _LOCAL)
     starved, answer = _reasoning_bodies(client)
     replies = [httpx.Response(200, json=starved)]
