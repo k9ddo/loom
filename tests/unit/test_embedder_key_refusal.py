@@ -140,7 +140,7 @@ def test_the_local_embedder_without_fastembed_refuses_naming_the_extra(
     monkeypatch.setattr(settings, "embedding_model", model)
     fastembed_installed(False)
     with caplog.at_level(logging.ERROR, logger="server.boot"):
-        with pytest.raises(boot.EmbedderRefused, match="local-embedder extra"):
+        with pytest.raises(boot.LocalEmbedderRefused, match="local-embedder extra"):
             boot.require_embedder()
     assert any("fastembed" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
 
@@ -194,7 +194,7 @@ _OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions"
             {"provider": "local", "model": "local"},
             {},
             "",
-            boot.EmbedderRefused,
+            boot.LocalEmbedderRefused,
             "serves local, which runs on the local embedder's fastembed package, which this "
             "environment lacks",
         ),
@@ -202,7 +202,7 @@ _OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions"
             {"provider": "local", "model": "local:bge-base", "dimensions": 768},
             {},
             "",
-            boot.EmbedderRefused,
+            boot.LocalEmbedderRefused,
             "serves local:bge-base, which runs on the local embedder's fastembed package, "
             "which this environment lacks",
         ),
@@ -224,7 +224,7 @@ def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
     cause and fix `loom doctor` prints (`saved_embedder_gap`). Where it saves the key empty,
     the environment's key does not replace it, so "set it in the server's environment"
     leaves the process refusing. A missing key raises `EmbedderKeyMissing`, as every
-    embedding call does, and the local embedder without its package `EmbedderRefused`,
+    embedding call does, and the local embedder without its package `LocalEmbedderRefused`,
     as without a saved configuration. Fails with the refusal built from the served
     settings as if the environment had set them, or raised as another type."""
     from server.insights.app import provider_runtime
@@ -336,7 +336,7 @@ async def test_the_workers_child_checks_the_embedder_once_the_saved_keys_are_loa
 
     def refuse() -> None:
         calls.append("require_embedder")
-        raise boot.EmbedderRefused("no embedder")
+        raise boot.LocalEmbedderRefused("no fastembed")
 
     async def start() -> None:
         calls.append("emitter.start")
@@ -344,7 +344,7 @@ async def test_the_workers_child_checks_the_embedder_once_the_saved_keys_are_loa
     monkeypatch.setattr(provider_runtime, "load_active_configuration", load)
     monkeypatch.setattr(boot, "require_embedder", refuse)
     monkeypatch.setattr("server.observability.get_emitter", lambda: SimpleNamespace(start=start))
-    with pytest.raises(boot.EmbedderRefused):
+    with pytest.raises(boot.LocalEmbedderRefused):
         await worker_main._start_services(object())
     assert calls == ["load_active_configuration", "require_embedder"]
 
@@ -417,7 +417,7 @@ async def test_the_environment_local_embedder_without_fastembed_refuses_before_i
     monkeypatch.setattr(settings, "embedding_model", "local")
     fastembed_installed(False)
     _saved(monkeypatch, [])
-    with pytest.raises(boot.EmbedderRefused, match="local-embedder extra"):
+    with pytest.raises(boot.LocalEmbedderRefused, match="local-embedder extra"):
         await boot.require_environment_embedder(object())
 
 

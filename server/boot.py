@@ -96,7 +96,7 @@ class InsecureBindRefused(RuntimeError):
     """A server others can reach would start without its safeguards."""
 
 
-class EmbedderRefused(RuntimeError):
+class LocalEmbedderRefused(RuntimeError):
     """The served embedder is the local one and this process lacks the `fastembed` package
     of the local-embedder extra, so the process does not start."""
 
@@ -1972,11 +1972,11 @@ def install_drain_on_sigterm() -> bool:
     return True
 
 
-def embedder_refusal() -> EmbedderKeyMissing | EmbedderRefused | None:
+def embedder_refusal() -> EmbedderKeyMissing | LocalEmbedderRefused | None:
     """Why the configured embedder cannot embed in this process: a provider that needs a
     key this process lacks (`EmbedderKeyMissing`; an OpenAI model behind a keyless
     inference gateway needs none), or the local embedder without the `fastembed` package
-    of the local-embedder extra (`EmbedderRefused`). Where a saved configuration is
+    of the local-embedder extra (`LocalEmbedderRefused`). Where a saved configuration is
     applied, either names it (`saved_embedder_refusal`). None when it can, and for a model
     name no provider serves, which is left to its build, raising on each use."""
     from server.embedding.embedder import (
@@ -2002,13 +2002,13 @@ def embedder_refusal() -> EmbedderKeyMissing | EmbedderRefused | None:
         # What building the served model raises, naming its stored label.
         return EmbedderKeyMissing(label, provider)
     if isinstance(reason, LocalExtraMissing):
-        return EmbedderRefused(
+        return LocalEmbedderRefused(
             saved_embedder_refusal() or f"{local_extra_missing_reason(model)}. {LOCAL_EXTRA_FIX}"
         )
     return None
 
 
-def _refuse_embedder(refused: EmbedderKeyMissing | EmbedderRefused) -> NoReturn:
+def _refuse_embedder(refused: EmbedderKeyMissing | LocalEmbedderRefused) -> NoReturn:
     """Logged first, so the reason heads the startup failure's traceback."""
     logging.getLogger(__name__).error("Embedder: %s", refused)
     raise refused

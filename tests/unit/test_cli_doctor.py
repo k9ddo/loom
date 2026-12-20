@@ -227,7 +227,7 @@ def test_the_doctor_fails_a_local_embedder_without_fastembed_where_it_serves(
         )
     else:
         refused = boot.embedder_refusal()
-        assert isinstance(refused, boot.EmbedderRefused)
+        assert isinstance(refused, boot.LocalEmbedderRefused)
         install = str(refused).split("which this environment lacks. ", 1)[1]
         assert detail.endswith(f"Fix: {install}")
 
