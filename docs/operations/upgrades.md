@@ -419,11 +419,14 @@ Without the key, the new pods stop at boot, with the key named in their log:
   no background loop runs until the key is set.
 - A Compose stack's single server stops; nothing is served until the key is set.
 
-With no configuration saved in Settings → Models & keys, or a reset to the environment's,
-a process refuses before it enrolls as a provider participant, so these restarts leave
-nothing for a later model change to wait on. A saved configuration that lacks the key is
-refused only once it loads, after the process enrolled: each such boot leaves a
-participant row that the next model change waits on until it is retired
+Where the environment's embedder lacks its key, a server refuses before it enrolls as a
+provider participant unless a configuration saved in Settings → Models & keys serves one
+that embeds: with none saved, a reset to the environment's, or a saved configuration
+whose embedder lacks the key too, these restarts leave nothing for a later model change
+to wait on. Where the environment's embedder has its key but the saved configuration's
+does not (another model, or the key saved empty), the server refuses only once the
+saved configuration loads, after it enrolled: each such boot leaves a participant row
+that the next model change waits on until it is retired
 ([where a stopped participant can be retired](../architecture/provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
 
 Two ways through:

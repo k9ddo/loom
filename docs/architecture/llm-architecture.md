@@ -72,24 +72,38 @@ else is built in its place. `boot.require_embedder` runs right after the saved
 configuration loads, in the server's lifespan and in the workers child, so such a process
 refuses to start and logs the key; it refuses a `local` model without `fastembed` the same
 way (`local_embedder_extra_missing` in `/v1/health` and `loom doctor`). Where it applied a
-saved configuration, the refusal, an embedding call's `EmbedderKeyMissing` (in a server
-and in an embedding command such as `loom reembed`), `/v1/health` and the `session_search`
-line of `ops.health` name that configuration with the cause and fix `loom doctor` prints
+saved configuration, with an LLM in it or without one (`settings.dashboard_embedding()`),
+the refusal, an embedding call's `EmbedderKeyMissing` (in a server and in an embedding
+command such as `loom reembed`), `/v1/health` and the `session_search` line of
+`ops.health` name that configuration with the cause and fix `loom doctor` prints
 (`embedder.applied_saved_embedder`), as the environment's key does not replace a key it
-saves empty. Where no saved configuration is committed, or a reset to the environment's
-is, the server makes that check on the environment's embedder before it enrolls as a
-provider participant (`boot.require_environment_embedder`): a boot refused once enrolled
-cannot certify its retirement, and its participant row would block every later
-reconfiguration's drain. It reads the configurations where the migration fence does, and
-`loom doctor` does the same (`boot.held_configurations`): under the Postgres authority,
-ClickHouse's rows until the upgrade's one-time copy into Postgres has passed. Before that
-read the boot checks that `LOOM_PG_DSN` names the deployment ClickHouse records
+saves empty.
+
+Where the environment's embedder cannot embed, the server reads the configurations before
+it enrolls as a provider participant and refuses there with what `boot.require_embedder`
+would raise once they load (`boot.require_embedder_before_enrolling`): a boot refused once
+enrolled cannot certify its retirement, and its participant row would block every later
+reconfiguration's drain. Where no saved configuration is committed, or a reset to the
+environment's is, the environment's embedder is refused. Where a saved one is committed,
+the check opens its envelope in memory with `LOOM_JWT_SECRET`, as
+`load_active_configuration` does, and refuses, naming that configuration, where its
+embedder cannot embed with the keys it holds and then the environment's
+(`provider_runtime.setup_embedder`); an envelope the secret does not open refuses with the
+load's own message, and a configuration the gateway check refuses goes on, as its load
+lets the process start. `boot.require_embedder` stays the authority: rows the check cannot
+read, and a configuration committed after its read, are decided once the configuration
+loads. The check reads nothing where the environment's embedder can embed, so a saved
+configuration whose embedder cannot embed beside an environment embedder that can is
+refused only once it loads, after the process enrolled. The check reads the configurations
+where the migration fence does, and `loom doctor` does the same
+(`boot.held_configurations`): under the Postgres authority, ClickHouse's rows until the
+upgrade's one-time copy into Postgres has passed. Before that read the boot checks that
+`LOOM_PG_DSN` names the deployment ClickHouse records
 (`pg_profile.check_recorded_deployment`), so another deployment's configurations never
 decide the refusal. Where a saved configuration is committed, the doctor opens its
-envelope in memory with its own `LOOM_JWT_SECRET`, as `load_active_configuration` does,
-and grades that configuration's embedder with the keys it holds and then the
-environment's; the rows record no key outside the envelope. `boot.require_embedder` is
-skipped while the gateway check refuses the saved configuration
+envelope with its own `LOOM_JWT_SECRET` and grades its embedder the same way, whatever the
+environment's embedder is; the rows record no key outside the envelope.
+`boot.require_embedder` is skipped while the gateway check refuses the saved configuration
 (`model_configuration_refused`): its keys are not installed and model work is held, so
 nothing embeds, and the process starts for the dashboard that saves a replacement. A reset
 of a saved configuration to the environment's is refused with 409 while the environment's

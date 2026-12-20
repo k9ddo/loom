@@ -1268,8 +1268,8 @@ async def held_configurations(ch: Any) -> tuple[list[dict[str, Any]], bool]:
 async def held_configuration_rows(ch: Any) -> list[dict[str, Any]]:
     """The rows of `held_configurations`; an empty list when there is no table or database
     yet, as before the first migrations nothing is saved. Any other failure is raised, for
-    the caller to grade. The boot's early embedder check (`require_environment_embedder`)
-    and `loom doctor` both read them."""
+    the caller to grade. The boot's embedder check before enrolling
+    (`require_embedder_before_enrolling`) and `loom doctor` both read them."""
     from server.core.ch import BEFORE_MIGRATIONS_CODES
     from server.core.ch_errors import error_code
 
@@ -2037,19 +2037,22 @@ def _refuse_embedder(refused: EmbedderKeyMissing | LocalEmbedderRefused) -> NoRe
     raise refused
 
 
-async def require_environment_embedder(ch: Any) -> None:
-    """Raise `embedder_refusal` before this process enrolls as a provider participant, when
-    the environment's embedder cannot embed and the environment's model settings and keys
-    are the ones served (`held_configuration_rows`): no configuration saved in Settings →
-    Models & keys is committed, a reset to the environment's is, or there is no table or
-    database yet. Return otherwise: a committed saved configuration, or rows that cannot
-    be read, leave the refusal to `require_embedder`. Under the Postgres authority it
-    reads Postgres before `require_storage_authority`, so it first refuses a Postgres that
-    is not the deployment ClickHouse records, as `start_postgres` does: another
+async def require_embedder_before_enrolling(ch: Any) -> None:
+    """Raise, before this process enrolls as a provider participant, what
+    `require_embedder` raises once the model configuration loads, where the environment's
+    embedder cannot embed and the configurations (`held_configuration_rows`) tell that the
+    served one cannot either: the environment's serves (nothing saved in Settings → Models
+    & keys is committed, a reset to the environment's is, or there is no table or database
+    yet), or the committed saved configuration's embedder cannot embed with the keys it
+    holds and the environment's (`_saved_refusal`). Return otherwise; rows that cannot be
+    read leave the refusal to `require_embedder`, which stays the authority: a
+    configuration committed after this read decides there. Under the Postgres authority
+    it reads Postgres before `require_storage_authority`, so it first refuses a Postgres
+    that is not the deployment ClickHouse records, as `start_postgres` does: another
     deployment's configurations would decide the refusal. Neither writes. Why it runs
     before enrolling: docs/architecture/llm-architecture.md#selection."""
     from server.core import pg_profile
-    from server.insights.domain.provider_setup import environment_serves
+    from server.insights.domain.provider_setup import saved_configuration
 
     if (refused := embedder_refusal()) is None:
         return
@@ -2058,15 +2061,40 @@ async def require_environment_embedder(ch: Any) -> None:
         rows = await held_configuration_rows(ch)
     except Exception:  # noqa: BLE001 — rows that cannot be read leave the refusal to require_embedder
         return
-    if environment_serves(rows):
+    if (saved := saved_configuration(rows)) is not None:
+        refused = _saved_refusal(saved)
+    if refused is not None:
         _refuse_embedder(refused)
+
+
+def _saved_refusal(saved: dict[str, Any]) -> EmbedderKeyMissing | LocalEmbedderRefused | None:
+    """What `require_embedder` raises once the committed saved configuration `saved` loads,
+    read from its envelope as `loom doctor` reads it: its embedder graded over the keys it
+    holds and then the environment's (`provider_runtime.setup_embedder`). None where that
+    embedder embeds, and where the gateway check refuses the configuration: its keys are
+    not installed then, model work is held and `require_embedder` lets the process start.
+    An envelope LOOM_JWT_SECRET (or LOOM_JWT_SECRET_PREVIOUS) does not open raises what
+    loading it raises (`provider_runtime.committed_setup`), as the load refuses to start on
+    it too."""
+    from server.insights.app.provider_runtime import (
+        committed_setup,
+        gateway_refusal,
+        setup_embedder,
+    )
+
+    setup = committed_setup(saved)
+    if setup is None or gateway_refusal(setup):
+        return None
+    served = setup_embedder(setup)
+    return _refusal(served.model, setup.embedding.provider, served.reason, served)
 
 
 def require_embedder() -> None:
     """Refuse to start a process whose served embedder cannot embed (`embedder_refusal`),
     rather than serve with every embedding call failing. Runs once the saved model
     configuration is loaded, the first point its keys are known. In the server,
-    `require_environment_embedder` has refused before enrolling where none is committed.
+    `require_embedder_before_enrolling` has refused before enrolling where the
+    configurations it read tell the same refusal.
 
     Skipped while the gateway check refuses the committed configuration: its keys are
     not installed, model work is held until a replacement is saved, so nothing embeds,

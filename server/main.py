@@ -220,7 +220,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     ch = get_client()
     await ch.connect()
     # Before this process enrolls, so a refused boot leaves no participant behind.
-    await boot.require_environment_embedder(ch)
+    await boot.require_embedder_before_enrolling(ch)
     # What /v1/health/ready checks; each answers not-ready until its state loads.
     boot.register_readiness_checks(ch)
 

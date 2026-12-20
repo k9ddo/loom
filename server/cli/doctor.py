@@ -1011,26 +1011,22 @@ def _doctor_models_served() -> _Served:
     the environment's embedder is, as the saved one replaces it. Where the gateway check
     refuses the saved configuration the server keeps the environment's settings, holds
     model work and starts without the embedder check, so they are graded as served."""
-    from server.embedding.embedder import saved_embedder
     from server.insights.app.provider_credentials import open_configuration
-    from server.insights.app.provider_runtime import gateway_refusal
-    from server.insights.domain.provider_setup import committed_configuration, environment_serves
+    from server.insights.app.provider_runtime import gateway_refusal, setup_embedder
+    from server.insights.domain.provider_setup import saved_configuration
 
     rows = _doctor_saved_configurations()
     if isinstance(rows, str):
         return _Served(None, unread=rows)
-    if environment_serves(rows):
+    if (saved := saved_configuration(rows)) is None:
         return _Served(True)
-    active = committed_configuration(rows)
-    assert active is not None  # a saved configuration is committed
     try:
-        setup = open_configuration(str(active["envelope"]), warn=False)
+        setup = open_configuration(str(saved["envelope"]), warn=False)
     except ValueError:
         return _Served(False)
     if refusal := gateway_refusal(setup):
         return _Served(True, refused=refusal)
-    held: dict[str, bool] = {p: bool(key.get_secret_value()) for p, key in setup.keys.items()}
-    return _Served(False, saved_embedder(setup.embedding.model, setup.embedding.provider, held))
+    return _Served(False, setup_embedder(setup))
 
 
 _SAVED_CONFIGURATIONS_READ_S = 5.0  # not a setting: a bound on one diagnostic read

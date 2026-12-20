@@ -20,13 +20,20 @@ from server.embedding import embedder
 from server.settings import settings
 from tests.unit.lifespan_calls import lifespan_calls
 
+# A save seals the configuration's envelope under LOOM_JWT_SECRET, which opens it again.
+_SIGNING_SECRET = "test-signing-secret-at-least-32-chars"
+
 
 @pytest.fixture(autouse=True)
-def _no_keys(monkeypatch: pytest.MonkeyPatch):
+def _no_keys(monkeypatch: pytest.MonkeyPatch, apply_saved_configuration: Callable[..., None]):
+    """No embedder key anywhere. `apply_saved_configuration` puts back what a test's load,
+    or the check before enrolling, sets in the provider runtime."""
     for var in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "LOOM_EMBEDDING_API_KEY"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
     monkeypatch.setattr(settings, "embedding_provider", "")
+    monkeypatch.setattr(settings, "jwt_secret", _SIGNING_SECRET)
+    monkeypatch.setattr(settings, "jwt_secret_previous", "")
     yield
     install_provider_keys({})
     embedder.reset()
@@ -303,7 +310,7 @@ def test_the_lifespan_checks_the_embedder_before_it_enrolls_and_once_the_saved_k
     this process takes the workers lease or starts anything that serves."""
     wanted = [
         "ch.connect",
-        "boot.require_environment_embedder",
+        "boot.require_embedder_before_enrolling",
         "boot.start_postgres",
         "boot.run_fenced_boot_migrations",
         "register_process",
@@ -344,16 +351,73 @@ async def test_the_workers_child_checks_the_embedder_once_the_saved_keys_are_loa
 
 
 class _Reached(Exception):
-    """A boot step after the environment embedder's check ran."""
+    """A boot step after the embedder's check before enrolling ran."""
 
 
 _NOTHING_SAVED = Exception(
     "Code: 60. DB::Exception: Unknown table expression identifier "
     "'loom.provider_configuration' in scope SELECT. (UNKNOWN_TABLE)"
 )
-_ACTIVE = {"config_id": "c2", "state": "active", "version": 2}
+# A saved configuration older than the reset in front of it: nothing opens it.
+_OLDER_SAVED = {"config_id": "c1", "state": "active", "version": 1}
 _RESET = {"config_id": "c3", "state": "environment", "version": 3}
 _QUEUED = {"config_id": "c4", "state": "queued", "version": 4}
+_SAVED_KEY = {"openai": "sk-saved-not-real"}
+_GEMINI = {"provider": "gemini", "model": "gemini-embedding-001", "dimensions": 3072}
+
+
+def _sealed(
+    keys: dict[str, str],
+    *,
+    embedding: dict[str, Any] | None = None,
+    llm: bool = True,
+    config_id: str = "c2",
+    version: int = 2,
+) -> dict[str, Any]:
+    """A committed saved configuration, its envelope sealed under this test's
+    LOOM_JWT_SECRET as a dashboard save seals it: `embedding` (OpenAI's
+    text-embedding-3-large unless it names another) and the `keys` saved with it, with an
+    LLM unless `llm` is False."""
+    from server.insights.api.models_provider_setup import ProviderSetupInput
+    from server.insights.app.provider_credentials import seal_configuration
+
+    setup: dict[str, Any] = {"embedding": embedding or _OPENAI, "keys": keys}
+    if llm:
+        setup["llm"] = {"provider": "openai", "model": "gpt-6-luna"}
+    envelope = seal_configuration(ProviderSetupInput.model_validate(setup), {})
+    return {"config_id": config_id, "state": "active", "version": version, "envelope": envelope}
+
+
+async def _after_enrolling(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]
+) -> Exception | None:
+    """What the boot's step after enrolling (`boot.load_model_configuration`: the load of
+    `rows`, then `require_embedder`) raises, or None where the process starts. The
+    autouse fixture's `apply_saved_configuration` puts back what the load applies."""
+    from unittest.mock import AsyncMock
+
+    from server.core.model_work_gate import ModelWorkGate
+    from server.insights.app import provider_runtime
+
+    gate = ModelWorkGate()
+    monkeypatch.setattr(provider_runtime, "configurations", AsyncMock(return_value=rows))
+    monkeypatch.setattr(provider_runtime, "get_model_work_gate", lambda: gate)
+    monkeypatch.setattr(provider_runtime, "drain_task_sets", AsyncMock(return_value=True))
+    monkeypatch.setattr(provider_runtime, "_refresh_calibration", AsyncMock())
+    try:
+        await boot.load_model_configuration()
+    except Exception as e:  # noqa: BLE001 — what the boot refuses with is the answer
+        return e
+    return None
+
+
+def _behind_a_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Model calls must go through the inference gateway at gateway.example, which the
+    OpenAI root names: the gateway check refuses a saved Gemini embedder, whose calls go
+    to Google."""
+    monkeypatch.setattr(settings, "inference_gateway_required", True)
+    monkeypatch.setattr(settings, "inference_gateway_hosts", "gateway.example")
+    monkeypatch.setattr(settings, "openai_base_url", "https://gateway.example/v1")
 
 
 def _saved(monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Exception) -> list[bool]:
@@ -380,7 +444,7 @@ def _saved(monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Excep
     "answer",
     [
         [],
-        [_RESET, _ACTIVE],
+        [_RESET, _OLDER_SAVED],
         [_QUEUED],
         _NOTHING_SAVED,
         Exception("Code: 81. DB::Exception: Database loom does not exist. (UNKNOWN_DATABASE)"),
@@ -399,7 +463,7 @@ async def test_the_environment_embedder_refuses_where_nothing_saved_serves(
     reads = _saved(monkeypatch, answer)
     with caplog.at_level(logging.ERROR, logger="server.boot"):
         with pytest.raises(embedder.EmbedderKeyMissing):
-            await boot.require_environment_embedder(object())
+            await boot.require_embedder_before_enrolling(object())
     assert reads == [True]
     assert any("OPENAI_API_KEY" in r.getMessage() for r in caplog.records)
 
@@ -412,28 +476,134 @@ async def test_the_environment_local_embedder_without_fastembed_refuses_before_i
     fastembed_installed(False)
     _saved(monkeypatch, [])
     with pytest.raises(boot.LocalEmbedderRefused, match="local-embedder extra"):
-        await boot.require_environment_embedder(object())
+        await boot.require_embedder_before_enrolling(object())
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "answer",
-    [
-        [_ACTIVE],
-        [_QUEUED, _ACTIVE],
-        Exception("Code: 210. DB::NetException: Connection refused. (NETWORK_ERROR)"),
-    ],
-    ids=["saved", "pending-over-saved", "unread"],
-)
-async def test_a_saved_configuration_leaves_the_check_to_its_load(
-    monkeypatch: pytest.MonkeyPatch, answer: list[dict[str, Any]] | Exception
+@_WITH_OR_WITHOUT_LLM
+@pytest.mark.parametrize("pending", [False, True], ids=["saved", "pending-over-saved"])
+async def test_a_saved_configuration_that_holds_the_key_lets_the_boot_go_on(
+    monkeypatch: pytest.MonkeyPatch, llm: bool, pending: bool
 ) -> None:
-    """A committed saved configuration may hold the key, and rows that cannot be read
-    tell nothing: `require_embedder` decides once the configuration loads."""
+    """The environment's embedder lacks its key; the committed saved configuration, opened
+    with LOOM_JWT_SECRET as its load opens it, holds it, so the boot goes on, and
+    `require_embedder` passes once the load applies it."""
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
-    reads = _saved(monkeypatch, answer)
-    await boot.require_environment_embedder(object())
+    rows = [_QUEUED] * pending + [_sealed(_SAVED_KEY, llm=llm)]
+    reads = _saved(monkeypatch, rows)
+    await boot.require_embedder_before_enrolling(object())
     assert reads == [True]
+    assert await _after_enrolling(monkeypatch, rows) is None
+
+
+@pytest.mark.asyncio
+@_WITH_OR_WITHOUT_LLM
+@pytest.mark.parametrize(
+    ("embedding", "keys", "refusal"),
+    [
+        (_OPENAI, {}, embedder.EmbedderKeyMissing),
+        (_OPENAI, {"openai": ""}, embedder.EmbedderKeyMissing),
+        (_GEMINI, _SAVED_KEY, embedder.EmbedderKeyMissing),
+        ({"provider": "local", "model": "local:bge-base"}, {}, boot.LocalEmbedderRefused),
+    ],
+    ids=["held-by-neither", "saved-empty", "another-providers-key", "local-without-fastembed"],
+)
+async def test_a_saved_configuration_that_cannot_embed_refuses_before_enrolling(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fastembed_installed: Callable[[bool], None],
+    llm: bool,
+    embedding: dict[str, Any],
+    keys: dict[str, str],
+    refusal: type[Exception],
+) -> None:
+    """Neither the environment's embedder nor the committed saved configuration's embeds:
+    the boot refuses before it enrolls, with what `require_embedder` raises once the load
+    applies that configuration, its type, message and fields, naming it. Fails with the
+    saved configuration left to its load."""
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    fastembed_installed(False)
+    rows = [_sealed(keys, embedding=embedding, llm=llm)]
+    reads = _saved(monkeypatch, rows)
+    with caplog.at_level(logging.ERROR, logger="server.boot"):
+        with pytest.raises(refusal) as early:
+            await boot.require_embedder_before_enrolling(object())
+    assert reads == [True]
+    message = str(early.value)
+    assert message.startswith("The configuration saved in Settings → Models & keys serves ")
+    (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert record.getMessage() == f"Embedder: {message}"
+    later = await _after_enrolling(monkeypatch, rows)
+    assert type(later) is refusal and str(later) == message
+    assert getattr(later, "extra", None) == getattr(early.value, "extra", None)
+
+
+@pytest.mark.asyncio
+@_WITH_OR_WITHOUT_LLM
+async def test_a_saved_configuration_the_gateway_refuses_lets_the_boot_go_on(
+    monkeypatch: pytest.MonkeyPatch, llm: bool
+) -> None:
+    """A server does not apply a saved configuration the gateway check refuses: its keys are
+    not installed, model work is held and `require_embedder` lets the process start, for
+    the dashboard that saves a replacement. So the check before enrolling lets the boot go
+    on too, though that configuration's Gemini embedder holds no key. Fails with the
+    gateway check left out."""
+    from server.insights.app import provider_runtime
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    _behind_a_gateway(monkeypatch)
+    rows = [_sealed({}, embedding=_GEMINI, llm=llm)]
+    _saved(monkeypatch, rows)
+    await boot.require_embedder_before_enrolling(object())
+    assert await _after_enrolling(monkeypatch, rows) is None
+    assert provider_runtime.refused_configuration()
+
+
+@pytest.mark.asyncio
+async def test_a_saved_configuration_the_secret_does_not_open_refuses_as_its_load_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server refuses to start on a committed configuration that LOOM_JWT_SECRET (or
+    LOOM_JWT_SECRET_PREVIOUS) does not open, so the check before enrolling refuses with the
+    load's message rather than enroll a boot that cannot start."""
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    rows = [_sealed(_SAVED_KEY)]
+    monkeypatch.setattr(settings, "jwt_secret", "another-signing-secret-of-32-chars")
+    _saved(monkeypatch, rows)
+    with pytest.raises(RuntimeError, match="cannot be decrypted") as early:
+        await boot.require_embedder_before_enrolling(object())
+    later = await _after_enrolling(monkeypatch, rows)
+    assert type(later) is RuntimeError and str(later) == str(early.value)
+
+
+@pytest.mark.asyncio
+async def test_rows_that_cannot_be_read_leave_the_check_to_its_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rows that cannot be read tell nothing: `require_embedder` decides once the
+    configuration loads."""
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    reads = _saved(
+        monkeypatch, Exception("Code: 210. DB::NetException: Connection refused. (NETWORK_ERROR)")
+    )
+    await boot.require_embedder_before_enrolling(object())
+    assert reads == [True]
+
+
+@pytest.mark.asyncio
+async def test_the_check_after_enrolling_decides_a_configuration_committed_after_the_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The check before enrolling read a saved configuration that holds the key and let the
+    boot go on; one committed before the load, without the key, is refused once it loads,
+    as the load reads the rows again and `require_embedder` grades what it applied."""
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    first = [_sealed(_SAVED_KEY)]
+    _saved(monkeypatch, first)
+    await boot.require_embedder_before_enrolling(object())
+    later = await _after_enrolling(monkeypatch, [_sealed({}, config_id="c5", version=5), *first])
+    assert isinstance(later, embedder.EmbedderKeyMissing)
+    assert "neither that configuration nor the environment holds one" in str(later)
 
 
 @pytest.mark.asyncio
@@ -443,7 +613,7 @@ async def test_an_environment_embedder_that_can_embed_reads_nothing(
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
     reads = _saved(monkeypatch, [])
-    await boot.require_environment_embedder(object())
+    await boot.require_embedder_before_enrolling(object())
     assert reads == []
 
 
@@ -454,7 +624,7 @@ _UNREAD = Exception("Code: 210. DB::NetException: Connection refused. (NETWORK_E
 @pytest.mark.parametrize(
     ("answer", "rows"),
     [
-        ([_QUEUED, _ACTIVE], [_QUEUED, _ACTIVE]),
+        ([_QUEUED, _OLDER_SAVED], [_QUEUED, _OLDER_SAVED]),
         (_NOTHING_SAVED, []),
         (
             Exception("Code: 81. DB::Exception: Database loom does not exist. (UNKNOWN_DATABASE)"),
@@ -490,10 +660,10 @@ def _postgres_holding(
     deployment_checked: bool = True,
 ) -> list[str]:
     """The Postgres authority, with `postgres` in its table and ClickHouse's frozen copy
-    holding a committed saved configuration; the upgrade's copy has passed when `copied`.
-    The deployment check passes unless `deployment_checked` is False, which leaves the real
-    one. The list names each step in order: the deployment check, the step-record read and
-    each store read, with whether it was read in order."""
+    holding a committed saved configuration that holds the key; the upgrade's copy has
+    passed when `copied`. The deployment check passes unless `deployment_checked` is
+    False, which leaves the real one. The list names each step in order: the deployment
+    check, the step-record read and each store read, with whether it was read in order."""
     from server.core import mode_steps, pg, pg_profile
     from server.core.ch import sequential_reads_active
     from server.insights.store import provider_configuration
@@ -509,7 +679,7 @@ def _postgres_holding(
 
     async def clickhouse_configurations(_ch: Any) -> list[dict[str, Any]]:
         reads.append(f"clickhouse:{sequential_reads_active()}")
-        return [_ACTIVE]
+        return [_sealed(_SAVED_KEY)]
 
     async def configurations(*, ch: Any = None) -> list[dict[str, Any]]:
         reads.append("postgres")
@@ -534,7 +704,7 @@ async def test_under_postgres_before_the_copy_the_clickhouse_rows_decide(
     would refuse a boot whose saved configuration supplies the key."""
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
     reads = _postgres_holding(monkeypatch, copied=False, postgres=[])
-    await boot.require_environment_embedder(object())
+    await boot.require_embedder_before_enrolling(object())
     assert reads == ["deployment", "steps", "clickhouse:True"]
 
 
@@ -544,9 +714,9 @@ async def test_under_postgres_once_copied_the_postgres_rows_decide(
 ) -> None:
     """A reset written after the copy is in Postgres alone; ClickHouse's row is stale."""
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
-    reads = _postgres_holding(monkeypatch, copied=True, postgres=[_RESET, _ACTIVE])
+    reads = _postgres_holding(monkeypatch, copied=True, postgres=[_RESET, _OLDER_SAVED])
     with pytest.raises(embedder.EmbedderKeyMissing):
-        await boot.require_environment_embedder(object())
+        await boot.require_embedder_before_enrolling(object())
     assert reads == ["deployment", "steps", "postgres"]
 
 
@@ -581,7 +751,7 @@ async def test_under_postgres_another_deployments_postgres_refuses_before_its_ro
     monkeypatch.setattr(pg, "_expected", None)
     monkeypatch.setattr(pg, "verify_deployment", verify_deployment)
     with pytest.raises(pg.AuthorityMismatch, match="name different deployments"):
-        await boot.require_environment_embedder(_Recorded())
+        await boot.require_embedder_before_enrolling(_Recorded())
     assert reads == ["authority"]
 
 
@@ -602,7 +772,7 @@ async def test_under_postgres_an_unreachable_postgres_leaves_the_check_to_its_lo
         raise pg.PostgresUnavailableError("Postgres did not answer")
 
     monkeypatch.setattr(mode_steps, "open_steps", open_steps)
-    await boot.require_environment_embedder(object())
+    await boot.require_embedder_before_enrolling(object())
     assert reads == ["deployment"]
 
 
@@ -654,25 +824,54 @@ async def _boot() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("answer", [[], [_RESET], _NOTHING_SAVED], ids=["none", "reset", "fresh"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda: [],
+        lambda: [_RESET],
+        lambda: _NOTHING_SAVED,
+        lambda: [_sealed({})],
+        lambda: [_sealed({}, llm=False)],
+    ],
+    ids=["none", "reset", "fresh", "saved-without-the-key", "embedding-only-without-the-key"],
+)
 async def test_a_boot_refused_for_its_key_leaves_no_participant_behind(
     monkeypatch: pytest.MonkeyPatch,
     boot_steps: list[str],
-    answer: list[dict[str, Any]] | Exception,
+    answer: Callable[[], list[dict[str, Any]] | Exception],
 ) -> None:
     """A failed boot cannot certify its retirement: once enrolled, its participant row
-    would stay running and block every later reconfiguration's drain."""
-    _saved(monkeypatch, answer)
+    would stay running and block every later reconfiguration's drain. Nothing is saved,
+    or neither the environment nor the saved configuration holds the key: the boot stops
+    before Postgres, the migrations and the enrollment."""
+    _saved(monkeypatch, answer())
     with pytest.raises(embedder.EmbedderKeyMissing):
         await _boot()
     assert boot_steps == []
 
 
 @pytest.mark.asyncio
-async def test_a_boot_with_a_saved_configuration_goes_on_to_load_it(
-    monkeypatch: pytest.MonkeyPatch, boot_steps: list[str]
+@pytest.mark.parametrize(
+    ("answer", "gateway"),
+    [
+        (lambda: [_sealed(_SAVED_KEY)], False),
+        (lambda: [_sealed(_SAVED_KEY, llm=False)], False),
+        (lambda: [_sealed({}, embedding=_GEMINI)], True),
+    ],
+    ids=["saved-with-the-key", "embedding-only-with-the-key", "refused-by-the-gateway"],
+)
+async def test_a_boot_whose_saved_configuration_serves_goes_on_to_load_it(
+    monkeypatch: pytest.MonkeyPatch,
+    boot_steps: list[str],
+    answer: Callable[[], list[dict[str, Any]]],
+    gateway: bool,
 ) -> None:
-    _saved(monkeypatch, [_ACTIVE])
+    """The saved configuration holds the key the environment lacks, or the gateway check
+    refuses it, so the process starts with model work held: the boot goes on to Postgres,
+    the first step after the check, on its way to enroll."""
+    if gateway:
+        _behind_a_gateway(monkeypatch)
+    _saved(monkeypatch, answer())
     with pytest.raises(_Reached):
         await _boot()
     assert boot_steps == ["start_postgres"]

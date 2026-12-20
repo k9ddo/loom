@@ -12988,12 +12988,15 @@ in ClickHouse as before.
      provider needs a key the process lacks (`openai` without `OPENAI_API_KEY` and no
      keyless inference gateway, `gemini` without `GEMINI_API_KEY` or `GOOGLE_API_KEY`),
      and when a `local` model has no `fastembed`, unless the gateway check refuses the
-     saved configuration, whose hold stops model work on N as on N-1. With no saved model
-     configuration committed, N's server refuses before it enrolls as a provider
-     participant (`boot.require_environment_embedder`), so a refused boot leaves no
-     participant row; a committed saved configuration without the key refuses once it
-     loads, after enrolling, and the row it leaves blocks the next model change until it
-     is retired
+     saved configuration, whose hold stops model work on N as on N-1. Where the
+     environment's embedder cannot embed, N's server refuses before it enrolls as a
+     provider participant (`boot.require_embedder_before_enrolling`) when no saved model
+     configuration is committed, a reset to the environment's is, or the committed saved
+     configuration's embedder cannot embed either, opened from its envelope, so a refused
+     boot leaves no participant row. A saved configuration whose embedder cannot embed
+     beside an environment embedder that can, or one committed after that check, refuses
+     once it loads, after enrolling, and the row it leaves blocks the next model change
+     until it is retired
      ([where a stopped participant can be retired](provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
      A call that reaches such an embedder at runtime answers 503 `PROVIDER_REFUSED`
      (`EmbedderKeyMissing`). N-1 serves the fake n-gram embedder for the missing key

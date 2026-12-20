@@ -14,11 +14,12 @@ def committed_configuration(rows: Sequence[dict[str, Any]]) -> dict[str, Any] | 
     return next((row for row in rows if row["state"] in ("active", "environment")), None)
 
 
-def environment_serves(rows: Sequence[dict[str, Any]]) -> bool:
-    """The environment's model settings and keys are the ones served: no saved
-    configuration is committed, or a reset to the environment's is."""
+def saved_configuration(rows: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    """The committed configuration of `rows` where it is one saved in Settings → Models &
+    keys, whose model settings and keys serve; None where the environment's serve: nothing
+    is committed, or a reset to the environment's is."""
     active = committed_configuration(rows)
-    return active is None or active["state"] == "environment"
+    return None if active is None or active["state"] == "environment" else active
 
 
 def pending_configuration(rows: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
