@@ -232,9 +232,10 @@ def steps_for(source: Side, target: Side) -> Steps:
 # ---- child processes ---------------------------------------------------------------------
 
 
-def _target_env(target: Side, authority: str) -> dict[str, str]:
+def _target_env(target: Side, authority: str, steps: Steps) -> dict[str, str]:
     """This process's environment with the target's stores in place of the source's:
-    a variable set here wins over the settings file both read."""
+    a variable set here wins over the settings file both read. A second compute of the
+    source's ClickHouse (`LOOM_CH_ANALYST_HOST`) is not one of the target's."""
     assert target.address is not None
     a = target.address
     env = {k: v for k, v in os.environ.items() if k not in ("LOOM_CHDB_PATH",)}
@@ -248,6 +249,8 @@ def _target_env(target: Side, authority: str) -> dict[str, str]:
         LOOM_CH_DATABASE=a.database,
         LOOM_STORAGE_AUTHORITY=authority,
     )
+    if steps.copy_clickhouse:
+        env["LOOM_CH_ANALYST_HOST"] = ""
     if authority == "postgres":
         env["LOOM_PG_DSN"] = target.pg_dsn
     else:
@@ -403,7 +406,8 @@ def _release_source() -> int:
     return 0
 
 
-def _move(args: argparse.Namespace) -> int:
+def _sides(args: argparse.Namespace) -> tuple[Side, Side, Steps]:
+    """The source, the target and the steps between them, or the refusal of the move."""
     from server.settings import settings
 
     source = source_side()
@@ -418,6 +422,16 @@ def _move(args: argparse.Namespace) -> int:
     check_direction(source, target)
     check_version(source)
     steps = steps_for(source, target)
+    if args.allow_live and not steps.copy_clickhouse:
+        raise MoveRefused(
+            "--allow-live is a pre-copy pass of the ClickHouse tables, and this move keeps "
+            "the ClickHouse: stop every process of the source and run it without --allow-live"
+        )
+    return source, target, steps
+
+
+def _move(args: argparse.Namespace) -> int:
+    source, target, steps = _sides(args)
     print(f"Move this deployment ({source.shape} → {target.shape})")
     print(f"  from: {source.describe()}")
     print(f"  to:   {target.describe()}")
@@ -470,11 +484,11 @@ def _move(args: argparse.Namespace) -> int:
         _copy_postgres(tgt, source, target, args)
     if steps.switch_authority:
         # Run as the mover runs: under the ClickHouse authority, naming the Postgres.
-        env = _target_env(target, "clickhouse")
+        env = _target_env(target, "clickhouse", steps)
         env["LOOM_PG_DSN"] = target.pg_dsn
         _run(["authority", "switch", "--apply"], env, "switch the memory authority to Postgres")
     if target.shape == POSTGRES:
-        env = _target_env(target, "postgres")
+        env = _target_env(target, "postgres", steps)
         _run(["migrate"], env, "run the Postgres authority's first boot steps")
     record(tgt, target.clickhouse.database, role="target", state="moved")
     if steps.copy_clickhouse:
@@ -534,7 +548,7 @@ def _prepare_targets(source: Side, target: Side, steps: Steps, resuming: bool) -
         # the copy rearranges a table the source laid out otherwise. A resumed move skips
         # it: the target then holds the source's authority record, which the Postgres
         # check of `loom migrate` reads before the copy brings Postgres's own.
-        env = _target_env(target, _authority(source))
+        env = _target_env(target, _authority(source), steps)
         _run(["ch-setup"], env, "prepare the target ClickHouse")
         _run(["migrate"], env, "migrate the target ClickHouse")
     if target.pg_dsn and (steps.copy_postgres or steps.switch_authority):
@@ -683,10 +697,10 @@ def _print_plan(source: Side, target: Side, steps: Steps, args: argparse.Namespa
     if target.pg_dsn and (steps.copy_postgres or steps.switch_authority):
         print(f"    {n}. prepare the target Postgres: this build's migrations")
         n += 1
-    if steps.copy_postgres:
+    if steps.copy_postgres and not args.allow_live:
         print(f"    {n}. copy every table of the Postgres schema loom, then fence the source's")
         n += 1
-    if steps.switch_authority:
+    if steps.switch_authority and not args.allow_live:
         print(
             f"    {n}. switch the memory authority to Postgres: copy the state Postgres "
             "holds from ClickHouse (loom authority switch)"
@@ -734,6 +748,8 @@ def _print_next(source: Side, target: Side, steps: Steps) -> None:
     print(f"  LOOM_CH_SECURE={'true' if a.secure else 'false'}")
     if a.database != "loom":
         print(f"  LOOM_CH_DATABASE={a.database}")
+    if steps.copy_clickhouse and settings.ch_analyst_host:
+        print("  LOOM_CH_ANALYST_HOST=<empty, or a second compute on the target's storage>")
     if target.shape == POSTGRES:
         print("  LOOM_STORAGE_AUTHORITY=postgres")
         print(f"  LOOM_PG_DSN={_masked_dsn(target.pg_dsn)}")

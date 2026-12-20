@@ -285,7 +285,8 @@ MIGRATING = (
     "`loom authority switch --abort`"
 )
 MOVE_IT = (
-    "moving it to Postgres is `loom authority migrate` (docs/architecture/authority-migration.md)"
+    "moving it to Postgres is `loom deployment move --to-postgres` "
+    "(docs/operations/deployment-moves.md)"
 )
 
 

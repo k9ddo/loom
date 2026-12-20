@@ -8,7 +8,8 @@ write, before the commit and after it. A table partitioned on the source alone i
 over the partitions of the orgs' rows. Of one key's rows in several unmerged source parts,
 the copy keeps the one the source's engine keeps, and a bot is judged by the version it
 keeps. The orgs' minutes of the SLI roll-up beside the schema land in every pass, and this
-deployment folds none of the ledger rows an absorb copies.
+deployment folds none of the ledger rows an absorb copies. A staging copy that merged on
+arrival passes only when a read with FINAL sees what the source's does.
 
 Databases of their own on the test's ClickHouse stand for the source's and this
 deployment's; each is dropped after."""
@@ -501,3 +502,37 @@ def test_an_absorb_copies_the_org_tables_but_the_grants_to_sql_users(
         ch_client.command(f"CREATE TABLE `{there.database}`.{table} AS loom.{table}")
     tables = cc.org_tables(move_ch.connect(there), there.database)
     assert "namespaces" in tables and "sql_access" not in tables
+
+
+def test_a_staging_copy_that_merged_on_arrival_passes_only_as_the_source_reads(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    """A staging copy of a collapsing table folds one key's rows as its INSERT writes them,
+    so it holds fewer rows than the source: it passes when a read with FINAL sees the row
+    the source's engine keeps, and not when it holds an older version of the same count."""
+    there, here = stores
+    src, dst = move_ch.connect(there), move_ch.connect(here)
+    src.command(f"SYSTEM STOP MERGES `{there.database}`.memory_events")
+    for version in (1, 2):  # a part each: the source's FINAL keeps version 2
+        _insert(there, "memory_events", ("acme", "k1", version))
+    a = cc.Absorb(there, here, ORGS, uuid.uuid4().hex[:8], "absorb:it:*", None, progress=print)
+    tables = [
+        move_ch.inventory(c, e.database)["memory_events"] for c, e in ((src, there), (dst, here))
+    ]
+    unit = cc._Unit(a, src, dst, *tables, None)
+    pid = "202612"
+    ours, kept = unit._tally(pid), unit._kept(pid)
+    staging = f"`{here.database}`.memory_events_staged"
+    dst.command(f"CREATE TABLE {staging} AS `{here.database}`.memory_events")
+
+    def staged(*versions: int) -> str | None:
+        dst.command(f"TRUNCATE TABLE {staging}")
+        rows = ", ".join(f"('acme', 'k1', {v}, '2026-12-01')" for v in versions)
+        dst.command(
+            f"INSERT INTO {staging} VALUES {rows}",
+            settings={"async_insert": 0, "optimize_on_insert": 1},
+        )
+        return unit._staged_differs(pid, "memory_events_staged", ours, kept, ours[0])
+
+    assert staged(1, 2) is None
+    assert "the copy reads 1 of the orgs' rows with FINAL" in str(staged(1))

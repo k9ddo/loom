@@ -188,8 +188,13 @@ def test_a_child_step_runs_under_the_target_stores(monkeypatch: pytest.MonkeyPat
         ServerAddress("t.cloud", 8443, "default", "pw", True, "loom"),
         "postgres://target",
     )
-    env = dm._target_env(target, "postgres")
+    monkeypatch.setenv("LOOM_CH_ANALYST_HOST", "compute-2.source")
+    steps = dm.Steps(copy_clickhouse=True, copy_postgres=False, switch_authority=True)
+    env = dm._target_env(target, "postgres", steps)
     assert "LOOM_CHDB_PATH" not in env
+    assert env["LOOM_CH_ANALYST_HOST"] == ""  # the source's second compute
+    kept = dm.Steps(copy_clickhouse=False, copy_postgres=False, switch_authority=True)
+    assert dm._target_env(target, "postgres", kept)["LOOM_CH_ANALYST_HOST"] == "compute-2.source"
     assert env["LOOM_STORAGE"] == "clickhouse"
     assert (env["LOOM_CH_HOST"], env["LOOM_CH_PORT"], env["LOOM_CH_SECURE"]) == (
         "t.cloud",
@@ -197,7 +202,7 @@ def test_a_child_step_runs_under_the_target_stores(monkeypatch: pytest.MonkeyPat
         "true",
     )
     assert env["LOOM_PG_DSN"] == "postgres://target"
-    assert "LOOM_PG_DSN" not in dm._target_env(target, "clickhouse")
+    assert "LOOM_PG_DSN" not in dm._target_env(target, "clickhouse", steps)
 
 
 # ---- the ClickHouse copy -----------------------------------------------------------------
@@ -1176,6 +1181,62 @@ def test_a_move_s_plan_marks_an_ambiguous_sli_roll_up_as_a_refusal(
         "not name; --apply refuses"
     ) in out
     assert "could not be read" not in out
+
+
+def test_a_pre_copy_plan_lists_only_what_the_pre_copy_runs(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--allow-live` stops after the ClickHouse copy: its plan names no Postgres copy, no
+    authority switch and no first boot step, which the run without it takes."""
+
+    def unread(ep: Any) -> Any:
+        raise OSError("down")
+
+    monkeypatch.setattr(dm.move_ch, "connect", unread)
+    live = type("Args", (), {"apply": False, "allow_live": True})()
+    for source, target in [
+        (_side(dm.CLICKHOUSE, "a"), _side(dm.POSTGRES, "b", "postgres://t")),
+        (_side(dm.POSTGRES, "a", "postgres://s"), _side(dm.POSTGRES, "b", "postgres://t")),
+    ]:
+        dm._print_plan(source, target, dm.steps_for(source, target), live)
+        out = capsys.readouterr().out
+        assert out.splitlines()[1:] == [
+            "    1. prepare the target ClickHouse: loom ch-setup and this build's migrations",
+            "    2. copy every ClickHouse table (the source could not be read: down)",
+            "    3. prepare the target Postgres: this build's migrations",
+            "    4. stop: a pre-copy pass, which the run without --allow-live completes",
+        ]
+
+
+def test_a_move_that_keeps_the_clickhouse_refuses_a_pre_copy_pass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A move to Postgres on the deployment's own ClickHouse copies no ClickHouse table, so
+    `--allow-live` would record a pass that copied nothing: it refuses before the plan."""
+    source, target = _side(dm.CLICKHOUSE, "a"), _side(dm.POSTGRES, "a", "postgres://t")
+    monkeypatch.setattr(dm, "source_side", lambda: source)
+    monkeypatch.setattr(dm, "target_side", lambda args, src: target)
+    monkeypatch.setattr(dm, "check_version", lambda side: None)
+    args = type("Args", (), {"apply": False, "allow_live": True})()
+    with pytest.raises(MoveRefused, match="this move keeps the ClickHouse"):
+        dm._move(args)
+
+
+def test_the_settings_after_a_move_clear_the_source_s_second_compute(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`LOOM_CH_ANALYST_HOST` names a compute on the source's storage: after a move to
+    another ClickHouse the settings say to clear it, and on the same ClickHouse they keep
+    it."""
+    monkeypatch.setattr(settings, "ch_analyst_host", "compute-2.source")
+    source = _side(dm.CLICKHOUSE, "a")
+    for target, named in [
+        (_side(dm.CLICKHOUSE, "b"), True),
+        (_side(dm.POSTGRES, "a", "pg"), False),
+    ]:
+        dm._print_next(source, target, dm.steps_for(source, target))
+        line = "  LOOM_CH_ANALYST_HOST=<empty, or a second compute on the target's storage>"
+        assert (line in capsys.readouterr().out.splitlines()) is named
 
 
 def test_a_rerun_after_the_target_recorded_the_move_writes_the_source_s_record_alone(

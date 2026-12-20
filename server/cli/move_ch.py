@@ -769,17 +769,6 @@ def tally(
     return Tally(int(n), None)
 
 
-def final_count(client: Any, database: str, table: str, partition: str | None) -> int:
-    where = "" if partition is None else " WHERE _partition_id = {p:String}"
-    return int(
-        client.query(
-            f"SELECT count() FROM {quoted(database)}.{quoted(table)} FINAL{where}",
-            parameters={} if partition is None else {"p": partition},
-            settings=dict(READ_SETTINGS),
-        ).result_rows[0][0]
-    )
-
-
 def stream(
     client: Any,
     sql: str,
@@ -1200,26 +1189,25 @@ def _check_staged(
     ours = tally(c.source, source.database, table, pid, hashed=options.hashed)
     staged = replace(table, name=staging)
     theirs = tally(c.target, target.database, staged, None, hashed=options.hashed)
-    if theirs.rows != ours.rows and table.collapsing:
-        # The staging copy merged: the rows a read sees must agree.
-        f_theirs = final_count(c.target, target.database, staging, None)
-        f_ours = final_count(c.source, source.database, table.name, pid)
-        if f_theirs != f_ours:
-            return ours, f"{what}: the copy reads {f_theirs} rows, the source {f_ours}", None
-        return ours, None, f"{what} merged on arrival; its FINAL counts agree"
-    if theirs.rows != ours.rows or theirs.checksum != ours.checksum:
+    # A staging copy of a collapsing table that merged on arrival holds fewer rows.
+    merged = theirs.rows != ours.rows and table.collapsing
+    if not merged and (theirs.rows != ours.rows or theirs.checksum != ours.checksum):
         return (
             ours,
             f"{what}: the copy holds {theirs.rows} rows (hash {theirs.checksum}), "
             f"the source {ours.rows} (hash {ours.checksum})",
             None,
         )
-    if table.collapsing and options.hashed:
+    if table.collapsing and (merged or options.hashed):
         # The same rows can read otherwise: of one key's rows the engine keeps the one its
-        # block order decides. Unmerged, the copy's parts are the source's, so a read with
-        # FINAL folds both alike, float sums included.
-        read_ours = tally(c.source, source.database, table, pid, hashed=True, final=True)
-        read_theirs = tally(c.target, target.database, staged, None, hashed=True, final=True)
+        # block order decides, and a copy that merged on arrival kept its own. What a read
+        # with FINAL sees must agree, by its hash where the types take one: unmerged, the
+        # copy's parts are the source's, so FINAL folds both alike, float sums included;
+        # merged, no sum the schema stores depends on the merges' order (`row_hash`).
+        read_ours = tally(c.source, source.database, table, pid, hashed=options.hashed, final=True)
+        read_theirs = tally(
+            c.target, target.database, staged, None, hashed=options.hashed, final=True
+        )
         if read_theirs != read_ours:
             return (
                 ours,
@@ -1227,6 +1215,8 @@ def _check_staged(
                 f"{read_theirs.checksum}), the source {read_ours.rows} (hash {read_ours.checksum})",
                 None,
             )
+        if merged:
+            return ours, None, f"{what} merged on arrival; what FINAL reads agrees"
     return ours, None, None
 
 

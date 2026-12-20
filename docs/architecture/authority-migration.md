@@ -27,8 +27,8 @@ A build refuses to boot, and a CLI command that connects to the stores for the o
 writes refuses to run, on a ClickHouse record of an authority other than the configured
 one. On a `migrating` record, every refusal says to finish with `loom authority switch
 --apply` or undo with `loom authority switch --abort`. Every other mismatch says to set `LOOM_STORAGE_AUTHORITY` to match, and a
-process configured for the Postgres authority also names this command on a `clickhouse`
-record.
+process configured for the Postgres authority names `loom deployment move --to-postgres`
+on a `clickhouse` record ([deployment moves](../operations/deployment-moves.md)).
 
 ## Command
 

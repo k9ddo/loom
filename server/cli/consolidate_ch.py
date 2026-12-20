@@ -674,27 +674,21 @@ class _Unit:
             return f"wrote {written} rows, the source reads {ours[0]}"
         db, staged = self.a.target.database, replace(self.table, name=staging)
         theirs = org_tally(self.dst, db, staged, self.a.orgs, None, skip=self.rewritten)
-        if theirs == ours:
-            if not self.table.collapsing:
-                return None
-            # The same rows can read otherwise, as a move's copy can (`move_ch._check_staged`).
-            read = org_tally(
-                self.dst, db, staged, self.a.orgs, None, skip=self.rewritten, final=True
-            )
-            if read == kept:
-                return None
-            return (
-                f"the copy reads {read[0]} of the orgs' rows with FINAL (hash {read[1]}), "
-                f"the source {kept[0]} (hash {kept[1]})"
-            )
-        if self.table.collapsing and _final_rows(
-            self.src, self.a.source.database, self.table, self.a.orgs, pid, self.extra
-        ) == _final_rows(self.dst, db, staged, self.a.orgs, None):
-            return None  # the staging copy merged on arrival: the rows a read sees agree
-        return (
+        held = (
             f"the copy holds {theirs[0]} of the orgs' rows (hash {theirs[1]}), "
             f"the source {ours[0]} (hash {ours[1]})"
         )
+        if not self.table.collapsing:
+            return None if theirs == ours else held
+        # The same rows can read otherwise, as a move's copy can (`move_ch._check_staged`),
+        # and a staging copy that merged on arrival holds fewer: what a read with FINAL sees
+        # must agree, rows and hash, which no order of the merges changes (`row_hash`).
+        read = org_tally(self.dst, db, staged, self.a.orgs, None, skip=self.rewritten, final=True)
+        if read == kept:
+            return None
+        why = f"the copy reads {read[0]} of the orgs' rows with FINAL (hash {read[1]}), "
+        why += f"the source {kept[0]} (hash {kept[1]})"
+        return why if theirs == ours else f"{held}; {why}"
 
     def _landed(self, staging: str, part: str) -> bool:
         """Whether every row of a staged partition is here already, by its hash over the
@@ -882,25 +876,6 @@ def _staged_partitions(client: Any, database: str, staging: str) -> list[str]:
             parameters={"db": database, "t": staging},
         ).result_rows
     ]
-
-
-def _final_rows(
-    client: Any,
-    database: str,
-    table: Table,
-    orgs: Sequence[str],
-    pid: str | None,
-    extra: Filter = NO_FILTER,
-) -> int:
-    where, params = _where(orgs, pid, extra)
-    return int(
-        client.query(
-            f"SELECT count() FROM {move_ch.quoted(database)}.{move_ch.quoted(table.name)} "
-            f"FINAL WHERE {where}",
-            parameters=params,
-            settings=dict(move_ch.READ_SETTINGS),
-        ).result_rows[0][0]
-    )
 
 
 @dataclass(frozen=True)

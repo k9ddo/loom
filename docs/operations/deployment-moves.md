@@ -113,7 +113,10 @@ LOOM_MOVE_CH_PASSWORD=... \
 ```
 
 Then point the deployment at the printed settings (`LOOM_CH_HOST`, `LOOM_CH_PORT`,
-`LOOM_CH_USER`, `LOOM_CH_PASSWORD`, `LOOM_CH_SECURE`) and start it. The root secret and
+`LOOM_CH_USER`, `LOOM_CH_PASSWORD`, `LOOM_CH_SECURE`) and start it. A
+`LOOM_CH_ANALYST_HOST` names a second compute on the source's storage: the move's own
+steps run with it empty, and the printed settings say to clear it, or to name a compute
+on the target's storage. The root secret and
 the embedding model stay as they were: the target holds the deployment's published
 configuration, and a process with another one refuses to start.
 
@@ -167,7 +170,8 @@ finds another epoch than its ClickHouse records and refuses to start.
   source still serves, and records each partition with the parts it was read from. Stop
   the source, then run the same command without `--allow-live`: it copies again only the
   partitions whose parts changed since, then completes the move. Run the pre-copy as often
-  as you like; each pass copies what changed.
+  as you like; each pass copies what changed. A move that keeps the ClickHouse
+  (`--to-postgres` alone) copies no ClickHouse table and refuses `--allow-live`.
 - **Resume.** A run that stops (a lost connection, a full disk) is run again with the same
   arguments: it finds the move in the target's record and copies only what it did not
   verify. Postgres is copied whole on each run; it holds the live state and is small
@@ -201,8 +205,11 @@ Postgres role of the surface's own. Loom makes that role there when its own role
 create roles; otherwise the step reports the surface closed, every user reading no row,
 with the statements an admin runs on the target before `LOOM_SQL_SURFACE_PG_PASSWORD` is
 set to the role's password and `loom migrate` runs again. The move's steps take this
-process's environment, so before it set `LOOM_SQL_SURFACE_PG_HOST` and
-`LOOM_SQL_SURFACE_PG_CA_PEM` for the target Postgres, or unset them. Before a move to
+process's environment, where a variable wins over the settings file, so before it set
+`LOOM_SQL_SURFACE_PG_HOST` and `LOOM_SQL_SURFACE_PG_CA_PEM` for the target Postgres, or
+set them empty. A `LOOM_SQL_SURFACE_PG_PASSWORD` is the password of a role an admin made
+on the source, which Loom never makes: an admin makes that role on the target with the
+same password, or set it empty for Loom to make its own there. Before a move to
 another ClickHouse, `loom sql-access list` on the source names each user
 with its views. After it, `loom sql-access revoke --user <user>` with the source's
 settings takes the user's grants there and drops the user, also when the target is on
@@ -222,6 +229,7 @@ same bucket settings.
 | Refusal                                                       | What to do                                                                                        |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `the source still serves`                                     | stop every process, or pass `--allow-live` for a pre-copy pass                                    |
+| `this move keeps the ClickHouse`                              | stop every process of the source and run the move without `--allow-live`                          |
 | `this deployment is not on this command's Loom version`       | upgrade it in place first ([upgrades](upgrades.md)), then move it with the same build             |
 | `this deployment runs a newer Loom version than this command` | run the move with the build the deployment runs                                                   |
 | `the target ClickHouse holds another deployment`              | give an empty database, or bring the two together with [`loom instance absorb`](consolidation.md) |

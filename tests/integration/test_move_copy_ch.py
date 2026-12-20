@@ -4,7 +4,8 @@ last without a version or at a version tie, and `anyLast`. The copy keeps that r
 whatever order a read on several threads would deliver the parts in, and its check reads
 the copy with FINAL. The SLI roll-up's database beside the schema is copied with it. An
 absorb's last pass waits on the marks of this build's ledger roll-ups. The stop check
-names the processes that beat in its window and did not stop.
+names the processes that beat in its window and did not stop. A staging copy that merged
+on arrival passes only when a read with FINAL sees what the source's does.
 
 Databases of their own on the test's ClickHouse stand for the source and the target; each
 is dropped after."""
@@ -14,6 +15,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -365,3 +367,38 @@ def test_the_stop_check_names_each_process_that_beat_in_the_window_and_did_not_s
         ]
     finally:
         ch_client.command("DROP DATABASE IF EXISTS {db:Identifier} SYNC", parameters={"db": db})
+
+
+def test_a_staging_copy_that_merged_on_arrival_passes_only_as_the_source_reads(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    """A staging copy of a collapsing table folds one key's rows as its INSERT writes them,
+    so it holds fewer rows than the source: it passes when a read with FINAL sees the row
+    the source's engine keeps, and not when it holds an older version of the same count."""
+    there, here = stores
+    c = SimpleNamespace(source=move_ch.connect(there), target=move_ch.connect(here))
+    c.source.command(f"SYSTEM STOP MERGES `{there.database}`.tied")
+    for v, version in (("a", 1), ("b", 2)):  # a part each: the source's FINAL keeps b
+        c.source.command(
+            f"INSERT INTO `{there.database}`.tied VALUES ('key', '{v}', {version}, '2026-12-01')",
+            settings={"async_insert": 0},
+        )
+    table = move_ch.inventory(c.source, there.database)["tied"]
+    options = move_ch.CopyOptions(move_id="it", run_id=uuid.uuid4().hex[:8])
+    c.target.command(f"CREATE TABLE `{here.database}`.tied_staged AS `{here.database}`.tied")
+
+    def staged(*rows: str) -> tuple[str | None, str | None]:
+        c.target.command(f"TRUNCATE TABLE `{here.database}`.tied_staged")
+        c.target.command(
+            f"INSERT INTO `{here.database}`.tied_staged VALUES {', '.join(rows)}",
+            settings={"async_insert": 0, "optimize_on_insert": 1},
+        )
+        _, problem, note = move_ch._check_staged(
+            c, there, here, table, "tied_staged", "202612", options
+        )
+        return problem, note
+
+    a, b = "('key', 'a', 1, '2026-12-01')", "('key', 'b', 2, '2026-12-01')"
+    assert staged(a, b) == (None, "partition 202612 merged on arrival; what FINAL reads agrees")
+    problem, _ = staged(a)
+    assert "partition 202612: the copy reads 1 rows with FINAL" in str(problem)
