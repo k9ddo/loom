@@ -75,7 +75,7 @@ class Billed:
             total.tokens_in,
             total.tokens_out,
             priced=is_priced(self.price_model),
-            cached_input_tokens=min(total.cache_read, total.tokens_in),
+            cached_input_tokens=total.cache_read,
             cache_write_5m_tokens=total.cache_write_5m,
             cache_write_1h_tokens=total.cache_write_1h,
             cost_usd=self.cost_usd,

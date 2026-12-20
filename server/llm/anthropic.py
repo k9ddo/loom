@@ -320,10 +320,8 @@ class AnthropicLLMClient:
             tokens_out=total.tokens_out,
             provider=self.provider,
             model=self.model,
-            cached_input_tokens=min(total.cache_read, total.tokens_in),
-            cache_write_input_tokens=min(
-                total.cache_write_5m + total.cache_write_1h, total.tokens_in
-            ),
+            cached_input_tokens=total.cache_read,
+            cache_write_input_tokens=total.cache_write_5m + total.cache_write_1h,
             stop_reason=str(data.get("stop_reason") or ""),
         )
 

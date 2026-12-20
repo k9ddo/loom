@@ -799,6 +799,29 @@ async def test_a_re_send_cut_again_teaches_nothing_also_when_retried(
 
 
 @pytest.mark.asyncio
+async def test_a_cut_request_that_already_carried_the_ceiling_is_not_sent_again(
+    monkeypatch: pytest.MonkeyPatch, keyed
+) -> None:
+    """A request whose reserve is at the ceiling already carries the caller's cap plus the
+    ceiling, all the room a re-send would ask for: its thinking-starved reply is the call's
+    result, and the call counts its one send."""
+    from server.settings import settings
+
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    traits.note_hidden("claude-thinker", ceiling)
+    stub = _Replies([_Response(_thought("", 10 + ceiling, stop="max_tokens"))])
+    monkeypatch.setattr(anthropic_mod, "_http_client", lambda: stub)
+
+    with cost_accumulator.isolated_op() as acc:
+        result = await AnthropicLLMClient(model="claude-thinker").complete("", "q", max_tokens=10)
+
+    assert [c["max_tokens"] for c in stub.calls] == [10 + ceiling]
+    assert (result.text, result.stop_reason) == ("", "max_tokens")
+    assert (result.tokens_in, result.tokens_out) == (50, 10 + ceiling)
+    assert (acc.llm_calls, acc.llm_output_tokens) == (1, 10 + ceiling)
+
+
+@pytest.mark.asyncio
 @pytest.mark.usefixtures("no_retry_wait")
 async def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(
     monkeypatch: pytest.MonkeyPatch, keyed

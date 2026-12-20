@@ -605,29 +605,59 @@ def test_a_starved_reply_whose_re_send_is_retried_is_still_booked(monkeypatch, f
     assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 80, 107)
 
 
+_STATUS_503 = httpx.Response(
+    503, request=httpx.Request("POST", "http://localhost/chat/completions")
+)
+
+
 @pytest.mark.usefixtures("no_retry_wait")
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "counted"),
     [
-        None,
-        httpx.ConnectError("connection reset"),
-        httpx.Response(503, request=httpx.Request("POST", "http://localhost/chat/completions")),
+        (None, False),
+        (httpx.ConnectError("connection reset"), False),
+        (_STATUS_503, False),
+        (_STATUS_503, True),
     ],
-    ids=["unretried", "transport", "status"],
+    ids=["unretried", "transport", "status", "status-after-a-count"],
 )
-def test_a_re_send_cut_again_teaches_nothing_also_when_retried(monkeypatch, failure) -> None:
+def test_a_re_send_cut_again_teaches_nothing_also_when_retried(
+    monkeypatch, failure, counted
+) -> None:
     """A re-send that fails is retried as the re-send: its reply, cut again with no
     count, ends the call and leaves the reserve the first cut taught, as an unretried
-    re-send's does."""
+    re-send's does. After a first cut that reported 10 reasoning tokens, that reserve
+    is 20; a retry read as a first send would raise it to the floor's."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
-    cut = _Resp(200, _content("<think>The user wants the facts. First, the", "length", _NO_COUNT))
-    replies = [cut, *([failure] if failure else []), cut]
+    thinking = "<think>The user wants the facts. First, the"
+    first = _Resp(200, _content(thinking, "length", _usage(1, 100, 10) if counted else _NO_COUNT))
+    again = _Resp(200, _content(thinking, "length", _NO_COUNT))
+    replies = [first, *([failure] if failure else []), again]
     sent, (result,) = _complete_results("a-thinking-model", monkeypatch, replies)
     assert [s["max_tokens"] for s in sent] == [100, 16484, *([16484] if failure else [])]
     assert (result.text, result.stop_reason) == ("", "length")
-    assert traits.traits("a-thinking-model").reserve == 2 * traits.STARVED_FLOOR
+    taught = 10 if counted else traits.STARVED_FLOOR
+    assert traits.traits("a-thinking-model").reserve == 2 * taught
+
+
+def test_a_cut_request_that_already_carried_the_ceiling_is_not_sent_again(monkeypatch) -> None:
+    """A request whose reserve is at the ceiling already carries the caller's cap plus the
+    ceiling, all the room a re-send would ask for: its cut reply is the call's result, and
+    the call counts its one send."""
+    from server.observability import cost_accumulator
+    from server.settings import settings
+
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    traits.note_hidden("a-thinking-model", ceiling)
+    cut = _Resp(200, _content("<think>The user wants", "length", _usage(40, 100 + ceiling, 90)))
+    with cost_accumulator.isolated_op() as acc:
+        sent, (result,) = _complete_results("a-thinking-model", monkeypatch, [cut])
+    assert [s["max_tokens"] for s in sent] == [100 + ceiling]
+    assert (result.text, result.stop_reason) == ("", "length")
+    assert (result.tokens_in, result.tokens_out) == (40, 100 + ceiling)
+    assert (acc.llm_calls, acc.llm_output_tokens) == (1, 100 + ceiling)
 
 
 @pytest.mark.usefixtures("no_retry_wait")
