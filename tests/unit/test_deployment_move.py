@@ -9,6 +9,7 @@ import asyncio
 import base64
 import itertools
 import re
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1357,7 +1358,7 @@ def test_a_source_still_serves_while_a_process_beats_in_its_postgres(
     """Under the Postgres authority a process beats in Postgres, not in the ClickHouse
     process table, so the stop check reads both; a ClickHouse source reads no Postgres."""
     monkeypatch.setattr(dm.move_ch, "connect", lambda ep: None)
-    monkeypatch.setattr(dm, "_live_processes", lambda client, database: [])
+    monkeypatch.setattr(dm.move_ch, "live_processes", lambda client, database, window: [])
     read: list[str] = []
 
     def on_postgres(source: dm.Side, work: Any) -> Any:
@@ -1370,6 +1371,23 @@ def test_a_source_still_serves_while_a_process_beats_in_its_postgres(
     assert read == ["postgresql://source/loom"]
     dm._check_stopped(_side(dm.CLICKHOUSE))
     assert read == ["postgresql://source/loom"]
+
+
+def test_the_clickhouse_stop_check_reads_the_processes_beating_in_the_window() -> None:
+    """One read of the source's process table serves the move and the absorb: rows not
+    stopped, beating within the window, sent in milliseconds."""
+    sent: list[tuple[str, Any]] = []
+
+    class Client:
+        def query(self, sql: str, parameters: Any = None) -> Any:
+            sent.append((sql, parameters))
+            return SimpleNamespace(result_rows=[("h1", "blue", "abc")])
+
+    assert move_ch.live_processes(Client(), "lo`om", 7.5) == [("h1", "blue", "abc")]
+    ((sql, params),) = sent
+    assert "FROM `lo``om`.instances WHERE stopped = 0" in sql
+    assert "heartbeat_at > now64(3) - toIntervalMillisecond({w:UInt64})" in sql
+    assert params == {"w": 7500}
 
 
 def test_the_roll_ups_wait_past_the_source_s_last_postgres_beat(

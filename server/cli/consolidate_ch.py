@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 from server.cli import absorb_objects, move_ch
 from server.cli.move_ch import Endpoint, Table
-from server.core import ch_errors
+from server.core import ch, ch_errors
 from server.core.ch_names import SCHEMA, TELEMETRY
 
 # This deployment's tables with an `org` column that an absorb does not copy, and why.
@@ -302,13 +302,16 @@ class Diverged(move_ch.MoveRefused):
 
 
 def held_bots(dst: Any, database: str, orgs: Sequence[str]) -> list[str]:
-    """The bot names other orgs than `orgs` hold in this deployment's ClickHouse."""
+    """The bot names other orgs than `orgs` hold in this deployment's ClickHouse. A decision
+    read (`ch.decision_settings`): a name left out would let a source bot of that name, and
+    the source's revocations of it, land on another org's bot."""
     return [
         r[0]
         for r in dst.query(
             f"SELECT DISTINCT name FROM {move_ch.quoted(database)}.{BOTS} FINAL "
             "WHERE org NOT IN {orgs:Array(String)}",
             parameters={"orgs": list(orgs)},
+            settings=ch.decision_settings(),
         ).result_rows
     ]
 

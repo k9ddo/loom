@@ -60,7 +60,9 @@ dashboard and the API ([absorb from the dashboard](consolidation.md#absorb-from-
   copy there.
 - **Stop every process of the source.** The move refuses while one serves (it reads
   `loom.instances`, in the source's Postgres too under the Postgres authority, where its
-  processes beat), and Loom Lite's lock refuses while Lite runs. A pre-copy pass made
+  processes beat), and Loom Lite's lock refuses while Lite runs. A `loom` command writes
+  no heartbeat there, so the check cannot see one: run none that writes to the source
+  until the move ends (the chart's analytics export only reads). A pre-copy pass made
   while the source serves shortens the stop (below).
 - **Give it empty targets.** The target ClickHouse database and the target Postgres
   database hold no Loom deployment: the move refuses one that holds memory, documents,
@@ -190,11 +192,16 @@ loom deployment move --release-source
 ```
 
 The users of the [SQL surface](../reference/sql-surface.md) are ClickHouse users of the
-source's server, which no table holds, so a move onto another ClickHouse server or
-database leaves them behind while their grants move with the rows. Before the move,
-`loom sql-access list` on the source names each user with its views; after it,
+source's server, which no table holds: their grants move with the rows, and the users
+stay on that server, still reading the source's copy, which no later erasure on the
+target reaches. Before the move, `loom sql-access list` on the source names each user
+with its views. After it, `loom sql-access revoke --user <user>` with the source's
+settings takes the user's grants there and drops the user, also when the target is on
+the same server, and then
 `loom sql-access grant --user <user> --org <org> --namespaces <namespaces> --views <views>`
-on the target makes each one again, with a new password it prints once.
+on the target makes it again, with a new password it prints once. On a server another
+Loom deployment also uses, a SQL user of that name may be that deployment's, which the
+grant would give the org: pick a name it does not use.
 
 Document originals held in ClickHouse (`loom.document_blobs`, with the default
 `LOOM_DOCUMENT_OBJECT_STORE=clickhouse`) move with the rows. A deployment that keeps them in

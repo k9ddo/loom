@@ -671,6 +671,18 @@ def quoted(name: str) -> str:
     return f"`{name.replace('`', '``')}`"
 
 
+def live_processes(client: Any, database: str, window_s: float) -> list[tuple[str, str, str]]:
+    """(host, label, build) of each process whose heartbeat row in this ClickHouse beat in
+    the last `window_s`, as a process beats under the ClickHouse authority;
+    `move_pg.live_processes` reads the Postgres one."""
+    rows = client.query(
+        f"SELECT host, label, build_commit FROM {quoted(database)}.instances WHERE stopped = 0 "
+        "AND heartbeat_at > now64(3) - toIntervalMillisecond({w:UInt64}) ORDER BY host, label",
+        parameters={"w": int(window_s * 1000)},
+    ).result_rows
+    return [(str(h), str(label), str(build)) for h, label, build in rows]
+
+
 # Aggregate functions whose result a read with FINAL cannot hash: `quantiles` samples past
 # 8,192 values and a t-digest's centroids follow the order it was fed, so two reads of the
 # same rows can differ after a merge. A `uniqCombined`

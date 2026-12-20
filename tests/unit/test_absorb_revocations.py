@@ -162,3 +162,5 @@ def test_the_revocation_reads_send_the_condition_cache_off() -> None:
     assert ar.ch_bots(src, "loom", dst, "loom", ["acme"]) == []
     assert len(src.sent) == 3
     assert [settings for _, settings in src.sent] == [{"use_query_condition_cache": 0}] * 3
+    # The names other orgs' bots hold here, which `ch_bots` and `bot_filter` leave out.
+    assert [settings for _, settings in dst.sent] == [{"use_query_condition_cache": 0}]

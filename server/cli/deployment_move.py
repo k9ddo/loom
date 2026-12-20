@@ -351,23 +351,6 @@ def _on_postgres(source: Side, work: Callable[[Any], Awaitable[Any]]) -> Any:
     return asyncio.run(go())
 
 
-def _live_processes(client: Any, database: str) -> list[str]:
-    from server.core.instances import live_window_s
-
-    window = live_window_s()
-    try:
-        rows = client.query(
-            f"SELECT host, label, build_commit FROM `{database}`.instances "
-            "WHERE stopped = 0 AND heartbeat_at > now64(3) - toIntervalMillisecond({w:UInt64})",
-            parameters={"w": int(window * 1000)},
-        ).result_rows
-    except Exception as e:  # a store without the process table runs no process
-        if ch_errors.error_code(e) != ch_errors.UNKNOWN_TABLE_CODE:
-            raise
-        return []
-    return [f"{h} ({lbl}, {commit})" for h, lbl, commit in rows]
-
-
 # ---- the command -------------------------------------------------------------------------
 
 
@@ -531,11 +514,12 @@ def _check_stopped(source: Side) -> None:
         return
     from server.core.instances import live_window_s
 
-    live = _live_processes(move_ch.connect(source.clickhouse), source.clickhouse.database)
+    window = live_window_s()
+    client = move_ch.connect(source.clickhouse)
+    rows = move_ch.live_processes(client, source.clickhouse.database, window)
     if source.pg_dsn:
-        window = live_window_s()
-        rows = _on_postgres(source, lambda conn: move_pg.live_processes(conn, window))
-        live += [f"{h} ({lbl}, {commit})" for h, lbl, commit in rows]
+        rows += _on_postgres(source, lambda conn: move_pg.live_processes(conn, window))
+    live = [f"{h} ({lbl}, {commit})" for h, lbl, commit in rows]
     if live:
         raise MoveRefused(
             "the source still serves; stop every process first, or pass --allow-live "

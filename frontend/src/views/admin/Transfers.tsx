@@ -544,7 +544,7 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
             label="The source's ClickHouse"
             value={form.fromClickhouse}
             onChange={field("fromClickhouse")}
-            placeholder="https://loom@clickhouse.team-a.internal:8443/loom"
+            placeholder="https://loom@clickhouse.team-a.example.com:8443/loom"
             disabled={busy}
           />
           <PasswordField
@@ -560,7 +560,7 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
             label="The source's Postgres (both deployments on ClickHouse and Postgres)"
             value={form.fromPostgres}
             onChange={field("fromPostgres")}
-            placeholder="postgres://loom@postgres.team-a.internal:5432/loom"
+            placeholder="postgres://loom@postgres.team-a.example.com:5432/loom"
             disabled={busy}
           />
           <PasswordField

@@ -129,10 +129,12 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   released) comes with `--org`, and a run without `--org` names it. Under the Postgres
   authority an absorb takes the whole source, so such an org comes with
   `loom instance merge` instead.
-- **The cutover.** With every process of the source stopped, `--apply` waits for the
-  source's roll-ups (costs, spend, search statistics, service levels) to fold what it took
-  last, copies what changed since the last run, lands the accounts, bots, grants and sign-in
-  links, and checks each table's rows of the orgs by count and hash against the source's.
+- **The cutover.** With every process of the source stopped (the check reads the
+  heartbeats, which a `loom` command does not write: run none that writes to the source
+  until the cutover ends), `--apply` waits for the source's roll-ups (costs, spend,
+  search statistics, service levels) to fold what it took last, copies what changed since
+  the last run, lands the accounts, bots, grants and sign-in links, and checks each
+  table's rows of the orgs by count and hash against the source's.
   The wait lasts as long as the cost, spend and service-level roll-ups gain on the
   source's last request, a minute for each hour they fell behind, and refuses the run if
   one stops gaining short of it: this deployment counts the orgs' copied requests only
