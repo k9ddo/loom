@@ -153,13 +153,12 @@ def start(
     `LOOM_ENV_FILE` names). A key alone chooses its provider, so with one in the
     application's environment the preset writes nothing and extraction runs on that
     provider. On a directory Lite has served it writes nothing either. When it writes
-    nothing, `lite.log` says so, unless every line of the preset is set, whatever its
-    value, in the application's environment or in Lite's settings file, as the preset
-    written there sets them, and `LOOM_LLM_PROVIDER` (the environment's, else the
-    file's) reads as `local`, so it says so for a bare `LOOM_LLM_PROVIDER=local`, which
-    runs without the preset's other lines. With `LOOM_ENV_FILE` naming another
-    file or empty, that first start writes nothing either: Lite exits, and `lite.log`
-    gives the lines to set in that file or in the application's environment.
+    nothing, `lite.log` says so, unless the application's environment and Lite's
+    settings file together set every line of the preset, whatever the values, with
+    `LOOM_LLM_PROVIDER` reading as `local`. A bare `LOOM_LLM_PROVIDER=local` gets the
+    note, since it runs without the preset's other lines. With `LOOM_ENV_FILE` naming
+    another file or empty, that first start writes nothing either: Lite exits, and
+    `lite.log` gives the lines to set in that file or in the application's environment.
     "off" leaves the preset out; a Lite already serving keeps its settings.
     Raises ValueError for any other `local_llm`, before anything starts; RuntimeError
     when the started Lite exits instead, with its log named; and TimeoutError past
