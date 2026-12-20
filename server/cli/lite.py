@@ -1290,10 +1290,11 @@ def _local_models(live: Any, health: dict[str, Any], url: str | None) -> list[st
 
 
 def _jobs_root(live: Any, url: str) -> str | None:
-    """The API root the model jobs call, as `settings.local_llm_root()` picks it, from the
-    model setup the server at `url` reports: the local server a setup saved in Models &
-    keys names, else the live settings' base URL (the report leaves an environment root
-    out when it carries a credential). None when the server does not say."""
+    """The API root the model jobs call, as `settings.local_llm_root()` picks it: the root the
+    server at `url` reports, for a local server saved in Models & keys or the environment's.
+    The live settings' base URL, which is this start's when the server would not list its
+    own, is taken only for an environment root the report leaves out because it carries a
+    credential. None when the server does not say."""
     import urllib.request
 
     try:
@@ -1303,11 +1304,9 @@ def _jobs_root(live: Any, url: str) -> str | None:
         saved = str(status.get("llm_base_url") or "")
     except (OSError, ValueError, AttributeError):
         return None
-    if provider != "local":
+    if provider != "local" or source not in ("dashboard", "environment"):
         return None
-    if source == "dashboard":
-        return saved or None
-    return str(live.local_llm_base_url) if source == "environment" else None
+    return saved or (str(live.local_llm_base_url) if source == "environment" else None)
 
 
 def _served(runs: str, model: str, root: str, listed: set[str] | None) -> str:

@@ -191,10 +191,11 @@ can stop both when it receives Ctrl-C.
   serves, and the banner lists its error problems with their fixes and, for a local model
   server, whether it serves Ask AI's model, on the live `LOOM_LOCAL_LLM_BASE_URL`, and
   the model jobs' (`llm_provider` and `llm_model` from `/v1/health`). The jobs' line
-  probes the API root that `GET /v1/admin/models` says the jobs call: the one a setup
-  saved in Models & keys names, else that base URL. With sign-in on, the start holds no
-  token to ask, so that line is left out, as it is when the server does not answer,
-  rather than name a server the jobs may not call. Another process holding the
+  probes the API root that `GET /v1/admin/models` says the jobs call, for a setup saved
+  in Models & keys or the environment's, and that base URL only for an environment root
+  the report leaves out because it carries a credential. With sign-in on, the start
+  holds no token to ask, so that line is left out, as it is when the server does not
+  answer, rather than name a server the jobs may not call. Another process holding the
   directory stops that start at the preflight: "another process has `<path>` open:
   Loom Lite is already running there".
 - Once the server is ready it writes `lite.json` (`{"pid", "server_pid", "port", "url"}`,

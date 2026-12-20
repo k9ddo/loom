@@ -1419,8 +1419,8 @@ def _reports(monkeypatch: pytest.MonkeyPatch, status: dict[str, str] | None) -> 
     assert set(status or ()) <= set(ProviderSetupStatus.model_fields)
     asked: list[str] = []
 
-    def urlopen(url: str, timeout: float) -> Any:
-        asked.append(url)
+    def urlopen(url: Any, timeout: float) -> Any:
+        asked.append(getattr(url, "full_url", url))  # a Request, or the address
         if status is None:
             raise ConnectionRefusedError
         return io.BytesIO(json.dumps(status).encode())
@@ -1433,8 +1433,9 @@ def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The jobs' line probes the root the server says they call: a setup saved in Models
-    & keys changes their model and root, and these settings do not. With no answer, or
-    no URL to ask (sign-in on), it is left out."""
+    & keys changes their model and root, and these settings do not; nor do they hold an
+    environment root changed in Admin → Settings when the server would not list its
+    settings. With no answer, or no URL to ask (sign-in on), it is left out."""
     live = Settings(storage="chdb", assistant_enabled=False)  # type: ignore[call-arg]
     root = "http://localhost:11434/v1"
     listed: dict[str, set[str] | None] = {root: {MODEL}}
@@ -1476,6 +1477,17 @@ def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
     lines = lite._local_models(live.model_copy(update=ask), jobs, LITE_URL)
     assert lines[1].startswith(f"! Ask AI runs {MODEL} on a local model server, and none")
     assert lines[2:] == [f"  The model jobs run gemma3 at {saved}"] and probed == [root, saved]
+    # An environment root the server reports, which these settings do not hold: the jobs
+    # call the server's.
+    _reports(
+        monkeypatch, {"llm_provider": "local", "llm_source": "environment", "llm_base_url": saved}
+    )
+    probed.clear()
+    assert lite._local_models(live, jobs, LITE_URL) == [
+        "",
+        f"  The model jobs run gemma3 at {saved}",
+    ]
+    assert probed == [saved]
     # The server does not say, says the jobs run no local provider, or is not asked.
     asked = _reports(monkeypatch, None)
     assert lite._local_models(live, jobs, LITE_URL) == [] and len(asked) == 1
@@ -1483,6 +1495,27 @@ def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
     assert lite._local_models(live, jobs, LITE_URL) == []
     asked = _reports(monkeypatch, environment)
     assert lite._local_models(live, jobs, None) == [] and asked == []
+
+
+def test_the_banner_asks_the_server_it_started_for_the_jobs_root_only_with_sign_in_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With sign-in on the start holds no token to ask, so the jobs' line is left out."""
+    monkeypatch.setattr(lite.local_llm_preset, "served_models", lambda base_url: {MODEL})
+    root = "http://localhost:11434/v1"
+    environment = {"llm_provider": "local", "llm_source": "environment", "llm_base_url": root}
+    asked = _reports(monkeypatch, environment)
+    settings = Settings(  # type: ignore[call-arg]
+        storage="chdb", assistant_enabled=False, chdb_path=str(tmp_path / "lite")
+    )
+    health = {"llm_provider": "local", "llm_model": MODEL, "build_commit": "x"}
+    jobs = f"  The model jobs run {MODEL} at {root}\n"
+    lite._banner(settings, LITE_URL, health)
+    assert jobs in capsys.readouterr().out and f"{LITE_URL}/v1/admin/models" in asked
+    asked.clear()
+    monkeypatch.setattr(Settings, "auth_actually_required", lambda self: True)
+    lite._banner(settings, LITE_URL, health)
+    assert "The model jobs" not in capsys.readouterr().out and asked == []
 
 
 def test_the_banner_prints_no_credential_a_base_url_carries(
