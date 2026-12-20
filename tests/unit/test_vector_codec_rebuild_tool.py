@@ -935,7 +935,9 @@ def test_a_copy_back_leaves_a_delete_pending_on_the_old_table_to_apply(tmp_path:
     assert held == []
 
 
-def test_the_twin_deltas_take_the_highest_version_and_the_copy_back_does_not() -> None:
+def test_the_twin_deltas_take_the_highest_version_and_the_copy_back_does_not(
+    capsys: Any,
+) -> None:
     """The twin's deltas take the rows at the twin's highest version too, as another key
     written later at that version is among them. The rollback's copy back takes only those
     above the old table's highest, read once before its exchange: the checks found no row
@@ -951,6 +953,8 @@ def test_the_twin_deltas_take_the_highest_version_and_the_copy_back_does_not() -
     assert forward and all("created_at >= {above:" in s for s in forward)
     ch.sequence.clear()
     start = len(ch.queries)
+    ch.t["memory_chunks"]["rows"] = 7  # the new layout took writes; the fake's max reads rows
+    capsys.readouterr()
     assert _run(ch, "--rollback", "--yes") == tr.OK
     back = [s for s in ch.sequence if "FROM loom.memory_chunks_pre_rebuild WHERE" in s]
     assert len(back) == 4 and all("created_at > {above:" in s for s in back)
@@ -964,7 +968,10 @@ def test_the_twin_deltas_take_the_highest_version_and_the_copy_back_does_not() -
         for i in range(start, len(ch.queries))
         if "FROM loom.memory_chunks_pre_rebuild WHERE created_at >" in ch.queries[i]
     }
-    assert floor == ch.t["memory_chunks"]["rows"]  # the old table's, which the fake's max reads
+    assert floor == 5  # the old table's, not the new layout's 7
+    assert (
+        "rows copied back (above the old table's highest version, 5): 2" in capsys.readouterr().out
+    )
 
 
 @pytest.mark.parametrize("codec", STATES)
