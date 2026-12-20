@@ -23,6 +23,8 @@ from server.core.ch_params import FIELD_BYTES
 from server.core.paths import REPO_ROOT
 from server.core.schema import table_rebuild as tr
 from server.erasure.store import mutations as erasure
+from server.erasure.store import org_scope
+from server.erasure.store.predicates import ORG_NS
 from tests.unit.clickhouse_local import CLICKHOUSE, Client, ddl, run
 
 
@@ -110,26 +112,45 @@ class _Sent(Exception):
 
 
 class _Kept:
-    """The client an erasure step sends its statement through."""
+    """The client an erasure step sends its statement through; inside a saga the step
+    first looks for its own pending mutation, and finds none."""
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, dict[str, Any]]] = []
+
+    async def query_all(self, sql: str, params: dict[str, Any] | None = None) -> list[Any]:
+        return []
 
     async def execute(self, statement: str, params: dict[str, Any] | None = None) -> None:
         self.sent.append((statement, params or {}))
         raise _Sent
 
 
-def _erasure_step(step: Any, table: str, **kw: Any) -> tuple[str, dict[str, Any]]:
-    """The statement and parameters `step` (`run_lightweight_delete` or `run_mutation`)
-    sends to delete namespace `gone` from `loom.<table>`, its tag included, made to wait
-    as the step's poll does."""
+def _erasure_step(send: Any, saga: str = "") -> tuple[str, dict[str, Any]]:
+    """The statement and parameters `send(client)`, an erasure step's call, sends, its tag
+    included, inside the saga `saga` (none for ""), made to wait as the step's poll does."""
     kept = _Kept()
+
+    async def sent() -> None:
+        with erasure.saga_scope(saga), erasure.step_scope("purge"):
+            await send(kept)
+
     with pytest.raises(_Sent):
-        where, params = "ns = {ns:String}", {"ns": "gone"}
-        asyncio.run(step(f"loom.{table}", where=where, params=params, ch=kept, **kw))
+        asyncio.run(sent())
     statement, params = kept.sent[0]
     return statement.replace("_sync = 0", "_sync = 2"), params
+
+
+def _gone(step: Any, table: str, **kw: Any) -> Any:
+    """`step` (`run_lightweight_delete` or `run_mutation`) deleting namespace `gone` from
+    `loom.<table>`, as a call `_erasure_step` sends."""
+    params = {"ns": "gone"}
+    return lambda ch: step(f"loom.{table}", where="ns = {ns:String}", params=params, ch=ch, **kw)
+
+
+def _tagged(statement: str) -> str:
+    """`statement` with its erasure tag's digest as a pattern."""
+    return re.escape(statement).replace("DIGEST", "[0-9a-f]+")
 
 
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
@@ -165,7 +186,7 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
 
     def erased_meanwhile(s: float) -> None:  # the pause between the floor copies
         pauses.append(s)
-        ch.command(*_erasure_step(erasure.run_lightweight_delete, "e"))
+        ch.command(*_erasure_step(_gone(erasure.run_lightweight_delete, "e"), saga="s1"))
 
     monkeypatch.setattr(tool.time, "sleep", erased_meanwhile)
     argv = ["--table", "e", "--settle-s", "0", "--migrations-dir", str(mig), "--rollback"]
@@ -180,9 +201,17 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
     assert (keys("e"), keys("e_pre_rebuild")) == (["a", "d"], ["a", "b", "c", "d"])
     step = _next(out)
     statements = re.findall(r"run `([^`]+)`", step)
-    assert statements == [
-        f"ALTER TABLE loom.{t} DELETE WHERE (ns = 'gone')" for t in ("e_pre_rebuild", "e")
-    ]
+    assert [
+        re.fullmatch(
+            _tagged(
+                f"ALTER TABLE loom.{t} DELETE WHERE (ns = 'gone') AND "
+                "('erasure:s1:DIGEST' = 'erasure:s1:DIGEST')"
+            ),
+            s,
+        )
+        is not None
+        for t, s in zip(("e_pre_rebuild", "e"), statements, strict=True)
+    ] == [True, True]
     assert step.endswith("--table e --rollback --since 1 --yes` before an erasure runs")
     monkeypatch.undo()
     for statement in statements:  # done before the resume, as the step's wait asks
@@ -192,13 +221,18 @@ def test_an_erasure_during_a_rollback_stays_done_on_a_real_server(
     assert keys("e") == ["a", "d"]
 
 
-def _rebuild_e(tmp_path: Path) -> tuple[Path, Path]:
-    """The migrations declaring `loom.e` on `(ns, k)`, and the clickhouse-local data path."""
+_E = "(`k` String, `ns` String, `v` UInt64)"
+_ORG_E = "(`k` String, `org` String, `namespace` String, `v` UInt64)"
+
+
+def _rebuild_e(tmp_path: Path, cols: str = _E, key: str = "(ns, k)") -> tuple[Path, Path]:
+    """The migrations declaring `loom.e` with `cols` on `key`, and the clickhouse-local
+    data path."""
     mig, data = tmp_path / "migrations", tmp_path / "ch"
     mig.mkdir()
     (mig / "001_e.sql").write_text(
-        "-- loom: rebuild-if-empty e\nCREATE TABLE loom.e\n(`k` String, `ns` String, "
-        "`v` UInt64)\nENGINE = ReplacingMergeTree(v)\nORDER BY (ns, k);\n"
+        f"-- loom: rebuild-if-empty e\nCREATE TABLE loom.e\n{cols}\n"
+        f"ENGINE = ReplacingMergeTree(v)\nORDER BY {key};\n"
     )
     return mig, data
 
@@ -223,47 +257,94 @@ def test_a_table_s_own_mutation_history_limit_refuses_on_a_real_server(
         path=data,
     )
     ch = Client(data)
-    ch.command(*_erasure_step(erasure.run_lightweight_delete, "e"))
-    ch.command(*_erasure_step(erasure.run_mutation, "e_pre_rebuild", mutation="DELETE"))
+    ch.command(*_erasure_step(_gone(erasure.run_lightweight_delete, "e"), saga="s1"))
+    mutation = _gone(erasure.run_mutation, "e_pre_rebuild", mutation="DELETE")
+    ch.command(*_erasure_step(mutation, saga="s1"))
     argv = ["--table", "e", "--migrations-dir", str(mig), "--rollback", "--yes"]
     assert tool.main(argv, ch=ch) == tool.REFUSED
     out = capsys.readouterr().out
     assert "loom.e lists 1 finished mutation(s) and `system.mutations` keeps its last 1" in out
 
 
+def _org_e(data: Path, early: bool = False) -> Client:
+    """`loom.e_pre_rebuild` on `k` and `loom.e` on `(namespace, k)`, each with rows of
+    namespace `n` of org `o` and of namespace `keep`; with `early`, the old table took a
+    delete of namespace `early` a second before the new layout was created."""
+    rows = "('a', 'o', 'keep', 1), ('b', 'o', 'n', 1), ('c', 'o', 'n', 2), ('d', 'o', 'keep', 2)"
+    first = [
+        f"CREATE TABLE loom.e_pre_rebuild {_ORG_E} ENGINE = ReplacingMergeTree(v) ORDER BY k",
+        f"INSERT INTO loom.e_pre_rebuild VALUES {rows}, ('x', 'o', 'early', 1)",
+    ]
+    if early:
+        first.append(
+            "ALTER TABLE loom.e_pre_rebuild DELETE WHERE namespace = 'early' "
+            "SETTINGS mutations_sync = 2"
+        )
+    run(first, "SELECT 1", path=data)
+    if early:
+        time.sleep(1.1)  # the new layout's metadata time, in seconds, after that delete
+    new = f"{_ORG_E} ENGINE = ReplacingMergeTree(v) ORDER BY (namespace, k)"
+    run([f"CREATE TABLE loom.e {new}", f"INSERT INTO loom.e VALUES {rows}"], "SELECT 1", path=data)
+    return Client(data)
+
+
+def _keys(ch: Client) -> list[str]:
+    return [str(r[0]) for r in ch.query("SELECT k FROM loom.e FINAL ORDER BY k").result_rows]
+
+
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
-def test_an_erasure_of_both_tables_is_no_difference_on_a_real_server(
+def test_one_saga_s_purge_of_both_tables_is_no_difference_on_a_real_server(
     tmp_path: Path, capsys: Any
 ) -> None:
-    """On clickhouse-local, an org deletion's steps reach both tables after the swap, a
-    lightweight delete on the new layout and a mutation on the old one, each under its own
-    tag: the rollback reads them as one delete and goes ahead. A delete the old table took
-    before the new layout was created, which the forward copy carried, is no difference
-    either."""
-    mig, data = _rebuild_e(tmp_path)
-    cols = "(`k` String, `ns` String, `v` UInt64)"
-    rows = "('a', 'keep', 1), ('b', 'gone', 1), ('c', 'gone', 2), ('d', 'keep', 2)"
-    old = f"{cols} ENGINE = ReplacingMergeTree(v) ORDER BY k"
-    run(
-        [
-            f"CREATE TABLE loom.e_pre_rebuild {old}",
-            f"INSERT INTO loom.e_pre_rebuild VALUES {rows}, ('o', 'early', 1)",
-            "ALTER TABLE loom.e_pre_rebuild DELETE WHERE ns = 'early' SETTINGS mutations_sync = 2",
-        ],
-        "SELECT 1",
-        path=data,
-    )
-    time.sleep(1.1)  # the new layout's metadata time, in seconds, after that delete
-    new = f"{cols} ENGINE = ReplacingMergeTree(v) ORDER BY (ns, k)"
-    run([f"CREATE TABLE loom.e {new}", f"INSERT INTO loom.e VALUES {rows}"], "SELECT 1", path=data)
-    ch = Client(data)
-    ch.command(*_erasure_step(erasure.run_lightweight_delete, "e"))
-    ch.command(*_erasure_step(erasure.run_mutation, "e_pre_rebuild", mutation="DELETE"))
+    """On clickhouse-local, one erasure saga's code purge reaches both tables after the
+    swap, with `ORG_NS` as its step sends it: a lightweight delete on the new layout and a
+    mutation on the old one, each tag with its own digest. The rollback reads them as one
+    delete and goes ahead. A delete the old table took before the new layout was created,
+    which the forward copy carried, is no difference either."""
+    mig, data = _rebuild_e(tmp_path, _ORG_E, "(namespace, k)")
+    ch = _org_e(data, early=True)
+    params = {"org": "o", "ns": "n"}
+    for step, table, kw in [
+        (erasure.run_lightweight_delete, "loom.e", {}),
+        (erasure.run_mutation, "loom.e_pre_rebuild", {"mutation": "DELETE"}),
+    ]:
+        call = functools.partial(step, table, where=ORG_NS, params=params, **kw)
+        ch.command(*_erasure_step(lambda c, call=call: call(ch=c), saga="saga-1"))
     argv = ["--table", "e", "--settle-s", "0", "--migrations-dir", str(mig), "--rollback"]
     assert tool.main([*argv, "--yes"], ch=ch) == tool.OK
     assert "ROLLED BACK:" in capsys.readouterr().out
-    found = ch.query("SELECT k FROM loom.e FINAL ORDER BY k").result_rows
-    assert [str(r[0]) for r in found] == ["a", "d"]
+    assert _keys(ch) == ["a", "d"]
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_an_org_deletion_of_both_tables_is_matched_once_each_runs_the_other_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """On clickhouse-local, an org deletion reaches both tables after the swap outside a
+    saga (`org_scope.delete_orgs`, a lightweight delete on a wide table and a mutation on
+    the other), each under a tag of its own: the rollback cannot tell them for one delete
+    and refuses, naming each for the other table. They delete what is already gone there,
+    and once both ran the rollback goes ahead."""
+    mig, data = _rebuild_e(tmp_path, _ORG_E, "(namespace, k)")
+    ch = _org_e(data)
+    monkeypatch.setattr(org_scope, "LIGHTWEIGHT_PURGE_TABLES", frozenset({"loom.e"}))
+    for table in ("loom.e", "loom.e_pre_rebuild"):
+        call = functools.partial(org_scope.delete_orgs, table, "ReplacingMergeTree", ["o"])
+        ch.command(*_erasure_step(lambda c, call=call: call(wait_s=1, ch=c)))
+    argv = ["--table", "e", "--settle-s", "0", "--migrations-dir", str(mig), "--rollback"]
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.REFUSED
+    out = capsys.readouterr().out
+    assert "1 delete(s) or update(s) ran on loom.e and not on loom.e_pre_rebuild" in out
+    statements = re.findall(r"run `([^`]+)`", _next(out))
+    assert [s.split(" DELETE WHERE ")[0] for s in statements] == [
+        "ALTER TABLE loom.e_pre_rebuild",
+        "ALTER TABLE loom.e",
+    ]
+    for statement in statements:
+        ch.command(f"{statement} SETTINGS mutations_sync = 2")
+    assert tool.main([*argv, "--yes"], ch=ch) == tool.OK
+    assert "ROLLED BACK:" in capsys.readouterr().out
+    assert _keys(ch) == []
 
 
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
@@ -357,7 +438,9 @@ class _CH:
         self.by_update = False
         self.copied_back = 0
         self.uuids = iter(f"u{i}" for i in range(100))
-        self.keep = 100  # the server's `finished_mutations_to_keep`
+        # The server's `finished_mutations_to_keep`, for a MergeTree and a replicated table.
+        self.keep, self.replicated_keep = 100, 100
+        self.erased = _ERASED  # what `mutate_at` lands on the live table
 
     def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Result:
         if sql.startswith("INSERT"):  # a copy back, which binds its keys in the body
@@ -379,7 +462,9 @@ class _CH:
         if "system.disks" in sql:
             return _Result([(1e15,)])
         if "engine_full" in sql:
-            return _Result([(self.t[name].get("engine_full", "ReplacingMergeTree"), self.keep)])
+            t = self.t[name]
+            full = t.get("engine_full", t["engine"])
+            return _Result([(t["engine"], full, self.keep, self.replicated_keep)])
         if "countIf(is_done)" in sql:  # the finished ones kept, and those from before a time
             done = [before for _, ok, *before in self.t[name].get("mutations", []) if ok]
             return _Result([(len(done), sum(1 for b in done if b) if "<" in sql else 0)])
@@ -455,7 +540,9 @@ class _CH:
                     if self.by_update:
                         self.patches.append("patch-u-all_9_9_0")
                     else:
-                        self.t["code_test_facets"].setdefault("mutations", []).append((_ERASED, 1))
+                        self.t["code_test_facets"].setdefault("mutations", []).append(
+                            (self.erased, 1)
+                        )
             dst, src = words[2], s.split("FROM loom.", 1)[1].split()[0]
             self.t[dst]["rows"] = max(self.t[dst]["rows"], self.t[src]["rows"])
             if dst == src:
@@ -463,13 +550,17 @@ class _CH:
 
 
 # An erasure step's lightweight delete as `system.mutations` names it, its tag included
-# (`server/erasure/store/mutations.py`), and the same delete as a mutation on another
-# table, under that table's own tag.
+# (`server/erasure/store/mutations.py`); the same saga's delete as a mutation on another
+# table, under that table's own digest; and a later erasure of the same rows.
 _ERASED = (
     "(UPDATE _row_exists = 0 WHERE (namespace = 'n') AND "
     "('erasure:s1:aaa111' = 'erasure:s1:aaa111'))"
 )
 _ERASED_THERE = "(DELETE WHERE (namespace = 'n') AND ('erasure:s1:bbb222' = 'erasure:s1:bbb222'))"
+_ERASED_AGAIN = (
+    "(UPDATE _row_exists = 0 WHERE (namespace = 'n') AND "
+    "('erasure:s2:ccc333' = 'erasure:s2:ccc333'))"
+)
 
 
 def _table(layout: tr.Layout, rows: int, engine: str = "ReplacingMergeTree") -> dict[str, Any]:
@@ -604,6 +695,54 @@ def test_an_alter_run_as_a_mutation_during_the_copy_is_never_swapped(capsys: Any
         tool.Rebuild.converge = real  # type: ignore[method-assign]
     assert not any(c.startswith("EXCHANGE") for c in ch.commands)
     assert "restate a schema ALTER" in capsys.readouterr().out
+
+
+def test_a_mutation_during_the_steps_before_the_exchange_is_never_swapped(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """The swap's own run of the steps and its last delta copy may take minutes (a
+    whole-table INSERT for `operator_edges`): a mutation then is not in the twin, so the run
+    checks once more just before the exchange."""
+    ch = _CH(code_test_facets=_table(OLD, 5))
+    real, runs = tool.Rebuild.run_steps, []
+
+    def run_steps(job: tool.Rebuild, src: str) -> None:
+        runs.append(src)
+        if len(runs) == 2:  # the swap's, after the last check of the copy
+            ch.mutation_count = 1
+        real(job, src)
+
+    monkeypatch.setattr(tool.Rebuild, "run_steps", run_steps)
+    assert _run(ch, "--yes") == tool.TOUCHED
+    assert not any(c.startswith("EXCHANGE") for c in ch.commands)
+    assert "during the last steps and delta copy" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("on_live", [False, True], ids=["old-alone", "both"])
+def test_a_delete_during_the_exchange_on_the_old_table_alone_stops_the_run(
+    on_live: bool, capsys: Any
+) -> None:
+    """A delete created between the last check and the exchange reaches the old table and
+    not the twin, which is live once the exchange runs: the run stops after the swap and
+    names it for the live table. One that reached both, as an org deletion does, is none."""
+
+    class _ErasedAtExchange(_CH):
+        def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
+            super().command(stmt, parameters, settings)
+            if stmt.startswith("RENAME TABLE"):
+                self.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED, 1)]
+                if on_live:
+                    self.t["code_test_facets"]["mutations"] = [(_ERASED_THERE, 1)]
+
+    ch = _ErasedAtExchange(code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == (tool.OK if on_live else tool.TOUCHED)
+    assert any(c.startswith("EXCHANGE") for c in ch.commands)
+    if not on_live:
+        out = capsys.readouterr().out
+        assert "reached loom.code_test_facets_pre_rebuild during the exchange" in out
+        step = _next(out)
+        assert step.startswith(f"run `ALTER TABLE loom.code_test_facets {_RAN}`{_AGAIN}")
+        assert step.endswith("; the swap is done otherwise")
 
 
 def test_an_alter_before_the_twin_is_checked_is_never_swapped() -> None:
@@ -850,6 +989,19 @@ class _Stopped(_CH):
         super().command(stmt, parameters, settings)
 
 
+class _MergesFail(_CH):
+    """`SYSTEM START MERGES` fails, not by a signal, while `fail` holds."""
+
+    def __init__(self, **tables: dict[str, Any]) -> None:
+        super().__init__(**tables)
+        self.fail = True
+
+    def command(self, stmt: str, parameters: Any = None, settings: Any = None) -> None:
+        if self.fail and stmt.startswith("SYSTEM START MERGES"):
+            raise RuntimeError("Code: 999. Keeper unavailable")
+        super().command(stmt, parameters, settings)
+
+
 def _rolled_back_tables() -> dict[str, dict[str, Any]]:
     return {
         "code_test_facets": _table(NEW, 5),
@@ -1033,7 +1185,9 @@ def _exchanged(tables: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     }
 
 
-_RAN = "DELETE WHERE (namespace = 'n')"  # `_ERASED` as a statement runs it
+# `_ERASED` as a statement runs it, its tag kept.
+_RAN = "DELETE WHERE (namespace = 'n') AND ('erasure:s1:aaa111' = 'erasure:s1:aaa111')"
+_AGAIN = " (a delete run again removes every row it matches then: run it before the application"
 
 
 @pytest.mark.parametrize(
@@ -1068,7 +1222,7 @@ def test_a_delete_after_the_rollback_s_exchange_stops_it_before_its_next_copy(
         ) in out
         assert step.startswith(
             f"run `ALTER TABLE loom.code_test_facets_pre_rebuild {_RAN}`; "
-            f"run `ALTER TABLE loom.code_test_facets {_RAN}`; wait until"
+            f"run `ALTER TABLE loom.code_test_facets {_RAN}`{_AGAIN}"
         )
     assert "table = 'code_test_facets_pre_rebuild' AND NOT is_done" in step
     assert step.endswith(f"{_ROLLBACK} --since 3 --yes` before an erasure runs")
@@ -1091,7 +1245,7 @@ def test_a_rollback_refuses_a_delete_the_new_layout_took_and_the_old_one_did_not
     out = capsys.readouterr().out
     assert "1 delete(s) or update(s) ran on loom.code_test_facets and not on" in out
     step = _next(out)
-    assert step.startswith(f"run `ALTER TABLE loom.code_test_facets_pre_rebuild {_RAN}`; wait")
+    assert step.startswith(f"run `ALTER TABLE loom.code_test_facets_pre_rebuild {_RAN}`{_AGAIN}")
     assert step.endswith(f"{_ROLLBACK} --yes` before an erasure runs")
     tables["code_test_facets_pre_rebuild"]["mutations"].append((f"({_RAN})", 0))
     assert _run(ch, "--rollback", "--yes") == tool.OK
@@ -1100,6 +1254,42 @@ def test_a_rollback_refuses_a_delete_the_new_layout_took_and_the_old_one_did_not
     tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
     tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 0)]
     assert _run(_CH(**tables), "--rollback", "--yes") == tool.OK
+
+
+def test_a_rollback_whose_merges_did_not_start_fails_and_names_the_start(capsys: Any) -> None:
+    """A delete the old table took while its merges were stopped runs once they start: a
+    rollback that could not start them copies back, then fails with the start and its
+    resume as the next step, not `ROLLED BACK:`."""
+    ch = _MergesFail(**_rolled_back_tables())
+    assert _run(ch, "--rollback", "--yes") == tool.POSTCONDITION
+    out = capsys.readouterr().out
+    assert "ROLLED BACK:" not in out
+    assert "the merges of loom.code_test_facets did not start (Code: 999." in out
+    start = "run `SYSTEM START MERGES loom.code_test_facets`, then "
+    assert _next(out) == f"{start}{_ROLLBACK} --since 3 --yes`"
+    ch.fail = False
+    assert _run(ch, "--rollback", "--since", "3", "--yes") == tool.OK
+    assert "ROLLED BACK:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("again", "code"), [(_ERASED_AGAIN, tool.TOUCHED), (_ERASED, tool.OK)])
+def test_a_later_erasure_of_the_same_rows_is_not_the_one_both_tables_took(
+    again: str, code: int, capsys: Any
+) -> None:
+    """Both tables took one saga's delete of namespace `n`, and the application writes `n`
+    again. After the first copy back, a second erasure of `n` reaches the live table alone:
+    its saga tells it from the first, so the rollback stops before the copy that would bring
+    those rows back. The first saga's step run again is the same delete."""
+    tables = _rolled_back_tables()
+    tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
+    ch = _CH(**tables)
+    ch.mutate_at, ch.erased = 1, again
+    assert _run(ch, "--rollback", "--yes") == code
+    if code == tool.TOUCHED:
+        assert len(_copies_back(ch)) == 1
+        statement = "ALTER TABLE loom.code_test_facets_pre_rebuild DELETE WHERE (namespace = 'n')"
+        assert f"run `{statement} AND ('erasure:s2:ccc333'" in _next(capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("flags", [[], ["--since", "3"]], ids=["fresh", "resumed"])
@@ -1119,49 +1309,92 @@ def test_a_delete_on_the_old_table_alone_runs_on_the_new_layout_and_after_an_exc
     old, new = ("code_test_facets", "code_test_facets_pre_rebuild")[:: 1 if flags else -1]
     assert f"1 delete(s) or update(s) ran on loom.{old} and not on loom.{new}" in out
     assert "nothing is copied" in out
-    run = [f"run `ALTER TABLE loom.{new} {_RAN}`; "]
+    run = [f"run `ALTER TABLE loom.{new} {_RAN}`"]
     if flags:
-        run.append(f"run `ALTER TABLE loom.{old} {_RAN}`; ")
+        run.append(f"run `ALTER TABLE loom.{old} {_RAN}`")
     step = _next(out)
-    assert step.startswith("".join(run) + "wait until")
+    assert step.startswith("; ".join(run) + _AGAIN)
     assert f"table = '{new}' AND NOT is_done" in step
     assert step.endswith(
         f"{_ROLLBACK}{' --since 3' if flags else ''} --yes` before an erasure runs"
     )
 
 
+_CHECK = "Check by hand that each delete since the swap is on both loom.code_test_facets and "
+
+
 @pytest.mark.parametrize(
-    ("keep", "on_old", "engine_full", "cut"),
+    ("keep", "on_old", "engine", "cut"),
     [
-        (1, [], "", "code_test_facets lists 1 finished mutation(s)"),
-        (2, [("(DELETE WHERE org = 'x')", 1)], "", "code_test_facets_pre_rebuild lists 2"),
-        (2, [("(DELETE WHERE org = 'x')", 1, 1)], "", ""),
-        (100, [], "ReplacingMergeTree SETTINGS finished_mutations_to_keep = 1", "keeps its last 1"),
+        ((1, 100), [], "", "code_test_facets lists 1 finished mutation(s)"),
+        ((2, 100), [("(DELETE WHERE org = 'x')", 1)], "", "code_test_facets_pre_rebuild lists 2"),
+        ((2, 100), [("(DELETE WHERE org = 'x')", 1, 1)], "", ""),
+        ((100, 100), [], "SETTINGS finished_mutations_to_keep = 1", "keeps its last 1"),
+        ((100, 1), [], "ReplicatedReplacingMergeTree", "keeps its last 1"),
+        ((0, 0), [], "", ""),
     ],
-    ids=["new", "old", "old-kept-from-before", "table-setting"],
+    ids=["new", "old", "old-kept-from-before", "table-setting", "replicated", "keeps-all"],
 )
 def test_a_rollback_refuses_when_the_mutation_history_may_have_dropped_one(
-    keep: int, on_old: list[tuple[Any, ...]], engine_full: str, cut: str, capsys: Any
+    keep: tuple[int, int], on_old: list[tuple[Any, ...]], engine: str, cut: str, capsys: Any
 ) -> None:
     """`system.mutations` keeps a table's last `finished_mutations_to_keep` finished
     mutations, the oldest dropped first: a table listing that many may have dropped a delete
     the comparison needs, on the new layout any, on the old table one since the new layout's
     creation, which a kept one from before it shows none was. The table's own setting
-    counts over the server's."""
+    counts over the server's, a replicated table takes the replicated default, and 0 keeps
+    every one. Once checked by hand, `--history-checked` skips this check, and the comparison
+    of what the list holds still runs."""
     tables = _rolled_back_tables()
     tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
     tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1), *on_old]
-    if engine_full:
-        tables["code_test_facets"]["engine_full"] = engine_full
+    if engine.startswith("SETTINGS"):
+        tables["code_test_facets"]["engine_full"] = f"ReplacingMergeTree {engine}"
+    elif engine:
+        tables["code_test_facets"]["engine"] = engine
     ch = _CH(**tables)
-    ch.keep = keep
+    ch.keep, ch.replicated_keep = keep
     if not cut:
         assert _run(ch, "--rollback", "--yes") == tool.OK
         return
     assert _run(ch, "--rollback", "--yes") == tool.REFUSED and _writes(ch) == []
     out = capsys.readouterr().out
     assert cut in out and "`system.mutations` keeps its last" in out
-    assert _next(out).startswith("compare loom.code_test_facets with loom.code_test_facets_pre")
+    step = _next(out)
+    assert step.startswith(_CHECK) and "keep it" not in step
+    assert step.endswith(
+        f"{_ROLLBACK} --history-checked --yes`; or restore a backup taken before the upgrade"
+    )
+    listed = on_old and not on_old[0][2:]  # a delete on the old table alone, since the bound
+    code = tool.REFUSED if listed else tool.OK
+    assert _run(ch, "--rollback", "--history-checked", "--yes") == code
+
+
+@pytest.mark.parametrize("at", [0, 1], ids=["resumed", "after-a-copy"])
+def test_a_history_cut_after_the_exchange_keeps_the_copy_and_names_the_override(
+    at: int, capsys: Any
+) -> None:
+    """After the exchange the copy alone holds the rows written since the swap: a history
+    that may be cut, at a resume's first check or once more erasures land after a copy back,
+    names keeping the copy and the resume with `--history-checked`."""
+    tables = _rolled_back_tables()
+    tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
+    ch = _CH(**tables)
+    ch.keep = 1 if at == 0 else 2
+    ch.mutate_at = at
+    flags = ["--since", "3"] if at == 0 else []
+    if at == 0:
+        ch.t = _exchanged(ch.t)
+    code = tool.REFUSED if at == 0 else tool.TOUCHED
+    assert _run(ch, "--rollback", *flags, "--yes") == code
+    step = _next(capsys.readouterr().out)
+    assert step.startswith(
+        "loom.code_test_facets_pre_rebuild alone holds the rows written since the swap: keep "
+        "it. Check by hand that each delete since the swap is on both "
+        "loom.code_test_facets_pre_rebuild and loom.code_test_facets"
+    )
+    assert f"{_ROLLBACK} --since 3 --history-checked --yes`" in step
 
 
 @pytest.mark.parametrize("flags", [[], ["--since", "3"]], ids=["fresh", "resumed"])
@@ -1181,7 +1414,7 @@ def test_a_rollback_waits_for_a_delete_still_running_on_the_new_layout(
     assert f"1 delete(s) or update(s) on loom.{new} are not done yet" in out
     step = _next(out)
     assert step.startswith(
-        "wait until `SELECT command, latest_fail_reason FROM system.mutations WHERE database "
+        "wait until `SELECT mutation_id, command, latest_fail_reason FROM system.mutations "
     )
     assert f"table = '{new}' AND NOT is_done` returns no row" in step
     assert step.endswith(
@@ -1192,8 +1425,10 @@ def test_a_rollback_waits_for_a_delete_still_running_on_the_new_layout(
 def test_a_mutation_is_named_by_the_statement_that_runs_it_again() -> None:
     """`system.mutations` writes a lightweight delete as an update of `_row_exists`: given
     as `ALTER ... DELETE`, which a table takes while its merges are stopped and runs once
-    they start. An erasure step's tag goes, so its delete reads the same on two tables. A
-    mutation that neither deletes nor updates rows is not one to match."""
+    they start. A mutation that neither deletes nor updates rows is not one to match. An
+    erasure saga's delete keeps its tag, and is compared without the digest the tag takes on
+    each table: the same saga reads the same on two tables, and another saga or a tag
+    outside a saga does not."""
     lightweight = (
         "(UPDATE _row_exists = 0 WHERE (org = 'a') AND (ns IN _CAST(['x'], 'Array(String)')))"
     )
@@ -1203,7 +1438,13 @@ def test_a_mutation_is_named_by_the_statement_that_runs_it_again() -> None:
     assert tool.mutation_body("(DELETE WHERE org = 'a')") == "DELETE WHERE org = 'a'"
     assert tool.mutation_body("(UPDATE v = 'x' WHERE k = 1)") == "UPDATE v = 'x' WHERE k = 1"
     assert tool.mutation_body("(MATERIALIZE INDEX idx)") == ""
-    assert tool.mutation_body(_ERASED) == tool.mutation_body(_ERASED_THERE) == _RAN
+    assert tool.mutation_body(_ERASED) == _RAN
+    key = tool.mutation_key(_RAN)
+    assert key == "DELETE WHERE (namespace = 'n') AND ('erasure:s1' = 'erasure:s1')"
+    assert tool.mutation_key(tool.mutation_body(_ERASED_THERE)) == key
+    assert tool.mutation_key(tool.mutation_body(_ERASED_AGAIN)) != key
+    sagaless = "DELETE WHERE (org = 'a') AND ('erasure:9f2c' = 'erasure:9f2c')"
+    assert tool.mutation_key(sagaless) == sagaless
 
 
 @pytest.mark.parametrize("stmt", ["SYSTEM FLUSH ASYNC INSERT QUEUE", "SYSTEM STOP MERGES"])

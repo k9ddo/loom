@@ -738,20 +738,28 @@ Upgrading to the first release after 1.4 does not roll: it is
    deletion and a `code_*` namespace purge reach both, so before its exchange, before each
    copy and after its last read the rollback checks that each delete or update
    `system.mutations` lists on one table ran on the other too, and that none still runs on
-   the new layout. On the old table it reads those since the new layout's metadata time:
-   its creation, or a later `ALTER` of it (an index, a setting, a TTL), which leaves a
-   delete on the old table before that `ALTER` uncompared. A table keeps its last
-   `finished_mutations_to_keep` finished mutations (100 by default), so the rollback
-   refuses once the new layout lists that many, or the old table that many since: then
-   compare the two tables by hand, or restore a backup taken before the upgrade.
-   Otherwise its first check refuses (exit 3), on a `--since` resume too, and a later one
-   stops it (exit 6). Its `next:` line names the `ALTER TABLE` statements to run (once it
+   the new layout. One erasure saga's delete on both tables reads as one, and a later
+   erasure of the same rows as another; an org deletion's runs outside a saga, so the
+   rollback names each table's for the other, which deletes nothing more there. On the old
+   table it reads those since the new layout's metadata time: its creation, or a later
+   `ALTER` of it (an index, a setting, a TTL), which leaves a delete on the old table before
+   that `ALTER` uncompared. These times come from the replicas' clocks, which it takes to
+   agree. A table keeps its last `finished_mutations_to_keep` finished mutations (100 by
+   default, 0 keeps all), so the rollback refuses once the new layout lists that many, or
+   the old table that many since: check by hand that each erasure since the swap reached
+   both tables, then run the command its `next:` line names with `--history-checked`, or
+   restore a backup taken before the upgrade; after its exchange keep the rollback copy,
+   which alone holds the rows written since the swap. Otherwise its first check refuses
+   (exit 3), on a `--since` resume too, and a later one stops it (exit 6). Its `next:` line names the `ALTER TABLE` statements to run (once it
    has exchanged, a delete on the live table again too, for the rows a copy back wrote
    after it), the wait for the new layout's mutations, and the command to run then. A
    statement on the old layout's copy is accepted while its merges are stopped and runs
-   once the rollback starts them; when its `could not start merges` line shows, run the
-   `SYSTEM START MERGES` it names. A delete run again removes every row its condition
-   matches then, so run it before the application writes to that scope again.
+   once the rollback starts them; a rollback that could not start them exits 7 and names
+   the `SYSTEM START MERGES` to run before its `--since`. A delete run again removes every
+   row its condition matches then, so run it before the application writes to that scope
+   again. A rebuild whose old table took a delete during its exchange that the new layout
+   did not stops after the swap (exit 6), its `next:` line naming the statement for the live
+   table.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

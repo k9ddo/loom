@@ -255,9 +255,12 @@ rerun with `--restart`. It also refuses a table no migration declares. Most eras
 one of the two tables alone, while an org deletion and a `code_*` purge reach both, so a
 rollback refuses at its first check (exit 3), on a `--since` resume too, or stops at a later
 one (exit 6), while a delete or update that `system.mutations` lists on one is missing from
-the other or still runs on the new layout, and names the statements to run. It refuses too
-when `system.mutations` may have dropped one it needs: a table keeps its last
-`finished_mutations_to_keep` finished mutations.
+the other or still runs on the new layout, and names the statements to run; one erasure
+saga's delete on both tables reads as one. It refuses too when `system.mutations` may have
+dropped one it needs (a table keeps its last `finished_mutations_to_keep` finished
+mutations), until `--history-checked` says each delete since the swap was checked by hand.
+A rebuild stops after its swap (exit 6) when its old table took a delete during the
+exchange that the new layout did not.
 `loom migrate --dry-run --strict` fails while a declared table still holds rows in the old
 layout, so the deploy preflight catches a skipped step.
 
