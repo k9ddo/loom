@@ -20,15 +20,17 @@ are learned from provider responses, once per model:
   is added to every caller's cap (`output_cap`). A reply that hit the cap with no
   visible text is re-sent once at the caller's cap plus the ceiling, whatever
   reserve the cut request carried, unless that request already had as much
-  (`starved_cap`). The re-sent reply's count then sets the reserve, and cut again
+  (`starved_cap`); the ceiling bounds it, and a reply bills only the tokens it
+  used. The re-sent reply's count then sets the reserve, and cut again
   it teaches nothing more, also when a retry after a failed re-send reads it: a
   client carries whether it has re-sent across its retries. A retry that a
   refused field, effort or output limit rebuilds goes out at a first send's cap
   and is read as a first send. A starved reply that reports no count but
   showed reasoning (a block it opened with `<think>`, a reasoning field or item,
   thinking blocks) teaches the reserve a count of `STARVED_FLOOR` would and no
-  more, whatever cap it was cut at (`note_starved`); one that showed none
-  teaches nothing.
+  more, whatever cap it was cut at (`note_starved`): that cap holds the reserve
+  earlier cuts taught, so a reserve taken from it would double at every cut. One
+  that showed none, such as a run of whitespace, teaches nothing.
 * **Starved by an error.** Some endpoints answer a cap spent on reasoning with a
   400 ("could not finish the message because max_tokens …") instead of a
   `length` stop. It reports no count either, so it is read as a starved reply
@@ -177,15 +179,10 @@ def note_hidden(model: str, hidden: int) -> None:
 
 
 def note_starved(model: str, hidden: int, *, reasoned: bool) -> None:
-    """Record a reply that hit its cap with no visible text, in place of `note_hidden`
-    for that reply. The reasoning count it reports sets the reserve as any reply's does.
-    One that reports none but showed reasoning (`reasoned`: a server that leaves its
-    reasoning in the text, a starved 400) teaches the reserve a count of `STARVED_FLOOR`
-    would and no more. The cap it was cut at holds the reserve earlier cuts taught, so a
-    reserve from that cap would double at every cut, and with no count Loom cannot tell
-    what the model needs: the call's one re-send at the caller's cap plus the ceiling
-    (`starved_cap`) gives that call its room. A reply cut with nothing to show, such as
-    a run of whitespace, teaches nothing."""
+    """Record a reply that hit its cap with no visible text, in place of `note_hidden`:
+    its reasoning count sets the reserve as `note_hidden` does; with no count, one that
+    showed reasoning (`reasoned`) teaches `STARVED_FLOOR`, and one that showed none
+    teaches nothing (the module docstring says why)."""
     if hidden:
         note_hidden(model, hidden)
     elif reasoned:
@@ -195,10 +192,7 @@ def note_starved(model: str, hidden: int, *, reasoned: bool) -> None:
 def starved_cap(model: str, cap: int, sent: int) -> int | None:
     """The cap to re-send a reply that hit `sent`, the cap its request carried, with
     no visible text: `cap`, the caller's own, plus the full reserve ceiling, whatever
-    reserve `sent` carried. None when `sent` already had that much, since the
-    re-send would repeat the request. A starved reply says only that reasoning needs
-    more than it got; the ceiling bounds the re-send (billing is for tokens used),
-    and the re-sent reply's own count sets the reserve (`note_hidden`)."""
+    reserve `sent` carried; None when `sent` already had that much."""
     t = traits(model)
     want = cap + max(_reserve_max(), t.reserve)
     room = min(want, t.max_output) if t.max_output else want
