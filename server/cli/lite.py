@@ -620,8 +620,8 @@ def _on_terminal() -> bool:
 def _llm_chosen(settings: Any, env_file: str | None) -> bool:
     """Whether Lite's settings choose an LLM: a provider or a model, or a provider's key
     in the environment or in `env_file`, Lite's settings file. A key there is the user's
-    choice of its provider, so it counts, though the server Lite starts misses it:
-    https://github.com/ClickHouse/loom/issues/5444"""
+    choice of its provider, so it counts, though the server Lite starts misses it: that
+    server loads its settings before its dotenv load copies the file's keys."""
     from dotenv import dotenv_values
 
     from server.core.llm_provider import DEFAULT_MODEL_BY_PROVIDER, KEY_ENV_BY_PROVIDER
@@ -641,8 +641,8 @@ def _llm_chosen(settings: Any, env_file: str | None) -> bool:
 def _environ(key: str) -> tuple[str, str] | None:
     """`key`'s spelling and value in Lite's environment, found as the server's settings
     find it: in any letter case, the last spelling winning. None when unset."""
-    # The server loads its settings before it copies loom.env:
-    # https://github.com/ClickHouse/loom/issues/5444
+    # The server Lite starts finds them so too: it loads its settings before it copies
+    # loom.env into its environment.
     found = None
     for name, value in os.environ.items():
         if name.upper() == key:

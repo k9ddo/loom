@@ -605,8 +605,8 @@ def test_the_server_lite_starts_reads_its_environment_as_lite_finds_it(
 ) -> None:
     """The refusal and the warning name the variables that win over loom.env in the server
     Lite starts, a lower-case name too, as `_environ` finds them; that follows the server's
-    load order (https://github.com/ClickHouse/loom/issues/5444). Fails when Lite matches
-    the names' case, or when the server copies loom.env before it loads its settings."""
+    load order, its settings before its copy of loom.env. Fails when Lite matches the
+    names' case, or when the server copies loom.env before it loads its settings."""
     data.mkdir()
     (data / lite.SETTINGS_FILE).write_text("".join(f"{k}={v}\n" for k, v in LITE_PRESET.items()))
     elsewhere = "http://127.0.0.1:9/v1"
