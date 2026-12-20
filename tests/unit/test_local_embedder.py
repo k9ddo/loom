@@ -1043,6 +1043,8 @@ async def test_a_search_query_reaches_its_lane_without_a_default_executor_thread
     for the query lane is made there too: a default executor whose threads are all busy
     cannot hold a search back before its lane. A document batch and a rebuild's query are
     counted off the loop."""
+    import threading
+
     e = _toy(monkeypatch, query_prefix="q: ", max_batch_tokens=512, query_lane_tokens=16)
     queries = _count_sent(monkeypatch, "toy", "queries")
     await e.embed("warm up")  # loads the tokenizer and the session
@@ -1053,12 +1055,24 @@ async def test_a_search_query_reaches_its_lane_without_a_default_executor_thread
         hops.append(fn)
         return await to_thread(fn, *args, **kwargs)
 
+    loop_thread, on_loop = threading.get_ident(), []
+    count_tokens = e.count_tokens
+
+    def counted(text: str) -> int:
+        on_loop.append(threading.get_ident() == loop_thread)
+        return count_tokens(text)
+
     monkeypatch.setattr(asyncio, "to_thread", recorded)
+    monkeypatch.setattr(e, "count_tokens", counted)
     await e.embed("where is the config")
     assert hops == [] and len(queries) == 2
+    assert on_loop and all(on_loop)
+    on_loop.clear()
     await e.embed_many([_words(20)])
+    assert on_loop and not any(on_loop)
+    on_loop.clear()
     await e._embed_query_raw("where is the config")
-    assert len(hops) == 4  # the size check and the count, then the cut and the count
+    assert on_loop and not any(on_loop)
 
 
 @pytest.mark.asyncio
