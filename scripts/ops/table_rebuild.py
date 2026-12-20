@@ -234,7 +234,9 @@ def copy_back(
     ClickHouse refuses a block that spans more, a limit ClickHouse Cloud pins. The rows a
     rollback copies back reach every partition written since the swap, all the namespaces
     written to for an old layout partitioned by namespace, as `code_chunks` was. How many
-    rows match, counted first: nothing writes `loom.<src>`, the rollback copy, meanwhile."""
+    rows match, counted just before the copy: a row that lands in `loom.<src>` between the
+    two is copied but not counted, as a write in flight at a rollback's exchange can be,
+    which the rollback's second pass copies and counts."""
     rows = int(
         ch.query(
             f"SELECT count() FROM loom.{src} WHERE {where}",
