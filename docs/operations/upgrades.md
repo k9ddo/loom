@@ -774,12 +774,14 @@ Upgrading to the first release after 1.4 does not roll: it is
    `--yes` run that exited 6 made that check: run the statements its `next:` line names,
    not `--yes`.
    A run interrupted after its exchange, before the check, leaves it to `--yes` again,
-   which compares the old table from the new layout's creation. On a table with steps it
-   runs them again and names each delete the live table took since that creation too; it
-   refuses first while `system.mutations` may have dropped one of those, and
-   `--history-checked` then runs the steps, after which run each such delete again by
-   hand. On a table without steps, run again by hand each delete the live table took
-   between the exchange and the interruption.
+   which compares the old table from the new layout's metadata time: its creation, unless
+   an ALTER since the swap moved it. On a table with steps it runs them again and names
+   each delete the live table took since that time too. It refuses when the two tables
+   differ on a column, as after an ALTER since the swap, or, with steps, while
+   `system.mutations` may have dropped one of the live table's deletes; `--history-checked`
+   then runs it once those are checked by hand, from the time of the swapping run's
+   `EXCHANGED:` line, as its `next:` line says. On a table without steps, run again by hand
+   each delete the live table took between that line and the interruption.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

@@ -82,12 +82,15 @@ steps' last run and the check of step 6 undone: `--yes` again finds the table
 swapped, runs the steps, reading the old table (a repeat writes rows the engine
 collapses), and names each delete the old table took since the new layout's
 creation and the live table did not, and each one the live table took since
-then, which ran before the rows those steps brought. While `system.mutations`
-may have dropped one of those it refuses before the steps; `--history-checked`
-runs them, each such delete then run again by hand. On a table without steps it
-checks the old table alone: run again on the live table each delete it took
-between that run's exchange and its interruption. A `--yes` run that exited 6
-made the check: the statements its `next:` line names finish it, not `--yes`.
+then, which ran before the rows those steps brought. It reads from the new
+layout's metadata time, which an ALTER since the swap moves, and refuses when
+the two tables differ on a column, or, with steps, while `system.mutations` may
+have dropped a delete of the live table's; `--history-checked` runs it once
+those are checked by hand, from the time of the swapping run's `EXCHANGED:`
+line, as its `next:` line says. On a table without steps it checks the old table
+alone: run again on the live table each delete it took between that line and the
+interruption. A `--yes` run that exited 6 made the check: the statements its
+`next:` line names finish it, not `--yes`.
 
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
@@ -391,8 +394,9 @@ class Rebuild:
         self.merges_failed = ""  # why a rollback's SYSTEM START MERGES failed
         self.steps_done = False  # this run ran the steps after a swap, reading the old table
         self.checked = False  # this run made the check after a swap (`missed_at_exchange`)
-        # What to run by hand after the steps' run with `--history-checked` (`swapped_before`).
-        self.by_hand = ""
+        # What a run that finds the table swapped leaves to check or run by hand, and the flag
+        # its `--yes` then takes (`swapped_before`).
+        self.by_hand, self.forward_flags = "", ""
         self.twin_uuid = ""
         self.live_meta: Any = None
         self.next_step = ""  # the summary's next step, where a refusal decides it
@@ -800,11 +804,11 @@ class Rebuild:
         return self.next_step or self.state_guidance()
 
     def state_guidance(self) -> str:
-        """The next step from what the three names hold (`tr.guidance`): after the merges
-        start a rollback could not make and what the steps' run leaves to do by hand; outside a
-        rollback, with the `--yes` that finishes a swap while this run has not both run the
-        steps (if any) and made the check after them, `--history-checked` in it once the steps
-        ask for it; with the `--history-checked` a rollback was given in its resume."""
+        """The next step from what the three names hold (`tr.guidance`), prefixed by the
+        merges start a rollback could not make and by what a run that found the table swapped
+        leaves to do by hand. Outside a rollback it names the `--yes` that finishes a swap
+        while this run has not both run the steps (if any) and made the check after them, with
+        the flag `swapped_before` asks for; a rollback's resume keeps its `--history-checked`."""
         live, twin, pre = (tr.live_layout(self.ch, n) for n in (self.t, self.twin, self.pre))
         left = not self.a.rollback and not (self.checked and (self.steps_done or not self.steps))
         return (
@@ -818,7 +822,7 @@ class Rebuild:
                 None if pre is None else pre == self.target,
                 steps=bool(self.steps) and left,
                 unchecked=left,
-                forward_flags=" --history-checked" if self.by_hand else "",
+                forward_flags=self.forward_flags,
                 settled=self.settled,
                 rolled_back=False if self.rollback_started else None,
                 since=self.rollback_since,
@@ -1029,28 +1033,51 @@ class Rebuild:
     def swapped_before(self) -> int:
         """The live table on the target layout already. With the rollback copy kept, a run
         may have been interrupted after its exchange, before its check: the steps' run after
-        it, then the check, since the new layout's creation (its metadata time), for a delete
-        the old table took and the live table did not, and, once the steps ran, for each one
-        the live table took, which ran before the rows they brought. The steps run only while
-        `system.mutations` still lists every one of those (`history_cut`), or with
-        `--history-checked`, each one then to run again by hand (`by_hand`)."""
+        it, then the check, from the new layout's metadata time (its creation, unless an ALTER
+        since moved it), for a delete the old table took and the live table did not, and, once
+        the steps ran, for each one the live table took, which ran before the rows they
+        brought. It refuses while that time may be past the exchange (the two tables differ on
+        a column) or `system.mutations` may have dropped one of the live table's (`history_cut`,
+        with steps), until `--history-checked` says the operator checks those by hand; what
+        is left to check or run by hand goes first in the next step (`by_hand`), counted from
+        the swapping run's `EXCHANGED:` line, as does, without steps, the run again of each
+        delete the live table took before the rows the post-swap copies brought."""
         pre = tr.live_layout(self.ch, self.pre)
         if pre in (None, self.target):
             log("already on the target layout; nothing to do")
             return OK
         row = self.table_row(self.t)
         created = row[2] if row else None
+        since = "the swapping run's `EXCHANGED:` line"
+        diff = tr.column_diff(tr.columns(self.ch, self.t), tr.columns(self.ch, self.pre))
         cut = self.history_cut(self.t) if self.steps else ""
-        if cut or (self.steps and self.a.history_checked):
-            self.by_hand = (
-                f"`system.mutations` may not list each delete or update loom.{self.t} took since "
-                f"{created}, before the rows the steps' run with `--history-checked` brings: "
-                f"after it, run again on loom.{self.t} each one this step does not name "
-                f"({_QUERY_LOG}){_AGAIN}; "
+        hand = []
+        if diff:
+            hand.append(
+                f"an ALTER since the swap moved loom.{self.t}'s metadata time, from which the "
+                f"check after the swap reads: check by hand that each delete or update "
+                f"loom.{self.pre} took since {since} is on loom.{self.t} ({_QUERY_LOG}; run "
+                "there what it lacks)"
             )
-        if cut:
-            log(f"REFUSED: {cut}; the steps would bring back rows such a delete removed")
-            self.next_step = self.state_guidance()
+        if self.steps and (diff or cut or self.a.history_checked):
+            hand.append(
+                f"`system.mutations` may not name each delete or update loom.{self.t} took since "
+                f"{since}, which ran before the rows the steps' run with `--history-checked` "
+                f"brings: after it, run again on loom.{self.t} each one the `next:` line of that "
+                f"run does not name ({_QUERY_LOG}){_AGAIN}"
+            )
+        if not self.steps:
+            hand.append(
+                "if the swapping run was interrupted before its check, run again on "
+                f"loom.{self.t} each delete or update it took from {since} until then, which ran "
+                f"before the rows the post-swap copies brought ({_QUERY_LOG}){_AGAIN}"
+            )
+        self.by_hand = "".join(f"{h}; " for h in hand)
+        if diff or cut or self.a.history_checked:
+            self.forward_flags = " --history-checked"
+        if cut or (diff and not self.a.history_checked):
+            what = f"loom.{self.t} and loom.{self.pre} differ on columns {diff}" if diff else cut
+            log(f"REFUSED: {what}: the check after the swap may miss a delete since the exchange")
             return REFUSED
         if self.steps and (code := self.steps_after_swap()):
             return code

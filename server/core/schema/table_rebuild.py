@@ -626,11 +626,18 @@ def guidance(
         if (steps or unchecked) and pre is False:
             after = "after them" if settled is None else "after its exchange"
             again = f"runs the steps on the old layout again, reading {pr}, and " if steps else ""
+            # Without steps that run names none of the live table's deletes since the exchange.
+            then = (
+                ""
+                if steps
+                else f"; then run again on loom.{table} each delete it took from that run's "
+                "`EXCHANGED:` line to the interruption, before the rows the post-swap copies "
+                "brought"
+            )
             kept += (
                 f"; a run interrupted {after}, before its check, is finished first by "
                 f"`{run}{forward_flags} --yes`, which {again}checks for a delete {pr} took that "
-                f"loom.{table} "
-                "lacks"
+                f"loom.{table} lacks{then}"
             )
         return f"{kept}. {erasure}"
     if live:

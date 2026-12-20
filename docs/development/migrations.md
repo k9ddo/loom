@@ -236,9 +236,12 @@ after its exchange and before both of its `post-swap delta rows:` lines may leav
 written around the exchange in the rollback copy alone: roll it back instead. A run
 interrupted after both lines, before its check, is finished by the same command with
 `--yes`, which makes the check and, with steps, first runs them reading the rollback copy;
-run it before `--drop-pre-rebuild`. Before the steps it refuses while `system.mutations`
-may have dropped a delete the live table took since the swap, which the steps would undo;
-`--history-checked` runs them, each such delete then run again by hand from the query log.
+run it before `--drop-pre-rebuild`. Without steps, also run again by hand each delete the
+live table took between the run's `EXCHANGED:` line and the interruption. The check reads
+from the new layout's metadata time, so it refuses when the two tables differ on a column,
+as after an ALTER since the swap, and, before the steps, while `system.mutations` may have
+dropped a delete the live table took since the swap, which the steps would undo;
+`--history-checked` runs it once those are checked by hand from the query log.
 A `--yes` run that exited 6 made the check: run the statements its `next:` line names
 instead.
 `--rollback` copies back the rows of the new layout at or above the old table's newest
