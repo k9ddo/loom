@@ -24330,6 +24330,7 @@ export const OPS: readonly OpSpec[] = [
   { name: "knowledge.source.worker.claim", group: "knowledge", method: "sourceWorkerClaim", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 800, audit: false, readOnly: false, replays: false },
   { name: "knowledge.source.worker.commit", group: "knowledge", method: "sourceWorkerCommit", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 1000, audit: true, readOnly: false },
   { name: "knowledge.source.worker.put", group: "knowledge", method: "sourceWorkerPut", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 3000, audit: false, readOnly: false, replays: false },
+  { name: "knowledge.source.worker.renew", group: "knowledge", method: "sourceWorkerRenew", idempotent: false, role: "writer", maturity: "experimental", budgetP99Ms: 800, audit: false, readOnly: false, replays: false },
   { name: "knowledge.source.worker.stored", group: "knowledge", method: "sourceWorkerStored", idempotent: true, role: "writer", maturity: "experimental", budgetP99Ms: 800, audit: false, readOnly: false },
   { name: "knowledge.source.worker_accounts", group: "knowledge", method: "sourceWorkerAccounts", idempotent: true, role: "viewer", maturity: "experimental", budgetP99Ms: 400, audit: false, readOnly: true },
   { name: "knowledge.source.worker_approve", group: "knowledge", method: "sourceWorkerApprove", idempotent: false, role: "admin", maturity: "experimental", budgetP99Ms: 400, audit: true, readOnly: false },
