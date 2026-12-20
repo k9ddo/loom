@@ -464,13 +464,16 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A failed read leaves `current` as it was, so it counts here to schedule the next one.
-  // A refusal that will not change (the transfer deleted, the role gone) stops the reads.
+  // A refusal that will not change (the transfer deleted, the role gone) stops the reads,
+  // and the dialog stops waiting on that transfer: its last answer stays shown, and each
+  // step can run again with what was typed.
   const [failedReads, setFailedReads] = useState(0);
+  const [lost, setLost] = useState(false);
   const field = (name: keyof typeof form) => (value: string) => setForm((f) => ({ ...f, [name]: value }));
-  const running = current !== null && OPEN_TRANSFER.has(current.status);
+  const running = current !== null && OPEN_TRANSFER.has(current.status) && !lost;
   useAbortableEffect(
     (signal, live) => {
-      if (!current || !OPEN_TRANSFER.has(current.status)) return;
+      if (!running || !current) return;
       const timer = setTimeout(() => {
         getTransfer(current.id, signal)
           .then((t) => {
@@ -481,12 +484,13 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
           .catch((e) => {
             if (!live()) return;
             setError(humanizeError(e));
-            if (!refusedForGood(e)) setFailedReads((n) => n + 1);
+            if (refusedForGood(e)) setLost(true);
+            else setFailedReads((n) => n + 1);
           });
       }, POLL_MS);
       signal.addEventListener("abort", () => clearTimeout(timer));
     },
-    [current, failedReads],
+    [current, failedReads, running],
   );
   const run = async (step: AbsorbStep) => {
     if (step === "final") {
@@ -504,6 +508,7 @@ function AbsorbDialog({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       setCurrent(await absorbDeployment(request));
+      setLost(false);
     } catch (e) {
       setError(humanizeError(e));
     } finally {

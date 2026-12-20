@@ -363,9 +363,7 @@ async def _check(conn: Any, table: PgTable, hashed: bool) -> tuple[int, int]:
 async def live_processes(conn: Any, window_s: float) -> list[tuple[str, str, str]]:
     """(host, label, build) of each process whose heartbeat row in this Postgres beat in
     the last `window_s`: under the Postgres authority a process beats here
-    (`server.core.pg_instances`), not in its ClickHouse. None without the table."""
-    if not await conn.fetchval("SELECT to_regclass('loom.instances') IS NOT NULL"):
-        return []
+    (`server.core.pg_instances`), not in its ClickHouse."""
     rows = await conn.fetch(
         "SELECT host, label, build_commit FROM loom.instances WHERE NOT stopped "
         "AND heartbeat_at > clock_timestamp() - make_interval(secs => $1) ORDER BY host, label",
@@ -376,8 +374,6 @@ async def live_processes(conn: Any, window_s: float) -> list[tuple[str, str, str
 
 async def last_beat_ms(conn: Any) -> int:
     """When a process last beat in this Postgres, in Unix milliseconds; 0 for none."""
-    if not await conn.fetchval("SELECT to_regclass('loom.instances') IS NOT NULL"):
-        return 0
     ms = await conn.fetchval(
         "SELECT floor(extract(epoch FROM max(heartbeat_at)) * 1000)::bigint FROM loom.instances"
     )

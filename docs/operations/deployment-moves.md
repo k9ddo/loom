@@ -189,6 +189,13 @@ target was thrown away, say):
 loom deployment move --release-source
 ```
 
+The users of the [SQL surface](../reference/sql-surface.md) are ClickHouse users of the
+source's server, which no table holds, so a move onto another ClickHouse server or
+database leaves them behind while their grants move with the rows. Before the move,
+`loom sql-access list` on the source names each user with its views; after it,
+`loom sql-access grant --user <user> --org <org> --namespaces <namespaces> --views <views>`
+on the target makes each one again, with a new password it prints once.
+
 Document originals held in ClickHouse (`loom.document_blobs`, with the default
 `LOOM_DOCUMENT_OBJECT_STORE=clickhouse`) move with the rows. A deployment that keeps them in
 an S3 bucket (`LOOM_DOCUMENT_OBJECT_STORE=s3`) keeps that bucket: start the target with the

@@ -664,9 +664,9 @@ class _PgSide:
         """The source's processes beating in its Postgres, where under the Postgres
         authority they beat (`move_pg.live_processes`)."""
         from server.cli import move_pg
-        from server.settings import settings
+        from server.core.instances import live_window_s
 
-        window = 3 * float(settings.instance_heartbeat_seconds)
+        window = live_window_s()
         rows = self._on_source(lambda conn: move_pg.live_processes(conn, window))
         return [f"{host} ({label})" for host, label, _ in rows]
 
@@ -1009,9 +1009,9 @@ def _check_bucket_objects(found: dict[str, tuple[int, dict[str, str]]], say: Say
 
 
 def _serving(src: Any, database: str) -> list[str]:
-    from server.settings import settings
+    from server.core.instances import live_window_s
 
-    window_ms = int(3 * float(settings.instance_heartbeat_seconds) * 1000)
+    window_ms = int(live_window_s() * 1000)
     rows = src.query(
         f"SELECT host, label FROM `{database}`.instances WHERE stopped = 0 AND "
         "heartbeat_at > now64(3) - toIntervalMillisecond({w:UInt64})",

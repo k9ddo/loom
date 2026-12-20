@@ -352,9 +352,9 @@ def _on_postgres(source: Side, work: Callable[[Any], Awaitable[Any]]) -> Any:
 
 
 def _live_processes(client: Any, database: str) -> list[str]:
-    from server.settings import settings
+    from server.core.instances import live_window_s
 
-    window = 3 * float(settings.instance_heartbeat_seconds)
+    window = live_window_s()
     try:
         rows = client.query(
             f"SELECT host, label, build_commit FROM `{database}`.instances "
@@ -529,11 +529,11 @@ def _check_stopped(source: Side) -> None:
     """No process of the source serves; Loom Lite's own lock refuses a running Lite."""
     if source.shape == LITE:
         return
-    from server.settings import settings
+    from server.core.instances import live_window_s
 
     live = _live_processes(move_ch.connect(source.clickhouse), source.clickhouse.database)
     if source.pg_dsn:
-        window = 3 * float(settings.instance_heartbeat_seconds)
+        window = live_window_s()
         rows = _on_postgres(source, lambda conn: move_pg.live_processes(conn, window))
         live += [f"{h} ({lbl}, {commit})" for h, lbl, commit in rows]
     if live:

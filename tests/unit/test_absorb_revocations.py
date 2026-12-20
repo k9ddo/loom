@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,3 +138,27 @@ def test_a_carried_revocation_over_one_held_here_keeps_both() -> None:
     assert ar.union(theirs, covering) is covering
     later = ar.union(_row("k", _LATER, version=1), _row("k", _AT, version=4))
     assert (later.issued_before, later.version) == (_LATER, 5)
+
+
+class _Recorder:
+    """A ClickHouse client that answers every read with no rows and records the settings
+    each one sends."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, object]] = []
+
+    def query(self, sql: str, parameters: object = None, settings: object = None) -> object:
+        self.sent.append((sql, settings))
+        return SimpleNamespace(result_rows=[])
+
+
+def test_the_revocation_reads_send_the_condition_cache_off() -> None:
+    """The reads that decide which revocations land here, and whether the absorb refuses,
+    are decision statements (`ch.decision_settings`): a short answer from the query
+    condition cache would leave a revocation behind."""
+    src, dst = _Recorder(), _Recorder()
+    assert ar.ch_rows(src, "loom") == []
+    assert ar._newest(src, "loom", ["k1", "k2"]) == {}
+    assert ar.ch_bots(src, "loom", dst, "loom", ["acme"]) == []
+    assert len(src.sent) == 3
+    assert [settings for _, settings in src.sent] == [{"use_query_condition_cache": 0}] * 3

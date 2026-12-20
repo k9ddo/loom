@@ -38,7 +38,7 @@ from typing import Any
 
 from server.auth import revocation
 from server.cli import move_ch
-from server.core import ch_params, governance_journal
+from server.core import ch, ch_params, governance_journal
 
 # `jwt.new_jti`'s token ids: 128 random bits as 32 hex characters.
 TOKEN_ID = re.compile(r"[0-9a-f]{32}")
@@ -110,10 +110,6 @@ def subject(key: str) -> str:
     return key.removeprefix(revocation.SCIM_PREFIX)
 
 
-# The year `revocation` clamps the expiry of a revocation that never lapses to.
-_NEVER_YEAR = 2105
-
-
 def refusal(
     rows: Sequence[Row], orgs: Collection[str], bots: Collection[str], here: Sequence[Row]
 ) -> str | None:
@@ -132,7 +128,7 @@ def refusal(
         "each here first, as written (`loom revoke-token --subject <subject>`), which "
         "revokes it in every org of this deployment"
     )
-    if all(r.expires_at.year < _NEVER_YEAR for r in owed):
+    if not any(revocation.never_lapses({"expires_at": r.expires_at}) for r in owed):
         why += ", or wait until the source's revocations lapse"
     return why
 
@@ -163,7 +159,8 @@ def ch_rows(client: Any, database: str) -> list[Row]:
     """The unexpired revocations a ClickHouse holds."""
     result = client.query(
         f"SELECT {', '.join(_CH_COLUMNS)} FROM {move_ch.quoted(database)}.revoked_tokens FINAL "
-        "WHERE expires_at > now64(3)"
+        "WHERE expires_at > now64(3)",
+        settings=ch.decision_settings(),
     )
     return [Row(*r) for r in result.result_rows]
 
@@ -178,6 +175,7 @@ def _newest(client: Any, database: str, keys: Sequence[str]) -> dict[str, tuple[
             f"FROM {move_ch.quoted(database)}.revoked_tokens FINAL "
             "WHERE jti IN {keys:Array(String)}",
             parameters={"keys": part},
+            settings=ch.decision_settings(),
         )
         for r in result.result_rows:
             found[str(r[0])] = (Row(*r[:-1]), bool(r[-1]))
@@ -193,6 +191,7 @@ def ch_bots(src: Any, source_db: str, dst: Any, target_db: str, orgs: Sequence[s
         f"SELECT name FROM {move_ch.quoted(source_db)}.{cc.BOTS} FINAL "
         "WHERE org IN {orgs:Array(String)} AND platform_admin = 0",
         parameters={"orgs": list(orgs)},
+        settings=ch.decision_settings(),
     ).result_rows
     return [str(r[0]) for r in rows if r[0] not in held]
 

@@ -206,7 +206,7 @@ describe("Transfers", () => {
     expect(screen.queryByText(/the server is restarting/)).toBeNull();
   });
 
-  it("stops reading a queued absorb once a read is refused for good", async () => {
+  it("stops reading a queued absorb once a read is refused for good, and runs a step again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     api.absorbDeployment.mockResolvedValue(transfer({ id: "a4", kind: "absorb", status: "running", result: {} }));
     api.getTransfer.mockRejectedValue(new ApiError({ status: 404, code: "not_found", message: "no such transfer" }));
@@ -215,6 +215,7 @@ describe("Transfers", () => {
     fireEvent.change(screen.getByLabelText("The source's ClickHouse"), { target: { value: "https://h" } });
     fireEvent.click(screen.getByRole("button", { name: "Plan" }));
     await waitFor(() => expect(api.absorbDeployment).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Plan" })).toBeDisabled();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
@@ -223,6 +224,20 @@ describe("Transfers", () => {
       await vi.advanceTimersByTimeAsync(9000);
     });
     expect(api.getTransfer).toHaveBeenCalledTimes(1);
+    // The dialog no longer waits on the lost transfer: what was typed runs the next step.
+    expect(screen.getByLabelText("The source's ClickHouse")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Plan" })).toBeEnabled();
+    api.absorbDeployment.mockResolvedValue(transfer({ id: "a5", kind: "absorb", status: "running", result: {} }));
+    api.getTransfer.mockResolvedValue(
+      transfer({ id: "a5", kind: "absorb", status: "done", result: { lines: ["✓ copied"] } }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Copy while it serves" }));
+    await waitFor(() => expect(api.absorbDeployment).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(await screen.findByText(/✓ copied/)).toBeInTheDocument();
+    expect(api.getTransfer).toHaveBeenLastCalledWith("a5", expect.anything());
   });
 
   it("names a refused absorb and keeps what was typed for the next try", async () => {
