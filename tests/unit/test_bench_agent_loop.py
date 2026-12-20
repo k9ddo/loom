@@ -42,8 +42,9 @@ TOOLS = [{"name": "memory_search", "description": "d", "input_schema": {"type": 
 
 
 @pytest.fixture(autouse=True)
-def _fresh_traits() -> None:
-    traits.reset_for_tests()
+def _fresh_traits(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A starved turn teaches its model a reserve; each test has its own.
+    monkeypatch.setattr(traits, "_TRAITS", {})
 
 
 def _text(text: str) -> dict[str, Any]:
