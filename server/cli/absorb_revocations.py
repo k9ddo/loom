@@ -12,8 +12,12 @@ the source revoked reaches the orgs here. Of the rest:
   issuer both deployments trust signs tokens that verify here too;
 - an `sa:` subject of no bot the absorb carries is a token the source minted, or a bot this
   deployment keeps under that name for another org, so it stays behind;
-- a token id of `jwt.new_jti`'s form is copied: it is random, so it revokes nothing else
-  here, and an org's own issuer may mint ids of that form;
+- a token id of `jwt.new_jti`'s form that lapses is copied: it is random, so it revokes
+  nothing else here, and an org's own issuer may mint ids of that form. Loom revokes a
+  token id until the token's own expiry, so a key of that form that never lapses
+  (`revocation.never_lapses`, a subject revoked with no expiry) is taken as a subject: an
+  issuer may give a person 32 hex characters (an undashed UUID). One an operator revoked
+  until a given time is copied, and lapses then;
 - any other outright revocation (a person's subject, another issuer's token id) refuses the
   absorb until this deployment revokes the same subject outright (`refusal`). The person
   would sign in here again, and a copy would revoke the subject in every org of this
@@ -86,7 +90,9 @@ def verdict(row: Row, orgs: Collection[str], bots: Collection[str]) -> bool | No
         return org in orgs
     if bot := revocation.key_bot(row.key):
         return bot in bots
-    if row.issued_before is not None or TOKEN_ID.fullmatch(row.key):
+    if row.issued_before is not None:
+        return True
+    if TOKEN_ID.fullmatch(row.key) and not revocation.never_lapses({"expires_at": row.expires_at}):
         return True
     return None
 

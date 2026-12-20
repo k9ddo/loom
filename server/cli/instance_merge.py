@@ -251,21 +251,22 @@ def _prepare(src: Source, work: Path, map_text: str, token_file: Path | None) ->
     """Fetch the source's bundle into `work` and write the map and state beside it."""
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     clear(work)
-    if src.kind == "bundle":
+    fetched = src.kind != "bundle"
+    if not fetched:
         bundle = Path(src.where)
         _bundle_orgs(src, bundle)
     else:
         bundle = work / BUNDLE
         if bundle.exists():
             raise MergeRefused(f"{bundle} is not a merge's: remove it, or pass another --work")
-        try:
+    try:
+        if fetched:
             fetch(src, bundle, token_file)
-        except BaseException:  # Ctrl-C too: an empty work directory of its own goes
-            with suppress(OSError):
-                work.rmdir()
-            raise
-    (work / MAP).write_text(map_text)
-    (work / STATE).write_text(json.dumps(src.state(map_text), indent=2) + "\n")
+        (work / MAP).write_text(map_text)
+        (work / STATE).write_text(json.dumps(src.state(map_text), indent=2) + "\n")
+    except BaseException:  # Ctrl-C too: the next run refuses a bundle no state file names
+        _discard(work, fetched=fetched)
+        raise
     return bundle
 
 
@@ -307,9 +308,15 @@ def _prepared(src: Source, work: Path, map_text: str) -> Path:
 def clear(work: Path) -> None:
     """Remove what a merge wrote in `work` (the bundle holds password hashes), and `work`
     once nothing else is in it."""
-    if not (work / STATE).exists():
-        return
-    shutil.rmtree(work / BUNDLE, ignore_errors=True)
+    if (work / STATE).exists():
+        _discard(work, fetched=True)
+
+
+def _discard(work: Path, *, fetched: bool) -> None:
+    """Remove the merge's files from `work`, the bundle when the merge fetched it there,
+    and `work` once nothing else is in it."""
+    if fetched:
+        shutil.rmtree(work / BUNDLE, ignore_errors=True)
     for name in (_TAR, MAP, STATE):
         (work / name).unlink(missing_ok=True)
     with suppress(OSError):  # it holds files of the operator's own

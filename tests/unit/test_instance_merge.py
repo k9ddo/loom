@@ -261,6 +261,59 @@ def test_a_failed_apply_keeps_the_bundle_for_the_run_again(
     assert (work / merge.BUNDLE / "manifest.json").exists()
 
 
+@pytest.mark.usefixtures("lite_here")
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, OSError])
+def test_a_dry_run_stopped_part_way_leaves_nothing_the_next_one_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imports: _Imports, stop: type[BaseException]
+) -> None:
+    """A fetch stopped part way (Ctrl-C, a full disk) leaves no bundle behind: the next dry
+    run would refuse a bundle no state file names, and the bundle holds password hashes."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "notes.txt").write_text("mine")
+    flags = ["--from-lite", str(tmp_path / "lite"), "--work", str(work)]
+
+    def stopped(s: merge.Source, out: Path, token_file: Path | None) -> None:
+        out.mkdir()
+        (out / "memories.jsonl.gz").write_text("x")
+        raise stop()
+
+    monkeypatch.setattr(merge, "fetch", stopped)
+    with pytest.raises(stop):
+        merge.run_merge(_parse(*flags))
+    assert sorted(p.name for p in work.iterdir()) == ["notes.txt"]
+
+    def exported(s: merge.Source, out: Path, token_file: Path | None) -> None:
+        out.mkdir()
+        (out / "manifest.json").write_text("{}")
+
+    monkeypatch.setattr(merge, "fetch", exported)
+    assert merge.run_merge(_parse(*flags)) == 0
+    assert (work / merge.BUNDLE / "manifest.json").exists()
+
+
+def test_a_bundle_dry_run_stopped_part_way_leaves_the_operator_s_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imports: _Imports
+) -> None:
+    """A dry run of the operator's bundle that fails writing its own files removes them,
+    and never the bundle, nor a directory of the operator's own in the work directory."""
+    bundle, work = tmp_path / "b", tmp_path / "work"
+    bundle.mkdir()
+    (work / merge.BUNDLE).mkdir(parents=True)
+    real = Path.write_text
+
+    def full(self: Path, text: str, *args: Any, **kwargs: Any) -> int:
+        if self.name == merge.STATE:
+            raise OSError("No space left on device")
+        return real(self, text, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", full)
+    with pytest.raises(OSError, match="No space left"):
+        merge.run_merge(_parse("--from-bundle", str(bundle), "--work", str(work)))
+    assert bundle.is_dir()
+    assert sorted(p.name for p in work.iterdir()) == [merge.BUNDLE]
+
+
 def test_the_work_directory_keeps_the_operator_s_own_files(tmp_path: Path) -> None:
     work = tmp_path / "work"
     work.mkdir()

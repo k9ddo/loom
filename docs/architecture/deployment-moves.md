@@ -498,9 +498,12 @@ instead of replacing:
   the source's under a version past it, so its outright revocation or later cutoff does not
   come back. A cutoff that names neither is copied: it ends only tokens issued before it,
   in every org here, and an issuer both deployments trust signs tokens that verify here
-  too. A token id of Loom's form is copied, as it revokes nothing else here and an org's own
-  issuer may mint one. Both copies leave their reason and revoker behind, as this
-  deployment's org admins list such rows. An `sa:` subject of no bot the absorb carries is
+  too. A token id of Loom's form is copied when it lapses, as it revokes nothing else here
+  and an org's own issuer may mint one: Loom revokes a token id until the token's own
+  expiry, so a key of that form that never lapses, a subject revoked with no expiry, is
+  taken as a subject (an issuer may give a person an undashed UUID) and refuses as below;
+  one an operator revoked until a given time is copied, and lapses then. Both copies leave
+  their reason and revoker behind, as this deployment's org admins list such rows. An `sa:` subject of no bot the absorb carries is
   a token the source minted or another org's bot here, so it stays behind. A subject
   revoked outright that names no org (a person, by an operator or by SCIM, or another
   issuer's token id) spans the source deployment: every pass refuses, naming each such

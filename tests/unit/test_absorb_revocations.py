@@ -68,6 +68,17 @@ def test_the_absorb_copies_the_revocations_that_name_its_orgs_or_bots(
     assert ar.verdict(_row(key, cutoff), ["acme"], ["acme-ci"]) is want
 
 
+def test_a_key_of_a_token_id_s_form_that_never_lapses_is_taken_as_a_subject() -> None:
+    """Loom revokes a token id until the token's own expiry, and a subject revoked with no
+    expiry never lapses. An issuer may give a person 32 hex characters (an undashed UUID),
+    so such a key that never lapses refuses as a person's outright revocation does."""
+    forever = revocation.revocation_expiry(None)
+    assert ar.verdict(_row(_TOKEN, expires_at=forever), ["acme"], []) is None
+    assert ar.verdict(_row(_TOKEN), ["acme"], []) is True
+    # A cutoff of such a subject ends only tokens issued before it, and is copied.
+    assert ar.verdict(_row(_TOKEN, _AT, expires_at=forever), ["acme"], []) is True
+
+
 def test_an_org_admin_removal_is_carried_for_every_org_its_key_can_name() -> None:
     """An org name from before the DNS-label rule may hold `/`, so an org admin removal's
     key names every org it starts with."""
