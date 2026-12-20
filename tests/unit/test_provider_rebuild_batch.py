@@ -25,18 +25,24 @@ from server.memory.domain.okf_evidence import IMPORT_MAX_ITEMS
 from server.settings import settings
 from tests.unit._fake_credentials import AWS_KEY_ID, OPENAI_KEY
 
+# The vector the target answers for a document, a query and a search's query.
+DOCUMENT, QUERY, SEARCH = [0.6, 0.8], [0.8, 0.6], [1.0, 0.0]
+
 
 @pytest.fixture
 def target():
-    async def embed(texts):
-        return [[0.6, 0.8] for _ in texts]
+    def answering(vector):
+        async def embed(texts):
+            return [vector for _ in texts]
+
+        return AsyncMock(side_effect=embed)
 
     return SimpleNamespace(
         model_name="target-model",
         dim=2,
-        embed_many=AsyncMock(side_effect=embed),
-        embed_queries=AsyncMock(side_effect=embed),
-        embed_searches=AsyncMock(side_effect=embed),
+        embed_many=answering(DOCUMENT),
+        embed_queries=answering(QUERY),
+        embed_searches=answering(SEARCH),
     )
 
 
@@ -130,18 +136,10 @@ async def test_each_table_is_rebuilt_with_its_vectors_purpose(table, target):
     """A cached `code.ask` answer's question and a search's query node are compared with
     a query's vector: rebuilt as queries, the node's as a search's, cut as a search cuts
     it. Every other table stores documents."""
-    await rebuild_batch(table, [row_for(table)], target, source_texts={0: "tracker source"})
-    awaited = (
-        target.embed_searches.await_count,
-        target.embed_queries.await_count,
-        target.embed_many.await_count,
-    )
-    if table == "query_nodes":
-        assert awaited == (1, 0, 0)
-    elif table == "code_answers":
-        assert awaited == (0, 1, 0)
-    else:
-        assert awaited == (0, 0, 1)
+    out = await rebuild_batch(table, [row_for(table)], target, source_texts={0: "tracker source"})
+    vector = {"query_nodes": SEARCH, "code_answers": QUERY}.get(table, DOCUMENT)
+    columns = [surface.column for surface in EMBEDDING_SURFACES if surface.table == table]
+    assert [out.rows[0][column] for column in columns] == [vector] * len(columns)
 
 
 def test_the_query_tables_are_the_cached_answer_and_the_search_node():

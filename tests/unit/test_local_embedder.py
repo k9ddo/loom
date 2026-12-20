@@ -25,6 +25,7 @@ import functools
 import logging
 import math
 import sys
+import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -1584,3 +1585,117 @@ async def test_a_failed_load_raises_in_its_caller_and_the_next_call_loads_again(
         await e.embed_many(["a"])
     assert len(await e.embed_many(["a"])) == 1
     assert _FailsOnce.instantiated_with == ["org/toy"]
+
+
+class _HeldQuery(_StubTextEmbedding):
+    """A session whose query inference (a text after the toy's `q: ` prefix) waits for
+    `release`, as a query beside a long text can outlast a search's bound, and whose
+    queries fail while `failures` holds one."""
+
+    entered = threading.Event()
+    release = threading.Event()
+    failures: list[Exception] = []
+
+    def embed(self, texts, *, batch_size):
+        import array
+
+        type(self).calls.append(list(texts))
+        if texts[0].startswith("q: "):
+            if type(self).failures:
+                raise type(self).failures.pop()
+            type(self).entered.set()
+            type(self).release.wait(timeout=30)
+        return [array.array("f", [1.0, 0.0]) for _ in texts]
+
+
+@pytest.fixture
+async def _held_query(_stub_fastembed, monkeypatch: pytest.MonkeyPatch):
+    """The toy model with a query lane on `_HeldQuery`, loaded, its query lane's submits
+    counted, and no query cache entry left behind; the hold is released at the end."""
+    from server.embedding import _cache as query_cache
+    from server.observability import genai
+
+    monkeypatch.setattr(_HeldQuery, "entered", threading.Event())
+    monkeypatch.setattr(_HeldQuery, "release", threading.Event())
+    monkeypatch.setattr(_HeldQuery, "failures", [])
+    monkeypatch.setattr(_stub_fastembed, "TextEmbedding", _HeldQuery)
+    monkeypatch.setattr(settings, "embedding_cache_shared", False)
+    e = _toy(monkeypatch, query_prefix="q: ", max_batch_tokens=512, query_lane_tokens=16)
+    await e.embed_many(["warm up"])  # loads the tokenizer and the session
+    queries = _count_sent(monkeypatch, "toy", "queries")
+    query_cache._cache.clear()
+    try:
+        yield e, queries
+    finally:
+        _HeldQuery.release.set()
+        genai._identity.set(None)
+        query_cache._cache.clear()
+
+
+def _as_org(org: str) -> None:
+    from server.observability import genai
+
+    genai.set_identity(org=org, namespace="ns", operation="search.query")
+
+
+@pytest.mark.asyncio
+async def test_a_search_retry_after_its_bound_takes_the_vector_its_cancelled_try_started(
+    _held_query, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound cancels a try whose query holds the query lane's one thread. The inference
+    runs on, and the retry waits for its vector instead of queueing a second inference
+    behind it, which would leave the retry the rest of the first plus a whole one."""
+    from server.embedding.bound import bounded_embed
+
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 0.05)
+    monkeypatch.setattr(settings, "memory_search_embed_bound_retries", 1)
+    _as_org("acme")
+    work: dict[str, object] = {}
+    search = asyncio.create_task(bounded_embed(e, "where is the config", work))
+    try:
+        await _until(lambda: work.get("embed_timeouts") == 1, "the first try is cancelled")
+        assert _HeldQuery.entered.is_set() and not search.done()
+    finally:
+        _HeldQuery.release.set()
+    assert await search == [1.0, 0.0]
+    assert len(queries) == 1, "the retry took the vector of the inference its try started"
+    assert _HeldQuery.calls == [["warm up"], ["q: where is the config"]]
+
+
+@pytest.mark.asyncio
+async def test_two_orgs_sending_one_query_get_an_inference_each(_held_query) -> None:
+    """The query lane shares an inference within an org only, as the query cache does: an
+    org whose query another org has on the lane waits its own turn, so its time never says
+    that someone else sent the same text."""
+    e, queries = _held_query
+
+    async def search_as(org: str) -> list[float]:
+        _as_org(org)
+        return await e.embed("where is the config")
+
+    first = asyncio.create_task(search_as("org-a"))
+    second: asyncio.Task[list[float]] | None = None
+    try:
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        second = asyncio.create_task(search_as("org-b"))
+        await _until(lambda: len(queries) == 2, "the second org's query is on the lane")
+    finally:
+        _HeldQuery.release.set()
+    assert second is not None
+    assert await first == await second == [1.0, 0.0]
+    assert _HeldQuery.calls[1:] == [["q: where is the config"]] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_query_inference_raises_in_its_caller_and_the_next_call_runs_again(
+    _held_query,
+) -> None:
+    e, queries = _held_query
+    _HeldQuery.failures.append(RuntimeError("the session failed"))
+    _HeldQuery.release.set()
+    _as_org("acme")
+    with pytest.raises(RuntimeError, match="the session failed"):
+        await e.embed("where is the config")
+    assert await e.embed("where is the config") == [1.0, 0.0]
+    assert len(queries) == 2, "the failed inference is not shared with the next call"

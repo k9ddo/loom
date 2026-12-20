@@ -20,7 +20,10 @@ is only ever asked to `embed`. A query is cut to the limit with its prefix count
 A model with a token budget per inference (`PinnedModel.max_batch_tokens`) has its batches
 split to fit it and runs one inference at a time in the process, on a thread of its own
 (`_inference_executor`), since its activations grow with the square of the input. A query
-within its query lane runs on a second thread beside it (`PinnedModel.query_lane_tokens`).
+within its query lane runs on a second thread beside it (`PinnedModel.query_lane_tokens`),
+and the callers of one org that send the same query while it runs share its inference
+(`_on_query_lane`): a search's retry after its bound cancelled a try takes the vector of
+the inference that try started, instead of queueing a second one behind it.
 
 Outside the backfill's one-thread streams (`share_cpus`), which embed each text alone, a
 model pinned with `PinnedModel.serial_batches` embeds its document batches one at a time in
@@ -48,6 +51,7 @@ from server.embedding import local_models
 from server.embedding._cache import cached_embed
 from server.embedding._provider import check_size, fit_query
 from server.embedding.normalize import query_text
+from server.observability.genai import request_org
 from server.settings.catalog import DEFAULT_LOCAL_EMBEDDING_MODEL, LOCAL_EMBEDDING_MODELS
 
 log = logging.getLogger(__name__)
@@ -121,6 +125,17 @@ def within_budget(tokens: Mapping[int, int], budget: int, size: int) -> list[lis
     if batch:
         batches.append(batch)
     return batches
+
+
+def _unit_vectors(embedder: _TextEmbedding, texts: list[str], batch_size: int) -> list[list[float]]:
+    """A unit-norm vector per text, from one inference: reading the vectors runs it."""
+    out = []
+    for v in embedder.embed(texts, batch_size=batch_size):
+        vec = v.tolist()
+        # fastembed models are mostly unit-norm already; make it certain.
+        n = math.sqrt(sum(x * x for x in vec)) or 1.0
+        out.append([x / n for x in vec])
+    return out
 
 
 # Where an inference of a model with a token budget or serial batches runs: "batches" for
@@ -206,6 +221,10 @@ class LocalEmbedder:
             if self.query_lane_tokens is not None
             else None
         )
+        # The query-lane inferences in flight (`_on_query_lane`), by org and text sent,
+        # under `_lane_guard`.
+        self._lane_flights: dict[tuple[str, str], Future[list[float]]] = {}
+        self._lane_guard = threading.Lock()
         self._tok: _Tokenizer | None = None
         self._tok_lock = threading.Lock()
         # The query cache's model names the weights, not the spec: `local` and
@@ -412,9 +431,10 @@ class LocalEmbedder:
         self, texts: list[str], *, query: bool = False, count_on_loop: bool = False
     ) -> list[list[float]]:
         """A vector per text, each a query's (`query`: after the model's query prefix, and
-        on the query lane when it fits one) or a document's; a blank text is zeros, sent
-        nowhere. A model with a token budget counts the texts off the event loop, or on it
-        with `count_on_loop`, for texts already counted there with the tokenizer loaded."""
+        on the query lane when it fits one, `_on_query_lane`) or a document's; a blank text
+        is zeros, sent nowhere. A model with a token budget counts the texts off the event
+        loop, or on it with `count_on_loop`, for texts already counted there with the
+        tokenizer loaded."""
         from server.llm import customer
         from server.settings import settings
 
@@ -430,12 +450,9 @@ class LocalEmbedder:
         sent = {i: prefix + texts[i] for i in live}
 
         def _run(part: list[int], batch_size: int) -> None:
-            vectors = embedder.embed([sent[i] for i in part], batch_size=batch_size)
-            for i, v in zip(part, vectors, strict=True):
-                vec = v.tolist()
-                # fastembed models are mostly unit-norm already; make it certain.
-                n = math.sqrt(sum(x * x for x in vec)) or 1.0
-                out[i] = [x / n for x in vec]
+            vectors = _unit_vectors(embedder, [sent[i] for i in part], batch_size)
+            for i, vec in zip(part, vectors, strict=True):
+                out[i] = vec
 
         loop = asyncio.get_running_loop()
         streams, inferences, budget = self._streams, self._inferences, self.max_batch_tokens
@@ -447,17 +464,18 @@ class LocalEmbedder:
                 return {i: self.count_tokens(sent[i]) for i in live}
 
             counts = _counts() if count_on_loop else await asyncio.to_thread(_counts)
-            lane = inferences
             if (
                 query
                 and self._queries is not None
                 and self.query_lane_tokens is not None
                 and max(counts.values()) <= self.query_lane_tokens
             ):
-                lane = self._queries  # beside a document's inference, not behind it
+                for i in live:  # beside a document's inference, not behind it
+                    out[i] = await self._on_query_lane(self._queries, embedder, sent[i])
+                return out
             for batch in within_budget(counts, budget, size):
                 # Reading the vectors runs the inference: both on the lane's own thread.
-                await loop.run_in_executor(lane, _run, batch, len(batch))
+                await loop.run_in_executor(inferences, _run, batch, len(batch))
         elif streams is not None:
             await asyncio.gather(*(loop.run_in_executor(streams, _run, [i], 1) for i in live))
         elif inferences is not None and not query:
@@ -470,3 +488,42 @@ class LocalEmbedder:
         else:
             await asyncio.to_thread(_run, live, size)
         return out
+
+    async def _on_query_lane(
+        self, lane: ThreadPoolExecutor, embedder: _TextEmbedding, text: str
+    ) -> list[float]:
+        """The vector of one query, as sent (its prefix on), from an inference on the query
+        `lane`, shared by the callers of the request's org that send the same text while it
+        runs. Each awaits it through `asyncio.shield`, as `_ensure_loaded` shares a load, so
+        a caller cancelled while it waits, as a search's bound cancels a try, leaves it
+        running: the try's retry takes its vector, where a second inference would queue
+        behind it on the lane's one thread and leave the retry the rest of the first plus a
+        whole one within its own bound. So the inference runs even when its last caller is
+        cancelled before it starts: that retry follows at once and wants that vector, and
+        a query within the lane is one short inference. A failure raises in every caller
+        waiting on it, and the next call sends the text again.
+
+        Keyed by org as the query cache and its flights are, so a search's time never tells
+        one org of another's query; a call with no org (a worker, a rebuild) shares none."""
+
+        def infer() -> list[float]:
+            (vector,) = _unit_vectors(embedder, [text], 1)
+            return vector
+
+        if not (org := request_org()):
+            return await asyncio.get_running_loop().run_in_executor(lane, infer)
+        key = (org, text)
+
+        def landed(done: Future[list[float]]) -> None:
+            with self._lane_guard:
+                if self._lane_flights.get(key) is done:
+                    del self._lane_flights[key]
+
+        with self._lane_guard:
+            flight = self._lane_flights.get(key)
+            started = flight is None
+            if flight is None:
+                flight = self._lane_flights[key] = lane.submit(infer)
+        if started:  # outside the guard: a finished flight runs `landed` here and now
+            flight.add_done_callback(landed)
+        return await asyncio.shield(asyncio.wrap_future(flight))
