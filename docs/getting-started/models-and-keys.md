@@ -523,33 +523,35 @@ Search, the code index, captured sessions and the dashboard work. Fact extractio
 tagging, conflict resolution, summaries and generated answers are off:
 `memory.set_from_messages` stores the turns as evidence and extracts no facts, though it
 still writes what needs no model, such as a coding session's fix record and a request to
-forget in the user's own turns (a `record_schema` request keeps only its turns); `memory.ask` returns its evidence with
-`abstain_reason: "llm_disabled"`; and `memory.consolidate` answers 409 `LLM_DISABLED`.
-`/v1/health` reports `llm_jobs_enabled: false` and no fake-LLM problem. A session captured
-under `none` is not extracted later unless it is sent again. Every path, and the workers
-that wait, are listed in the [LLM architecture](../architecture/llm-architecture.md#no-server-side-llm).
+forget in the user's own turns (a `record_schema` request keeps only its turns);
+`memory.ask` returns its evidence with `abstain_reason: "llm_disabled"`; and
+`memory.consolidate` answers 409 `LLM_DISABLED`. `/v1/health` reports
+`llm_jobs_enabled: false` and no fake-LLM problem. A session captured under `none` is not
+extracted later unless it is sent again. Every path, and the workers that wait, are listed
+in the [LLM architecture](../architecture/llm-architecture.md#no-server-side-llm).
 
 Set it only once every server replica runs a build that takes it: an older build refuses
 to start with it. Let the extraction queue drain before the switch: a deferred window
 still pending when `none` takes effect is stored without extraction, and an LLM configured
 later does not extract it (`loom memory extractions` prints `0 waiting` for a drained
 namespace). The same holds in Models & keys over an environment that sets `none` while a
-saved LLM is in force: **Use environment configuration**, and a save with **LLM provider** on
-**No LLM (server environment)**, put `none` back in force at once, so the reset's
+saved LLM is in force: **Use environment configuration**, and a save with **LLM provider**
+on **No LLM (server environment)**, put `none` back in force at once, so the reset's
 confirmation and the form ask you to let the queue drain first.
 
-In Models & keys, **LLM provider** reads **No LLM (server environment)** while `none` is in
-force, and a save that keeps it changes only the embedder. To turn the LLM jobs on later,
-choose an LLM there and save, or set a provider and restart. Unless `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` is set, a save also turns on the
-conflict resolver, as a start with that LLM would, and writes are marked for it at once.
-The resolver does not run on the LLM you save: its model is `LOOM_CONFLICT_RESOLVER_MODEL`
+In Models & keys, **LLM provider** reads **No LLM (server environment)** while `none` is
+in force, and a save that keeps it changes only the embedder. To turn the LLM jobs on
+later, choose an LLM there and save, or set a provider and restart. Unless
+`LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` is set, a save also turns on the conflict
+resolver, as a start with that LLM would, and writes are marked for it at once. The
+resolver does not run on the LLM you save: its model is `LOOM_CONFLICT_RESOLVER_MODEL`
 (`gpt-6.1-sol`, OpenAI, by default), which Models & keys does not set. With that model's
 provider key, in the environment or saved in Models & keys, its worker sends the marked
 memories to that provider within a minute; without it, they stay marked and are judged
 once the key is set. To keep the resolver on the provider you save, set
-`LOOM_CONFLICT_RESOLVER_MODEL` to one of its models, after the check under
-[keep every LLM job on your chosen provider](#keep-every-llm-job-on-your-chosen-provider);
-to keep it off, set `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=false`.
+`LOOM_CONFLICT_RESOLVER_MODEL` to one of its models, after the check under [keep every LLM
+job on your chosen provider](#keep-every-llm-job-on-your-chosen-provider); to keep it off,
+set `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=false`.
 
 ### Through an inference gateway
 

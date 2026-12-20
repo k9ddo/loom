@@ -1163,7 +1163,6 @@ def test_the_other_planes_drop_their_llm_legs(no_llm: Any, monkeypatch) -> None:
     from server.code.app.search_legs import llm_legs_off
     from server.knowledge.api.models_knowledge import KnowledgeSearchInput
     from server.knowledge.app.knowledge_search import _rerank_endpoint
-    from server.observability import retrieval_judge
 
     assert llm_legs_off("auto") is True
     monkeypatch.setattr(
@@ -1179,11 +1178,25 @@ def test_the_other_planes_drop_their_llm_legs(no_llm: Any, monkeypatch) -> None:
     search = KnowledgeSearchInput(org="o", namespace="ns", query="q", rerank="builtin:openai")
     assert _rerank_endpoint(search) == ""
     assert _rerank_endpoint(search.model_copy(update={"rerank": "builtin:cohere"})) != ""
+
+
+async def test_the_retrieval_judge_queues_no_search(no_llm: Any, monkeypatch) -> None:
+    # A running loop gives the judge a queue, so only the gate keeps a sampled search with
+    # hits out of it.
+    from server.observability import retrieval_judge
+
     monkeypatch.setattr(retrieval_judge, "enabled", lambda: True)
     monkeypatch.setattr(retrieval_judge, "_sampled", lambda trace_id: True)
-    assert (
-        retrieval_judge.submit(trace_id="t", query="q", hits=[], org="o", namespace="ns") is False
-    )
+    monkeypatch.setattr(retrieval_judge, "_dropped_shutdown", 0)
+    retrieval_judge._q.reset()
+    hits = [{"content": "uses emacs", "namespace": "ns"}]
+    try:
+        queued = retrieval_judge.submit(
+            trace_id="0" * 32, query="q", hits=hits, org="o", namespace="ns"
+        )
+        assert queued is False and retrieval_judge._q.queue is None
+    finally:
+        await retrieval_judge.stop()
 
 
 @pytest.mark.parametrize(

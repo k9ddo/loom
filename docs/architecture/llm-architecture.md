@@ -961,20 +961,20 @@ as high, and it still copies the entities onto a search row that missed them, ev
 `LOOM_ENTITY_HEAL_INTERVAL_SECONDS`.
 
 Under `none` the conflict resolver's switch resolves off, and a load that also sets
-`LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=true` is refused. Unset, over an environment
-that sets `none`, the switch follows the LLM a Models & keys configuration applies
+`LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=true` is refused. Unset, over an environment that
+sets `none`, the switch follows the LLM a Models & keys configuration applies
 (`Settings.follow_llm_configuration`) and goes back with a reset to the environment or a
 save that keeps the environment's LLM (**No LLM (server environment)**), which leaves
-`none` in force; over any other environment it keeps the answer it had at load. It follows by the load's
-rule, which reads the providers of the LLM and of `LOOM_CONFLICT_RESOLVER_MODEL`
-and no key, and the judge stays that model, which a configuration does not set:
-saving an LLM over `none` marks writes for the resolver from the save on, and they
-wait, unjudged, for that model's provider key as they would after a start with the
-same LLM. The supervisor reads the switches only when it starts, so it starts the
-`conflict_resolver` worker also while its unset switch waits for an LLM (the row's
-`starts_while`, `Settings.conflict_resolver_waits_for_llm`); `needs_llm` holds its
-passes until the saved LLM is in force, and they run within a minute of the save, with
-no restart. Each pass reads the switch, so a saved LLM that leaves it off (a fake
+`none` in force; over any other environment it keeps the answer it had at load. It follows
+by the load's rule, which reads the providers of the LLM and of
+`LOOM_CONFLICT_RESOLVER_MODEL` and no key, and the judge stays that model, which a
+configuration does not set: saving an LLM over `none` marks writes for the resolver from
+the save on, and they wait, unjudged, for that model's provider key as they would after a
+start with the same LLM. The supervisor reads the switches only when it starts, so it
+starts the `conflict_resolver` worker also while its unset switch waits for an LLM (the
+row's `starts_while`, `Settings.conflict_resolver_waits_for_llm`); `needs_llm` holds its
+passes until the saved LLM is in force, and they run within a minute of the save, with no
+restart. Each pass reads the switch, so a saved LLM that leaves it off (a fake
 `LOOM_CONFLICT_RESOLVER_MODEL`) leaves the started worker idle: it reads no row and
 reports no model unavailable.
 
@@ -988,8 +988,8 @@ or a save that keeps its LLM while a saved one is in force; the reset's confirma
 the form ask for that drain when `GET /v1/admin/models` reports
 `environment_llm_provider: "none"` beside another LLM: a deferred window still pending
 when `none` takes effect is replayed without extraction and marked done, and an LLM
-configured later does not extract it. `memory.extraction_status` reports `pending: 0` for a namespace whose
-queue has drained (`loom memory extractions` prints `0 waiting`).
+configured later does not extract it. `memory.extraction_status` reports `pending: 0` for
+a namespace whose queue has drained (`loom memory extractions` prints `0 waiting`).
 
 **Why.** A deployment that does not want the server to call a model (cost, data
 residency, or an agent that already does the reasoning) gets a defined answer from every
