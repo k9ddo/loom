@@ -755,14 +755,14 @@ Upgrading to the first release after 1.4 does not roll: it is
    (`system.query_log` lists the statements while its TTL keeps them, each under the name
    its table had when it ran, which the exchange swapped, and each node its own: on a
    cluster read `clusterAllReplicas('<cluster>', system.query_log)`), then run the command
-   its `next:` line names with `--history-checked`, which a resume it names later keeps, or
-   restore a backup taken before the upgrade; after its exchange keep the rollback copy,
-   which alone holds the rows written since the swap. Otherwise its first check refuses
-   (exit 3), on a `--since` resume too, and a later one stops it (exit 6). Its `next:` line
-   names the `ALTER TABLE` statements to run (once it has exchanged, a delete on the live
-   table again too, for the rows a copy back wrote after it), the wait for the new layout's
-   mutations, and the command to run then. A statement on the old layout's copy is
-   accepted while its merges are stopped and runs once the rollback starts them; a
+   its `next:` line names with `--history-checked`, which a resume it names later keeps,
+   or restore a backup taken before the upgrade; after its exchange keep the rollback
+   copy, which alone holds the rows written since the swap. Otherwise its first check
+   refuses (exit 3), on a `--since` resume too, and a later one stops it (exit 6). Its
+   `next:` line names the `ALTER TABLE` statements to run (once it has exchanged, a delete
+   on the live table again too, for the rows a copy back wrote after it), the wait for the
+   new layout's mutations, and the command to run then. A statement on the old layout's
+   copy is accepted while its merges are stopped and runs once the rollback starts them; a
    rollback that could not start them exits 7 and names the `SYSTEM START MERGES` to run
    before its `--since`, as a later stop's `next:` line does first. A delete run again
    removes every row its condition matches then, so run it before the application writes
@@ -773,25 +773,27 @@ Upgrading to the first release after 1.4 does not roll: it is
    lightweight update to run again by hand, then what the swap leaves. An org deletion in
    that window reaches both tables under a tag of its own on each and is named too. A
    `--yes` run that exited 6 made that check: run the statements its `next:` line names,
-   not `--yes`.
-   A run interrupted after its exchange, before the check, leaves it to `--yes` again,
-   which compares the old table from the new layout's metadata time: its creation, unless
-   an ALTER since the swap moved it. On a table with steps it runs them again and names
-   each delete the live table took since its creation too, which its `system.mutations`
-   listing starts at. It refuses when the two tables differ on a column, as after an ALTER
-   that added, dropped or changed one, or, with steps, while `system.mutations` may have
-   dropped one of the live table's deletes. `--history-checked` then runs it: after a
-   column difference once the old table's deletes are checked by hand, from the times on
-   the swapping run's `swap:` line (the server's, with the date), and with a cut listing
-   on the understanding that each live delete its `next:` line does not name is run again
-   by hand after it, as that line says. A listing cut while the steps run stops the run
-   (exit 6) with the same step. Another ALTER since the swap (an index, a setting, a TTL,
-   a column's comment) moves that time with no column difference, and the run does not
-   refuse: its `next:` line names the time it read from, and when that is later than the
-   exchange time on the `swap:` line, check by hand that each delete or update since the
-   time that line says its checks cover from is on both tables. On a table without steps,
-   run again by hand each delete the live table took between that exchange time and the
-   interruption.
+   not `--yes`. A run interrupted after its exchange, before the check, leaves it to
+   `--yes` again, which compares the old table from the new layout's metadata time: its
+   creation, unless an ALTER since the swap moved it. On a table with steps it runs them
+   again and names each delete the live table took since its creation too, which its
+   `system.mutations` listing starts at. It refuses when the two tables differ on a
+   column, as after an ALTER that added, dropped or changed one, or, with steps, while
+   `system.mutations` may have dropped one of the live table's deletes.
+   `--history-checked` then runs it: after a column difference once the old table's
+   deletes are checked by hand, from the times on the swapping run's `swap:` line (the
+   server's, with the date), and with a cut listing on the understanding that each live
+   delete its `next:` line does not name is run again by hand after it, as that line says.
+   A listing cut while the steps run stops the run (exit 6) with the same step. With a cut
+   listing, on a table with steps or without, a delete the old table took that the live
+   table's listing does not name is named to run only if the query log shows the live
+   table did not take it, unless the old table had not finished it and the steps brought
+   its rows back. Another ALTER since the swap (an index, a setting, a TTL, a column's
+   comment) moves that time with no column difference, and the run does not refuse: its
+   `next:` line names the time it read from, and when that is later than the exchange time
+   on the `swap:` line, check by hand that each delete or update since the time that line
+   says its checks cover from is on both tables. On a table without steps, run again by
+   hand each delete the live table took between that exchange time and the interruption.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

@@ -517,19 +517,18 @@ with its copy), and on `chunks`, which has none, the keys the old table lacks. A
 lightweight `DELETE` on the live table leaves no row to copy back, a lightweight `UPDATE`
 or an erasure tombstone there below that version keeps its key and version, and a version
 written below the old table's highest is never copied back, so `--rollback` would lose
-such a change. It runs the
-checks above before its exchange and refuses (exit 3), exchanging nothing, on every
-finding whose next step is not `--rollback`. It starts the
-old table's merges again, so an unfinished mutation on the rollback copy applies after
-it, and the `--drop-pre-rebuild` that follows shows the keys it touched as differing at
-one version. An unfinished `ALTER UPDATE` on the new-layout copy after a rollback does
-not show under `FINAL`, which is why a mutation on it counts. A rollback that succeeds
-names the next step in its summary: keep writers and erasure stopped and run
+such a change. It runs the checks above before its exchange and refuses (exit 3),
+exchanging nothing, on every finding whose next step is not `--rollback`. It starts the
+old table's merges again, so an unfinished mutation on the rollback copy applies after it,
+and the `--drop-pre-rebuild` that follows shows the keys it touched as differing at one
+version. An unfinished `ALTER UPDATE` on the new-layout copy after a rollback does not
+show under `FINAL`, which is why a mutation on it counts. A rollback that succeeds names
+the next step in its summary: keep writers and erasure stopped and run
 `--drop-pre-rebuild --yes`, which checks the two tables before it drops the new-layout
 copy. A second `--rollback` refuses (exit 3) and names that step: the live table is no
-longer the new layout.
-A delete in the live table leaves its keys only in the rollback copy, so the first row
-names `--rollback` only while the live table has no mutation since the copy started.
+longer the new layout. A delete in the live table leaves its keys only in the rollback
+copy, so the first row names `--rollback` only while the live table has no mutation since
+the copy started.
 
 To inspect a difference by hand, keep writers and erasure stopped and list each key the
 two tables hold differently, with both sides' version column. `<version>` is the

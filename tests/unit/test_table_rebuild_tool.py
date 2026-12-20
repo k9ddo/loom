@@ -1279,16 +1279,70 @@ def test_a_mutation_listing_cut_while_the_steps_run_stops_the_resume(
     assert tool.main([*argv, "--yes"], ch=ch) == tool.TOUCHED
     assert ch.commands == [STEP_AFTER_SWAP]
     out = capsys.readouterr().out
-    assert "loom.edges lists 2 finished mutation(s)" in out
-    assert "since this run's check before its steps" in out
+    assert (
+        "loom.edges's listing may not name each delete or update it took since the exchange: "
+        "loom.edges lists 2 finished mutation(s)"
+    ) in out
     ran = f"run `ALTER TABLE loom.edges {tool.mutation_body(_ERASED_AGAIN)}`{tool._AGAIN}; "
     late = (
         "`system.mutations` may have dropped a delete or update loom.edges took since the "
-        "exchange time on the swapping run's `swap:` line while this run's steps ran, which ran "
-        "before the rows they brought: run again on loom.edges each one this `next:` line does "
-        f"not name ({tool._QUERY_LOG}){tool._AGAIN}; "
+        "exchange time on the swapping run's `swap:` line, which ran before the rows the "
+        "post-swap copies or the steps brought: run again on loom.edges each one this `next:` "
+        f"line does not name ({tool._QUERY_LOG}){tool._AGAIN}; "
     )
-    assert _next(out).startswith(ran + _moved("edges") + late + "swapped: ")
+    assert _next(out).startswith(ran + late + _moved("edges") + "swapped: ")
+
+
+@pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
+def test_a_cut_live_listing_names_an_old_table_s_delete_only_if_the_live_table_lacks_it(
+    stepped: bool, tmp_path: Path, capsys: Any
+) -> None:
+    """A live table whose listing may be cut may have taken a delete of the old table's it no
+    longer names, as a purge both took after the swap: the run names it to run only if the
+    query log says the live table did not take it, since running an old purge again removes
+    the rows written since. One the old table had not finished, whose rows the steps just
+    brought back from it, is named to run as before, and so is each one while the listing is
+    whole."""
+    if stepped:
+        ch, argv = _swapped_edges(tmp_path)
+        live, flags = "edges", ["--yes", "--history-checked"]
+    else:
+        live = "code_test_facets"
+        argv = ["--table", live, "--settle-s", "0", "--migrations-dir", REBUILD_FIXTURE]
+        ch = _CH(**{live: _table(NEW, 5), f"{live}_pre_rebuild": _table(OLD, 5)})
+        flags = ["--yes"]
+    finished = "(DELETE WHERE org = 'x')"
+    # The old table's merges stop at the exchange: the purge stays unfinished there.
+    ch.t[f"{live}_pre_rebuild"]["mutations"] = [(_ERASED, 0), (finished, 1)]
+    ch.t[live]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
+    ch.keep = 1
+    assert tool.main([*argv, *flags], ch=ch) == tool.TOUCHED
+    out = capsys.readouterr().out
+    unsure = [_RAN, "DELETE WHERE org = 'x'"]
+    if stepped:  # the steps brought back the unfinished purge's rows
+        assert f"1 delete(s) or update(s) reached loom.{live}_pre_rebuild after the" in out
+        unsure = unsure[1:]
+    assert (
+        f"{len(unsure)} delete(s) or update(s) reached loom.{live}_pre_rebuild after the "
+        f"swapping run's last check, and loom.{live}'s listing, which may be cut, does not name"
+    ) in out
+    step = _next(out)
+    named = re.findall(r"run `([^`]+)`", step)
+    assert named == ([f"ALTER TABLE loom.{live} {_RAN}"] if stepped else [])
+    asked = (
+        f"run on loom.{live} each of these it did not take, which its listing may no longer "
+        f"name ({tool._QUERY_LOG}): "
+        + ", ".join(f"`ALTER TABLE loom.{live} {b}`" for b in unsure)
+        + f"{tool._AGAIN}; "
+    )
+    assert asked in step
+    ch.keep = 100  # whole: the listing names each delete the live table took
+    assert tool.main([*argv, *flags], ch=ch) == tool.TOUCHED
+    step = _next(capsys.readouterr().out)
+    assert re.findall(r"run `([^`]+)`", step) == [
+        f"ALTER TABLE loom.{live} {b}" for b in (_RAN, "DELETE WHERE org = 'x'")
+    ]
+    assert "each of these it did not take" not in step
 
 
 def test_an_altered_swapped_table_s_steps_name_the_deletes_they_undid_then_the_checks_by_hand(

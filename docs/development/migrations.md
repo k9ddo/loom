@@ -231,54 +231,56 @@ every row (not FINAL) into `loom.<t>_rebuild` in bounded batches, part by part i
 order, so of two rows of one version the twin keeps the later insert as the live table
 does. It copies the parts written meanwhile, checks the row count under FINAL and the
 newest version of a sample of keys, swaps with `EXCHANGE TABLES`, and keeps the old table
-as `loom.<t>_pre_rebuild` for `--rollback` until `--drop-pre-rebuild`. A run stopped
-after its exchange and before both of its `post-swap delta rows:` lines may leave rows
-written around the exchange in the rollback copy alone: roll it back instead. A run
-interrupted after both lines, before its check, is finished by the same command with
-`--yes`, which makes the check and, with steps, first runs them reading the rollback copy;
-run it before `--drop-pre-rebuild`. Without steps, also run again by hand each delete the
-live table took between the exchange time on the run's `swap:` line and the interruption.
-The check reads from the new layout's metadata time, so it refuses when the two tables
-differ on a column, as after an ALTER that added, dropped or changed one, and, before the
-steps, while `system.mutations` may have dropped a delete the live table took since the
-swap, which the steps would undo. `--history-checked` runs it: after a column difference
-once the old table's deletes are checked by hand from the query log, and with a cut listing
-on the understanding that each live delete its `next:` line does not name is run again by
-hand after it; a listing cut while the steps run stops the run (exit 6) with that step. Another ALTER since the swap moves that time with no column
-difference: the `next:` line names the time the check read from, and one later than the
-exchange time asks for the same check by hand.
-A `--yes` run that exited 6 made the check: run the statements its `next:` line names
-instead.
-`--rollback` copies back the rows of the new layout at or above the old table's newest
-version at its exchange, which its `rollback:` line names. It then copies back each old
-key the new-layout copy holds at a newer version, or the live table lacks: a row written
-after the swap at an older version, as an edge that `memory.move` carries to a new key
-keeps its `created_at` ([upgrades](../operations/upgrades.md#upgrade-procedure)). A
-rollback stopped after its exchange is finished by `--rollback --since <v> --yes` with
-that version. The version is the `ReplacingMergeTree` engine's column, a `version` number
-or a `created_at` time read in seconds. A target that appends columns to the old key keeps
-apart rows the old table merges, so there the check compares both tables by the old key:
-the keys each holds, and the newest version of each. It refuses to swap, keeping the twin,
-when an `ALTER` changed the live table during the copy: exit 6 for one ClickHouse runs as
-a mutation (dropping, renaming or retyping a column, dropping an index, a TTL), exit 3 for
-one that only moves its metadata time (an index, a setting, a column's default or codec).
-An added column fails the copy (exit 1, no swap), or the run exits 3 after the last verify
-pass. A rebuild does not carry an `ALTER` over: restate it in the target statement, then
-rerun with `--restart`. It also refuses a table no migration declares. Most erasures reach
-one of the two tables alone, while an org deletion and a `code_*` purge reach both, so a
-rollback refuses at its first check (exit 3), on a `--since` resume too, or stops at a later
-one (exit 6), while a delete or update that `system.mutations` lists on one is missing from
+as `loom.<t>_pre_rebuild` for `--rollback` until `--drop-pre-rebuild`. A run stopped after
+its exchange and before both of its `post-swap delta rows:` lines may leave rows written
+around the exchange in the rollback copy alone: roll it back instead. A run interrupted
+after both lines, before its check, is finished by the same command with `--yes`, which
+makes the check and, with steps, first runs them reading the rollback copy; run it before
+`--drop-pre-rebuild`. Without steps, also run again by hand each delete the live table
+took between the exchange time on the run's `swap:` line and the interruption. The check
+reads from the new layout's metadata time, so it refuses when the two tables differ on a
+column, as after an ALTER that added, dropped or changed one, and, before the steps, while
+`system.mutations` may have dropped a delete the live table took since the swap, which the
+steps would undo. `--history-checked` runs it: after a column difference once the old
+table's deletes are checked by hand from the query log, and with a cut listing on the
+understanding that each live delete its `next:` line does not name is run again by hand
+after it; a listing cut while the steps run stops the run (exit 6) with that step. With a
+cut listing, on a table with steps or without, a delete the old table took that the live
+table's listing does not name is named to run only if the query log shows the live table
+did not take it, unless the old table had not finished it and the steps brought its rows
+back. Another ALTER since the swap moves that time with no column difference: the `next:`
+line names the time the check read from, and one later than the exchange time asks for the
+same check by hand. A `--yes` run that exited 6 made the check: run the statements its
+`next:` line names instead. `--rollback` copies back the rows of the new layout at or
+above the old table's newest version at its exchange, which its `rollback:` line names. It
+then copies back each old key the new-layout copy holds at a newer version, or the live
+table lacks: a row written after the swap at an older version, as an edge that
+`memory.move` carries to a new key keeps its `created_at`
+([upgrades](../operations/upgrades.md#upgrade-procedure)). A rollback stopped after its
+exchange is finished by `--rollback --since <v> --yes` with that version. The version is
+the `ReplacingMergeTree` engine's column, a `version` number or a `created_at` time read
+in seconds. A target that appends columns to the old key keeps apart rows the old table
+merges, so there the check compares both tables by the old key: the keys each holds, and
+the newest version of each. It refuses to swap, keeping the twin, when an `ALTER` changed
+the live table during the copy: exit 6 for one ClickHouse runs as a mutation (dropping,
+renaming or retyping a column, dropping an index, a TTL), exit 3 for one that only moves
+its metadata time (an index, a setting, a column's default or codec). An added column
+fails the copy (exit 1, no swap), or the run exits 3 after the last verify pass. A rebuild
+does not carry an `ALTER` over: restate it in the target statement, then rerun with
+`--restart`. It also refuses a table no migration declares. Most erasures reach one of the
+two tables alone, while an org deletion and a `code_*` purge reach both, so a rollback
+refuses at its first check (exit 3), on a `--since` resume too, or stops at a later one
+(exit 6), while a delete or update that `system.mutations` lists on one is missing from
 the other or still runs on the new layout, and names the statements to run; one erasure
 saga's delete on both tables reads as one. It refuses too when `system.mutations` may have
 dropped one it needs (a table keeps its last `finished_mutations_to_keep` finished
 mutations, and raising the setting does not bring back one a lower value dropped), until
 `--history-checked` says each delete since the time the swapping run's `swap:` line says
-its checks cover from was checked by hand. A rebuild stops
-after its swap (exit 6) when its old table took a delete after the run's last check that
-the live table did not, or the live table took one from the exchange on, before the
-post-swap copies and steps brought rows from the old table.
-`loom migrate --dry-run --strict` fails while a declared table still holds rows in the old
-layout, so the deploy preflight catches a skipped step.
+its checks cover from was checked by hand. A rebuild stops after its swap (exit 6) when
+its old table took a delete after the run's last check that the live table did not, or the
+live table took one from the exchange on, before the post-swap copies and steps brought
+rows from the old table. `loom migrate --dry-run --strict` fails while a declared table
+still holds rows in the old layout, so the deploy preflight catches a skipped step.
 
 The target keeps the table's columns (so the swap is additive), and its sort key keeps the
 old key's columns, reordered: that key is also what a `ReplacingMergeTree` merges on. The
