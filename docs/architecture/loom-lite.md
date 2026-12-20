@@ -155,6 +155,8 @@ can stop both when it receives Ctrl-C.
     asks for refuses and prints the lines. The option refuses whatever that file or
     Lite's environment holds, so its refusal says to start without it once the lines are
     set.
+  - **An ephemeral start** writes it into the directory it made, for that run alone
+    ([an ephemeral start](#an-ephemeral-start)).
   - **The edit.** It sets each preset key's first line in place, drops a later line for
     it, appends the missing keys, and keeps every other line and its line ending. A
     symlinked `loom.env` is written where it points, owner-only. On Windows the data
@@ -294,8 +296,16 @@ side by side and none meets the Lite on `~/.loom/lite`.
   in the file `LOOM_ENV_FILE` names, or `adoption_telemetry_enabled` in the settings
   file `LOOM_SETTINGS_FILE` names. Every new directory would count as one more
   installation.
-- The start reads the environment and no `loom.env`: a new directory has none.
-  `LOOM_ENV_FILE` names one to read. `LOOM_CHDB_PATH` is not read.
+- The start reads the environment, and a `loom.env` only once the local-LLM preset
+  wrote one into its directory (next bullet). `LOOM_ENV_FILE` names another file to
+  read. `LOOM_CHDB_PATH` is not read.
+- The local-LLM preset applies to that run alone. `--local-llm ollama` writes it into
+  the new directory, and so does `LOOM_LOCAL_MODELS=ollama` with no LLM chosen, since
+  the directory is new at every start. The server reads it there, the banner names it
+  as the settings file, and it goes with the directory. Nothing outside the directory
+  is written: with `LOOM_ENV_FILE` set, the option stops the start with exit 2, as on
+  any start. The start never asks. The ready file holds what it holds on any start;
+  `/v1/health` names the LLM the server runs (`llm_provider`, `llm_model`).
 - `--ephemeral` goes without `--path` and `--restore-cleanup`, so it removes only a
   directory it made, and a service is never ephemeral.
 - The local embedding model stays where every Lite reads it

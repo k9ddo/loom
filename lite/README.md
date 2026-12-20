@@ -99,8 +99,10 @@ def test_a_memory_is_found(loom_url):
 pipe from it. A caller in another language gets the same with `--stop-on-stdin-close`
 and a pipe to Loom's standard input, which stops Loom when the pipe closes.
 
-An ephemeral start reads its settings from the environment, not from a `loom.env`, and
-sends no adoption report unless `LOOM_ADOPTION_TELEMETRY_ENABLED` is set (or
+An ephemeral start reads its settings from the environment. Its directory holds a
+`loom.env` only when `--local-llm ollama`, or `LOOM_LOCAL_MODELS=ollama` with no LLM
+chosen, writes the local-LLM preset there, for that run alone. It sends no adoption
+report unless `LOOM_ADOPTION_TELEMETRY_ENABLED` is set (or
 `adoption_telemetry_enabled`, in a settings file). The embedding
 model stays in `~/.loom/models` (`LOOM_LOCAL_EMBEDDING_MODEL_DIR`), so only the first
 start downloads it.

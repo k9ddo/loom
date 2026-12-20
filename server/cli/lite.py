@@ -1191,8 +1191,11 @@ def _banner(settings: Any, url: str, health: dict[str, Any], *, ephemeral: bool 
     for line in _local_models(live, health):
         print(line)
     data = Path(settings.chdb_path)
-    # A directory made for this start holds no settings file of its own.
-    named = (os.environ.get("LOOM_ENV_FILE") or None) if ephemeral else _env_file(data)
+    named = _env_file(data)
+    # A directory made for this start holds a settings file only once the local-LLM
+    # preset wrote one there.
+    if ephemeral and named == str(data / SETTINGS_FILE) and not Path(named).is_file():
+        named = None
     print(f"\n  Settings:   {named or 'no settings file'} (read at start)")
     if ephemeral:
         print(f"  Data:       {data} (removed when Loom Lite stops)")

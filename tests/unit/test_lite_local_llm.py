@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import builtins
 import contextlib
+import io
 import json
 import os
 import subprocess
@@ -762,6 +763,98 @@ def test_an_ephemeral_start_or_one_that_stops_on_stdin_close_is_never_asked(
     assert code == 0 and len(started) == 2
     assert asked == ([local_llm_preset.OFFER.format(model=MODEL)] if asks else [])
     assert (local_llm_preset.CHOSEN.format(model=MODEL) in capsys.readouterr().out) is asks
+
+
+def _recorded(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[Path, str], list[Any]]:
+    """What Lite writes (path: text), and the settings each child environment is built
+    from, which an ephemeral start removes with its directory."""
+    written: dict[Path, str] = {}
+    loaded: list[Any] = []
+    write, server_env = lite.write_private, lite._server_env
+
+    def record(path: Path, text: str, **kw: Any) -> None:
+        written[Path(path)] = text
+        write(path, text, **kw)
+
+    def env_of(settings: Any, *args: Any, **kw: Any) -> dict[str, str]:
+        loaded.append(settings)
+        return server_env(settings, *args, **kw)
+
+    monkeypatch.setattr(lite, "write_private", record)
+    monkeypatch.setattr(lite, "_server_env", env_of)
+    return written, loaded
+
+
+@pytest.mark.parametrize("how", ["option", "variable"])
+def test_an_ephemeral_start_takes_the_preset_into_its_own_directory_for_that_run(
+    monkeypatch: pytest.MonkeyPatch,
+    data: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    how: str,
+) -> None:
+    """Each ephemeral directory is new, so the option and the variable both write the
+    preset into it; the server reads it there, and it goes with the directory. The
+    ready file holds what it holds on any start."""
+    scratch = _ephemeral(monkeypatch, tmp_path)
+    kept, ready = tmp_path / "kept", tmp_path / "ready.json"
+    written, loaded = _recorded(monkeypatch)
+    env = {"LOOM_CHDB_PATH": str(kept), "HOME": str(tmp_path / "home")}
+    if how == "variable":
+        env["LOOM_LOCAL_MODELS"] = "ollama"
+    (_, server), _, code = _lite(
+        monkeypatch,
+        scratch,
+        health=[None, _UP],
+        env=env,
+        flags=_EPHEMERAL | {"ready_file": str(ready)},
+        local_llm="ollama" if how == "option" else None,
+    )
+    assert code == 0
+    settings_file = scratch / lite.SETTINGS_FILE
+    assert dotenv_values(stream=io.StringIO(written[settings_file])) == LITE_PRESET
+    assert server.env["LOOM_ENV_FILE"] == str(settings_file)
+    assert [(s.llm_provider, s.llm_model) for s in loaded] == [("local", MODEL)]
+    out = capsys.readouterr().out
+    assert f"  Written to {settings_file}\n" in out
+    assert f"Settings:   {settings_file} (read at start)" in out
+    assert f"Data:       {scratch} (removed when Loom Lite stops)" in out
+    assert set(json.loads(written[ready])) == {"pid", "server_pid", "port", "url", "path"}
+    assert json.loads(written[ready])["path"] == str(scratch)
+    # Written for that run alone: nothing outside the directory, which is gone.
+    assert set(written) == {settings_file, scratch / lite.RUNNING_FILE, ready}
+    assert not scratch.exists() and not kept.exists() and not (tmp_path / "home").exists()
+
+
+def test_an_ephemeral_start_with_an_llm_chosen_writes_no_settings_file(
+    monkeypatch: pytest.MonkeyPatch, data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scratch = _ephemeral(monkeypatch, tmp_path)
+    written, _ = _recorded(monkeypatch)
+    env = {"LOOM_LOCAL_MODELS": "ollama", "OPENAI_API_KEY": "sk-mine"}
+    _, _, code = _lite(monkeypatch, scratch, health=[None, _UP], env=env, flags=_EPHEMERAL)
+    assert code == 0 and scratch / lite.SETTINGS_FILE not in written
+    out = capsys.readouterr().out
+    assert "! LOOM_LOCAL_MODELS=ollama writes nothing: the environment" in out
+    assert "Settings:   no settings file (read at start)" in out
+
+
+def test_an_ephemeral_start_never_writes_the_file_loom_env_file_names(
+    monkeypatch: pytest.MonkeyPatch, data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Lite edits only its directory's own file, an ephemeral one's too: the option
+    refuses, and the directory goes."""
+    scratch = _ephemeral(monkeypatch, tmp_path)
+    other = tmp_path / "other.env"
+    other.write_text("LOOM_DEFAULT_NAMESPACE=mine\n")
+    env = {"LOOM_ENV_FILE": str(other)}
+    started, _, code = _lite(
+        monkeypatch, scratch, health=[None, _UP], env=env, flags=_EPHEMERAL, local_llm="ollama"
+    )
+    assert (started, code) == ([], 2)
+    assert other.read_text() == "LOOM_DEFAULT_NAMESPACE=mine\n" and not scratch.exists()
+    err = capsys.readouterr().err
+    assert f"✗ LOOM_ENV_FILE names {other}, and Lite writes the local-LLM preset only into" in err
 
 
 class _Tty:
