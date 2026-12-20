@@ -6,6 +6,8 @@ consolidation brings in a deployment of this one's type and version
 from __future__ import annotations
 
 import argparse
+import shlex
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -157,6 +159,49 @@ def test_a_dry_run_of_a_move_refuses_a_deployment_behind_this_version(
     with pytest.raises(MoveRefused, match="not on this command's Loom version"):
         dm._move(args)
     assert ran == []
+
+
+def test_a_consolidation_refusal_names_the_lite_directory_in_the_lite_move() -> None:
+    """The flags of a Lite directory other than the default go into the move of the one on
+    Loom Lite, the source's or this deployment's, and into no other move."""
+    flags = " --path /data/team"
+    up = rules.shape_refusal(LITE, POSTGRES, flags)
+    assert (
+        up is not None
+        and (
+            "(`clickhouse-loom-lite --move --path /data/team --to-clickhouse URL --to-postgres DSN` "
+            "(`loom lite --move --path /data/team --to-clickhouse URL --to-postgres DSN` with the "
+            "`loom` CLI), run on the source"
+        )
+        in up
+    )
+    down = rules.shape_refusal(CLICKHOUSE, LITE, flags)
+    assert (
+        down is not None
+        and (
+            "first (`clickhouse-loom-lite --move --path /data/team --to-clickhouse URL` (`loom lite "
+            "--move --path /data/team --to-clickhouse URL` with the `loom` CLI);"
+        )
+        in down
+    )
+    assert "--path" not in str(rules.shape_refusal(CLICKHOUSE, POSTGRES, flags))
+
+
+def test_an_import_into_a_lite_directory_names_the_move_of_that_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A server deployment's bundle refuses on Loom Lite with the move of this Lite
+    directory, `--path` naming it when it is not the default."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "storage", "chdb")
+    monkeypatch.setattr(settings, "chdb_path", str(tmp_path / "team lite"))
+    with pytest.raises(TransferRefused) as refused:
+        instance_import.check_source_version(_source())
+    path = shlex.quote(str(tmp_path / "team lite"))
+    assert f"`clickhouse-loom-lite --move --path {path} --to-clickhouse URL` (`loom lite" in str(
+        refused.value
+    )
 
 
 def _source(**changes: Any) -> dict[str, Any]:

@@ -15,14 +15,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from server.identity.domain.deployment_shapes import (
-    CLICKHOUSE,
-    LITE,
-    LITE_COMMAND,
-    POSTGRES,
-    RANK,
-    named,
-)
+from server.core.lite_command import LITE_COMMAND, named
+from server.identity.domain.deployment_shapes import CLICKHOUSE, LITE, POSTGRES, RANK
 
 _NUMBER = re.compile(r"\d+")
 # An absorb into a deployment on ClickHouse and Postgres that names no source Postgres.
@@ -121,10 +115,11 @@ def here_refusal(standings: Sequence[Standing]) -> str | None:
     )
 
 
-def shape_refusal(source: str, here: str) -> str | None:
+def shape_refusal(source: str, here: str, lite_flags: str = "") -> str | None:
     """Why a consolidation refuses a source of another type than this deployment, with the
     move that settles it, or None. Moves go up the ladder alone, so the lower of the two
-    moves to the other's type."""
+    moves to the other's type; `lite_flags`, the `--path` of a Lite directory other than the
+    default, goes into the move of the one on Loom Lite."""
     if source == here:
         return None
     them, us = SHAPE_NAMES.get(source, source), SHAPE_NAMES.get(here, here)
@@ -134,11 +129,20 @@ def shape_refusal(source: str, here: str) -> str | None:
     )
     if RANK.get(source, -1) < RANK[here]:
         return (
-            f"{head}. Move the source to {us} first ({named(MOVES[source, here])}, run on the "
+            f"{head}. Move the source to {us} first ({_move(source, here, lite_flags)}, run on the "
             "source; docs/operations/deployment-moves.md), then bring it in"
         )
     return (
         f"{head}. No move goes back down from {them}: move this deployment to {them} first "
-        f"({named(MOVES[here, source])}; docs/operations/deployment-moves.md), then bring the "
+        f"({_move(here, source, lite_flags)}; docs/operations/deployment-moves.md), then bring the "
         "source in"
     )
+
+
+def _move(lower: str, upper: str, lite_flags: str) -> str:
+    """The command that moves a deployment of type `lower` up to `upper`, named, with
+    `lite_flags` in a Lite one."""
+    command = MOVES[lower, upper]
+    if lower == LITE:
+        command = command.replace(" --move", f" --move{lite_flags}", 1)
+    return named(command)

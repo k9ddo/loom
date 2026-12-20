@@ -369,7 +369,7 @@ async def test_the_orgs_knowledge_reports_land_with_their_words_and_person_keys(
                 (
                     org,
                     str(uuid.uuid4()),
-                    json.dumps(f"wrong \x00 é: {who}"),
+                    json.dumps(f"wrong \x00 é: {who}", ensure_ascii=False),
                     ["m-1"],
                     who,
                     [f"{org}/{who}"],

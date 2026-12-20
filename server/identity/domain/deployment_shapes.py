@@ -14,6 +14,8 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Literal
 
+from server.core.lite_command import LITE_COMMAND
+
 LITE: Literal["lite"] = "lite"
 CLICKHOUSE: Literal["clickhouse"] = "clickhouse"
 POSTGRES: Literal["clickhouse+postgres"] = "clickhouse+postgres"
@@ -21,9 +23,6 @@ Shape = Literal["lite", "clickhouse", "clickhouse+postgres"]
 RANK: dict[str, int] = {LITE: 0, CLICKHOUSE: 1, POSTGRES: 2}
 
 _CH_URL = "https://default@<host>:8443"
-# Loom Lite's own command, which a pipx or uv install of Loom Lite alone puts on PATH:
-# `loom lite` with the `loom` CLI.
-LITE_COMMAND = "clickhouse-loom-lite"
 _PG_DSN = "postgres://<user>@<host>:5432/<database>"
 
 
@@ -32,14 +31,6 @@ class NextMove:
     to_shape: Shape
     what: str
     command: str
-
-
-def named(command: str) -> str:
-    """`command` in backticks, with the `loom` CLI's form beside Loom Lite's own command."""
-    lite = f"{LITE_COMMAND} "
-    if command.startswith(lite):
-        return f"`{command}` (`loom lite {command.removeprefix(lite)}` with the `loom` CLI)"
-    return f"`{command}`"
 
 
 def shape_of(storage: str, authority: str) -> Shape:

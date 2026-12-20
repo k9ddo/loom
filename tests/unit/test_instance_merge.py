@@ -67,13 +67,15 @@ def test_a_lite_directory_is_refused_on_a_server_deployment_before_its_export(
     authority: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A Loom Lite directory merges into another Lite; on a server deployment the merge
-    names the move before it exports anything, as the import would after."""
+    names the move before it exports anything, as the import would after, on the directory
+    it was given."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "storage_authority", authority)
     with pytest.raises(
         merge.MergeRefused,
-        match=r"Move the source to .* first \(`clickhouse-loom-lite --move .*\(`loom lite --move",
+        match=r"first \(`clickhouse-loom-lite --move --path \S+/l --to-clickhouse URL[^`]*` \(`loom "
+        r"lite --move --path \S+/l --to-clickhouse URL[^`]*` with the `loom` CLI\), run on the source",
     ):
         merge.source_of(_parse("--from-lite", "l"))
 

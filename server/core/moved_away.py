@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from server.core.ch_errors import UNKNOWN_TABLE_CODE, error_code
+from server.core.lite_command import LITE_COMMAND, named
 from server.settings import Settings, settings
 
 _MOVED = (
@@ -42,8 +43,7 @@ def lite_flags(path: str) -> str:
 def lite_release(path: str) -> str:
     """The release of the Lite directory `path`: the Lite package's command, which a pipx or
     uv install puts on PATH alone, and the `loom` CLI's."""
-    flags = f"--move --release-source{lite_flags(path)}"
-    return f"`clickhouse-loom-lite {flags}` (`loom lite {flags}` with the `loom` CLI)"
+    return named(f"{LITE_COMMAND} --move --release-source{lite_flags(path)}")
 
 
 def refusal(target: str, moved_at: Any, release: str) -> str:

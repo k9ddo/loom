@@ -21,15 +21,15 @@ up the ladder if its type differs (a deployment on ClickHouse alone moves to Cli
 Postgres; none moves back down). Each command checks it before it copies anything, from
 the migrations each store applied, and names the step that settles a difference:
 
-| Refusal                                                                        | What to do                                                               |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| `the source is on an older Loom version than this deployment`                  | upgrade the source in place to this deployment's release, then run again |
-| `the source runs a newer Loom version than this deployment`                    | upgrade this deployment first                                            |
-| `the source runs on ClickHouse and this deployment on ClickHouse and Postgres` | move the source with `loom deployment move --to-postgres`, run on it     |
-| `the source runs on ClickHouse and Postgres and this deployment on ClickHouse` | move this deployment with `loom deployment move --to-postgres`           |
-| `the source runs on Loom Lite`                                                 | move it with `loom lite --move`, then bring it in                        |
-| `this deployment on Loom Lite` (a server deployment as the source)             | move this installation with `loom lite --move`, then bring the source in |
-| `runs Loom X and this deployment Loom Y` (a merge `--from` a URL)              | upgrade the older one, then merge                                        |
+| Refusal                                                                        | What to do                                                                                                                   |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `the source is on an older Loom version than this deployment`                  | upgrade the source in place to this deployment's release, then run again                                                     |
+| `the source runs a newer Loom version than this deployment`                    | upgrade this deployment first                                                                                                |
+| `the source runs on ClickHouse and this deployment on ClickHouse and Postgres` | move the source with `loom deployment move --to-postgres`, run on it                                                         |
+| `the source runs on ClickHouse and Postgres and this deployment on ClickHouse` | move this deployment with `loom deployment move --to-postgres`                                                               |
+| `the source runs on Loom Lite`                                                 | move it with `clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI), then bring it in                        |
+| `this deployment on Loom Lite` (a server deployment as the source)             | move this installation with `clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI), then bring the source in |
+| `runs Loom X and this deployment Loom Y` (a merge `--from` a URL)              | upgrade the older one, then merge                                                                                            |
 
 ## Merge another installation in one command
 
@@ -42,10 +42,10 @@ removes the bundle, which holds password hashes, and the map it wrote.
 
 | Source                                      | Flags                               | Exported by                                                                                                                                                       |
 | ------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A Loom Lite data directory, Lite stopped    | `--from-lite PATH`                  | `loom lite --export`, under Lite's settings file and key, after this release's migrations                                                                         |
+| A Loom Lite data directory, Lite stopped    | `--from-lite PATH`                  | `clickhouse-loom-lite --export` (`loom lite --export` with the `loom` CLI), under Lite's settings file and key, after this release's migrations                   |
 | A deployment whose stores this host reaches | `--from-env FILE`                   | `loom instance export`, under the settings in `FILE` alone                                                                                                        |
 | A running deployment                        | `--from URL --from-token-file FILE` | its servers (`instance.export`), for a token that wields `platform_admin` there: the bundle is downloaded, checked against its SHA-256, and deleted on the source |
-| A bundle exported elsewhere                 | `--from-bundle DIR`                 | `loom instance export`, or `loom lite --export --out DIR` on the machine that runs Lite                                                                           |
+| A bundle exported elsewhere                 | `--from-bundle DIR`                 | `loom instance export`, or `clickhouse-loom-lite --export --out DIR` on the machine that runs Lite                                                                |
 
 ```bash
 # Another deployment's orgs, exported by its servers, land as the org acme-b.
@@ -76,7 +76,7 @@ to that deployment's type.
   compares their release with this one's before it asks them to export. `--from-env`
   exports with this release's code, from stores this release's migrations already ran on.
   A Lite directory merges into another Loom Lite; into a server deployment it moves first
-  (`loom lite --move`).
+  with `clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI).
 - **The review.** `--apply` refuses a work directory whose dry run fetched from another
   source, or selected other orgs or another map, and the import refuses a plan whose
   digest changed since. A dry run fetches the bundle again, replacing the one it kept;
@@ -210,9 +210,10 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
 - **The audit trail.** Each copied audit row keeps its time and hash; this deployment's
   audit verifier reports the windows they land in as late inserts, not as tampering.
 
-A team on Loom Lite moves its directory onto a ClickHouse first (`loom lite --move`), into
-an empty database this deployment's ClickHouse holds or one of its own, then is absorbed
-from there.
+A team on Loom Lite moves its directory onto a ClickHouse first with
+`clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI), into an empty
+database this deployment's ClickHouse holds or one of its own, then is absorbed from
+there.
 
 ## What moves
 

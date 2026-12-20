@@ -1122,9 +1122,10 @@ when that colour has no workers container does the rolled-forward one keep runni
 
 ## Moving a deployment
 
-To move a deployment onto other stores (Loom Lite onto a server, a self-managed ClickHouse
-onto ClickHouse Cloud, ClickHouse onto ClickHouse and Postgres, or both stores onto managed
-services), run `loom deployment move`, which copies and verifies every row
+To move a deployment onto other stores (a self-managed ClickHouse onto ClickHouse Cloud,
+ClickHouse onto ClickHouse and Postgres, or both stores onto managed services), run
+`loom deployment move`; Loom Lite moves onto a server with
+`clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI). Each copies and verifies every row
 ([moving a deployment to other stores](deployment-moves.md)). The rest of this section is
 what a deployment needs beside its stores.
 
@@ -1221,10 +1222,10 @@ local embedding model in `~/.loom/models` does not: a start fetches it again.
 
 A directory copy is Lite's whole-state backup; the ClickHouse methods
 [above](#choosing-a-backup) need a server. `namespace.snapshot` copies one namespace
-through the API, `loom lite --move`, run with Lite stopped, moves the whole of it onto a
-ClickHouse server ([moving a deployment](deployment-moves.md)), and `loom lite --export`
-writes its orgs into a bundle that another Loom Lite merges in
-([moving orgs](consolidation.md)).
+through the API, `clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI),
+run with Lite stopped, moves the whole of it onto a ClickHouse server
+([moving a deployment](deployment-moves.md)), and `clickhouse-loom-lite --export` writes
+its orgs into a bundle that another Loom Lite merges in ([moving orgs](consolidation.md)).
 
 ### Restoring Lite
 
