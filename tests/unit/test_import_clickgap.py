@@ -552,7 +552,7 @@ def test_a_run_builds_its_embedder_once_the_saved_configuration_s_key_is_loaded(
 def test_a_dry_run_without_the_embedder_s_key_reports_it_unreachable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A dry run connects to nothing and loads no saved configuration: an embedder whose
+    """A dry run reads no Loom store and loads no saved configuration: an embedder whose
     key is missing is printed as one that does not answer, and the report ends. Fails with
     the embedder built outside the probe: the dry run then raises `EmbedderKeyMissing`,
     which the CLI answers with exit 2, before its report."""
@@ -586,8 +586,6 @@ def test_a_run_with_a_held_lesson_exits_1_with_the_count_and_writes_nothing(
     lessons a required regression suite of the destination holds, when a run with no
     held lesson is stopped too, or when the suites are read before the command connected
     and verified its stores."""
-    import json
-
     import server.core.ch as ch_mod
     from server.cli import import_clickgap as cli
     from server.core.hashing import sha256_value

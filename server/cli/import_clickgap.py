@@ -267,7 +267,7 @@ async def _clickgap_dry_run_report(
     entities_by_lesson: dict[int, list[tuple[str, str]]],
 ) -> None:
     """--dry-run: print the kind/TTL crosstab, parse checks and category/entity
-    counts, and probe the environment's embedder: a dry run connects to nothing, so no
+    counts, and probe the environment's embedder: a dry run reads no Loom store, so no
     configuration saved in Settings → Models & keys is loaded. Writes nothing."""
     from server.embedding import get_embedder
     from server.settings import settings
