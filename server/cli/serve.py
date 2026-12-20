@@ -295,8 +295,8 @@ def _add_serve_and_migrate_parsers(sub: Any) -> None:
         "--export",
         action="store_true",
         help="With Lite stopped: write its orgs into a bundle directory (--out) for `loom "
-        "instance merge --from-bundle` or `loom instance import` on another deployment, "
-        "under Lite's settings and key; serves nothing",
+        "instance merge --from-bundle` or `loom instance import` on another Loom Lite, "
+        "under Lite's settings and key; serves nothing. To reach a server, use --move",
     )
     p_lite.add_argument("--out", metavar="DIR", help="With --export: a new or empty directory")
     p_lite.add_argument(

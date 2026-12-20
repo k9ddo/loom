@@ -62030,7 +62030,7 @@
        "nargs": 0,
        "type": null,
        "required": false,
-       "help": "With Lite stopped: write its orgs into a bundle directory (--out) for `loom instance merge --from-bundle` or `loom instance import` on another deployment, under Lite's settings and key; serves nothing",
+       "help": "With Lite stopped: write its orgs into a bundle directory (--out) for `loom instance merge --from-bundle` or `loom instance import` on another Loom Lite, under Lite's settings and key; serves nothing. To reach a server, use --move",
        "metavar": null
       },
       {

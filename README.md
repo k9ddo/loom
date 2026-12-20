@@ -264,7 +264,8 @@ Results are specific to the tested workloads.
 
 - **Solo, no Docker (Loom Lite):** single-process local server backed by embedded chDB and
   embedded Keeper (`npx @clickhouse/loom-lite` or `clickhouse-loom-lite`), bound to `127.0.0.1` with data in
-  `~/.loom/lite`. Move it whole onto a ClickHouse server later with `loom lite --move`
+  `~/.loom/lite`. Move it whole onto a ClickHouse server later with
+  `clickhouse-loom-lite --move` (`loom lite --move` with the `loom` CLI)
   ([moving to the full server](./docs/use-cases/loom-lite.md#moving-to-the-full-server)).
 - **Personal use with Docker (default full server):** no login, localhost-only access and a
   `dev/local` namespace. One person can connect multiple agents, with compiler-tier code

@@ -23,23 +23,14 @@ From a checkout, `loom lite` needs chdb-core at or above the release `server.cor
 
 The operations, store modules, migrations and workers are the full server's. Lite changes the transport, not the statements, and MCP clients connect over HTTP and MCP as they do to that server. The analyst SQL operation is the exception: chDB runs every statement as its one user, so `insights.query` answers `ANALYSIS_UNAVAILABLE`.
 
-A team runs the full server, with Docker or on Kubernetes. With `LOOM_STORAGE=chdb` the settings refuse a Postgres memory authority, a cell, and a replica count above 1. Live memories, and documents with their originals, move while this daemon is stopped. Run the export under this directory's settings:
+A team runs the full server, with Docker or on Kubernetes. With `LOOM_STORAGE=chdb` the settings refuse a Postgres memory authority, a cell, and a replica count above 1. Stop this daemon, then move its whole directory onto a ClickHouse server, every row with it, the code index included. The move is a dry run until `--apply`, and `--to-postgres DSN` moves straight to ClickHouse with the Postgres memory authority:
 
 ```bash
-export LOOM_STORAGE=chdb
-export LOOM_CHDB_PATH=~/.loom/lite
-export LOOM_ENV_FILE=~/.loom/lite/loom.env
-loom instance export --org <org> --out ./loom-bundle
+LOOM_MOVE_CH_PASSWORD=... \
+  loom lite --move --to-clickhouse https://default@abc123.us-east-1.aws.clickhouse.cloud --apply
 ```
 
-Repeat `--org` for another org. `--namespace` exports that memory namespace, and the accounts that own it or hold grants on it, instead of every memory namespace of the org. On the full server the import prints a plan and writes nothing until `--apply` and `--expect-plan` name the digest that plan printed:
-
-```bash
-loom instance import --bundle ./loom-bundle
-loom instance import --bundle ./loom-bundle --apply --expect-plan <digest>
-```
-
-The code index stays behind. Register the repositories the manifest lists, and the full server indexes them again. [Moving orgs](../operations/consolidation.md) lists everything else the bundle leaves behind. [Deployment](../operations/deployment.md) and [Kubernetes](../operations/kubernetes.md) are the team server.
+At the end it prints the settings that start Loom on the target in place of this daemon's ([moving a deployment](../operations/deployment-moves.md#loom-lite-to-a-clickhouse-server)). A bundle from `--export` imports only into another Loom Lite: to join a team server, move onto its type first, then merge the moved deployment in there ([moving orgs](../operations/consolidation.md)). [Deployment](../operations/deployment.md) and [Kubernetes](../operations/kubernetes.md) are the team server.
 
 Point each coding client at this daemon. A single-user server on this machine takes the call with no token. The link states are in [memory linked to code](../use-cases/memory-linked-to-code.md).
 

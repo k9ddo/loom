@@ -201,8 +201,12 @@ async def test_with_auth_on_a_token_that_does_not_wield_platform_admin_is_refuse
     ],
 )
 def test_loom_lite_takes_each_mode_s_flags_only_with_that_mode(
-    argv: list[str], said: str, capsys: pytest.CaptureFixture[str]
+    argv: list[str], said: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from server.cli import lite
+
+    # A mode that got past its refusal would run on the real data directory.
+    monkeypatch.setattr(lite, "_under_lite", lambda *a: pytest.fail("a mode ran"))
     args = _parser().parse_args(argv)
     assert args.func(args) == 2
     assert said in capsys.readouterr().err

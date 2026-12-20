@@ -558,7 +558,8 @@ def move(args: argparse.Namespace) -> int:
 def export(args: argparse.Namespace) -> int:
     """`loom lite --export`: write a stopped Lite's orgs (its own by default) into a bundle
     directory, for `loom instance merge --from-bundle` or `loom instance import` on another
-    deployment (docs/operations/consolidation.md). This release's migrations apply first,
+    Loom Lite: a bundle imports only into a deployment of its own type
+    (docs/operations/consolidation.md). This release's migrations apply first,
     as its next start would apply them; nothing else in the directory changes."""
     if not args.out:
         print("✗ loom lite --export needs --out DIR", file=sys.stderr)

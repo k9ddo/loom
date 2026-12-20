@@ -23,9 +23,9 @@ from server.cli._paths import write_private
 _UNIT = "loom-lite.service"
 _TIMEOUT = int(lite._STOP_S) + 5
 _MANUAL = "Run clickhouse-loom-lite in a terminal to serve in the foreground."
-# `loom lite` flags of a start in the foreground, or of a run that starts nothing (a
-# restore cleanup, a move, an export): a service runs none of them. By argparse name.
-_FOREGROUND_FLAGS = {
+# The `loom lite` flags a service refuses, by argparse name: those of a start in the
+# foreground, and those of a run that serves nothing (a restore cleanup, a move, an export).
+_SERVICE_REFUSES = {
     "open": "--open",
     "apply": "--apply",
     "restore_cleanup": "--restore-cleanup",
@@ -375,7 +375,7 @@ def _manage(manager: _Manager, args: argparse.Namespace) -> int | _Config:
 
 def run(args: argparse.Namespace) -> int:
     lite._configure_output()
-    given = [flag for name, flag in _FOREGROUND_FLAGS.items() if getattr(args, name)]
+    given = [flag for name, flag in _SERVICE_REFUSES.items() if getattr(args, name)]
     if given:
         print(f"Run service without {', '.join(given)}", file=sys.stderr)
         return 2
