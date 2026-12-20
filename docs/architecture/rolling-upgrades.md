@@ -11767,6 +11767,7 @@ in ClickHouse as before.
      `tests/unit/test_policy_check_unjudged_ops.py` and
      `frontend/src/views/admin/Policies.test.tsx` check N's side; the mixed-version gate
 555. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+557. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `306_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
      Postgres migration `131_absorb_copies.sql`; the transfer kind `absorb`; the op
