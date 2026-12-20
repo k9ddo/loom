@@ -64,8 +64,6 @@ from server.core.schema.vector_codec_ddl import (
 
 TWIN_SUFFIX = "_rebuild"
 PRE_SUFFIX = "_pre_rebuild"  # the old table after the tool's swap, kept for rollback
-
-
 TOOL = "scripts/ops/table_rebuild.py"
 
 _DIRECTIVE_RE = re.compile(

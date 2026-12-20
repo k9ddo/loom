@@ -439,12 +439,13 @@ def tied_keys_sql(src: str, version: str, key: list[str]) -> str:
     )
 
 
-def tied_failure(table: str, n: int) -> str:
-    """The gate's message for keys with more than one row at their newest version. Pure."""
+def tied_failure(table: str, n: int, db: str) -> str:
+    """The gate's message for keys with more than one row at their newest version, its
+    statement naming `db` (`statement_db`). Pure."""
     return (
         f"GATE FAILED: {n} key(s) of loom.{table} hold more than one row at their newest "
         "version, and FINAL can keep a different one of them in the twin; no swap. Inside the "
-        f"window run OPTIMIZE TABLE {tr.statement_db()}.{table} FINAL, then rerun with --restart"
+        f"window run OPTIMIZE TABLE {db}.{table} FINAL, then rerun with --restart"
     )
 
 
@@ -1154,7 +1155,7 @@ class VectorRebuild:
         if not (mismatched or source_only):
             return ""
         if version and (n := int(self.q(tied_keys_sql(self.t, version, key))[0][0])):
-            return tied_failure(self.t, n)
+            return tied_failure(self.t, n, tr.statement_db())
         return why
 
     def drain(self, engine: str) -> None:
