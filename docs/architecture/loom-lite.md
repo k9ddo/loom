@@ -133,11 +133,12 @@ can stop both when it receives Ctrl-C.
     chooses its provider. A directory Lite has served can hold an LLM saved in Models &
     keys, which its store keeps and a start does not read. Once written, the preset
     chooses one, so a repeated start keeps the file's edits and the model it names. When
-    the variable writes nothing, the start says so, unless the settings file Lite reads
-    chooses the local provider, as the preset written there does. A local provider
-    chosen in the environment alone is said too: it runs without the preset's other
-    lines. The note names the option, or, with `LOOM_ENV_FILE` naming another file or
-    empty, that setting.
+    the variable writes nothing, the start says so, unless the local provider runs
+    with the preset's lines: the settings file Lite reads chooses it, as the preset
+    written there does, or the environment sets every preset key, where Lite says to
+    set them when `LOOM_ENV_FILE` is empty. A bare `LOOM_LLM_PROVIDER=local` in the
+    environment is said: it runs without the preset's other lines. The note names the
+    option, or, with `LOOM_ENV_FILE` naming another file or empty, that setting.
   - **The question.** With neither the option nor the variable, that first start asks,
     on a terminal, while Ollama answers `http://localhost:11434/api/version` and Lite
     reads the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A

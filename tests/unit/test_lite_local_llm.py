@@ -514,6 +514,27 @@ def test_a_local_provider_only_the_environment_chooses_is_said(
     assert "writes nothing" not in capsys.readouterr().out
 
 
+def test_the_whole_preset_in_lites_environment_is_not_said(
+    monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every preset key in Lite's environment, which wins over loom.env, runs the local
+    provider with the preset's lines, a model and timeout edited there included, so
+    LOOM_LOCAL_MODELS=ollama writes nothing and says nothing, on a new directory and on a
+    served one. Fails when the note is quiet only once loom.env chooses the local
+    provider."""
+    edited = {**LITE_PRESET, "LOOM_LLM_MODEL": "qwen3:8b", "LOOM_LLM_REQUEST_TIMEOUT_S": "900"}
+    env = {**edited, "LOOM_LOCAL_MODELS": "ollama"}
+    for served in (False, True):
+        if served:
+            (data / "metadata").mkdir()
+        started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
+        assert code == 0 and len(started) == 2
+        assert not (data / lite.SETTINGS_FILE).exists()
+        assert "writes nothing" not in capsys.readouterr().out
+    loaded = Settings(_env_file=None, storage="chdb")  # type: ignore[call-arg]
+    assert (loaded.llm_provider, loaded.llm_model) == ("local", "qwen3:8b")
+
+
 @pytest.mark.parametrize(
     ("shell", "before", "said"),
     [
@@ -1086,8 +1107,12 @@ def test_a_settings_file_lite_does_not_own_is_never_written(
     assert (started, code) == ([], 2)
     err = capsys.readouterr().err
     assert f"or set these lines {there} and start without the `--local-llm` option:\n" in err
+    # With LOOM_LOCAL_MODELS=ollama, which the SDK sets at every start, it says nothing:
+    # the lines it would write are there.
+    env["LOOM_LOCAL_MODELS"] = "ollama"
     started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
     assert (len(started), code) == (2, 0)
+    assert "writes nothing" not in capsys.readouterr().out
     read = started[-1].env["LOOM_ENV_FILE"] or None
     loaded = Settings(_env_file=read, storage="chdb")  # type: ignore[call-arg]
     assert (loaded.llm_provider, loaded.llm_model) == ("local", MODEL)

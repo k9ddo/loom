@@ -563,12 +563,13 @@ start does not read, so there the variable and `local_llm` write nothing. When t
 write nothing, Lite prints a line naming the `--local-llm ollama` option, or
 `LOOM_ENV_FILE` when that names another file or is empty (in `lite.log` for a Lite the
 SDK starts), unless the settings file Lite reads chooses the local provider, as the
-preset written there does. A `LOOM_LLM_PROVIDER=local` in the environment alone gets
-the line too, since that provider then runs without the preset's other lines. Since
-Lite's environment wins over `loom.env`, a `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` set
-there to another LLM stops a start given the option with exit 2, and the variable
-writes nothing; both then name that variable to unset, and the variable's note says to
-start with the option after, or names `LOOM_ENV_FILE` as above.
+preset written there does, or Lite's environment sets every line of the preset, where
+Lite says to set them when `LOOM_ENV_FILE` is empty. A `LOOM_LLM_PROVIDER=local` in the
+environment without the other lines gets the line, since that provider then runs
+without them. Since Lite's environment wins over `loom.env`, a `LOOM_LLM_PROVIDER` or
+`LOOM_LLM_MODEL` set there to another LLM stops a start given the option with exit 2,
+and the variable writes nothing; both then name that variable to unset, and the
+variable's note says to start with the option after, or names `LOOM_ENV_FILE` as above.
 
 With neither the option nor the variable, the first start of a new data directory run
 from a terminal asks when Ollama answers on `localhost:11434`, no LLM is chosen and Lite
