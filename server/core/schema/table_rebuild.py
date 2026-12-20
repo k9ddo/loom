@@ -645,14 +645,11 @@ def guidance(
     if pre:
         # The copies back bring the rows written to the new layout since the swap: until
         # they ran, dropping the copy would lose those rows. Only an org deletion, and for a
-        # `code_*` table a namespace purge, reach the copy, so a copy back after any other
-        # erasure brings back what it removed.
+        # `code_*` table a namespace purge, reach the copy, so after any other erasure the
+        # resume finds the delete on one table alone, refuses and names what to run.
         alone = f"rows written to the new layout since the swap may be only in {pr}"
         v = "<v>" if since is None else since
-        resume = (
-            f"`{run} --rollback --since {v}{rollback_flags} --yes`, before an erasure runs, whose "
-            "rows it would bring back"
-        )
+        resume = f"`{run} --rollback --since {v}{rollback_flags} --yes`, before an erasure runs"
         if rolled_back is False:
             return (
                 f"the rollback stopped before `ROLLED BACK:`: {alone}. Finish it with "

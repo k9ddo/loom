@@ -159,7 +159,8 @@ resume its `next:` line names keeps it. Its first check refuses
 statements to run (once it has exchanged, a delete on the old table again too,
 for the rows a copy back wrote after it), the wait on the new layout, and the
 same command again, with `--since` once it has exchanged. A lightweight update
-shows only as a patch part the live table gains after the exchange. A
+shows only as a patch part the live table gains after the run starts, so a
+resume does not see one from before it started. A
 rollback whose `SYSTEM START MERGES` failed copies back and exits 7: a delete
 the old table took while its merges were stopped runs only once they start, so
 a later stop's `next:` line names that start first.
