@@ -734,13 +734,24 @@ Upgrading to the first release after 1.4 does not roll: it is
    `memory.move` carries to a new key keeps its `created_at`. It reads both tables for
    that, and logs `ROLLED BACK:` only when no such key is left. A row written after the
    swap below that version and at exactly the version the live table holds for its old key
-   stays in the copy. An erasure reaches one of the two tables alone, so before its
-   exchange, before each copy and after its last read the rollback checks that each delete
-   or update `system.mutations` lists on one table since the new layout was created ran on
-   the other too, and that none still runs on the new layout. Otherwise it refuses before
-   the exchange (exit 3) or stops after it (exit 6), and its `next:` line names the
-   `ALTER TABLE` statements to run, the wait for them to finish and the command to run
-   then.
+   stays in the copy. Most erasures reach one of the two tables alone, while an org
+   deletion and a `code_*` namespace purge reach both, so before its exchange, before each
+   copy and after its last read the rollback checks that each delete or update
+   `system.mutations` lists on one table ran on the other too, and that none still runs on
+   the new layout. On the old table it reads those since the new layout's metadata time:
+   its creation, or a later `ALTER` of it (an index, a setting, a TTL), which leaves a
+   delete on the old table before that `ALTER` uncompared. A table keeps its last
+   `finished_mutations_to_keep` finished mutations (100 by default), so the rollback
+   refuses once the new layout lists that many, or the old table that many since: then
+   compare the two tables by hand, or restore a backup taken before the upgrade.
+   Otherwise its first check refuses (exit 3), on a `--since` resume too, and a later one
+   stops it (exit 6). Its `next:` line names the `ALTER TABLE` statements to run (once it
+   has exchanged, a delete on the live table again too, for the rows a copy back wrote
+   after it), the wait for the new layout's mutations, and the command to run then. A
+   statement on the old layout's copy is accepted while its merges are stopped and runs
+   once the rollback starts them; when its `could not start merges` line shows, run the
+   `SYSTEM START MERGES` it names. A delete run again removes every row its condition
+   matches then, so run it before the application writes to that scope again.
 
    A deployment of the Postgres authority moving to a build that keeps
    knowledge document heads in Postgres unsets `LOOM_RETENTION_DOCUMENTS_DAYS` now, by

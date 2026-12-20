@@ -19,7 +19,8 @@ and stops. The steps of a rebuild:
 0. Preflight: the server answers, the table is a ReplacingMergeTree with a
    version column (the target's engine argument: a `version` number or a
    `created_at` time, read as an integer), its disks have room for a second
-   copy, and no earlier run's twin or rollback copy is in the way.
+   copy, no earlier run's twin or rollback copy is in the way, and no mutation
+   of the table is unfinished, checked after the run reads the time step 5 uses.
 1. Create the twin `loom.<t>_rebuild` from the target statement and check it
    has exactly the live table's columns. The twin is the run's lock: a plain
    CREATE fails when another run made one, and the swap checks the twin is
@@ -43,7 +44,7 @@ and stops. The steps of a rebuild:
    is skipped as in flight, a version in seconds counting the pass's own second,
    and a mismatch gets another delta pass before it fails the run.
 5. Refuse to swap when a mutation (an erasure purge) or a lightweight update
-   touched the live table after the copy started: the twin may hold rows it
+   touched the live table since that time: the twin may hold rows it
    removed; an `ALTER` that ClickHouse runs as a mutation (dropping, renaming
    or retyping a column, dropping an index, a TTL) is refused here too. Rerun with
    `--restart`, after restating a schema `ALTER` in the migration's target.
@@ -83,15 +84,22 @@ the live table lacks: a row written since at an older version, as an edge that
 `memory.move` carries to a new key keeps its `created_at`. It logs
 `ROLLED BACK:` once no such key is left. A rollback stopped after its exchange
 is finished by `--rollback --since <v> --yes`, which copies from that version
-again without exchanging. An erasure reaches one of the two tables alone (an
-org deletion, and for a `code_*` table a namespace purge, reach both), so
-before its exchange, before each copy and after its last read the rollback
-checks that each delete or update `system.mutations` lists on one table since
-the new layout was created ran on the other too, and that none still runs on
-the new layout. It refuses before its exchange (exit 3) and stops after it
-(exit 6), its `next:` line naming the statements to run and the wait before the
-same command again, with `--since` once it has exchanged. A lightweight update
-shows only as a patch part the live table gains after the exchange.
+again without exchanging. Most erasures reach one of the two tables alone, an
+org deletion and a `code_*` namespace purge both, so before its exchange,
+before each copy and after its last read the rollback checks that each delete
+or update `system.mutations` lists on one table ran on the other too, and that
+none still runs on the new layout. It reads every one on the new layout, and
+on the old table those since the new layout's metadata time: its creation,
+from which step 5 stops the swap for a mutation the twin did not see, or a
+later `ALTER` of it, which leaves a delete on the old table before that
+`ALTER` uncompared. A table keeps its last `finished_mutations_to_keep`
+finished mutations, so it refuses when one it needs may have dropped out. Its
+first check refuses (exit 3) and a later one stops it (exit 6), its `next:`
+line naming the statements to run (once it has exchanged, a delete on the old
+table again too, for the rows a copy back wrote after it), the wait on the new
+layout, and the same command again, with `--since` once it has exchanged. A
+lightweight update shows only as a patch part the live table gains after the
+exchange.
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
 long enough. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or `--abort-file`) stops
 the run between batches before the swap; the twin is left for inspection and
@@ -227,20 +235,24 @@ def newer_sql(live: str, copy: str, key: list[str], version: str) -> str:
     )
 
 
-# A replica's clock behind the one `now()` was read on, as the vector codec tool allows.
-CLOCK_SKEW_MARGIN_S = 60
 _LIGHTWEIGHT_DELETE = "UPDATE _row_exists = 0 WHERE "
+# The tautology an erasure step adds to its WHERE to find its own mutation again
+# (`server/erasure/store/mutations.py`), a tag of its own on each table.
+_ERASURE_TAG = re.compile(r" AND \('erasure:[^']*' = 'erasure:[^']*'\)")
 
 
 def mutation_body(command: str) -> str:
     """What follows `ALTER TABLE loom.<t>` to do what a mutation did, from its `command` in
-    `system.mutations`, which writes it in parentheses; a lightweight delete there reads
-    `UPDATE _row_exists = 0 WHERE <c>` and is given as `DELETE WHERE <c>`, which runs while
-    a table's merges are stopped. '' for a mutation that neither deletes nor updates rows,
-    such as an index's materialization. Pure."""
+    `system.mutations`, which writes it in parentheses, without the tag an erasure step adds:
+    the same delete on two tables reads the same. A lightweight delete reads
+    `UPDATE _row_exists = 0 WHERE <c>` there and is given as `DELETE WHERE <c>`, which a
+    table takes while its merges are stopped and applies once they start. '' for a
+    mutation that neither deletes nor updates rows, such as an index's materialization.
+    Pure."""
     body = command.strip()
     if body.startswith("(") and body.endswith(")"):
         body = body[1:-1].strip()
+    body = _ERASURE_TAG.sub("", body)
     if body.startswith(_LIGHTWEIGHT_DELETE):
         return "DELETE WHERE " + body[len(_LIGHTWEIGHT_DELETE) :]
     return body if body.startswith(("DELETE WHERE ", "UPDATE ")) else ""
@@ -443,11 +455,10 @@ class Rebuild:
 
     def data_mutations(self, name: str, after: Any = None) -> list[tuple[str, bool]]:
         """(body, done) of each mutation of `loom.<name>` that deletes or updates rows
-        (`mutation_body`), oldest first: every one, or with `after` those created from
-        `CLOCK_SKEW_MARGIN_S` before it."""
+        (`mutation_body`), oldest first: every one, or with `after` those created since."""
         cond, params = "", {"t": name}
         if after is not None:
-            cond = f" AND create_time >= {{s:DateTime}} - toIntervalSecond({CLOCK_SKEW_MARGIN_S})"
+            cond = " AND create_time >= {s:DateTime}"
             params["s"] = after
         rows = self.q(
             "SELECT command, is_done FROM system.mutations WHERE database = currentDatabase() "
@@ -456,18 +467,59 @@ class Rebuild:
         )
         return [(b, bool(done)) for c, done in rows if (b := mutation_body(str(c)))]
 
-    def copy_refusal(self, new: str, old: str, patches: set[str] | None, since: int) -> str:
+    def history_cut(self, name: str, after: Any = None) -> str:
+        """Why `system.mutations` may no longer list a mutation of `loom.<name>` the
+        comparison needs, or ''. It keeps a table's last `finished_mutations_to_keep`
+        finished mutations (the table's setting, else the server's), dropping the oldest
+        first: listing that many, it may have dropped one; with `after`, only one created
+        from then on counts, so one kept from before it shows none did."""
+        engine, default = self.q(
+            "SELECT engine_full, (SELECT value FROM system.merge_tree_settings "
+            "WHERE name = 'finished_mutations_to_keep') FROM system.tables "
+            "WHERE database = currentDatabase() AND name = {t:String}",
+            t=name,
+        )[0]
+        own = re.search(r"\bfinished_mutations_to_keep\s*=\s*(\d+)", str(engine))
+        keep = int(own.group(1) if own else default)
+        older = "is_done AND create_time < {s:DateTime}" if after is not None else "0"
+        done, kept_older = self.q(
+            f"SELECT countIf(is_done), countIf({older}) FROM system.mutations "
+            "WHERE database = currentDatabase() AND table = {t:String}",
+            t=name,
+            **({"s": after} if after is not None else {}),
+        )[0]
+        if int(done) < keep or int(kept_older):
+            return ""
+        return (
+            f"loom.{name} lists {done} finished mutation(s) and `system.mutations` keeps its "
+            f"last {keep} (`finished_mutations_to_keep`): a delete it took may no longer show"
+        )
+
+    def copy_refusal(
+        self, new: str, old: str, since: int, exchanged: bool, patches: set[str] | None = None
+    ) -> str:
         """Why a copy back from `loom.<new>`, the new layout, into `loom.<old>`, the old one,
-        would undo a delete or an update, or ''; sets the next step. An erasure reaches one
-        of the two tables alone, an org deletion both (rule 481), so each delete or update
-        that ran on one since the new layout was created (on the old table, from a clock-skew
-        margin before) must have run on the other too, matched by its text in
-        `system.mutations`. One still running on the new layout leaves its rows readable
-        until it is done. With `patches`, the old table's patch parts at the exchange, a new
-        one is a lightweight update since, which `system.mutations` does not list."""
+        would undo a delete or an update, or ''; sets the next step. Most erasures reach one
+        of the two tables alone, an org deletion and a `code_*` namespace purge both (rule
+        481), so each delete or update that ran on one must have run on the other too,
+        matched by its text in `system.mutations`: on the new layout every one, on the old
+        table those since the new layout's metadata time, its creation (the forward run
+        stops its swap for one it did not see from then on) or a later ALTER of it. One
+        still running on the new layout leaves its rows readable until it is done. Once
+        `exchanged`, a copy back may have written rows back after a delete on the old
+        table, so that delete runs there again too. With `patches`, the old table's patch
+        parts at the exchange, a new one is a lightweight update since, which
+        `system.mutations` does not list."""
         row = self.table_row(new)
+        bound = row[2] if row else None
+        if why := self.history_cut(new) or self.history_cut(old, bound):
+            self.next_step = (
+                f"compare loom.{new} with loom.{old} by hand, or restore a backup taken before "
+                "the upgrade: the tool cannot show that a copy back undoes no delete"
+            )
+            return why
         on_new = self.data_mutations(new)
-        on_old = self.data_mutations(old, row[2] if row else None)
+        on_old = self.data_mutations(old, bound)
         new_b, old_b = {b for b, _ in on_new}, {b for b, _ in on_old}
         to_old = list(dict.fromkeys(b for b, _ in on_new if b not in old_b))
         to_new = list(dict.fromkeys(b for b, _ in on_old if b not in new_b))
@@ -484,7 +536,7 @@ class Rebuild:
                 f"{len(to_new)} delete(s) or update(s) ran on loom.{old} and not on loom.{new}"
             )
             run += [f"ALTER TABLE loom.{new} {b}" for b in to_new]
-            if patches is not None:  # a copy back running as one was created wrote rows back
+            if exchanged:
                 run += [f"ALTER TABLE loom.{old} {b}" for b in to_new]
         if running:
             why.append(f"{len(running)} delete(s) or update(s) on loom.{new} are not done yet")
@@ -495,13 +547,14 @@ class Rebuild:
             )
         if not why:
             return ""
-        again = f" --since {since}" if patches is not None or self.a.since is not None else ""
+        again = f" --since {since}" if exchanged else ""
         self.next_step = (
             "".join(f"run `{r}`; " for r in run)
-            + "wait until `SELECT command FROM system.mutations WHERE database = "
-            f"currentDatabase() AND table = '{new}' AND NOT is_done` returns no row, then "
-            f"`python -P -m scripts.ops.table_rebuild --table {self.t} --rollback{again} --yes`"
-            " before an erasure runs"
+            + "wait until `SELECT command, latest_fail_reason FROM system.mutations WHERE "
+            f"database = currentDatabase() AND table = '{new}' AND NOT is_done` returns no "
+            "row (a failing one names its error: fix its cause, or `KILL MUTATION` it and run "
+            f"it again), then `python -P -m scripts.ops.table_rebuild --table {self.t} "
+            f"--rollback{again} --yes` before an erasure runs"
         )
         return (
             "; ".join(why) + ": a copy back would bring back the rows a delete removed, or "
@@ -639,6 +692,10 @@ class Rebuild:
             return OK
         if live is not None:
             self.compared = compared_by(tr.key_columns(live.sorting_key), self.key)
+        # Read before refuse() finds no unfinished mutation: one created before this is
+        # done before the copy reads, and touched() sees one created since, the twin's
+        # creation included, which bounds a rollback's comparison (`copy_refusal`).
+        started, patches = self.q("SELECT now()")[0][0], self.patch_parts()
         why = self.preflight()
         if not why:
             self.plan()
@@ -657,7 +714,7 @@ class Rebuild:
         if not self.a.yes:
             log("plan only: pass --yes to copy and swap")
             return UNCONFIRMED
-        return self.copy_and_swap()
+        return self.copy_and_swap(started, patches)
 
     def create_twin(self) -> str:
         """Create the twin; why not, or ''."""
@@ -684,15 +741,13 @@ class Rebuild:
         row = self.table_row(self.twin)
         return row is not None and row[1] == self.twin_uuid
 
-    def copy_and_swap(self) -> int:
+    def copy_and_swap(self, started: Any, patches: set[str]) -> int:
         row = self.table_row(self.t)  # before the twin's column check, so any later ALTER shows
         self.live_meta = row[2] if row else None
         why = self.create_twin()
         if why:
             log("REFUSED:", why)
             return REFUSED
-        started = self.q("SELECT now()")[0][0]
-        patches = self.patch_parts()
         self.run_steps(self.t)
         t0 = time.time()
         n = self.copy_new(self.t, self.twin)
@@ -812,7 +867,7 @@ class Rebuild:
         since = self.a.since if exchanged else self.max_version(self.pre)
         # The new layout is live before the exchange, the rollback copy after it.
         new, old_name = (self.pre, self.t) if exchanged else (self.t, self.pre)
-        if why := self.copy_refusal(new, old_name, None, since):
+        if why := self.copy_refusal(new, old_name, since, exchanged):
             log(f"REFUSED: {why}; nothing is copied")
             return REFUSED
         if exchanged:
@@ -836,7 +891,11 @@ class Rebuild:
         try:
             self.ch.command(f"SYSTEM START MERGES loom.{self.t}")
         except Exception as e:  # noqa: BLE001 - merges resume on the next restart anyway
-            log("could not start merges:", str(e)[:120])
+            log(
+                "could not start merges, so a delete it holds waits too: run "
+                f"`SYSTEM START MERGES loom.{self.t}`:",
+                str(e)[:120],
+            )
         # The rows at the last version too, which a version in seconds may still have been
         # taking at the exchange; a row copied twice is one the engine collapses.
         at = f"{self.version_int} >= {{v:UInt64}}"
@@ -881,7 +940,7 @@ class Rebuild:
     def stopped_for_a_delete(self, patches: set[str], since: int) -> bool:
         """After the rollback's exchange: whether a copy back from the rollback copy would
         undo a delete or an update (`copy_refusal`), logged as the stop."""
-        if why := self.copy_refusal(self.pre, self.t, patches, since):
+        if why := self.copy_refusal(self.pre, self.t, since, True, patches):
             log(f"STOPPED: {why}; the copy back stops here")
             return True
         return False

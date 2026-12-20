@@ -243,10 +243,7 @@ after the swap at an older version, as an edge that `memory.move` carries to a n
 keeps its `created_at` ([upgrades](../operations/upgrades.md#upgrade-procedure)). A
 rollback stopped after its exchange is finished by `--rollback --since <v> --yes` with
 that version. The version is the `ReplacingMergeTree` engine's column, a `version` number
-or a `created_at` time read in seconds. An erasure reaches one of the two tables alone, so
-the rollback refuses, or stops after its exchange, while a delete or update that
-`system.mutations` lists on one is missing from the other or still runs on the new layout,
-and names the statements to run. A target that appends columns to the old key keeps
+or a `created_at` time read in seconds. A target that appends columns to the old key keeps
 apart rows the old table merges, so there the check compares both tables by the old key:
 the keys each holds, and the newest version of each. It refuses to swap, keeping the twin,
 when an `ALTER` changed the live table during the copy: exit 6 for one ClickHouse runs as
@@ -254,7 +251,13 @@ a mutation (dropping, renaming or retyping a column, dropping an index, a TTL), 
 one that only moves its metadata time (an index, a setting, a column's default or codec).
 An added column fails the copy (exit 1, no swap), or the run exits 3 after the last verify
 pass. A rebuild does not carry an `ALTER` over: restate it in the target statement, then
-rerun with `--restart`. It also refuses a table no migration declares.
+rerun with `--restart`. It also refuses a table no migration declares. Most erasures reach
+one of the two tables alone, while an org deletion and a `code_*` purge reach both, so a
+rollback refuses at its first check (exit 3), on a `--since` resume too, or stops at a later
+one (exit 6), while a delete or update that `system.mutations` lists on one is missing from
+the other or still runs on the new layout, and names the statements to run. It refuses too
+when `system.mutations` may have dropped one it needs: a table keeps its last
+`finished_mutations_to_keep` finished mutations.
 `loom migrate --dry-run --strict` fails while a declared table still holds rows in the old
 layout, so the deploy preflight catches a skipped step.
 
