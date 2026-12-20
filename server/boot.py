@@ -2044,13 +2044,15 @@ async def require_embedder_before_enrolling(ch: Any) -> None:
     served one cannot either: the environment's serves (nothing saved in Settings → Models
     & keys is committed, a reset to the environment's is, or there is no table or database
     yet), or the committed saved configuration's embedder cannot embed with the keys it
-    holds and the environment's (`_saved_refusal`). Return otherwise; rows that cannot be
-    read leave the refusal to `require_embedder`, which stays the authority: a
-    configuration committed after this read decides there. Under the Postgres authority
-    it reads Postgres before `require_storage_authority`, so it first refuses a Postgres
-    that is not the deployment ClickHouse records, as `start_postgres` does: another
-    deployment's configurations would decide the refusal. Neither writes. Why it runs
-    before enrolling: docs/architecture/llm-architecture.md#selection."""
+    holds and the environment's (`_saved_refusal`); or, where that configuration's envelope
+    does not open, the RuntimeError its load raises (`provider_runtime.committed_setup`).
+    Return otherwise; rows that cannot be read leave the refusal to `require_embedder`,
+    which stays the authority: a configuration committed after this read decides there.
+    Under the Postgres authority it reads Postgres before `require_storage_authority`, so
+    it first refuses a Postgres that is not the deployment ClickHouse records, as
+    `start_postgres` does: another deployment's configurations would decide the refusal.
+    Neither writes. Why it runs before enrolling:
+    docs/architecture/llm-architecture.md#selection."""
     from server.core import pg_profile
     from server.insights.domain.provider_setup import saved_configuration
 

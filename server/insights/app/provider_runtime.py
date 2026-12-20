@@ -185,8 +185,9 @@ def committed_setup(active: dict[str, Any]) -> ProviderSetupInput | None:
     """The setup of the committed configuration `active`, opened from its envelope; None
     for a reset to the environment's. A RuntimeError where the server refuses to start on
     it: an envelope LOOM_JWT_SECRET (or LOOM_JWT_SECRET_PREVIOUS) does not open, or a reset
-    whose embedding space differs from the environment's. The load and the boot's embedder
-    check before enrolling (`boot.require_embedder_before_enrolling`) both read it."""
+    whose embedding space differs from the environment's. The load, `served_settings` and
+    the boot's embedder check before enrolling (`boot.require_embedder_before_enrolling`)
+    read it."""
     if active["state"] == "environment":
         expected = json.loads(active.get("progress", "{}")).get("environment")
         if expected and embedding_space.identity(json.loads(expected)) != environment_embedding():
