@@ -9,7 +9,8 @@ over the partitions of the orgs' rows. Of one key's rows in several unmerged sou
 the copy keeps the one the source's engine keeps, and a bot is judged by the version it
 keeps. The orgs' minutes of the SLI roll-up beside the schema land in every pass, and this
 deployment folds none of the ledger rows an absorb copies. A staging copy that merged on
-arrival passes only when a read with FINAL sees what the source's does.
+arrival passes only when a read with FINAL sees what the source's does. A first pass
+refuses orgs with rows here in any table it copies.
 
 Databases of their own on the test's ClickHouse stand for the source's and this
 deployment's; each is dropped after."""
@@ -490,6 +491,27 @@ def test_this_deployment_folds_none_of_the_ledger_rows_an_absorb_copies(
     _refresh(here)
     got = [r for r in _minutes(here) if r[0] == "acme"]
     assert [r[:4] for r in got] == [r[:4] for r in acme]
+
+
+def test_a_first_pass_refuses_orgs_with_rows_here_in_any_table_it_copies(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    """A pass deletes the orgs' rows in each unit it copies until the Postgres copy commits,
+    so a first pass refuses an org with rows here in any table it copies, not only an
+    account, namespace or memory: a ledger row of a token minted here for it, say. A later
+    pass of the same absorb reads its own copies there."""
+    from server.cli import instance_absorb as ia
+
+    _, here = stores
+    dst = move_ch.connect(here)
+    ia._target_checks(dst, here.database, ORGS, False)
+    _insert(here, "memory_events", ("acme", "k1", 1), ("globex", "k2", 1))
+    _insert(here, "retained", ("acme", "k1", 1), ("acme", "k2", 1))
+    assert cc.held_orgs(dst, here.database, ORGS) == {}
+    assert cc.held_rows(dst, here.database, ORGS) == {"memory_events": 1, "retained": 2}
+    with pytest.raises(ia.AbsorbRefused, match=r"holds rows of these orgs \(memory_events 1"):
+        ia._target_checks(dst, here.database, ORGS, False)
+    ia._target_checks(dst, here.database, ORGS, True)
 
 
 def test_an_absorb_copies_the_org_tables_but_the_grants_to_sql_users(

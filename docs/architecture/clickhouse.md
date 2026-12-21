@@ -2942,8 +2942,9 @@ versions.
   `ALTER TABLE … DELETE IN PARTITION ID … WHERE org IN …` and `mutations_sync = 2`; an org
   the source no longer holds at a later pass loses every row earlier passes copied of it,
   table by table, with `ALTER TABLE … DELETE WHERE org IN …`. Those rows are the absorb's
-  own copy: the orgs were not held here before its first pass, and their accounts, grants
-  and sign-in links land last, in the last pass with the source stopped. Once the Postgres
+  own copy: its first pass refuses orgs with any row here in a table it copies
+  (`held_rows`), and their accounts, grants and sign-in links land last, in the last pass
+  with the source stopped. Once the Postgres
   copy committed, nothing of the orgs is deleted. A unit copied again in a pass while the
   source serves holds rows nobody of the orgs could write here; in the last pass the source
   no longer changes, so a unit is copied again there only when a run ended inside it. The

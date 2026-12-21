@@ -243,8 +243,10 @@ instead of replacing:
   of the source's own backups and are read in its commit order: a back-dated row would
   land behind this deployment's reads, and a restore here holds none of the orgs' rows
   from before the absorb. A KeeperMap table holds only leases and is skipped.
-- **Appending.** The orgs are new here (`held_orgs` refuses one this deployment holds),
-  so their rows collide with none: ids are random, every content key starts with `org`,
+- **Appending.** The orgs are new here: a first pass refuses one this deployment holds
+  an account, namespace or memory of (`held_orgs`), or any row of in a table the absorb
+  copies (`held_rows`, as a ledger row of a token minted here for it), as the Postgres
+  side refuses its rows (`consolidate_pg.held`). So their rows collide with none: ids are random, every content key starts with `org`,
   and accounts are rows of their org. Each source partition's rows of the orgs are read
   into a staging copy of this deployment's table, checked there against the source's by
   count and row-hash sum (the source's part set unchanged across the read and the check;

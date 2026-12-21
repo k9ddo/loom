@@ -950,15 +950,26 @@ def _check_mode_steps(side: _PgSide | None) -> None:
 
 
 def _target_checks(dst: Any, database: str, orgs: list[str], resuming: bool) -> None:
+    """On a first pass, refuse orgs this deployment's ClickHouse holds rows of: a later pass
+    reads the rows there as its own copies, which it deletes to copy again."""
     from server.cli import consolidate_ch as cc
 
-    held = cc.held_orgs(dst, database, orgs)
-    if held and not resuming:
+    if resuming:
+        return
+    if held := cc.held_orgs(dst, database, orgs):
         raise AbsorbRefused(
             "this deployment already holds "
             + ", ".join(sorted(held))
             + ": an absorb lands orgs that are new here; merge into an org that exists with "
             "`loom instance merge`"
+        )
+    if rows := cc.held_rows(dst, database, orgs):
+        raise AbsorbRefused(
+            "this deployment's ClickHouse holds rows of these orgs ("
+            + ", ".join(f"{t} {n:,}" for t, n in sorted(rows.items())[:5])
+            + "), though no account, namespace or memory: an absorb replaces the orgs' rows "
+            "in each table it copies, so it lands orgs that hold none here; bring them with "
+            "`loom instance merge`, which adds to them"
         )
 
 
