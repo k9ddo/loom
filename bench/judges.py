@@ -80,8 +80,8 @@ async def achat(
 ) -> str:
     """One completion's text. `usage` is the harness's counter (tin/tout/calls, through
     `count_usage`): each billed reply is counted as it is read, before a re-send or a
-    later error, and the call counts once, with the tokens of both requests when a reply
-    starved by reasoning is re-sent with room.
+    later error, and the call counts once, with the tokens of every billed reply when a
+    reply starved by reasoning is re-sent with room.
     The re-sends follow `server.llm.traits` as the OpenAI client's do: a starved 400 and a
     cut reply are re-sent within the negotiation, so a 400 to either re-send that teaches
     a trait rebuilds the request at a first send's cap.
