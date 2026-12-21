@@ -613,6 +613,10 @@ _CENSUS: tuple[Substrate, ...] = (
     # under its mirror's name with the access lists its copies carry: derived, rebuilt by
     # the next refresh from the copies a person erasure rewrote, and gone after 7 days.
     Substrate("loom.knowledge_source_stats", None, "knowledge_source_stats.delete", None),
+    # The catalogue index: each card's line (its configured name and admin text, an item's
+    # name of a source shown to the whole namespace) and its vector, and tombstones.
+    # Derived and rebuilt by the next refresh; no user's content, so no user step.
+    Substrate("loom.knowledge_catalog_index", None, "knowledge_catalog_index.delete", None),
     # Source-scoped ACL evidence, under the mirror: retain none after its erasure.
     Substrate("loom.knowledge_group_members", None, "knowledge_group_members.delete", None),
     # A replayed response body quotes whatever the op returned. The rows name the

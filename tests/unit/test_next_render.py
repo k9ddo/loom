@@ -87,8 +87,8 @@ def test_continuations_sit_where_the_output_models_declare_them() -> None:
     `next`, a cut's `next` and `next_live`, a document page's cut, the memory section's cut,
     a live call's cut) is not rendered there, when `loom_search`'s knowledge section, whose
     answer is a `knowledge.search` answer, is not, when its memory hits' typed dict is not
-    walked to a decision quote's `next`, or when an answer that declares none (a task's, a
-    write's) is walked at all."""
+    walked to a decision quote's `next`, when a catalogue hit's `next` is not, or when an
+    answer that declares none (a task's, a write's) is walked at all."""
     hit = {"results": {"next": {}}}
     cut = {"cut": {"next": {}, "next_live": {}}}
     assert continuation_places("knowledge.search") == hit
@@ -97,6 +97,7 @@ def test_continuations_sit_where_the_output_models_declare_them() -> None:
     assert continuation_places("search.query") == {
         "memory": {"results": {"quote": {"next": {}}}, "cut": {"next": {}, "next_live": {}}},
         "knowledge": hit,
+        "catalog": hit,
     }
     assert continuation_places("task.pull") == continuation_places("memory.set") == {}
 

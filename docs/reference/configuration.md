@@ -1348,6 +1348,7 @@ The MCP transport: tool listing, lean results, session runs.
 | Variable | Type | Default | Live | Meaning |
 | --- | --- | --- | --- | --- |
 | `LOOM_MCP_LOOM_SEARCH_KNOWLEDGE_MIN_SIMILARITY` | `float` | `0.3` |  | loom_search's default floor: a knowledge hit under this cosine similarity is left out when the request sets no `min_similarity`. A literal match (under `literal: "auto"`, a words or key match too) is kept at any similarity. |
+| `LOOM_MCP_LOOM_SEARCH_CATALOG_MIN_SIMILARITY` | `float` | `0.3` | live | Cosine similarity a catalogue card's line needs to be a loom_search hit; a card whose name the query names exactly is served whatever its similarity. |
 | `LOOM_MCP_LOOM_SEARCH_PROFILE_MIN_SIMILARITY` | `float` | `0.38` |  | loom_search's profile leg: sections the words missed pass by cosine against `label\nvalue` at this hard floor. 0 = lexical only. |
 | `LOOM_MCP_LOOM_SEARCH_PROFILE_SOFT_SIMILARITY` | `float` | `0.3` |  | Cosine floor of loom_search's profile leg for a question about the user only (the soft tier). |
 | `LOOM_MCP_LOOM_SEARCH_PROFILE_MARGIN` | `float` | `0.08` |  | Lead a profile section must have over the namespace's runner-up to pass loom_search's soft tier. |

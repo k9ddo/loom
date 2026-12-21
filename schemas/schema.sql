@@ -3625,6 +3625,31 @@ ORDER BY (seen_at, process)
 TTL toDateTime(seen_at) + toIntervalDay(1)
 SETTINGS non_replicated_deduplication_window = 1000, index_granularity = 8192;
 
+-- loom.knowledge_catalog_index
+CREATE TABLE IF NOT EXISTS loom.knowledge_catalog_index
+(
+    `org` LowCardinality(String),
+    `namespace` LowCardinality(String),
+    `card_type` LowCardinality(String),
+    `card_key` String,
+    `name` String DEFAULT '',
+    `agent` LowCardinality(String) DEFAULT '-',
+    `user_id` String DEFAULT '-',
+    `session_id` String DEFAULT '-',
+    `source_id` String DEFAULT '',
+    `item_key` String DEFAULT '',
+    `line` String DEFAULT '',
+    `line_sha256` String DEFAULT '',
+    `model` LowCardinality(String) DEFAULT '',
+    `embedding` Array(Float32),
+    `removed` Bool DEFAULT false,
+    `written_at` DateTime64(3, 'UTC') DEFAULT now64(3),
+    `version` UInt64 DEFAULT toUInt64(toUnixTimestamp64Nano(now64(9)))
+)
+ENGINE = ReplacingMergeTree(version)
+ORDER BY (org, namespace, card_type, card_key)
+SETTINGS index_granularity = 256, non_replicated_deduplication_window = 1000;
+
 -- loom.knowledge_gaps
 CREATE TABLE IF NOT EXISTS loom.knowledge_gaps
 (

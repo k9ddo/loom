@@ -387,6 +387,7 @@ def test_the_journal_files() -> None:
         "317_item_links.sql",
         "318_live_handles.sql",
         "319_code_paths_staging.sql",
+        "318_knowledge_catalog_index.sql",
     ]
 
 

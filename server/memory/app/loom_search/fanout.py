@@ -48,6 +48,7 @@ from server.core.read_envelope import (
 from server.identity.app.request_scope import request_scope
 from server.knowledge.api.models_docset import LiteralOutcome, LiteralPass
 from server.knowledge.app import (
+    catalog_section,
     coverage_sources,
     coverage_tally,
     live_search,
@@ -851,6 +852,7 @@ for _section in (
     _ProfileSection(),
     _ConversationsSection(),
     _TrackerSection(),
+    catalog_section.CatalogSection(),
     _LiveSection(),
 ):
     register_section(_section)
@@ -1036,13 +1038,18 @@ def decision_quote(t: TrustFields | None) -> DecisionQuoteHit | None:
 def _serve_the_others(
     plan: SearchPlan, results: dict[str, SectionResult], payload: dict[str, Any]
 ) -> None:
-    """The knowledge, profile, conversations and live sections of `payload`."""
+    """The knowledge, profile, conversations, catalog and live sections of `payload`. The
+    catalog section is absent when the plan left it out."""
     for name in ("knowledge", "profile", "conversations"):
         section = results.get(name)
         if section is not None and section.leg.state in SERVED_STATES:
             payload[name] = section.value
         else:
             payload[name] = _unserved(plan, section)
+    catalog = results.get(catalog_section.SECTION)
+    if catalog is not None:
+        served = catalog.leg.state in SERVED_STATES
+        payload[catalog_section.SECTION] = catalog.value if served else _unserved(plan, catalog)
     live = results.get("live")
     if live is not None and live.leg.state in SERVED_STATES:
         payload[SERVED_LIVE_LEGS] = live.live_legs

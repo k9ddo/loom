@@ -292,6 +292,7 @@ the `loom` tables each view reads, and, for each materialized view, its target, 
 | `item_link_ends` | `ReplacingMergeTree(version)` | `(org, end_key, relation, direction, other_key, namespace, owner_uri, asserter)` |  |  | 3 skip index (bloom_filter) |
 | `item_links` | `ReplacingMergeTree(version)` | `(org, namespace, owner_uri, asserter, relation, to_key, from_key)` |  |  | 4 skip index (bloom_filter) |
 | `keyring_readers` | `MergeTree` | `(seen_at, process)` |  | `toDateTime(seen_at) + toIntervalDay(1)` |  |
+| `knowledge_catalog_index` | `ReplacingMergeTree(version)` | `(org, namespace, card_type, card_key)` |  |  |  |
 | `knowledge_gaps` | `MergeTree` | `(org, namespace, build, gap_id)` |  | `built_at + toIntervalDay(7)` |  |
 | `knowledge_group_members` | `ReplacingMergeTree(version)` | `(org, namespace, source_id, group)` |  |  |  |
 | `knowledge_held_items` | `ReplacingMergeTree(version)` | `(org, namespace, source_uri, match_hmac)` |  |  |  |

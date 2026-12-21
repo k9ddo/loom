@@ -1907,6 +1907,7 @@ async def _add_shared(
         if card_changes:
             await catalog_admin.insert_add_card(src, card_changes)
         await store.insert_source(src)
+    catalog_admin.start_index(src)
     return out
 
 
@@ -3135,6 +3136,7 @@ async def handle_knowledge_source_remove(
                 await _end_import_jobs(src)
     # After the lease: candidates are paged, and a failure leaves them to governance.
     await _cancel_candidates(src, unsettled.get(src.name, []))
+    catalog_admin.start_index(src)
     withheld = src.access == domain.MIRRORED_ACCESS
     if change is not None:
         # Outside the sources lease: the change is written and the row inactive, so the

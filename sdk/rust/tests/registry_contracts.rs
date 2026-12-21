@@ -13779,6 +13779,11 @@ fn search_query() {
         serde_json::from_str::<serde_json::Value>("{}").unwrap(),
         "search.query:conversations"
     );
+    assert_eq!(
+        encoded["catalog"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "search.query:catalog"
+    );
 }
 #[test]
 fn observe_record() {

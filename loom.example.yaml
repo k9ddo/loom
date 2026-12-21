@@ -4401,6 +4401,10 @@ settings:
   # "auto"`, a words or key match too) is kept at any similarity. [restart]
   # mcp_loom_search_knowledge_min_similarity: 0.3
 
+  # Cosine similarity a catalogue card's line needs to be a loom_search hit; a card
+  # whose name the query names exactly is served whatever its similarity. [live]
+  # mcp_loom_search_catalog_min_similarity: 0.3
+
   # loom_search's profile leg: sections the words missed pass by cosine against
   # `label\nvalue` at this hard floor. 0 = lexical only. [restart]
   # mcp_loom_search_profile_min_similarity: 0.38

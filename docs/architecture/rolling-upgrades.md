@@ -12916,6 +12916,24 @@ in ClickHouse as before.
      reaches the table through its `org` column (`org_scope.org_tables`).
      `tests/unit/test_live_handles.py` checks the gate and the refusals; the
      mixed-version gate does not check this rule.
+587. **Catalogue hits** (`316_knowledge_catalog_index.sql`, a new table;
+     `catalog.INDEX_MIGRATION`): N keeps one line per catalogue card in
+     `loom.knowledge_catalog_index`, with its embedding, and answers `search.query`
+     with a `catalog` section ranked from it
+     ([catalogue hits](../features/knowledge.md#catalogue-hits)). N writes no line until
+     `machines.fleet_at` says every live process runs migration 316, since N-1's
+     namespace erasure does not delete the table; until then N's `catalog` section
+     answers no hit. N-1 answers `search.query` without a `catalog` section, and a
+     client reads its absence as no catalogue hit. N answers `knowledge.get` of a
+     `catalog://<namespace>/<card>` address with the card; N-1 looks the address up as a
+     document and answers `found: false`, so a hit's `next` that N-1 serves finds
+     nothing, and the caller reads the card with `knowledge.catalog`. A rollback leaves
+     the table, which N-1 neither reads nor erases: a namespace N-1 erases keeps its
+     lines until N serves again, when N's first governance pass turns each line whose
+     card is gone into a tombstone.
+     `tests/unit/test_catalog_index.py` checks the gate, and the mixed-version gate
+     checks that N-1 answers `search.query` without a `catalog` section and a
+     `catalog://` address as `found: false` (`catalog_section_across`).
 
 592. **A page of the hits a reply budget cut** (no migration; `search_pages.store_page`).
      A `search.query` or `knowledge.search` reply that N cuts to its budget parks the
@@ -12975,6 +12993,9 @@ third process of this build with a changed dashboard bundle and one no-op migrat
   `loom_knowledge_get`, and answers a call to `loom_knowledge_get` as it answers
   `loom_fetch`; a base build serves `loom_knowledge_get`, and answers `loom_fetch` as an
   unknown tool unless it lists it (`fetch_tool_rename_across`, rule 457);
+- this build answers `search.query` with a `catalog` section and a base build without
+  the section answers it without one, and each answers the `catalog://` address of a
+  card the namespace does not hold as `found: false` (`catalog_section_across`, rule 587);
 - a `knowledge.upsert` and a `knowledge.bulk_add` entry that name a revision that is not
   live are stored by neither on a build that knows `expected_revision`, which answers
   `conflict`; a base build that does not names the field in `ignored_args` on the upsert

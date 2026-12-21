@@ -143,6 +143,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -293,6 +294,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -445,6 +447,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -599,6 +602,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -751,6 +755,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1238,6 +1243,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1322,6 +1328,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1452,6 +1459,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1604,6 +1612,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1756,6 +1765,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1908,6 +1918,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -2158,6 +2169,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",

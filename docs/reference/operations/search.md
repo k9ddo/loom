@@ -61,5 +61,6 @@ Search every plane of the caller's Loom content in one call.
 | `knowledge` | `SearchSection` | The `knowledge.search` result plus the scoped repository's documents, hits below the knowledge similarity floor (`min_similarity`) dropped and counted in `below_floor_dropped` (absent when none was), a literal match never among them. |
 | `profile` | `dict[str, Any]` | Profile sections whose label or text matches the query words, then by meaning. |
 | `conversations` | `dict[str, Any]` | The `conversation.search` hits under `results`. |
+| `catalog` | `CatalogSearchSection \| None` | Catalogue cards whose name the query holds, then those whose line it means at the catalogue similarity floor (`mcp_loom_search_catalog_min_similarity`) or above, each as its reader is shown it. |
 
 <!-- prettier-ignore-end -->

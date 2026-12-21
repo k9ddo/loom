@@ -222,6 +222,78 @@ def test_no_listing_carries_the_credential_marker(toolset: str, code: bool):
     assert "x-loom-credential" not in json.dumps(_listing(toolset, code, "full"))
 
 
+# The catalogue's readers, each answering as many cards as a test asks for: a listing that
+# read one would change with the sources a namespace holds.
+_CATALOGUE_READERS = (
+    ("server.knowledge.store.sources", "list_sources"),
+    ("server.knowledge.store.catalog", "read_shown_cards"),
+    ("server.knowledge.store.catalog", "read_cards"),
+    ("server.knowledge.store.catalog", "read_stats"),
+    ("server.knowledge.store.catalog", "newest_clocks_of"),
+    ("server.knowledge.store.catalog", "read_index"),
+    ("server.knowledge.store.catalog", "search_index"),
+    ("server.knowledge.app.catalog", "cards_for"),
+    ("server.knowledge.app.catalog", "provided_cards"),
+    ("server.knowledge.app.catalog", "index_lines"),
+)
+
+
+@pytest.mark.parametrize(("toolset", "code"), _TOOLSETS)
+def test_adding_a_source_leaves_every_listing_byte_identical(
+    toolset: str, code: bool, monkeypatch: pytest.MonkeyPatch
+):
+    """Fails when a tool listing reads the catalogue: its bytes, and the descriptions a
+    client caches, would follow the sources a namespace holds, and a source's name could
+    reach a tool description."""
+    read: list[str] = []
+    listings: list[str] = []
+    for count in (0, 16):
+        names = [f"zq-ledger-{i}" for i in range(count)]
+
+        def reader(name: str, names: list[str] = names) -> object:
+            async def read_catalogue(*_args: object, **_kwargs: object) -> list[str]:
+                read.append(name)
+                return list(names)
+
+            return read_catalogue
+
+        for module, name in _CATALOGUE_READERS:
+            monkeypatch.setattr(f"{module}.{name}", reader(name))
+        listings.append(json.dumps(_listing(toolset, code, "full"), sort_keys=True))
+    assert listings[0] == listings[1]
+    assert read == [] and "zq-ledger" not in listings[1]
+
+
+# The modules that render a tool listing.
+_LISTING_MODULES = ("mcp_tools", "mcp_descriptions", "mcp_config", "mcp_primer")
+
+
+def test_no_listing_module_reads_the_catalogue():
+    """Fails when a module that renders a listing imports a catalogue module, at its top or
+    in a function. What they import in turn reaches every handler of the server, so the
+    test above proves that no catalogue read runs for a listing."""
+    import ast
+    from pathlib import Path
+
+    root = Path(mt.__file__).parent
+    for module in _LISTING_MODULES:
+        tree = ast.parse((root / f"{module}.py").read_text())
+        imported: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(a.name for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.update(f"{node.module}.{a.name}" for a in node.names)
+                imported.add(node.module)
+        catalogue = sorted(
+            name
+            for name in imported
+            if name.startswith("server.knowledge.app.catalog")
+            or name.startswith("server.knowledge.store.catalog")
+        )
+        assert catalogue == [], f"{module} imports {catalogue}"
+
+
 # Every text a listing renders from, as written in the source.
 _SOURCE_TEXTS = (
     TOOL_DESCRIPTIONS,

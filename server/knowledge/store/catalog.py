@@ -4,7 +4,9 @@ document source or a repository document set, with its item descriptions and tag
 tags reach and of the state it keeps per card owner (`catalog_tags`); and
 `loom.knowledge_source_stats`, the items, copy counts and clocks the catalogue shows of
 each source, one generation per refresh (`catalog_stats`), and the last probe of a card's
-examples with the fields its source's last complete listing provided (`catalog_probe`).
+examples with the fields its source's last complete listing provided (`catalog_probe`);
+and `loom.knowledge_catalog_index`, each card's line and its vector, which the `catalog`
+search section ranks (`catalog_section`).
 
 A source's card is keyed by its name and the source id it was written for, so a source
 re-added under the same name starts with a card of its own; a repository set's by
@@ -22,7 +24,8 @@ from datetime import date, datetime
 from typing import Any, Literal, TypedDict, cast
 
 from server.core import ch_params
-from server.core.datetimes import utc_now
+from server.core.datetimes import as_aware_utc, utc_now
+from server.core.hashing import sha256_text
 from server.core.naming import not_reserved_sql
 from server.core.repo_base import _CHClient, _default_client, query_all_sliced
 from server.core.rmt_carry import register
@@ -844,3 +847,257 @@ async def contract_incidents(
         params={**scope_params, "org": org, "n": STATS_SOURCES_READ_MAX},
     )
     return [dict(r) for r in rows]
+
+
+TABLE_INDEX = "loom.knowledge_catalog_index"
+INDEX_MIGRATION = 316  # the migration that creates the catalogue index
+INDEX_READ_MAX = 100_000  # not a setting: index rows of one namespace one read returns
+
+
+class IndexRow(TypedDict):
+    """One row of the catalogue index: a card's line and its vector, or a tombstone
+    (`removed`, no line and no vector) of a card no longer indexed."""
+
+    org: str
+    namespace: str
+    card_type: str
+    card_key: str
+    name: str
+    agent: str
+    user_id: str
+    session_id: str
+    source_id: str
+    item_key: str
+    line: str
+    line_sha256: str
+    model: str
+    embedding: list[float]
+    removed: bool
+    written_at: datetime
+
+
+# Every column an index row is written with; the version is the column's DEFAULT.
+INDEX_COLUMNS = tuple(IndexRow.__annotations__)
+
+
+def index_row(
+    org: str,
+    namespace: str,
+    *,
+    card_type: str,
+    card_key: str,
+    name: str,
+    source_id: str = "",
+    item_key: str = "",
+    line: str = "",
+    model: str = "",
+    embedding: Sequence[float] = (),
+    removed: bool = False,
+) -> IndexRow:
+    """The one row builder of the index table. The identity tuple's last three are '-':
+    a line built from a source's configuration is no one's."""
+    return {
+        "org": org,
+        "namespace": namespace,
+        "card_type": card_type,
+        "card_key": card_key,
+        "name": name,
+        "agent": "-",
+        "user_id": "-",
+        "session_id": "-",
+        "source_id": source_id,
+        "item_key": item_key,
+        "line": line,
+        "line_sha256": sha256_text(line) if line else "",
+        "model": model,
+        "embedding": list(embedding),
+        "removed": removed,
+        "written_at": utc_now(),
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class IndexEntry:
+    """What a refresh reads of a stored index row: no line text and no vector."""
+
+    card_type: str
+    card_key: str
+    name: str
+    source_id: str
+    item_key: str
+    line_sha256: str
+    model: str
+    dim: int
+    removed: bool
+    written_at: datetime
+
+
+async def read_index(
+    org: str, namespace: str, *, ch: _CHClient | None = None
+) -> dict[tuple[str, str], IndexEntry]:
+    """{(card_type, card_key): its newest row} of the namespace's index, tombstones
+    included, at most INDEX_READ_MAX rows."""
+    rows = await (ch or _default_client()).query_all(
+        "SELECT card_type, card_key, name, source_id, item_key, line_sha256, model,"
+        f" length(embedding) AS dim, removed, written_at FROM {TABLE_INDEX} FINAL"
+        " WHERE org = {org:String} AND namespace = {ns:String} LIMIT {n:UInt32}",
+        params={"org": org, "ns": namespace, "n": INDEX_READ_MAX},
+    )
+    return {
+        (str(r["card_type"]), str(r["card_key"])): IndexEntry(
+            card_type=str(r["card_type"]),
+            card_key=str(r["card_key"]),
+            name=str(r["name"]),
+            source_id=str(r["source_id"]),
+            item_key=str(r["item_key"]),
+            line_sha256=str(r["line_sha256"]),
+            model=str(r["model"]),
+            dim=int(r["dim"]),
+            removed=bool(r["removed"]),
+            written_at=as_aware_utc(r["written_at"]),
+        )
+        for r in rows
+    }
+
+
+async def indexed_namespaces(*, ch: _CHClient | None = None) -> list[tuple[str, str]]:
+    """(org, namespace) of every namespace the index holds a row of, tombstones included,
+    at most INDEX_READ_MAX: those a refresh still has to purge once their sources went."""
+    rows = await (ch or _default_client()).query_all(
+        f"SELECT DISTINCT org, namespace FROM {TABLE_INDEX} LIMIT {{n:UInt32}}",
+        params={"n": INDEX_READ_MAX},
+    )
+    return [(str(r["org"]), str(r["namespace"])) for r in rows]
+
+
+async def write_index(rows: Sequence[IndexRow], *, ch: _CHClient | None = None) -> None:
+    """Rows built by `index_row`. The caller holds the namespace's index lease."""
+    if rows:
+        await (ch or _default_client()).insert(TABLE_INDEX, [dict(r) for r in rows])
+
+
+async def vectors_by_line(
+    org: str,
+    namespace: str,
+    *,
+    model: str,
+    dim: int,
+    shas: Sequence[str],
+    ch: _CHClient | None = None,
+) -> dict[str, list[float]]:
+    """{line sha256: a stored vector} of the namespace's lines among `shas` that `model`
+    embedded at `dim`: the same text needs no second embed. No FINAL: any version of a
+    line holds the vector of its text."""
+    rows = await query_all_sliced(
+        ch or _default_client(),
+        "SELECT line_sha256, any(embedding) AS vector FROM "
+        f"{TABLE_INDEX} WHERE org = {{org:String}} AND namespace = {{ns:String}}"
+        " AND model = {model:String} AND line_sha256 IN {shas:Array(String)}"
+        " AND length(embedding) = {dim:UInt32} GROUP BY line_sha256 LIMIT {n:UInt32}",
+        {
+            "org": org,
+            "ns": namespace,
+            "model": model,
+            "dim": dim,
+            "shas": sorted(set(shas)),
+            "n": len(set(shas)),
+        },
+        "shas",
+    )
+    return {str(r["line_sha256"]): list(r["vector"]) for r in rows}
+
+
+# The columns the section ranks, of every candidate row.
+_CANDIDATE = "namespace, card_type, card_key, name, source_id, item_key"
+# A row named exactly: its display name or its key is one of the query's names.
+_EXACT = (
+    "(lowerUTF8(name) IN {names:Array(String)} OR lowerUTF8(card_key) IN {names:Array(String)})"
+)
+_LEXICAL = "arrayCount(t -> positionCaseInsensitiveUTF8(line, t) > 0, {terms:Array(String)})"
+
+
+async def search_index(
+    org: str,
+    namespaces: Sequence[str],
+    query_vector: Sequence[float],
+    *,
+    names: Sequence[str],
+    terms: Sequence[str],
+    model: str,
+    floor: float,
+    cap: int,
+    ch: _CHClient | None = None,
+) -> list[dict[str, Any]]:
+    """The candidates of a query whose vector is known, at most `cap`: each live line
+    named exactly (`names`, whatever model embedded it), or that `model` embedded with a
+    cosine similarity of at least `floor` to `query_vector`. Each with `similarity` (0
+    for a line of another model or width), `lexical` (how many of `terms` it holds) and
+    `exact`. FINAL and `NOT removed` together, so a tombstone hides its card."""
+    dim = len(query_vector)
+    return await (ch or _default_client()).query_all(
+        f"SELECT {_CANDIDATE},"
+        " if(model = {model:String} AND length(embedding) = {dim:UInt32},"
+        " 1 - cosineDistance(arrayResize(embedding, {dim:UInt32}), {q:Array(Float32)}), 0)"
+        f" AS similarity, {_LEXICAL} AS lexical, {_EXACT} AS exact"
+        f" FROM {TABLE_INDEX} FINAL"
+        " WHERE org = {org:String} AND namespace IN {ns:Array(String)} AND NOT removed"
+        " AND (exact OR similarity >= {floor:Float64})"
+        " ORDER BY exact DESC, similarity DESC, lexical DESC, namespace, card_type, card_key"
+        " LIMIT {cap:UInt32}",
+        params={
+            "org": org,
+            "ns": sorted(set(namespaces)),
+            "q": query_vector,
+            "dim": dim,
+            "model": model,
+            "names": list(names),
+            "terms": list(terms),
+            "floor": floor,
+            "cap": cap,
+        },
+    )
+
+
+async def search_exact(
+    org: str,
+    namespaces: Sequence[str],
+    *,
+    names: Sequence[str],
+    terms: Sequence[str],
+    cap: int,
+    ch: _CHClient | None = None,
+) -> list[dict[str, Any]]:
+    """The live lines named exactly, at most `cap`, for a query whose vector could not
+    be had: no vector is bound and none is compared."""
+    return await (ch or _default_client()).query_all(
+        f"SELECT {_CANDIDATE}, {_LEXICAL} AS lexical FROM {TABLE_INDEX} FINAL"
+        " WHERE org = {org:String} AND namespace IN {ns:Array(String)} AND NOT removed"
+        f" AND {_EXACT}"
+        " ORDER BY lexical DESC, namespace, card_type, card_key LIMIT {cap:UInt32}",
+        params={
+            "org": org,
+            "ns": sorted(set(namespaces)),
+            "names": list(names),
+            "terms": list(terms),
+            "cap": cap,
+        },
+    )
+
+
+async def purge_tombstones(
+    org: str,
+    namespace: str,
+    keys: Sequence[tuple[str, str]],
+    *,
+    cutoff: datetime,
+    ch: _CHClient | None = None,
+) -> None:
+    """Every version of the tombstoned `keys` written before `cutoff`. A line written
+    for one of them since is at or after the cutoff and stays."""
+    if keys:
+        await (ch or _default_client()).execute(
+            f"DELETE FROM {TABLE_INDEX} WHERE org = {{org:String}} AND namespace = {{ns:String}}"
+            " AND (card_type, card_key) IN {keys:Array(Tuple(String, String))}"
+            " AND written_at < {cutoff:DateTime64(3, 'UTC')}",
+            params={"org": org, "ns": namespace, "keys": list(keys), "cutoff": cutoff},
+        )

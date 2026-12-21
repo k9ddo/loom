@@ -1053,6 +1053,27 @@ type CatalogItem struct {
 	ContentState Optional[string] `json:"content_state,omitempty"`
 }
 
+// CatalogSearchHit is a model used by Loom operations.
+type CatalogSearchHit struct {
+	Type        string             `json:"type"`
+	Name        string             `json:"name"`
+	Namespace   string             `json:"namespace"`
+	Kind        string             `json:"kind"`
+	Description Optional[string]   `json:"description,omitempty"`
+	Mode        Optional[string]   `json:"mode,omitempty"`
+	State       string             `json:"state"`
+	Evidence    *string            `json:"evidence,omitempty"`
+	Next        Optional[NextCall] `json:"next,omitempty"`
+}
+
+// CatalogSearchSection is a model used by Loom operations.
+type CatalogSearchSection struct {
+	Results *[]CatalogSearchHit `json:"results,omitempty"`
+	Error   *string             `json:"error,omitempty"`
+	Skipped *string             `json:"skipped,omitempty"`
+	CutOff  *string             `json:"cut_off,omitempty"`
+}
+
 // CatalogTable is a model used by Loom operations.
 type CatalogTable struct {
 	Name    string          `json:"name"`
@@ -21935,6 +21956,7 @@ type SearchOutput struct {
 	Knowledge     *SearchSection                       `json:"knowledge,omitempty"`
 	Profile       *map[string]json.RawMessage          `json:"profile,omitempty"`
 	Conversations *map[string]json.RawMessage          `json:"conversations,omitempty"`
+	Catalog       Optional[CatalogSearchSection]       `json:"catalog,omitempty"`
 }
 
 // SearchQueryInput is the request to search.query.

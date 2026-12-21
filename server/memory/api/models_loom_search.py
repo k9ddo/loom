@@ -30,7 +30,14 @@ from pydantic import (
 from typing_extensions import TypedDict
 
 from server.core.content_tag import CONTENT
-from server.core.read_envelope import Applied, Coverage, CoverageView, Cut, NextCall
+from server.core.read_envelope import (
+    Applied,
+    Coverage,
+    CoverageView,
+    Cut,
+    NextCall,
+    SourceState,
+)
 from server.core.tag_sql import BlankFreeTags
 from server.knowledge.api.models_discussion import DiscussionHit
 from server.knowledge.api.models_docset import (
@@ -40,6 +47,7 @@ from server.knowledge.api.models_docset import (
     WholeIdentifier,
     clean_uri_prefixes,
 )
+from server.knowledge.domain.catalog_card import IndexCardType
 from server.knowledge.domain.lifecycle import LifecycleOption
 from server.live.domain.model import LegResult
 from server.memory.domain.quote_turns import LinkKind
@@ -285,6 +293,38 @@ class SearchSection(  # type: ignore[call-arg]  # mypy does not read PEP 728 `ex
     cut: Cut
 
 
+class CatalogSearchHit(BaseModel):
+    """A catalogue card the query names or means: where to read, never an answer.
+
+    Its `next` fetches the whole card (`catalog://<namespace>/<card>`); an item's fetches
+    its source's card."""
+
+    # source, item, repository_set, registration, operation or composite.
+    type: IndexCardType
+    name: str
+    namespace: str
+    kind: str
+    # The first sentence of the card's or the item's description; null for an item the
+    # reader sees by name alone, or one with no description.
+    description: str | None = None
+    # How the source is read (`index`, `rolling(<days>)`, `cache(<ttl>s)`, `live`,
+    # `none`); null for an item the reader sees by name alone.
+    mode: str | None = None
+    state: SourceState
+    # A catalogue hit carries no record time: it says where to look.
+    evidence: Literal["discovery"] = "discovery"
+    next: NextCall | None = None
+
+
+class CatalogSearchSection(TypedDict, total=False):
+    """The catalogue cards the query named exactly, then those it means, best first."""
+
+    results: list[CatalogSearchHit]
+    error: str
+    skipped: str
+    cut_off: str
+
+
 class SearchOutput(BaseModel):
     """The sections, each `{"results": [...], ...}` as its plane's search
     returns it, `{"error": ..., "results": []}` when that leg failed, or
@@ -312,7 +352,7 @@ class SearchOutput(BaseModel):
     @model_serializer(mode="wrap")
     def _drop_absent_sections(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        for key in ("tracker", "live"):
+        for key in ("tracker", "live", "catalog"):
             if data.get(key) is None:
                 data.pop(key, None)
         if not data.get("applied"):
@@ -355,3 +395,8 @@ class SearchOutput(BaseModel):
     profile: Annotated[dict[str, Any], CONTENT] = Field(default_factory=dict)
     # The `conversation.search` hits under `results`.
     conversations: Annotated[dict[str, Any], CONTENT] = Field(default_factory=dict)
+    # Catalogue cards whose name the query holds, then those whose line it means at the
+    # catalogue similarity floor (`mcp_loom_search_catalog_min_similarity`) or above,
+    # each as its reader is shown it. Absent when the request's `sections` leave it out
+    # and on a later page.
+    catalog: CatalogSearchSection | None = None

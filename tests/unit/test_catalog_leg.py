@@ -170,6 +170,8 @@ class _Leg:
         self.tags: list[str] = []
         self.running = 0
         self.most = 0  # owners retagging at once, at most
+        self.indexed: list[tuple[str, str]] = []  # namespaces holding index rows
+        self.index_refreshed: list[tuple[str, str]] = []
 
         async def all_active_sources() -> list[KnowledgeSource]:
             self.source_reads += 1
@@ -199,6 +201,13 @@ class _Leg:
             wanted = self.wanted | self.later_wanted if self.card_reads else self.wanted
             self.card_reads.append([o.card_key for o in owners])
             return [_with_repo(wanted.get(o.card_key, W), o) for o in owners]
+
+        async def indexed_namespaces() -> list[tuple[str, str]]:
+            return list(self.indexed)
+
+        async def refresh_index(org: str, namespace: str, *, stop_at: float) -> bool:
+            self.index_refreshed.append((org, namespace))
+            return True
 
         @contextlib.asynccontextmanager
         async def cluster_lease(name: str, *, ttl_s: float) -> AsyncIterator[None]:
@@ -236,6 +245,8 @@ class _Leg:
         monkeypatch.setattr(source_store, "get_source", get_source)
         monkeypatch.setattr(catalog_store, "repository_cards", repository_cards)
         monkeypatch.setattr(catalog_store, "read_owner_states", read_owner_states)
+        monkeypatch.setattr(catalog_store, "indexed_namespaces", indexed_namespaces)
+        monkeypatch.setattr(catalog_leg.catalog_section, "refresh_index", refresh_index)
         monkeypatch.setattr(org_registry, "work_refused", work_refused)
         monkeypatch.setattr(catalog_tags, "wanted_of", wanted_of)
         monkeypatch.setattr(catalog_tags, "retag", retag)
@@ -391,6 +402,24 @@ def test_an_owner_not_due_takes_no_lease_and_a_card_edit_alone_is_scanned_once_s
     tally = leg.run()
     assert leg.scanned == ["settled"] and leg.leases == [_lease(settled)]
     assert (tally.owners, tally.pending, tally.behind) == (1, 1, True)
+
+
+def test_the_index_lane_refreshes_each_namespace_of_a_source_or_of_index_rows(
+    leg: _Leg,
+) -> None:
+    """Fails when a namespace whose last source was removed keeps its lines, or when the
+    lane indexes an inactive namespace or an org that takes no work."""
+    leg.sources = [
+        _source("decks"),
+        _source("notes", namespace="sales"),
+        _source("away", namespace="archive"),
+        _source("other", org="globex"),
+    ]
+    leg.indexed = [(ORG, NS), (ORG, "emptied"), (ORG, "archive"), ("globex", NS)]
+    leg.inactive.add((ORG, "archive"))
+    leg.refused = ["globex"]
+    leg.run()
+    assert sorted(leg.index_refreshed) == [(ORG, "emptied"), (ORG, "sales"), (ORG, NS)]
 
 
 def test_a_busy_source_or_a_failed_one_leaves_the_rest_and_marks_the_pass_behind(
