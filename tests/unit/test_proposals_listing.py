@@ -883,10 +883,13 @@ async def test_seven_keys_list_five_others_in_key_order_and_count_six(listing: A
 
 @needs_clickhouse
 async def test_an_unset_hash_is_never_compared(listing: Any) -> None:
-    """Fails when two rows with the column default for a hash name each other, or a page
-    with no set hash sends the comparison."""
+    """Fails when two rows with the column default for a hash name each other."""
     rows = [_same(1, "a", "unset", sha="0"), _same(2, "b", "unset", sha="0")]
     assert await _marks(listing, "unset", rows) == {"a@a": _UNMARKED, "b@a": _UNMARKED}
+
+
+async def test_a_page_of_unset_hashes_sends_no_comparison(listing: Any) -> None:
+    """FixedString padding can reach the listing on text as well as bytes."""
 
     def _every_hash(_sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         return [{"hash": h, "n": 2, "first_keys": ["a", "b"]} for h in params["hashes"]]
@@ -895,6 +898,8 @@ async def test_an_unset_hash_is_never_compared(listing: Any) -> None:
         _located(_DEPLOY, "a", 1) | {"content_sha256": "0"},
         _located(_TEA, "b", 1) | {"content_sha256": ""},
         _located(_SECRET, "c", 1, sensitivity="high"),
+        _located(_LONG, "d", 1) | {"content_sha256": "0".ljust(64, "\x00")},
+        _located(_MINE, "e", 1) | {"content_sha256": "\x00" * 64},
     ]
     ch = (
         RecordingCH()
@@ -907,7 +912,7 @@ async def test_an_unset_hash_is_never_compared(listing: Any) -> None:
     )
     out = await listing(ch, graded={})
     assert ch.statements(_SAME_TEXT) == []
-    assert [(p.same_text_keys, p.same_text_total) for p in out.proposals] == [([], 0)] * 3
+    assert [(p.same_text_keys, p.same_text_total) for p in out.proposals] == [([], 0)] * 5
 
 
 def _one_group(*keys: str) -> RecordingCH:

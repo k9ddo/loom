@@ -288,7 +288,8 @@ async def handle_memory_proposals(input: MemoryProposalsInput) -> MemoryProposal
         used, harm, evidence = (usage or {}).get(mid, (0, 0, 0))
         sensitivity = str(r.get("sensitivity") or "")
         copied_from, copy_rule = _copy_origin(r)
-        stored[mid] = hash_text(r.get("content_sha256"))
+        # A FixedString read as text still pads the column default with NULs.
+        stored[mid] = hash_text(r.get("content_sha256")).rstrip("\x00")
         stated[mid] = (str(r.get("source_class") or ""), str(r.get("source_trace") or ""))
         said_by = memory_stage.said_by_of(r.get("tags") or ())
         stage = memory_stage.row_stage(r)
