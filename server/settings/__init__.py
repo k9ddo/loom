@@ -83,8 +83,15 @@ FULL_SYNC_INTERVAL_SETTING = "knowledge_source_sync_full_interval_seconds"
 MAX_DOCUMENTS_SETTING = "knowledge_source_max_documents"
 
 # The setting whose `enforce` waits for every live process to run the outbound host check
+# and, while the implicit listing is off, to read that setting
 # (`server.insights.app.setting_gates`).
 OUTBOUND_HOSTS_MODE_SETTING = "outbound_hosts_mode"
+# The setting whose `false` waits for every live process to read it: an older one keeps
+# listing the hosts below beside the allowlist (`server.insights.app.setting_gates`).
+OUTBOUND_HOSTS_IMPLICIT_SETTING = "outbound_hosts_implicit"
+# The setting whose last entry, taken away under `enforce`, waits as that `false` does: an
+# older process leaves a stored `enforce` out beside an empty list.
+OUTBOUND_HOSTS_ALLOWLIST_SETTING = "outbound_hosts_allowlist"
 
 # The bound on the people one namespace keeps out after person erasures, whose override
 # above what an older build reads waits for the fleet (`server.insights.app.setting_gates`).
@@ -98,10 +105,11 @@ PERMISSION_LAG_CAP_SETTING = "knowledge_source_permission_lag_max_seconds"
 # (`server.auth.alias_rows.refusal`).
 ALIAS_MAX_SETTING = "knowledge_identity_alias_max_per_person"
 
-# The settings that name a destination a checked sender calls: the outbound host check
-# lists the host of every URL in them (`server.core.hosts.configured_hosts`). A URL in
-# any other setting (a browser origin or redirect, Loom's own address, a span filter)
-# lists nothing, so it never widens the operator's list.
+# The settings that name a destination a checked sender calls: while
+# `outbound_hosts_implicit` is true the outbound host check lists the host of every URL
+# in them (`server.core.hosts.configured_hosts`). A URL in any other setting (a browser
+# origin or redirect, Loom's own address, a span filter) lists nothing, so it never
+# widens the operator's list.
 ENDPOINT_SETTINGS = frozenset(
     {
         # model, embedding and rerank providers, and the gateway's token endpoint
@@ -123,8 +131,10 @@ ENDPOINT_SETTINGS = frozenset(
         "cell_router_url",
         "router_upstream_probe_url",
         "router_upstream_url",
-        # repositories, the coverage source and Langfuse
+        # repositories and the proxy their git goes through, the coverage source and
+        # Langfuse
         "code_coverage_source_url",
+        "code_git_proxy_url",
         "code_git_remote",
         "code_repos_json",
         "langfuse_url",
@@ -525,6 +535,8 @@ __all__ = [
     "FULL_SYNC_INTERVAL_SETTING",
     "KEEP_OUT_MAX_SETTING",
     "MAX_DOCUMENTS_SETTING",
+    "OUTBOUND_HOSTS_ALLOWLIST_SETTING",
+    "OUTBOUND_HOSTS_IMPLICIT_SETTING",
     "OUTBOUND_HOSTS_MODE_SETTING",
     "PERMISSION_LAG_CAP_SETTING",
     "Settings",

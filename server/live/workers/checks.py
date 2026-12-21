@@ -5,8 +5,8 @@ or past their check's age) in a gauge.
 A re-check starts only while the pass has `RECHECK_NEEDS_S` left before its deadline, and
 holds a per-registration claim sized from the checklist's bound, so a slow target ends its
 own re-check, never the pass; the registrations left over lead the next pass. Under
-`enforce` a pass checks nothing while the process has not read the approved live hosts,
-as `sources.recheck` refuses then.
+`enforce` with the implicit listing on, a pass checks nothing while the process has not
+read the approved live hosts (`egress_hosts.unread`), as `sources.recheck` refuses then.
 """
 
 from __future__ import annotations

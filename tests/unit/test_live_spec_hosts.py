@@ -1,9 +1,10 @@
 # ruff: noqa: F811 — the `store`, `ch` and `golden` fixtures are imported and named in signatures
 """What setting a live source's spec answers about the outbound hosts its approval adds,
 and what an approval lists: `live.source.set_spec` answers the source's hosts the outbound
-host check does not list for its org's live calls (none under `enforce`), an approval vets
-every one of them once before the golden check connects, and once `live.source.approve`
-commits, the approving process lists them for that org's live calls alone."""
+host check does not list for its org's live calls (none under `enforce`, none while
+`outbound_hosts_implicit` is off), an approval vets every one of them once before the
+golden check connects, and once `live.source.approve` commits, the approving process lists
+them for that org's live calls alone, while the implicit listing is on."""
 
 from __future__ import annotations
 
@@ -126,6 +127,28 @@ async def test_under_enforce_an_approval_refuses_an_unlisted_replica_host_and_li
     assert golden.sent == [] and hosts._approved == {}
     assert (store.rows[-1]["active_spec"], store.rows[-1]["pending_spec"]) == ("", DIGEST)
     assert (await registrations.vet("acme", "r.example.com"))[0]
+
+
+async def test_with_the_listing_off_set_spec_answers_no_host_and_an_approval_lists_none(
+    store: Store, ch: SpecCH, golden: Golden, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Report mode with the implicit listing off: an approval adds no host, so the answer
+    lists none, and the approved source's hosts are refused once enforce is on. The hosts
+    the approval noted are listed again when the listing is turned on."""
+    store.seed(check_items=_PASSED, replica_hosts=["db2.example.com"])
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    out = await handlers.handle_set_spec(_set())
+    assert (out.state, out.hosts_added) == ("pending", [])
+    await handlers.handle_approve(_approve())
+    _mode(monkeypatch, "enforce", "api.example.com")
+    monkeypatch.setattr(registrations, "vet", _VET)
+    _hosts.resolves(monkeypatch, lambda host: [_ADDRESS])
+    for host in ("db.example.com", "db2.example.com"):
+        refusal, address = await registrations.vet("acme", host)
+        assert refusal.startswith(f"{host} is not on the outbound host allowlist")
+        assert address == ""
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", True)
+    assert await registrations.vet("acme", "db.example.com") == ("", _ADDRESS)
 
 
 async def test_a_moved_source_answers_its_new_host_until_approved_there(

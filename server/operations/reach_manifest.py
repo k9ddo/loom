@@ -1971,6 +1971,7 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
     ),
     "webhook.register": (
         "sdk_method",
+        "sdk_example",
         "dashboard",
     ),
     "webhook.remove": (

@@ -3,14 +3,16 @@
 the pass; no re-check starts without the time it needs before the pass deadline; a claim
 cut at its block's end ends one registration; a registration removed before its re-check
 and an engine this build does not serve are left alone; under `enforce` a pass checks
-nothing before the process reads the approved live hosts; and the unsafe gauge counts
-refused and stale registrations."""
+nothing before the process reads the approved live hosts, unless the implicit listing is
+off, where it writes an approved source the allowlist omits as refused; and the unsafe
+gauge counts refused and stale registrations."""
 
 from __future__ import annotations
 
 import asyncio
 import itertools
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -18,8 +20,8 @@ from typing import Any
 
 import pytest
 
-from server.core import leases, org_registry
-from server.live.app import checklist, egress_hosts, engines
+from server.core import hosts, leases, org_registry
+from server.live.app import checklist, egress_hosts, engines, registrations
 from server.live.app import sources as handlers
 from server.live.domain import checks
 from server.live.workers import checks as worker
@@ -27,6 +29,10 @@ from server.settings import settings
 from server.workers import pass_context
 from tests.unit.test_live_sources import _GOLDEN, Store, store  # noqa: F401 — fixture reuse
 
+# The adapter and the host vetting as the build ships them, before `run` replaces the
+# adapter's checklist and `store` the vetting.
+_SHIPPED = engines.ENGINES["clickhouse"]
+_VET = registrations.vet
 _SLOW = "slow.example.com"
 _PASSING = [
     checks.result(code, True)
@@ -87,6 +93,14 @@ def run(store: Store, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return seen
 
 
+@pytest.fixture
+def fresh_allowlist() -> Iterator[None]:
+    """The outbound host allowlist built afresh for the test and dropped after it."""
+    hosts._allow_cache.clear()
+    yield
+    hosts._allow_cache.clear()
+
+
 def _due(store: Store, name: str, host: str, checked: datetime, **changes: Any) -> None:
     store.seed(
         **{
@@ -134,6 +148,54 @@ async def test_under_enforce_a_pass_checks_nothing_before_the_approved_hosts_are
     assert await worker.run_pass() == {"checked": 0, "refused": 0}
     assert run["checked"] == [] and run["failures"] == []
     assert _head(store, "quick")["checked_at"] == datetime(2026, 1, 1)
+
+
+async def test_with_the_listing_off_a_pass_checks_before_any_read_of_the_approved_hosts(
+    store: Store, run: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No approved host is listed with `outbound_hosts_implicit` off, so a re-check waits
+    for no read of them."""
+    _due(store, "quick", "db.example.com", datetime(2026, 1, 1))
+    monkeypatch.setattr(egress_hosts, "_read", False)
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    assert (await worker.run_pass())["checked"] == 1
+    assert run["checked"] == ["db.example.com"] and run["failures"] == []
+    assert _head(store, "quick")["checked_at"] > datetime(2026, 1, 1)
+
+
+async def test_with_the_listing_off_a_recheck_refuses_an_approved_source_the_allowlist_omits(
+    store: Store, run: dict[str, Any], fresh_allowlist: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checklist the build ships vets the host first. The source's spec is approved
+    and its host read, which lists it for its org while the listing is on; with the
+    listing off under `enforce` the pass writes the registration as refused, its host item
+    in the check's own sentence, and keeps what the last passing check proved."""
+    monkeypatch.setitem(engines.ENGINES, "clickhouse", _SHIPPED)
+    monkeypatch.setattr(registrations, "vet", _VET)
+    monkeypatch.setattr(hosts, "_observers", [])
+    monkeypatch.setattr(hosts, "_approved", {"acme": frozenset({"db.example.com"})})
+    monkeypatch.setattr(egress_hosts, "_read", True)
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "")
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    assert hosts.egress_check("db.example.com", live_org="acme") == ""
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    _due(store, "quick", "db.example.com", datetime(2026, 1, 1))
+    before = _head(store, "quick")
+    assert await worker.run_pass() == {"checked": 1, "refused": 1}
+    assert run["failures"] == []
+    after = _head(store, "quick")
+    assert after["check_state"] == "refused" and after["checked_at"] > before["checked_at"]
+    items = {item["code"]: item for item in json.loads(after["check_items"])}
+    assert items["host"]["ok"] is False
+    assert items["host"]["sentence"].startswith(
+        "The host is refused: db.example.com is not on the outbound host allowlist "
+        "(outbound_hosts_mode=enforce); a platform admin adds it with "
+    )
+    # Nothing was connected to, and what the last passing check proved is kept.
+    assert store.connects == [] and items["golden"]["ok"] is True
+    for kept in ("check_ok_at", "objects_json", "active_spec"):
+        assert after[kept] == before[kept]
 
 
 async def test_rechecks_stop_before_the_pass_deadline(

@@ -14,6 +14,8 @@ import pytest
 import yaml
 
 from scripts.gates import docker_code_smoke, docker_quickstart_smoke
+from server.settings import Settings
+from server.settings.catalog import outbound_entries, url_host
 
 
 class _Seeding:
@@ -225,6 +227,63 @@ def test_failed_compose_boot_cleans_only_the_generated_project(
     project = Path(cleanup_command[3])
     assert project.name == "stack" and project.parent.name.startswith("loom-docker-smoke-")
     assert commands[1][:8] == cleanup_command[:8]
+
+
+def _stack_extractor_host() -> str:
+    """The host of the extractor URL the installer writes for the stack."""
+    env = (docker_quickstart_smoke.ROOT / "deploy/standalone/env.example").read_text()
+    (url,) = [
+        line.partition("=")[2]
+        for line in env.splitlines()
+        if line.startswith("LOOM_DOCUMENT_EXTRACTOR_URL=")
+    ]
+    return url_host(url)
+
+
+def test_the_offline_phase_enforces_with_the_listing_off_and_still_reaches_the_extractor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The offline stack's override closes the default network and sets the server's
+    outbound host check: as the server loads it, the mode is enforce, the listing is off,
+    the allowlist is the host the stack reaches its extractor at and nothing else, and
+    adoption reports are off. The search gate and then the extractor smoke run inside the
+    server of that stack, which holds the extractor service, and the stack is taken down
+    with its data kept."""
+    runs: list[tuple[tuple[str, ...], str | None]] = []
+    monkeypatch.setattr(
+        docker_quickstart_smoke, "run", lambda *args, **kw: runs.append((args, kw.get("input")))
+    )
+    monkeypatch.setattr(docker_quickstart_smoke, "egress", lambda *probe: "ENETUNREACH")
+    docker_quickstart_smoke.offline_search(["docker", "compose"], tmp_path)
+    written = json.loads((tmp_path / "offline.json").read_text())
+    assert written["networks"] == {"default": {"internal": True}}
+    environment = written["services"]["loom"]["environment"]
+    fields = {name.removeprefix("LOOM_").lower(): value for name, value in environment.items()}
+    assert fields.keys() <= Settings.model_fields.keys()
+    loaded = Settings.validated(fields)
+    assert (loaded.outbound_hosts_mode, loaded.outbound_hosts_implicit) == ("enforce", False)
+    assert outbound_entries(loaded.outbound_hosts_allowlist) == (_stack_extractor_host(),)
+    assert loaded.adoption_telemetry_enabled is False
+
+    offline = ("docker", "compose", "-f", str(tmp_path / "offline.json"))
+    commands = [args for args, _ in runs]
+    (up,) = [args for args in commands if "up" in args]
+    assert up[: len(offline)] == offline and {"loom", "extractor"} <= set(up)
+    gates = docker_quickstart_smoke.ROOT / "scripts/gates"
+    in_server = [(args, given) for args, given in runs if given]
+    assert [given for _, given in in_server] == [
+        (gates / "docker_offline_search.py").read_text(),
+        (gates / "docker_extractor_smoke.py").read_text(),
+    ]
+    for args, _ in in_server:
+        assert args[: len(offline)] == offline and args[len(offline) :][:3] == (
+            "exec",
+            "-T",
+            "loom",
+        )
+    assert commands.index(up) < commands.index(in_server[0][0])
+    assert commands[-1][: len(offline)] == offline and "down" in commands[-1]
+    assert not {"--volumes", "-v"} & set(commands[-1])
 
 
 def test_release_gate_installs_browser_dependencies_before_running_provider_flow():

@@ -2246,6 +2246,13 @@ words, name the proxy and the status it answered (`the operator's git proxy
 (LOOM_CODE_GIT_PROXY_URL) refused the connection (407)`). A `407` means the proxy did
 not take the identity or the token, any other answer is the proxy's own rule for them.
 
+**The outbound host check.** Under `outbound_hosts_mode` `report` or `enforce` a git job
+asks the [outbound host check](../architecture/security.md#outbound-hosts) for the
+proxy's host as well as its remote's. The proxy's host is listed as every endpoint
+setting's host is; with `outbound_hosts_implicit` false it needs an entry of its own in
+`outbound_hosts_allowlist`, and under `enforce` a job without one is refused before git
+starts, as kind `egress` on the tier.
+
 **What does not use it.** A compiler tier's dependency download (the TypeScript package
 install, the Go tier's `go mod download`) runs repository code, so it gets neither the
 proxy nor its password and connects as before. Loom's HTTP clients (the GitHub API for

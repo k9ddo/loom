@@ -21,7 +21,7 @@ from fastapi.responses import Response
 from server import __version__, boot
 from server.core.errors import shown_unauthenticated
 from server.operations.capabilities import SCHEMA_VERSION
-from server.settings import settings
+from server.settings import OUTBOUND_HOSTS_MODE_SETTING, settings
 
 if TYPE_CHECKING:
     from server.auth.jwt import AuthInfo
@@ -132,7 +132,7 @@ def _health_provider_fields(
     lease = _leader.current()
     analysis_ok, analysis_error, analysis_fix = analysis_state()
     assistant_ok, assistant_error = assistant_state()
-    from server.core import deployment_config, rmt_carry
+    from server.core import deployment_config, rmt_carry, settings_overrides
     from server.insights.app import provider_barrier
 
     # The gauge passes no read: the last one stands.
@@ -192,6 +192,7 @@ def _health_provider_fields(
             # The hosts a deployment calls are its operator's to read.
             egress_names="hosts" if platform_admin else "none",
             egress_pending=egress_pending,
+            egress_mode_ignored=settings_overrides.ignored(OUTBOUND_HOSTS_MODE_SETTING),
         ),
     )
     return {

@@ -659,7 +659,8 @@ fails the item of its cause instead: the host (1) for a refused pin, the login (
 stored credential that cannot be opened or a failed login. A pass activates the spec's
 rows, retires the prior active spec's, clears `pending_spec`, raises `generation`,
 merges the golden item into the stored items and lists the source's hosts for the org's
-live calls, so the outbound host check admits them without `outbound_hosts_allowlist`
+live calls, so while `outbound_hosts_implicit` is true the outbound host check admits
+them without `outbound_hosts_allowlist`
 ([approved live hosts](security.md#approved-live-hosts)); `live.source.set_spec` answers
 those it would add in `hosts_added`. It keeps `checked_at` and `check_ok_at`: approval
 stores no item but the golden one, so it never extends serving past the check age.

@@ -114,19 +114,42 @@ def provider_fixture(image: str, root: Path) -> Path:
     return override
 
 
+# What the offline phase sets on the server: the outbound host check refuses every host
+# but loopback and the extractor service, the one host LOOM_DOCUMENT_EXTRACTOR_URL names
+# in this stack (ClickHouse is outside the check), and adoption reports are off.
+OFFLINE_ENVIRONMENT = {
+    "LOOM_OUTBOUND_HOSTS_MODE": "enforce",
+    "LOOM_OUTBOUND_HOSTS_IMPLICIT": "false",
+    "LOOM_OUTBOUND_HOSTS_ALLOWLIST": "extractor",
+    "LOOM_ADOPTION_TELEMETRY_ENABLED": "false",
+}
+
+
 def offline_search(compose: list[str], root: Path) -> None:
-    """The stack again on a network with no route out (`internal`), its data kept: the
-    server boots and embeds with the model its image carries."""
+    """The stack again on a network with no route out (`internal`), its data kept, with
+    the outbound host check enforcing and the implicit listing off: the server boots and
+    embeds with the model its image carries, refuses the host an endpoint setting of its
+    own names, and still reaches the extractor service, the one host its allowlist names."""
     override = root / "offline.json"
-    override.write_text(json.dumps({"networks": {"default": {"internal": True}}}))
+    override.write_text(
+        json.dumps(
+            {
+                "networks": {"default": {"internal": True}},
+                "services": {"loom": {"environment": OFFLINE_ENVIRONMENT}},
+            }
+        )
+    )
     offline = [*compose, "-f", str(override)]
     run(*compose, "down", "--remove-orphans")
     try:
-        run(*offline, "up", "-d", "--wait", "--wait-timeout", "240", "clickhouse", "loom")
+        services = ("clickhouse", "loom", "extractor")
+        run(*offline, "up", "-d", "--wait", "--wait-timeout", "240", *services)
         got = egress(offline, "loom", "plain", "1.1.1.1", "443")
         assert got in NO_ROUTE, f"the offline stack reached out: {got}"
         check = (ROOT / "scripts/gates/docker_offline_search.py").read_text()
         run(*offline, "exec", "-T", "loom", "python", "-", input=check, text=True)
+        extractor = (ROOT / "scripts/gates/docker_extractor_smoke.py").read_text()
+        run(*offline, "exec", "-T", "loom", "python", "-", input=extractor, text=True)
     except BaseException:
         subprocess.run([*offline, "logs", "--tail", "100"], check=False)
         raise
@@ -302,7 +325,8 @@ def smoke(
             print(
                 "PASS Docker quickstart: healthy, dashboard, memory, extractor, "
                 "compiler indexing, provider rebuild/recovery, restart persistence, "
-                "environment update/recreation, offline search"
+                "environment update/recreation, offline search and extraction with only "
+                "the extractor's host listed"
             )
         except BaseException:
             subprocess.run([*compose, "logs", "--tail", "100"], check=False)

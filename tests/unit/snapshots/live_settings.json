@@ -506,6 +506,7 @@
  "otel_trust_surge_agents",
  "otel_trust_surge_window_s",
  "outbound_hosts_allowlist",
+ "outbound_hosts_implicit",
  "outbound_hosts_mode",
  "pg_acquire_wait_ms",
  "pg_erasure_page_rows",

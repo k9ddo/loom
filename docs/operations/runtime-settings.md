@@ -71,7 +71,9 @@ stores it applies it at once; every other process, the workers included, applies
 the environment and the settings file until it is reset; resetting puts back each process's
 own value or the default. `reset` refuses a setting with no stored override, and one whose
 started-with value does not hold with the settings in force (resetting `assistant_model`
-while `assistant_provider=local` is overridden: reset the provider first). It removes the
+while `assistant_provider=local` is overridden: reset the provider first; resetting
+`outbound_hosts_implicit` while `outbound_hosts_mode=enforce` holds with an empty
+`outbound_hosts_allowlist`: add an entry first). It removes the
 override of a setting a later build no longer has. Each change writes a `setting.changed`
 audit row with the value before and after.
 
@@ -166,7 +168,9 @@ stored value, logs the stored override once and ignores it; the other processes 
 applying it. A process does the same with a stored override that does not hold beside the
 others stored and its own started-with values under the startup rules (an override made
 under another environment, such as a `builtin:cohere` rerank default where the inference
-gateway is required), and keeps its started-with value. When two overrides each hold alone
+gateway is required), and keeps its started-with value; for a stored `outbound_hosts_mode`
+that process's Health raises `egress_mode_ignored`
+([a stored mode a process leaves out](../architecture/security.md#a-stored-mode-a-process-leaves-out)). When two overrides each hold alone
 but not together, the one first in name order is kept on every process. When a process's
 started-with values do not hold together even with no override, it cannot judge the stored
 set: it applies every override its field takes, as a build without that check does, so the
@@ -174,5 +178,14 @@ startup rules, the inference gateway's included, are not enforced on the stored 
 in that state; it logs that once, and refuses every new change until its settings hold
 again. A build from before runtime settings existed ignores
 the stored overrides without a word, so while one still serves, an override applies on the
-newer replicas only. Ranking settings change what `memory.search` returns: measure a change
-with a benchmark before you keep it ([running a benchmark](../benchmarks/running.md)).
+newer replicas only. A value whose effect needs every live process on the release that
+applies it is refused at save while an older one serves, with `409 PRECONDITION_FAILED`
+and reason `fleet_not_ready`: `outbound_hosts_mode=enforce` and
+`outbound_hosts_implicit=false` among them
+([outbound hosts](../architecture/security.md#outbound-hosts)). The release `enforce`
+waits for is the one that reads `outbound_hosts_implicit` while that setting is false in
+the process that takes the save. A save or a reset of `outbound_hosts_mode`,
+`outbound_hosts_allowlist` or `outbound_hosts_implicit` that leaves `enforce` with no
+allowlist entry waits for that release too. Ranking settings change
+what `memory.search` returns: measure a change with a benchmark before you keep it
+([running a benchmark](../benchmarks/running.md)).

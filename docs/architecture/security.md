@@ -3566,11 +3566,13 @@ The outbound calls of a server process pass one check, `egress_check` in
   the address `vet_host` vetted, and its name was checked there. The repository jobs'
   egress proxy vets each host a sandboxed job connects to the same way;
 - a repository job on a host without the sandbox runs as a plain process that no proxy
-  sees: a git job's remote is checked before git starts, and a network job that names no
-  remote (a dependency download, a submodule update) cannot have its hosts checked, so
-  `enforce` refuses it and `report` runs it unrecorded. A refused clone, fetch or tier job
-  is its entry's failure, kind `egress`, with a fixed reason that names no host, and the
-  pass goes on to the other entries;
+  sees: a git job's remote is checked before git starts, and so is the host of the
+  [forward proxy](../operations/code-index-operations.md#git-through-a-forward-proxy) its
+  git connects through when one is set. A network job that names no remote (a dependency
+  download, a submodule update) cannot have its hosts checked, so `enforce` refuses it and
+  `report` runs it unrecorded. A refused clone, fetch or tier job is its entry's failure,
+  kind `egress`, with a fixed reason that names no host, and the pass goes on to the other
+  entries;
 - the object-store and analytics-export boto3 clients run it before each send, and the
   local model download and the cloud credential refresh before they connect. The
   download checks each redirect's host before it follows it: the model hub redirects a
@@ -3579,8 +3581,24 @@ The outbound calls of a server process pass one check, `egress_check` in
 ClickHouse, Postgres, the SMTP relay, the telemetry exporter, DNS lookups and the cloud
 SDKs' own credential providers connect to what the deployment configures and are left to
 network rules outside the process. So is the repository code a build runs without the
-sandbox: the sandbox is what confines it. `tests/unit/test_outbound_clients.py` fails on
-a client built any other way.
+sandbox: the sandbox is what confines it. So is the host a listed remote redirects a git
+job to on a host without the sandbox: git follows a redirect of its first request to
+another host, and the check was asked about the remote's host alone. So is a forward
+proxy the process's environment names: the check is asked about each request's
+destination, never about the proxy's host. The HTTP clients connect through
+`HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY`, except one built with `trust_env=False`,
+which uses none of them (`server/knowledge/app/mcp_worker_read.py`,
+`server/router/app.py`, `server/insights/app/cell_admin_auth.py`); the Vertex AI
+credential refresh connects through the same three (`server/llm/vertex_auth.py`); the
+local model download connects through `HTTPS_PROXY`, and the boto3 clients through
+`HTTPS_PROXY`, or `HTTP_PROXY` for an `http` endpoint, neither through `ALL_PROXY`. So is
+an address a resolver or a hosts file maps `localhost` to: loopback is decided on the
+name or the literal, never on a resolved address (`localhost` in any case, bracketed or
+with trailing dots, a literal in 127.0.0.0/8, `::1` and an IPv4-mapped loopback
+address).
+
+`tests/unit/test_outbound_clients.py` fails on a client built any way the list above
+does not name.
 
 ONNX Runtime, which runs a local embedding model, a local reranker and the extractor's
 speech models, reports usage to its vendor over connections of its own on Linux and
@@ -3610,15 +3628,18 @@ A host is listed when `outbound_hosts_allowlist` names it: an exact host
 (`api.provider.example`), a suffix entry that covers a domain and its subdomains
 (`.provider.example`), or a CIDR that covers address literals (`198.51.100.0/24`, never a
 name). `*`, a bare top-level domain and an any-address range are refused at save, and so
-is `enforce` with an empty list. The host of every URL an endpoint setting holds is listed
-implicitly, defaults included and in a `*_JSON` setting's base64 form too: the model,
-embedding and rerank providers, the gateway's token endpoint, the extractors, the object
-store's endpoint, the identity providers, the cell router, the repositories, the coverage
-source and Langfuse (`ENDPOINT_SETTINGS` in `server/settings/__init__.py`). So is every
-`LOOM_INFERENCE_GATEWAY_HOSTS` entry. A URL in any other setting, such as a CORS origin,
-the dashboard redirect or `LOOM_PUBLIC_BASE_URL`, lists nothing. `localhost` and a
-loopback address are never checked; a name under `localhost` is, since a resolver may send
-it upstream. `LOOM_MEMORY_WEBHOOK_PRIVATE_HOSTS`, `LOOM_MEMORY_CLASSIFY_PRIVATE_HOSTS` and
+is `enforce` with an empty list while `outbound_hosts_implicit` is true. While it is true,
+its default, the host of every URL an endpoint setting holds is listed implicitly,
+defaults included and in a `*_JSON` setting's base64 form too: the model, embedding and
+rerank providers, the gateway's token endpoint, the extractors, the object store's
+endpoint, the identity providers, the cell router, the repositories and the proxy their
+git goes through, the coverage source and Langfuse (`ENDPOINT_SETTINGS` in
+`server/settings/__init__.py`). So is every `LOOM_INFERENCE_GATEWAY_HOSTS` entry. With the
+setting false none of these is listed ([the allowlist alone](#the-allowlist-alone)). A URL
+in any other setting, such as a CORS origin, the dashboard redirect or
+`LOOM_PUBLIC_BASE_URL`, lists nothing. `localhost` and a loopback address are never
+checked; a name under `localhost` is, since a resolver may send it upstream.
+`LOOM_MEMORY_WEBHOOK_PRIVATE_HOSTS`, `LOOM_MEMORY_CLASSIFY_PRIVATE_HOSTS` and
 `LOOM_LIVE_PRIVATE_HOSTS` are not allowlists: a private host is listed as well before
 `enforce` reaches it. A live source's host listed in `LOOM_LIVE_PRIVATE_HOSTS` may resolve
 to a private or loopback address, never to a link-local, multicast, unspecified or
@@ -3640,6 +3661,13 @@ a mirrored source's private sync pass, a connected source's native searches and 
 marked reads of a namespace that holds an active mirrored source. Before `enforce`, also
 check that every host such work reaches is listed, the sync pass's fetches and the calls
 connecting an account makes included.
+
+The adoption report's collector is also a host no setting names. Under `enforce` the
+[adoption worker](../features/observability/telemetry.md#self-hosted-adoption) asks the
+check for it before it builds a report: when the host is refused, the pass sends
+nothing, records the status `egress_refused` and does not fail. A send refused after the
+pass asked is recorded the same way and ends the pass: no further report is built or
+sent.
 
 Each call to an unlisted host counts in `loom.egress.refused{host, mode, component}` (the
 first 50 hosts a process counts, by name, then `other`), and once a minute per host,
@@ -3674,16 +3702,153 @@ live process runs a release without the check, which would keep sending to unlis
 with no sign: the gate migration `274_egress_gate.sql` marks the first release with it,
 and `machines.fleet_at` reads every live process. `report` and `off` save at any time.
 `ops.capabilities` reports `egress`: `off` or `report`, and under `enforce` `pending`
-until every live process runs the check, then `enforced`. `enforce` set in the
-environment, which the save-time gate cannot see, raises the Health problem
-`egress_pending` while an older process serves. An older release ignores the stored
-override, so a rollback below the gate turns the check off on that process.
+until every live process runs the check, then `enforced`. `enforce` set in a process's
+startup settings (the environment or the settings file), which the save-time gate cannot
+see, raises the Health problem `egress_pending` while an older process serves. An older
+release ignores the stored override, so a rollback below the gate turns the check off on
+that process.
+
+Each process judges the stored overrides beside its own settings when it reads them, so
+a stored `enforce` is applied only by a process whose own listing and allowlist admit
+it. [A stored mode a process leaves out](#a-stored-mode-a-process-leaves-out) says what
+a process does where they do not, what shows it and how to keep out of it.
 
 This check is the in-process layer. Network rules outside the process are a separate
 layer, off by default: the chart's
 [per-component egress rules](../operations/kubernetes.md#per-component-egress) list the
 addresses a component's pods may reach, and an FQDN-aware egress proxy can match names.
 They cover what the process does not check, such as ClickHouse and Postgres connections.
+
+### The allowlist alone
+
+`outbound_hosts_implicit` is true by default. Set to false, under `report` and `enforce`
+a host is listed only when `outbound_hosts_allowlist` names it; `localhost` and a
+loopback address stay unchecked. None of these is listed without an entry of its own:
+
+- the host of an endpoint setting's URL (`ENDPOINT_SETTINGS`), a default's included: the
+  model, embedding and rerank endpoints, the gateway's token endpoint, the document
+  extractors and the object store's endpoint, the OIDC issuer and the end-user issuers,
+  the cell router and its upstreams, the operator's repository remotes and the proxy
+  their git goes through, the coverage source and Langfuse;
+- a `LOOM_INFERENCE_GATEWAY_HOSTS` entry;
+- an approved live source's host ([approved live hosts](#approved-live-hosts)): an
+  approval adds none, `live.source.set_spec` answers an empty `hosts_added`, and an
+  approved source's hosts are reached only when the allowlist names them. Every process
+  still reads and keeps the hosts of a source approved meanwhile, so setting the listing
+  back to true lists them for the source's org at once, though no `hosts_added` answer
+  showed them: read each namespace's live sources (`live.source.list`) before turning
+  it on.
+
+`enforce` then loads with an empty allowlist, and refuses every send the check covers
+but one to loopback. What the check does not cover (above) is the same as with the
+listing on: ClickHouse, Postgres, the SMTP relay, the telemetry exporter, DNS lookups,
+the cloud SDKs' own credential providers, repository code built without the sandbox,
+the host a listed remote redirects a git job to on a host without the sandbox, a
+forward proxy the environment names, and an address a resolver or a hosts file maps
+`localhost` to.
+
+On a deployment that calls other hosts, turn the listing off in this order: set
+`outbound_hosts_implicit` to false under `report`, where every call is still sent; read
+the hosts of `loom.egress.refused{host, mode, component}`, or of the log lines each
+process writes for them (above), over a period that covers the deployment's work, since
+Health names only the newest five; add each expected one to `outbound_hosts_allowlist`;
+then set `enforce`. `outbound_hosts_implicit` goes back to true, by a save or a reset,
+only while the settings then in force hold: with `enforce` and an empty allowlist it is
+refused (422), so add an entry or leave `enforce` first.
+
+A stored override applies once a process has read the stored overrides, which it does
+while it starts: a send made before that, such as the fetch of a missing local model
+file, goes by the process's startup settings. A run that must send nothing sets both
+`LOOM_OUTBOUND_HOSTS_MODE=enforce` and `LOOM_OUTBOUND_HOSTS_IMPLICIT=false` in its
+environment, or `outbound_hosts_mode` and `outbound_hosts_implicit` in its settings
+file.
+
+Saving false is refused (409 `PRECONDITION_FAILED`, reason `fleet_not_ready`) while a
+live process runs a release that does not read the setting, which would keep listing the
+endpoint hosts: the gate migration `321_egress_implicit_gate.sql` marks the first
+release that reads it. True and a reset pass that gate at any time. Saving `enforce`
+waits for the same migration, and not for the check's own, while the listing is off:
+stored, which the process that takes the save reads again before it answers, so a
+listing another replica stored off counts at once, or off in that process's startup
+settings. Beside it an older process would enforce with the endpoint hosts still listed.
+So does a save or a reset of the mode, the allowlist or the listing that leaves
+`enforce` in force with no allowlist entry, whichever of the three it names: the
+allowlist emptied under `enforce` is refused as `enforce` saved beside an empty
+allowlist is, since an older process leaves a stored `enforce` out beside an empty
+allowlist (below). A reset is judged on the value the process that takes it started
+with, and a save of the allowlist that keeps an entry is not held. Under `enforce` with
+the listing off, `ops.capabilities` reports `egress: pending` until every live process
+reads the setting, and false set in the startup settings of some processes only, which
+no save passes through, raises `egress_pending` while an older process serves
+([rolling upgrades](rolling-upgrades.md), rule 598).
+
+`enforce` with an empty allowlist holds only on a process whose listing is off: one
+whose listing is on leaves a stored `enforce` out
+([a stored mode a process leaves out](#a-stored-mode-a-process-leaves-out)).
+
+A process of a release before the gate migration, such as one rolled back to it, does
+not know the setting. Beside a stored `enforce` and an allowlist with an entry it
+enforces with the endpoint hosts and the approved live hosts listed again; beside an
+empty allowlist it ignores the stored `enforce` and checks no host, unless its own
+startup settings set a mode. So before a rollback to such a release, store an allowlist
+entry or reset `outbound_hosts_mode` ([upgrades](../operations/upgrades.md)).
+
+### A stored mode a process leaves out
+
+A stored `enforce` is applied only by a process whose own listing and allowlist admit
+it: the allowlist in force there names a host, or `outbound_hosts_implicit` in force
+there is false. A process started with the listing on and no allowlist, where neither
+is stored, leaves the stored `enforce` out and refuses no host: it goes on in the mode
+it started with, `off`, which checks none, unless its startup settings set `report`. It
+logs that once and reports `egress_mode_ignored`:
+
+- `/v1/health` answered by that process raises `egress_mode_ignored` (`warn`) for as
+  long as it lasts, with the rule only to a platform admin;
+- `loom doctor` raises it with the rule when it reads the stored overrides and they do
+  not hold beside the settings it loads;
+- a workers process answers no `/v1/health`: its signs are the log line and, with
+  metrics exported, its `loom.health.problems{code="egress_mode_ignored"}` series (1
+  while open).
+
+No other process shows it: a replica where the stored `enforce` holds answers
+`egress: enforced` and raises nothing.
+
+A save or a reset is judged with the settings in force in the process that takes it, a
+server or the `loom settings` command, its startup settings included, and each process
+judges the stored values again beside its own. So a stored `enforce` gets there by:
+
+- a save of `enforce` where startup settings differ in the listing or the allowlist:
+  saved, by the API or by `loom settings set`, through a process started with an
+  allowlist (`LOOM_OUTBOUND_HOSTS_ALLOWLIST`) or with the listing off
+  (`LOOM_OUTBOUND_HOSTS_IMPLICIT=false`, or the same keys in its settings file), it
+  holds there and on every process started the same way, and is left out by one started
+  with the listing on and no allowlist;
+- a later save or reset of the allowlist or the listing through a process whose startup
+  settings admit what it leaves. With `enforce` and the listing off stored and no
+  allowlist, `loom settings reset outbound_hosts_implicit` from a command started with
+  `LOOM_OUTBOUND_HOSTS_ALLOWLIST` holds there, and every server started with no
+  allowlist then leaves `enforce` out. With `enforce` and an allowlist entry stored, the
+  allowlist saved empty through a process started with the listing off holds there, and
+  every process started with the listing on then leaves `enforce` out. That second
+  change is refused (409 `fleet_not_ready`) while a live process runs a release before
+  the listing's gate migration, which leaves `enforce` out whichever listing it started
+  with ([the allowlist alone](#the-allowlist-alone)); once every process runs this
+  release nothing refuses either. One process is the exception in both: started with
+  `enforce` and an allowlist entry of its own, on this release with the listing on or on
+  the older one, it leaves the stored empty allowlist out instead and keeps enforcing;
+- two saves made in the same instant through two replicas, each judged against the state
+  before both, since the table has no conditional write: a reset of
+  `outbound_hosts_implicit`, or of the allowlist, beside a save of `enforce` leaves
+  `enforce` stored alone, and every process whose startup settings do not admit it
+  leaves it out.
+
+To keep out of it, give every process the same outbound startup settings
+(`outbound_hosts_mode`, `outbound_hosts_allowlist` and `outbound_hosts_implicit`), the
+environment a `loom settings` command runs in included. Storing the listing and the
+allowlist with the mode gives every process the same three values, since every process
+reads a stored value, but only until one of them is next saved or reset: that change is
+judged where it lands, so make it through a process whose outbound startup settings are
+the servers'.
 
 ### Approved live hosts
 
@@ -3695,7 +3860,10 @@ run) asks the check with the source's org, so another org's live calls, a webhoo
 tracker, a model call and every other client still need the host on the allowlist. The
 allowlist alone does not bound that org's live calls: removing a host from
 `outbound_hosts_allowlist` leaves an approved live source on it reachable for them, and
-removing the source, or moving it to another target, cuts them off.
+removing the source, or moving it to another target, cuts them off. All of this holds
+while `outbound_hosts_implicit` is true. With it false an approval lists nothing, a
+source's hosts are reached only through `outbound_hosts_allowlist`, and no process
+waits for the read below ([the allowlist alone](#the-allowlist-alone)).
 
 Every server and workers process reads these hosts before it serves or runs a pass and
 every 30 seconds after (`server/live/app/egress_hosts.py`), and an approval lists its
@@ -3720,7 +3888,10 @@ listed for its org.
 `live.source.set_spec` answers `hosts_added`: the source's hosts the check does not list
 for its org's live calls yet, which approving the digest adds. It is read for each answer
 and never stored, and it is empty under `enforce`, where the approval refuses such a host
-instead of adding it.
+instead of adding it, and with `outbound_hosts_implicit` false, where an approval adds
+none. The hosts of a source approved while the listing is off are still read by every
+process, so they are listed for its org once the listing is on, shown by no `hosts_added`
+answer.
 
 ## Outbound webhooks
 

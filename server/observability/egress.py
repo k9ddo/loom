@@ -121,8 +121,9 @@ LIMIT {limit:UInt32}
 _health: TtlCache[str, tuple[EgressRefusal, ...]] = TtlCache(
     _HEALTH_TTL_S, name="egress.refusals", maxsize=1
 )
-# Whether every live process runs the egress check, read at most once a minute.
-_fleet: TtlCache[str, bool] = TtlCache(_HEALTH_TTL_S, name="egress.fleet", maxsize=1)
+# Whether every live process runs a gate migration (`hosts.egress_gate_migration`), read at
+# most once a minute for each.
+_fleet: TtlCache[int, bool] = TtlCache(_HEALTH_TTL_S, name="egress.fleet", maxsize=2)
 
 
 @dataclass
@@ -130,7 +131,9 @@ class _Newest:
     """The newest of each read, for the metrics gauge, which cannot await one."""
 
     refusals: tuple[EgressRefusal, ...] = ()
-    fleet_at: bool | None = None  # None before the first read
+    # The gate migration `egress_state` last answered for under enforce, and whether every
+    # live process ran it; None before the first.
+    fleet: tuple[int, bool] | None = None
 
 
 _newest = _Newest()
@@ -166,20 +169,27 @@ EgressState = Literal["off", "report", "pending", "enforced"]
 
 async def egress_state() -> EgressState:
     """How outbound hosts are checked: `off` or `report` as `outbound_hosts_mode` says;
-    under `enforce`, `pending` while a live process runs a release without the check
-    (`machines.fleet_at`, which reads an unreadable fleet as not there), else `enforced`."""
+    under `enforce`, `pending` while a live process runs a release before the gate
+    migration (`hosts.egress_gate_migration`; `machines.fleet_at` reads an unreadable fleet
+    as not there), else `enforced`."""
     mode = settings.outbound_hosts_mode
     if mode != "enforce":
         return mode
-    at = _fleet.get("fresh")
+    migration = hosts.egress_gate_migration()
+    at = _fleet.get(migration)
     if at is None:
         started = time.monotonic()
-        at = await machines.fleet_at(get_client(), hosts.EGRESS_MIGRATION)
-        _fleet.put("fresh", at, started=started)
-        _newest.fleet_at = at
+        at = await machines.fleet_at(get_client(), migration)
+        _fleet.put(migration, at, started=started)
+    _newest.fleet = (migration, at)
     return "enforced" if at else "pending"
 
 
 def last_pending() -> bool:
-    """Whether the newest `egress_state` read was `pending`, without reading."""
-    return settings.outbound_hosts_mode == "enforce" and _newest.fleet_at is False
+    """Whether `egress_state` last answered `pending` for the gate migration in force,
+    without reading: the newest read is kept for its own migration and is not carried
+    over to the other."""
+    return settings.outbound_hosts_mode == "enforce" and _newest.fleet == (
+        hosts.egress_gate_migration(),
+        False,
+    )

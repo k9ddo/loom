@@ -30,6 +30,7 @@ from typing import Any, Required, TypedDict, Unpack
 from server.code.app.index import git_proxy, output_mask
 from server.code.domain.index.remote import remote_host
 from server.code.domain.index.state import (
+    EGRESS_PROXY_REFUSAL,
     EGRESS_REMOTE_REFUSAL,
     GIT_PROXY_SANDBOX_REFUSAL,
     SANDBOX_REQUIRED_REFUSAL,
@@ -38,6 +39,7 @@ from server.code.domain.index.state import (
 from server.core import hosts, readiness
 from server.core.errors import EgressRefused
 from server.settings import settings
+from server.settings.catalog import url_host
 
 logger = logging.getLogger("loom.code_index.sandbox")
 
@@ -1205,14 +1207,22 @@ def _plain_egress_refusal(job: JobOptions) -> str:
     """Why `job` may not reach the network as a plain process, '' when it may. No egress
     proxy sees its connections: a git job's remote passes `egress_check` before git
     starts, and a network job that names no remote (a harness, a submodule update) has no
-    host to check, so enforce refuses it. A fixed sentence: the caller records it where
-    the entry's viewers read it, and the check's observers have the host."""
+    host to check, so enforce refuses it. Git that goes through the operator's proxy
+    (`git_proxy.job_env`) connects to that proxy, whose host passes the check too. A fixed
+    sentence: the caller records it where the entry's viewers read it, and the check's
+    observers have the host."""
     if not job.get("network", False):
         return ""
     host = remote_host(job["network_git"].remote) if "network_git" in job else ""
     if host:
-        return EGRESS_REMOTE_REFUSAL if hosts.egress_check(host) else ""
-    return UNCHECKED_NETWORK_REFUSAL if settings.outbound_hosts_mode == "enforce" else ""
+        if hosts.egress_check(host):
+            return EGRESS_REMOTE_REFUSAL
+    elif settings.outbound_hosts_mode == "enforce":
+        return UNCHECKED_NETWORK_REFUSAL
+    # No proxy set is no host, which the check lets go.
+    if "network_git" in job and hosts.egress_check(url_host(settings.code_git_proxy_url)):
+        return EGRESS_PROXY_REFUSAL
+    return ""
 
 
 async def _run_plain(argv: Sequence[str], **job: Unpack[JobOptions]) -> JobResult:

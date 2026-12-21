@@ -11,10 +11,11 @@ job without the sandbox before it starts (`server/code/app/index/sandbox.py`).
 `outbound_hosts_mode` decides what an unlisted host does: `off` checks nothing, `report`
 tells the refusal observers (a log line, a metric and a ledger row, wired by
 `server/wiring.py`) and sends, `enforce` tells them and refuses (`EgressRefused`). A host
-is listed when `outbound_hosts_allowlist` names it, when a URL in an endpoint setting
-(`server.settings.ENDPOINT_SETTINGS`) names it, or when it is loopback. For a live
-source's call, and only for one, a host of a live source of the same org whose spec is
-approved is listed too (`live_org`, `set_approved_hosts`).
+is listed when `outbound_hosts_allowlist` names it or when it is loopback. While
+`outbound_hosts_implicit` is true it is also listed when a URL in an endpoint setting
+(`server.settings.ENDPOINT_SETTINGS`) or the inference gateway's host list names it,
+and, for a live source's call and only for one, when it is a host of a live source of
+the same org whose spec is approved (`live_org`, `set_approved_hosts`).
 
 A host `vet_host` accepts must also be public: it resolves, and every address it resolves
 to is globally reachable (`ipaddress.is_global`, not multicast) once an IPv4 address
@@ -49,7 +50,7 @@ from server.core.errors import EgressRefused, caller_text
 from server.core.ttl_cache import TtlCache
 from server.settings import ENDPOINT_SETTINGS, settings
 from server.settings._env import decode_json_or_b64
-from server.settings.catalog import ascii_host, url_host
+from server.settings.catalog import ascii_host, outbound_entries, url_host
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +61,11 @@ EgressMode = Literal["off", "report", "enforce"]
 # schemas/migrations/274_egress_gate.sql: the first release whose every outbound client runs
 # `egress_check`. `outbound_hosts_mode=enforce` waits until every live process runs it.
 EGRESS_MIGRATION = 274
+# schemas/migrations/321_egress_implicit_gate.sql: the first release that reads
+# `outbound_hosts_implicit`. Its `false` waits until every live process runs it, and so
+# does `enforce` beside it (`egress_gate_migration`): an older one keeps listing the hosts
+# of the endpoint settings.
+EGRESS_IMPLICIT_MIGRATION = 321
 
 # not a setting: how long a changed endpoint setting's host may go unseen by the check
 _ALLOW_TTL_S = 5.0
@@ -166,27 +172,45 @@ def configured_hosts() -> frozenset[str]:
     return frozenset(found)
 
 
-# Keyed by outbound_hosts_allowlist, so a change of the list is seen at once; a changed
-# endpoint setting within `_ALLOW_TTL_S`. Sender threads (boto3, the credential refresh,
-# the model download) check beside the event loop, and a TtlCache is not thread-safe.
-_allow_cache: TtlCache[str, Allowlist] = TtlCache(_ALLOW_TTL_S, name="egress.allowlist", maxsize=1)
+# Keyed by outbound_hosts_implicit and outbound_hosts_allowlist, so a change of either is
+# seen at once; a changed endpoint setting within `_ALLOW_TTL_S`. Sender threads (boto3,
+# the credential refresh, the model download) check beside the event loop, and a TtlCache
+# is not thread-safe.
+_allow_cache: TtlCache[tuple[bool, str], Allowlist] = TtlCache(
+    _ALLOW_TTL_S, name="egress.allowlist", maxsize=1
+)
 _allow_lock = threading.Lock()
 
 
 def _allowlist() -> Allowlist:
-    key = settings.outbound_hosts_allowlist
+    key = (settings.outbound_hosts_implicit, settings.outbound_hosts_allowlist)
     with _allow_lock:
         found = _allow_cache.get(key)
         if found is None:
-            found = Allowlist.of((*settings.outbound_host_entries(), *sorted(configured_hosts())))
+            # Built from the flag and the list the key holds, neither read again: an entry
+            # never lists more than its key says, whatever an override changes meanwhile.
+            implicit, named = key
+            listed = sorted(configured_hosts()) if implicit else ()
+            found = Allowlist.of((*outbound_entries(named), *listed))
             _allow_cache.put(key, found)
     return found
 
 
 def effective_allowlist() -> tuple[str, ...]:
-    """outbound_hosts_allowlist and the hosts of the configured endpoints
-    (`configured_hosts`), as `Allowlist.of` keeps them."""
+    """outbound_hosts_allowlist and, while `outbound_hosts_implicit` is true, the hosts of
+    the configured endpoints (`configured_hosts`), as `Allowlist.of` keeps them."""
     return _allowlist().entries
+
+
+def egress_gate_migration() -> int:
+    """The migration every live process must run to check outbound hosts as this one
+    does: the check's, or with `outbound_hosts_implicit` false in force here (stored, or
+    from this process's startup settings) the one that reads that setting, since a
+    process before it still lists the hosts of the endpoint settings. The save of
+    `enforce` and the egress state both wait for it."""
+    if settings.outbound_hosts_implicit:
+        return EGRESS_MIGRATION
+    return EGRESS_IMPLICIT_MIGRATION
 
 
 def process_component() -> str:
@@ -230,11 +254,14 @@ def note_approved_hosts(org: str, found: Iterable[str]) -> None:
 
 def _listed(h: str, live_org: str) -> bool:
     """Whether a call to `h` (as `_normal` spells it) may go: loopback, admitted by the
-    allowlist or, for a live source's call for `live_org`, an approved host of that org."""
+    allowlist or, for a live source's call for `live_org` while `outbound_hosts_implicit`
+    is true, an approved host of that org."""
     return (
         is_loopback_host(h)
         or _allowlist().admits(h)
-        or (bool(live_org) and h in _approved.get(live_org, ()))
+        or (
+            bool(live_org) and settings.outbound_hosts_implicit and h in _approved.get(live_org, ())
+        )
     )
 
 
@@ -258,7 +285,7 @@ def egress_check(host: str, *, component: str = "", live_org: str = "") -> str:
     the allowlist does not admit. In report and enforce mode an unlisted host is told to
     the refusal observers, with `component` (this process's, by default). `live_org`: the
     org a live source's call is for, whose approved live source hosts are listed for it
-    and for no other call."""
+    and for no other call, while `outbound_hosts_implicit` is true."""
     mode: EgressMode = settings.outbound_hosts_mode
     if mode == "off":
         return ""

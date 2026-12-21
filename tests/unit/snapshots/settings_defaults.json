@@ -1315,6 +1315,7 @@
  "otel_trust_surge_agents": 50,
  "otel_trust_surge_window_s": 600,
  "outbound_hosts_allowlist": "",
+ "outbound_hosts_implicit": true,
  "outbound_hosts_mode": "off",
  "password_link_ttl_seconds": 86400,
  "past_time_retained_from": false,

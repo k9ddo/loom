@@ -1,7 +1,7 @@
 """The hosts of an org's live sources whose spec is approved, in the outbound host check:
 listed for that org's live calls alone, never for another org or another caller, none
-before the first read, and named apart from the operator's list in what an approval
-would add."""
+before the first read, none while `outbound_hosts_implicit` is off, and named apart from
+the operator's list in what an approval would add."""
 
 from __future__ import annotations
 
@@ -67,6 +67,40 @@ def test_a_read_replaces_every_org_and_a_note_adds_to_one(seen: list[str]) -> No
     assert hosts.egress_check("a.example.com", live_org="acme")
     assert hosts.egress_check("g.example.com", live_org="globex")
     assert hosts.egress_check("b.example.com", live_org="acme") == ""
+
+
+def test_with_the_listing_off_an_approved_host_is_not_listed_for_its_org(
+    seen: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the allowlist admits a live call then; the hosts read stay at hand, so the
+    listing turned on again lists them at the next check."""
+    hosts.set_approved_hosts({"acme": ["db.example.com"]})
+    assert hosts.egress_check("db.example.com", live_org="acme") == ""
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    assert hosts.egress_check("db.example.com", live_org="acme").startswith(PLAIN)
+    assert hosts.egress_check("api.example.com", live_org="acme") == ""
+    assert hosts.unlisted_hosts(["db.example.com", "api.example.com"], live_org="acme") == [
+        "db.example.com"
+    ]
+    assert seen == ["db.example.com"]
+    # Under report the call is told and sent.
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "report")
+    assert hosts.egress_check("db.example.com", live_org="acme") == ""
+    assert seen == ["db.example.com"] * 2
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", True)
+    assert hosts.egress_check("db.example.com", live_org="acme") == ""
+
+
+async def test_with_the_listing_off_vet_host_refuses_an_approved_host_before_any_lookup(
+    seen: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hosts.set_approved_hosts({"acme": ["db.example.com"]})
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    with no_sockets():
+        refusal, address = await hosts.vet_host("db.example.com", live_org="acme")
+    assert refusal.startswith(PLAIN) and address == ""
+    assert seen == ["db.example.com"]
 
 
 def test_report_mode_tells_only_the_hosts_a_live_call_may_not_reach(

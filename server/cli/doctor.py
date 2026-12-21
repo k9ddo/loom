@@ -980,9 +980,10 @@ def _doctor_problems() -> list[Any]:
     try:
         from server.code.app.index.sandbox import job_owed, layout_refusal, sandbox_available
         from server.code.domain.index.repos import known_repo_count
+        from server.core import settings_overrides
         from server.memory.app import event_coverage_gaps
         from server.observability.problems import HealthState, Problem, collect_problems
-        from server.settings import settings
+        from server.settings import OUTBOUND_HOSTS_MODE_SETTING, settings
 
         tiers = _doctor_tier_failures()  # first: it adopts the runtime overrides
         status, detail = _doctor_reader_probe(settings)
@@ -1006,6 +1007,7 @@ def _doctor_problems() -> list[Any]:
                 egress_refusals=egress_refusals,
                 egress_names="hosts",
                 egress_pending=egress_pending,
+                egress_mode_ignored=settings_overrides.ignored(OUTBOUND_HOSTS_MODE_SETTING),
             ),
         )
         if status == "not_probed" and detail:

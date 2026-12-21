@@ -2266,8 +2266,9 @@ Process shape, deployment, event stream and cost budgets.
 | `LOOM_HTTP_CLIENT_CONNECT_TIMEOUT_S` | `float` | `5.0` |  | Seconds the shared outbound HTTP clients wait to open a connection. |
 | `LOOM_HTTP_CLIENT_MAX_CONNECTIONS` | `int` | `100` |  | Connections each shared outbound HTTP client keeps open at most, so one misbehaving downstream cannot exhaust the process's sockets. |
 | `LOOM_HTTP_CLIENT_MAX_KEEPALIVE_CONNECTIONS` | `int` | `20` |  | Idle connections each shared outbound HTTP client keeps for reuse. |
-| `LOOM_OUTBOUND_HOSTS_ALLOWLIST` | `str` | `''` | live | Hosts outbound calls may reach under outbound_hosts_mode, comma-separated: a host, a .suffix (a domain and its subdomains) or a CIDR. Endpoint settings' URL hosts are listed too, and an approved live source's hosts are listed for its org's live calls, even once removed here. |
-| `LOOM_OUTBOUND_HOSTS_MODE` | `'off' \| 'report' \| 'enforce'` | `'off'` | live | off: no check. report: a call to an unlisted host is logged and sent. enforce: it is refused (EGRESS_REFUSED); needs a list, and waits until every process runs the check. |
+| `LOOM_OUTBOUND_HOSTS_ALLOWLIST` | `str` | `''` | live | Hosts outbound calls may reach under outbound_hosts_mode, comma-separated: a host, a .suffix (a domain and its subdomains) or a CIDR. While outbound_hosts_implicit is true, endpoint settings' URL hosts are listed too, and an approved live source's hosts are listed for its org's live calls, even once removed here. |
+| `LOOM_OUTBOUND_HOSTS_MODE` | `'off' \| 'report' \| 'enforce'` | `'off'` | live | off: no check. report: a call to an unlisted host is logged and sent. enforce: it is refused (EGRESS_REFUSED); needs a list unless outbound_hosts_implicit is false, and waits until every process checks as this one does. |
+| `LOOM_OUTBOUND_HOSTS_IMPLICIT` | `bool` | `True` | live | true: endpoint settings' hosts, the inference gateway's and an approved live source's are listed too. false: only the allowlist and loopback are; waits until every process reads it. |
 
 ### Timeouts, budgets and caches
 

@@ -1,6 +1,8 @@
-"""The hosts the outbound host check lists for an org's live calls: those of the org's
-live sources whose spec is approved, read from the registrations and never written to
-`outbound_hosts_allowlist`, which is the operator's.
+"""The hosts the outbound host check lists for an org's live calls while
+`outbound_hosts_implicit` is true: those of the org's live sources whose spec is approved,
+read from the registrations and never written to `outbound_hosts_allowlist`, which is the
+operator's. With the setting false the check lists none of them: the reads go on, so they
+are at hand when it turns true, and nothing here adds a host or waits for one.
 
 Every server and workers process reads them (`refresh`) before it serves and every 30 s
 after, and an approval lists its source's hosts on the process that made it at once
@@ -14,7 +16,8 @@ every host the approval lists first (`checklist.check_spec`), so under `enforce`
 none the check refuses.
 
 `pending_hosts` is what a spec answer lists: the source's hosts that approving it would
-add, read against the check as it is when the answer is made.
+add, read against the check as it is when the answer is made, and none where an approval
+adds no host.
 """
 
 from __future__ import annotations
@@ -53,8 +56,12 @@ async def refresh(ch: Any = None) -> None:
 
 def unread() -> bool:
     """Whether the check refuses an approved host here because no read of them succeeded
-    on this process yet: only under `enforce`, where an unlisted host is refused."""
-    return not _read and settings.outbound_hosts_mode == "enforce"
+    on this process yet: only under `enforce`, where an unlisted host is refused, and
+    while `outbound_hosts_implicit` is true, since no approved host is listed otherwise
+    and a read changes nothing the check answers."""
+    return (
+        not _read and settings.outbound_hosts_mode == "enforce" and settings.outbound_hosts_implicit
+    )
 
 
 async def start_refresher(ch: Any) -> asyncio.Task[None]:
@@ -79,9 +86,10 @@ def registration_hosts(row: SourceRow) -> list[str]:
 
 def pending_hosts(row: SourceRow) -> list[str]:
     """The source's hosts the check does not list for its org's live calls yet: none once
-    its spec is approved or the operator lists them, and none under `enforce`, where an
-    approval refuses an unlisted host instead of adding it."""
-    if settings.outbound_hosts_mode == "enforce":
+    its spec is approved or the operator lists them, none under `enforce`, where an
+    approval refuses an unlisted host instead of adding it, and none while
+    `outbound_hosts_implicit` is false, where an approval lists no host."""
+    if settings.outbound_hosts_mode == "enforce" or not settings.outbound_hosts_implicit:
         return []
     return hosts.unlisted_hosts(registration_hosts(row), live_org=row.org)
 

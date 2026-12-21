@@ -57,6 +57,14 @@ Then it writes from each build and reads from the other, and checks:
 - while N-1 serves, N refuses `outbound_hosts_mode=enforce` with a 409
   `fleet_not_ready` and stores nothing, so `ops.capabilities` still answers `egress: off`
   (skipped where N-1 carries the egress gate migration);
+- while N-1 serves, N refuses `outbound_hosts_implicit=false` with a 409
+  `fleet_not_ready` and stores nothing; once N-1 stops, N stores it and `enforce` beside
+  it with an empty allowlist; N-1 then starts beside both rows, as a replica rolled back
+  to it does: it answers ready, logs that it ignores each row and enforces nothing, and
+  N's Health and `ops.capabilities` say `egress_pending` and `egress: pending`; beside
+  it N refuses the allowlist saved empty, which leaves that same pair, with the same
+  409; N+1 enforces beside both rows, and no longer once both overrides are cleared
+  (skipped where N-1 carries the implicit listing's gate migration);
 - while N-1 serves, N refuses `knowledge_source_max_documents` above 200,000 with a 409
   `fleet_not_ready` and stores nothing, and stores it once N-1 stops (skipped where N-1
   carries the document bound's gate migration);
@@ -683,6 +691,7 @@ class Scenario:
         self.schema_checks_wait_for_the_fleet()
         self.archive_import_waits_for_the_fleet()
         self.egress_enforce_waits_for_the_fleet()
+        self.egress_implicit_off_waits_for_the_fleet()
         self.document_bound_waits_for_the_fleet()
         self.access_lists_wait_for_the_fleet()
         self.workstream_briefs_across()
@@ -1614,6 +1623,132 @@ class Scenario:
         )
         caps = self.call("N", "ops.capabilities", {})
         self.check(caps.get("egress") == "off", "N reports egress off after the refused save")
+
+    def egress_implicit_off_waits_for_the_fleet(self) -> None:
+        """N refuses `outbound_hosts_implicit=false` at save (409 `fleet_not_ready`) while
+        N-1, which does not read the setting and keeps listing the hosts of the endpoint
+        settings, serves. Nothing is stored: N still lists the setting as true and not as
+        an override. Once N-1 stops, N stores it, and `enforce` beside it with an empty
+        allowlist; N+1 adopts both rows and enforces, and N-1 then starts beside them
+        (`rolled_back_beside_the_listing_off`). Beside it N refuses the allowlist saved
+        empty: that leaves `enforce` with no entry as the mode saved last does, whichever
+        setting the save names. The overrides are cleared after, the mode before the
+        listing, N-1 serves again and N+1 enforces no longer: the cases after this one
+        send to hosts no allowlist names. A base build that carries the gate migration is
+        no such replica."""
+        base = self.builds["N-1"]
+        if any((base.tree / "schemas" / "migrations").glob("*_egress_implicit_gate.sql")):
+            print("  skip  outbound_hosts_implicit=false: N-1 reads the setting")
+            return
+        operator = mint(self.org, "*", role="platform_admin")
+        name, mode = "outbound_hosts_implicit", "outbound_hosts_mode"
+        allowlist = "outbound_hosts_allowlist"
+
+        def listed() -> tuple[Any, bool]:
+            answer = self.call("N", "admin/settings.list", {"prefix": name}, operator)
+            [row] = [s for s in answer["settings"] if s["name"] == name]
+            return row["value"], row["source"] == "override"
+
+        status, reason = self.setting_saved(operator, name, False)
+        self.check(
+            (status, reason) == (409, "fleet_not_ready"),
+            f"N refuses {name}=false while N-1 serves ({status} {reason})",
+        )
+        self.check(listed() == (True, False), f"N stores no {name} after the refused save")
+        stored: list[str] = []
+        serving = False
+        base.stop()
+        try:
+            deadline = time.monotonic() + REOPEN_WAIT_S
+            status, reason = self.setting_saved(operator, name, False)
+            while status == 409 and time.monotonic() < deadline:
+                time.sleep(2)  # until N-1's stop row lands, or its last beat leaves the live window
+                status, reason = self.setting_saved(operator, name, False)
+            stored += [name] if status == 200 else []
+            self.check(
+                status == 200 and listed() == (False, True),
+                f"N stores {name}=false once N-1 has stopped ({status} {reason})",
+            )
+            if stored:
+                status, reason = self.setting_saved(operator, mode, "enforce")
+                stored += [mode] if status == 200 else []
+                self.check(
+                    status == 200,
+                    f"N stores {mode}=enforce with no allowlist beside it ({status} {reason})",
+                )
+            if stored == [name, mode]:
+                # An N+1 that never adopted the rows would say off after the clear too.
+                deadline = time.monotonic() + OVERRIDE_WAIT_S
+                while (held := self.next_egress()) == "off" and time.monotonic() < deadline:
+                    time.sleep(1)
+                self.check(held != "off", f"N+1 enforces beside both stored rows ({held})")
+                logged = base.log.stat().st_size if base.log.exists() else 0
+                base.start()
+                serving = True
+                self.rolled_back_beside_the_listing_off(logged)
+                status, reason = self.setting_saved(operator, allowlist, "")
+                stored += [allowlist] if status == 200 else []
+                self.check(
+                    (status, reason) == (409, "fleet_not_ready"),
+                    f"N refuses {allowlist} saved empty beside enforce while N-1 serves "
+                    f"({status} {reason})",
+                )
+        finally:
+            # The mode first: enforce with no allowlist holds only beside the listing off.
+            for setting in reversed(stored):
+                self.call("N", "admin/settings.set", {"name": setting, "clear": True}, operator)
+            if not serving:
+                base.start()
+        deadline = time.monotonic() + OVERRIDE_WAIT_S
+        while (left := self.next_egress()) != "off" and time.monotonic() < deadline:
+            time.sleep(1)
+        self.check(left == "off", f"N+1 enforces nothing once the overrides are cleared ({left})")
+
+    def next_egress(self) -> str:
+        """How N+1 says it checks outbound hosts."""
+        return str(self.next.call(self.token, "ops.capabilities", {}).get("egress"))
+
+    def rolled_back_beside_the_listing_off(self, logged: int) -> None:
+        """N-1 serving beside a stored `outbound_hosts_implicit=false` and `enforce` with
+        an empty allowlist, as a replica rolled back to it does: it answers ready, says
+        after byte `logged` of its log that it ignores each row (the setting it does not
+        know, and the `enforce` that does not hold without it), and enforces nothing; N's
+        Health and `ops.capabilities` say that enforcement waits for it."""
+        base = self.builds["N-1"]
+        ok, failing = base.ready()
+        self.check(
+            ok,
+            "N-1 answers ready beside a stored listing off and enforce"
+            + (f" ({failing})" if failing else ""),
+        )
+        names = ("outbound_hosts_implicit", "outbound_hosts_mode")
+
+        def unsaid() -> list[str]:
+            said = base.log.read_bytes()[logged:].decode(errors="replace")
+            return [n for n in names if f"setting override {n} ignored" not in said]
+
+        deadline = time.monotonic() + OVERRIDE_WAIT_S
+        while unsaid() and time.monotonic() < deadline:
+            time.sleep(1)
+        self.check(not unsaid(), f"N-1 logs that it ignores each stored row ({unsaid()})")
+        egress = self.call("N-1", "ops.capabilities", {}).get("egress", "off")
+        self.check(egress == "off", f"N-1 enforces nothing beside the stored enforce ({egress})")
+
+        def pending() -> bool:
+            said: list[dict[str, Any]] = []
+            with contextlib.suppress(httpx.HTTPError, ValueError):
+                health = httpx.get(f"{self.new.url}/v1/health", timeout=CALL_TIMEOUT_S)
+                said = list(health.json().get("problems") or [])
+            waits = [p["message"] for p in said if p["code"] == "egress_pending"]
+            return (
+                any("outbound_hosts_implicit is false" in message for message in waits)
+                and self.call("N", "ops.capabilities", {}).get("egress") == "pending"
+            )
+
+        deadline = time.monotonic() + SETTLE_S
+        while not pending() and time.monotonic() < deadline:
+            time.sleep(2)
+        self.check(pending(), "N says egress_pending on Health and egress: pending beside N-1")
 
     def document_bound_waits_for_the_fleet(self) -> None:
         """N refuses `knowledge_source_max_documents` above 200,000 at save (409

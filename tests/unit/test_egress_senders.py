@@ -148,6 +148,13 @@ def test_a_bucket_request_goes_to_the_host_the_endpoint_setting_lists(
         with pytest.raises(Sent):
             endpoint.get_object(Bucket="acme-docs", Key="k")
     assert sent == ["https://objects.acme.example/acme-docs/k"] * 2 and enforce == []
+    # With the implicit listing off the endpoint setting lists nothing.
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    with no_sockets(), pytest.raises(EgressRefused, match=r"^objects\.acme\.example is not"):
+        endpoint.get_object(Bucket="acme-docs", Key="k")
+    assert len(sent) == 2 and enforce == ["objects.acme.example"]
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", True)
+    enforce.clear()
     aws = hosts.guard_boto_client(session.client("s3"))
     with no_sockets(), pytest.raises(EgressRefused, match=r"^acme-docs\.s3\.eu-west-1\."):
         aws.put_object(Bucket="acme-docs", Key="k", Body=b"x")
@@ -287,6 +294,119 @@ async def test_a_plain_git_job_to_an_unlisted_remote_is_refused_before_it_starts
 
 
 @pytest.mark.asyncio
+async def test_with_the_listing_off_an_operator_repositorys_remote_needs_an_entry(
+    enforce: list[str], spawned: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`code_git_remote` lists its host only while the implicit listing is on: with it off
+    the operator's own remote is refused before git starts, until the allowlist names it."""
+    from server.code.domain.index.state import EGRESS_REMOTE_REFUSAL
+
+    remote = "https://git.acme.example/acme/w.git"
+    monkeypatch.setattr(settings, "code_git_remote", remote)
+    hosts._allow_cache.clear()
+    await _git_job(remote)
+    assert len(spawned) == 1 and enforce == []
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    with pytest.raises(EgressRefused) as refused:
+        await _git_job(remote)
+    assert str(refused.value) == EGRESS_REMOTE_REFUSAL
+    assert len(spawned) == 1 and enforce == ["git.acme.example"]
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "git.acme.example")
+    await _git_job(remote)
+    assert len(spawned) == 2
+
+
+@pytest.fixture
+def git_proxy(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Network git goes through an operator's proxy: the proxy's host."""
+    monkeypatch.setattr(settings, "code_git_proxy_url", "http://gitproxy.acme.example:3128")
+    monkeypatch.setattr(settings, "code_git_proxy_identity", "loom")
+    monkeypatch.setattr(settings, "code_git_proxy_token_file", "")
+    hosts._allow_cache.clear()
+    return "gitproxy.acme.example"
+
+
+@pytest.mark.asyncio
+async def test_with_the_listing_off_a_plain_git_job_needs_the_git_proxys_host_listed(
+    enforce: list[str], spawned: list[list[str]], git_proxy: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git that goes through the proxy connects to the proxy, whose host the check is
+    asked for beside the remote's. `code_git_proxy_url` lists it while the implicit
+    listing is on; with it off the job is refused before git starts, until the allowlist
+    names the proxy's host."""
+    from server.code.domain.index.state import EGRESS_PROXY_REFUSAL
+
+    remote = "https://hooks.example.com/acme/w.git"
+    await _git_job(remote)
+    assert len(spawned) == 1 and enforce == []
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    with pytest.raises(EgressRefused) as refused:
+        await _git_job(remote)
+    assert str(refused.value) == EGRESS_PROXY_REFUSAL
+    assert len(spawned) == 1 and enforce == [git_proxy]
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", f"hooks.example.com,{git_proxy}")
+    await _git_job(remote)
+    assert len(spawned) == 2 and enforce == [git_proxy]
+
+
+@pytest.mark.asyncio
+async def test_report_names_the_git_proxys_host_only_with_the_listing_off(
+    enforce: list[str], spawned: list[list[str]], git_proxy: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the listing on the proxy is the deployment's own configuration, so report
+    counts no new host; with it off the proxy's host is reported, and the job runs."""
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "report")
+    remote = "https://hooks.example.com/acme/w.git"
+    await _git_job(remote)
+    assert len(spawned) == 1 and enforce == []
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    await _git_job(remote)
+    assert len(spawned) == 2 and enforce == [git_proxy]
+
+
+@pytest.mark.asyncio
+async def test_report_names_the_git_proxys_host_for_a_git_job_that_names_no_remote(
+    enforce: list[str],
+    spawned: list[list[str]],
+    git_proxy: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """A submodule update follows the URLs `.gitmodules` names, so it has no remote to ask
+    the check for, and it still connects to the proxy: with the listing off report names
+    the proxy's host, and the job runs."""
+    from server.code.app.index import compiler_tier
+
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "report")
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    await compiler_tier.git(tmp_path, "submodule", "update", network=True)
+    assert len(spawned) == 1 and enforce == [git_proxy]
+
+
+@pytest.mark.asyncio
+async def test_a_job_that_runs_no_git_never_asks_for_the_git_proxys_host(
+    enforce: list[str], spawned: list[list[str]], git_proxy: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dependency download does not go through the git proxy, so the proxy's host is
+    not its to report."""
+    from server.code.app.index import sandbox
+
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "report")
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    await sandbox.run_job(["go", "mod", "download"], env={}, timeout_s=5, network=True)
+    assert len(spawned) == 1 and enforce == []
+
+
+@pytest.mark.asyncio
+async def test_a_plain_git_job_with_no_git_proxy_asks_for_its_remote_alone(
+    enforce: list[str], spawned: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    await _git_job("https://hooks.example.com/acme/w.git")
+    assert len(spawned) == 1 and enforce == []
+
+
+@pytest.mark.asyncio
 async def test_a_plain_network_job_that_names_no_remote_is_refused_under_enforce(
     enforce: list[str], spawned: list[list[str]], monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
@@ -331,6 +451,27 @@ async def test_a_refused_clone_answers_a_fixed_reason_without_the_host(
 
 
 @pytest.mark.asyncio
+async def test_a_clone_refused_for_the_git_proxys_host_answers_its_own_fixed_reason(
+    enforce: list[str],
+    spawned: list[list[str]],
+    git_proxy: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    from server.code.app.index import bootstrap
+    from server.code.domain.index import state
+    from tests.unit.code_fixtures import repo_config
+
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    cfg = repo_config(
+        git_dir=str(tmp_path / "clone.git"), git_remote="https://hooks.example.com/acme/w.git"
+    )
+    reason = await bootstrap.clone_mirror(cfg)
+    assert reason == state.EGRESS_PROXY_REFUSAL and git_proxy not in reason
+    assert state.shown_clone_reason(reason) == reason and spawned == []
+
+
+@pytest.mark.asyncio
 async def test_a_refused_mirror_fetch_fails_alone_and_the_pass_goes_on(
     enforce: list[str], spawned: list[list[str]], tmp_path: Any
 ) -> None:
@@ -368,13 +509,24 @@ async def test_a_refused_mirror_fetch_fails_alone_and_the_pass_goes_on(
     assert enforce == ["unlisted.example.com"] * 2 and len(spawned) == 1
 
 
-def test_an_outbound_host_refusal_reads_as_an_egress_failure_with_its_fix() -> None:
+def test_an_outbound_host_refusal_reads_as_an_egress_failure_with_its_fix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fix names the sandbox only where the sandbox would run the job: under the git
+    proxy setting it refuses network git, so a git job's one remedy is the list."""
     from datetime import UTC, datetime
 
     from server.code.domain.index import tier_health
-    from server.code.domain.index.state import EGRESS_REFUSALS
+    from server.code.domain.index.state import EGRESS_REFUSALS, UNCHECKED_NETWORK_REFUSAL
 
-    for reason in EGRESS_REFUSALS:
-        record = tier_health.failed(None, "fetch", f"GitError: {reason}", datetime.now(UTC))
-        assert record.kind == "egress" and record.error.endswith(reason)
-        assert "outbound_hosts_allowlist" in record.fix and "git proxy" not in record.fix
+    sandbox = ", or run the workers where the sandbox runs."
+    for proxy in ("", "http://gitproxy.acme.example:3128"):
+        monkeypatch.setattr(settings, "code_git_proxy_url", proxy)
+        for reason in EGRESS_REFUSALS:
+            record = tier_health.failed(None, "fetch", f"GitError: {reason}", datetime.now(UTC))
+            assert record.kind == "egress" and record.error.endswith(reason)
+            assert "outbound_hosts_allowlist" in record.fix and "git proxy" not in record.fix
+            if proxy and reason != UNCHECKED_NETWORK_REFUSAL:
+                assert record.fix.endswith("List the host."), (proxy, reason)
+            else:
+                assert record.fix.endswith("List the host" + sandbox), (proxy, reason)

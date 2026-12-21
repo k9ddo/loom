@@ -1,5 +1,6 @@
 """The outbound host allowlist: what an entry may be, what it admits, which hosts the
-deployment's own settings list, and what `egress_check` does in each mode."""
+deployment's own settings list, what `egress_check` does in each mode, and what is left
+listed with `outbound_hosts_implicit` off: the allowlist and loopback."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from pydantic import ValidationError
 
 from server.core import hosts, ttl_cache
 from server.settings import ENDPOINT_SETTINGS, Settings, settings
-from server.settings.catalog import OUTBOUND_HOSTS_MAX, outbound_entry
+from server.settings.catalog import OUTBOUND_HOSTS_MAX, outbound_entries, outbound_entry
 from tests.unit.clock_fake import ManualClock
 
 Seen = list[tuple[str, str, str]]
@@ -32,9 +33,12 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> Iterator[Seen]:
     hosts._allow_cache.clear()
 
 
-def _mode(monkeypatch: pytest.MonkeyPatch, mode: str, allowlist: str = "") -> None:
+def _mode(
+    monkeypatch: pytest.MonkeyPatch, mode: str, allowlist: str = "", *, implicit: bool = True
+) -> None:
     monkeypatch.setattr(settings, "outbound_hosts_allowlist", allowlist)
     monkeypatch.setattr(settings, "outbound_hosts_mode", mode)
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", implicit)
 
 
 # ------------------------------------------------------------------ entries
@@ -86,14 +90,38 @@ def test_the_setting_refuses_a_bad_entry_and_a_list_past_its_bound() -> None:
 
 
 def test_enforce_with_no_list_is_refused_and_report_is_not() -> None:
-    with pytest.raises(ValidationError, match="needs outbound_hosts_allowlist"):
+    with pytest.raises(ValidationError, match="needs outbound_hosts_allowlist") as refused:
         Settings.validated({"outbound_hosts_mode": "enforce"})
+    # The refusal names both routes: a list, or the implicit listing off.
+    said = str(refused.value)
+    assert "use report to see which hosts are called" in said
+    assert "set outbound_hosts_implicit=false to admit the allowlist and loopback only" in said
     assert Settings.validated({"outbound_hosts_mode": "report"}).outbound_hosts_mode == "report"
     s = Settings.validated(
         {"outbound_hosts_mode": "ENFORCE", "outbound_hosts_allowlist": ".example.com"}
     )
     assert s.outbound_hosts_mode == "enforce"
-    assert s.outbound_host_entries() == (".example.com",)
+    assert outbound_entries(s.outbound_hosts_allowlist) == (".example.com",)
+    # A list of separators alone names no host.
+    with pytest.raises(ValidationError, match="needs outbound_hosts_allowlist"):
+        Settings.validated({"outbound_hosts_mode": "enforce", "outbound_hosts_allowlist": " , "})
+
+
+def test_enforce_with_the_implicit_listing_off_loads_with_no_list() -> None:
+    """Loopback only is an empty list with the listing off; the listing on still needs one."""
+    s = Settings.validated({"outbound_hosts_mode": "enforce", "outbound_hosts_implicit": "false"})
+    assert (s.outbound_hosts_mode, s.outbound_hosts_implicit) == ("enforce", False)
+    assert outbound_entries(s.outbound_hosts_allowlist) == ()
+    listed = Settings.validated(
+        {
+            "outbound_hosts_mode": "enforce",
+            "outbound_hosts_implicit": False,
+            "outbound_hosts_allowlist": "extractor",
+        }
+    )
+    assert outbound_entries(listed.outbound_hosts_allowlist) == ("extractor",)
+    with pytest.raises(ValidationError, match="needs outbound_hosts_allowlist"):
+        Settings.validated({"outbound_hosts_mode": "enforce", "outbound_hosts_implicit": True})
 
 
 # ------------------------------------------------------------------ matching
@@ -175,7 +203,6 @@ _NOT_CALLED = {
     "otel_excluded_urls": "path patterns",
     "otel_exporter_otlp_endpoint": "the telemetry exporter, left to network rules",
     "smtp_url": "the mail relay, left to network rules",
-    "code_git_proxy_url": "git's proxy: the check reads the remote behind it",
 }
 _URL_NAMED = re.compile(r"_(url|urls|endpoint|endpoints_json|issuer|issuers|issuers_json|origins)$")
 
@@ -250,6 +277,135 @@ def test_sender_threads_share_one_build_of_the_allowlist(
     with ThreadPoolExecutor(max_workers=8) as pool:
         answers = list(pool.map(lambda _: hosts.egress_check("api.example.com"), range(8)))
     assert answers == [""] * 8 and len(builds) == 1
+
+
+# ------------------------------------------------------------------ the implicit listing off
+
+
+@pytest.mark.parametrize(
+    ("setting", "host"),
+    [("openai_base_url", "api.openai.com"), ("anthropic_base_url", "api.anthropic.com")],
+)
+def test_with_the_listing_off_a_default_endpoint_host_is_refused_and_told(
+    setting: str, host: str, seen: Seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hosts every deployment's defaults name are admitted with the listing on and
+    refused with it off, under an empty allowlist."""
+    monkeypatch.setattr(settings, setting, Settings.model_fields[setting].default)
+    assert hosts.url_host(getattr(settings, setting)) == host
+    _mode(monkeypatch, "enforce", "api.example.com")
+    assert hosts.egress_check(host) == "" and seen == []
+    _mode(monkeypatch, "enforce", implicit=False)
+    assert hosts.egress_check(host, component="web") == (
+        f"{host} is not on the outbound host allowlist (outbound_hosts_mode=enforce)"
+    )
+    assert seen == [(host, "web", "enforce")]
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "::1", "[::1]", "::ffff:127.0.0.1"])
+def test_with_the_listing_off_a_loopback_send_goes(
+    host: str, seen: Seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mode(monkeypatch, "enforce", implicit=False)
+    assert hosts.egress_check(host) == ""
+    assert seen == []
+
+
+def test_with_the_listing_off_only_the_allowlist_is_listed(
+    seen: Seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An endpoint setting's host, an inference gateway host and an operator repository's
+    remote host need an entry like any other host; an entry admits as with the listing on."""
+    monkeypatch.setattr(settings, "embedding_base_url", "https://embed.acme.example:8443/v1")
+    monkeypatch.setattr(settings, "inference_gateway_hosts", "gateway.acme.example")
+    monkeypatch.setattr(settings, "code_git_remote", "https://git.acme.example/acme/w.git")
+    unlisted = ["embed.acme.example", "gateway.acme.example", "git.acme.example"]
+    _mode(monkeypatch, "enforce", "extractor, .listed.example", implicit=False)
+    assert set(unlisted) <= hosts.configured_hosts()
+    assert hosts.effective_allowlist() == ("extractor", ".listed.example")
+    for host in ("extractor", "api.listed.example", "listed.example"):
+        assert hosts.egress_check(host) == ""
+    assert seen == []
+    for host in unlisted:
+        assert hosts.egress_check(host).startswith(f"{host} is not on the outbound host")
+    assert [h for h, _, _ in seen] == unlisted
+    # The same settings with the listing on admit each of them.
+    _mode(monkeypatch, "enforce", "extractor, .listed.example")
+    assert [hosts.egress_check(host) for host in unlisted] == ["", "", ""]
+
+
+@pytest.mark.parametrize("name", sorted(ENDPOINT_SETTINGS))
+def test_with_the_listing_off_no_endpoint_setting_lists_its_host(
+    name: str, seen: Seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each endpoint setting by name: its host is listed while the listing is on and not
+    once it is off, so a setting added to `ENDPOINT_SETTINGS` cannot widen loopback only."""
+    host = f"{name.replace('_', '-')}.acme.example"
+    monkeypatch.setattr(settings, name, f"https://{host}/v1")
+    _mode(monkeypatch, "enforce", "api.example.com")
+    assert hosts.egress_check(host) == ""
+    _mode(monkeypatch, "enforce", "api.example.com", implicit=False)
+    assert hosts.egress_check(host)
+    assert seen == [(host, hosts.process_component(), "enforce")]
+
+
+def test_under_report_with_the_listing_off_an_endpoint_host_is_reported_and_sent(
+    seen: Seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What an operator reads before enforce: every host the deployment calls that the
+    allowlist does not name yet."""
+    monkeypatch.setattr(settings, "embedding_base_url", "https://embed.acme.example/v1")
+    _mode(monkeypatch, "report", "api.example.com")
+    assert hosts.egress_check("embed.acme.example", component="web") == "" and seen == []
+    _mode(monkeypatch, "report", "api.example.com", implicit=False)
+    assert hosts.egress_check("embed.acme.example", component="web") == ""
+    assert hosts.egress_check("api.example.com", component="web") == ""
+    assert seen == [("embed.acme.example", "web", "report")]
+
+
+def test_a_changed_listing_is_seen_at_the_next_check(
+    seen: Seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag is part of the allowlist's cache key: neither turn waits for the cached
+    list's lifetime, on a clock that never moves."""
+    clock = ManualClock(t=1000.0)
+    monkeypatch.setattr(ttl_cache.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(settings, "embedding_base_url", "https://embed.acme.example/v1")
+    _mode(monkeypatch, "enforce", "api.example.com")
+    assert hosts.egress_check("embed.acme.example") == ""
+    _mode(monkeypatch, "enforce", "api.example.com", implicit=False)
+    assert hosts.egress_check("embed.acme.example")
+    assert hosts.egress_check("api.example.com") == ""
+    _mode(monkeypatch, "enforce", "api.example.com")
+    assert hosts.egress_check("embed.acme.example") == ""
+
+
+@pytest.mark.parametrize("implicit", [True, False])
+def test_an_entry_holds_the_list_its_key_names_when_the_list_changes_meanwhile(
+    implicit: bool, seen: Seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sender thread reads the list for its key, an override replaces the list, and the
+    thread then builds the entry: from the key, so when the first list is back within the
+    cached entry's lifetime its entry admits no host of the second."""
+    clock = ManualClock(t=1000.0)
+    monkeypatch.setattr(ttl_cache.time, "monotonic", clock.monotonic)
+    _mode(monkeypatch, "enforce", "first.example", implicit=implicit)
+
+    class _Replaced:
+        """The allowlist's lock, taken once an override replaced the list."""
+
+        def __enter__(self) -> None:
+            monkeypatch.setattr(settings, "outbound_hosts_allowlist", "second.example")
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    with monkeypatch.context() as racing:
+        racing.setattr(hosts, "_allow_lock", _Replaced())
+        assert "second.example" not in hosts.effective_allowlist()
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "first.example")
+    assert hosts.egress_check("first.example") == ""
+    assert hosts.egress_check("second.example")
 
 
 # ------------------------------------------------------------------ the check

@@ -1,7 +1,9 @@
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -17,6 +19,9 @@ from server.settings import Settings, settings
 from server.workers import pass_context, status_store, supervisor
 from server.workers.registry import enabled_workers
 from tests.unit.clickhouse_local import CLICKHOUSE, ROOT, LocalCH, ddl, run
+
+# The pass's own send: the fixture `due_pass` records sends in its place.
+_SEND_REPORT = adoption_telemetry._send_report
 
 
 def test_adoption_is_enabled_with_automatic_postgres_hosting_by_default() -> None:
@@ -843,6 +848,170 @@ async def test_missing_deployment_id_surfaces_status_without_delivery(
         assert ctx.outcome == {"status": "missing_deployment_id"}
         assert ctx.cursor == ""
     http.assert_not_called()
+
+
+@pytest.fixture
+def due_pass(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Mock]]:
+    """A pass with a window and a snapshot due, whose reports and sends are recorded, and
+    the hosts the outbound host check tells its observers. The allowlist is built afresh
+    for the test and dropped after it."""
+    from server.core import hosts
+
+    monkeypatch.setattr(settings, "adoption_telemetry_enabled", True)
+    monkeypatch.setattr(
+        adoption_telemetry, "utc_now", lambda: datetime(2026, 11, 24, 3, tzinfo=UTC)
+    )
+    monkeypatch.setattr(
+        adoption_telemetry,
+        "recorded_authority",
+        AsyncMock(return_value={"deployment_id": str(uuid4())}),
+    )
+    monkeypatch.setattr(adoption_telemetry, "get_client", object)
+    made = {
+        "window": AsyncMock(return_value={}),
+        "snapshot": AsyncMock(return_value={}),
+        "send": AsyncMock(return_value=True),
+        "told": Mock(),
+    }
+    monkeypatch.setattr(adoption_telemetry, "window_report", made["window"])
+    monkeypatch.setattr(adoption_telemetry, "domain_snapshot", made["snapshot"])
+    monkeypatch.setattr(adoption_telemetry, "_send_report", made["send"])
+    monkeypatch.setattr(hosts, "_observers", [lambda h, c, m: made["told"](h, m)])
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", True)
+    hosts._allow_cache.clear()
+    yield made
+    hosts._allow_cache.clear()
+
+
+async def test_under_enforce_an_unlisted_collector_is_not_sent_and_the_pass_does_not_fail(
+    monkeypatch: pytest.MonkeyPatch, due_pass: dict[str, Mock]
+) -> None:
+    """The refused report is recorded as not sent: no report is built, nothing is sent,
+    the observers hear of the collector once, no failure is noted and the cursor stays, so
+    the window is reported once the host is listed."""
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "api.example.com")
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+
+    with pass_context.ensure_pass("adoption_telemetry") as ctx:
+        await adoption_telemetry.run_pass()
+        assert ctx.outcome["status"] == "egress_refused"
+        assert UUID(ctx.outcome["installation_id"]).version == 5
+        assert ctx.cursor == "" and ctx.count == 0 and ctx.failures == []
+    for unused in ("window", "snapshot", "send"):
+        due_pass[unused].assert_not_called()
+    due_pass["told"].assert_called_once_with("loom.clickhouse.com", "enforce")
+
+
+@pytest.mark.parametrize(
+    ("mode", "allowlist", "implicit"),
+    [
+        pytest.param("enforce", "loom.clickhouse.com", True, id="listed"),
+        pytest.param("enforce", "loom.clickhouse.com", False, id="listed-with-the-listing-off"),
+        pytest.param("report", "api.example.com", True, id="report"),
+        pytest.param("off", "", True, id="off"),
+    ],
+)
+async def test_a_collector_the_check_lets_go_is_sent_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+    due_pass: dict[str, Mock],
+    mode: str,
+    allowlist: str,
+    implicit: bool,
+) -> None:
+    """Only enforce asks before the reports are built: under report the send itself tells
+    the observers, so the pass asks nothing here and tells them nothing twice."""
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", allowlist)
+    monkeypatch.setattr(settings, "outbound_hosts_mode", mode)
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", implicit)
+
+    with pass_context.ensure_pass("adoption_telemetry") as ctx:
+        await adoption_telemetry.run_pass()
+        assert "status" not in ctx.outcome
+        assert ctx.cursor == "2026-11-23T12:00:00+00:00/2026-11-24T02:55:00+00:00"
+    assert [call.args[1] for call in due_pass["send"].await_args_list] == [
+        "window_start",
+        "observed_at",
+    ]
+    due_pass["told"].assert_not_called()
+
+
+@pytest.fixture
+def collector(monkeypatch: pytest.MonkeyPatch, due_pass: dict[str, Mock]) -> list[httpx.Request]:
+    """The pass's own send in place of the recorded one, through the outbound host hook
+    to a collector that acknowledges what it is sent: the requests that reached it."""
+    from server.core import hosts
+
+    reached: list[httpx.Request] = []
+
+    def acknowledge(request: httpx.Request) -> httpx.Response:
+        reached.append(request)
+        return httpx.Response(200, json={"stored": True, **json.loads(request.content)})
+
+    client = hosts.egress_client(transport=httpx.MockTransport(acknowledge))
+    monkeypatch.setattr(adoption_telemetry, "get_http_client", lambda: client)
+    monkeypatch.setattr(adoption_telemetry, "_send_report", _SEND_REPORT)
+    due_pass["window"].return_value = {"installation_id": "i-1", "window_start": "w-1"}
+    due_pass["snapshot"].return_value = {"installation_id": "i-1", "observed_at": "o-1"}
+    return reached
+
+
+async def test_under_report_the_send_itself_tells_the_observers_once(
+    monkeypatch: pytest.MonkeyPatch, due_pass: dict[str, Mock], collector: list[httpx.Request]
+) -> None:
+    """The pass asks nothing under report: a send goes through the hook, which tells
+    the observers of the unlisted collector and lets the report go. One report is due
+    here (the snapshot read answers its limit), so they are told once."""
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "api.example.com")
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "report")
+    due_pass["snapshot"].return_value = None
+
+    with pass_context.ensure_pass("adoption_telemetry") as ctx:
+        await adoption_telemetry.run_pass()
+        assert ctx.cursor.startswith("2026-11-23T12:00:00+00:00/") and ctx.failures == []
+    assert [str(request.url) for request in collector] == [adoption_telemetry._COLLECTOR_URL]
+    due_pass["told"].assert_called_once_with("loom.clickhouse.com", "report")
+
+
+async def test_a_send_refused_after_the_pass_asked_does_not_fail_the_pass(
+    monkeypatch: pytest.MonkeyPatch, due_pass: dict[str, Mock], collector: list[httpx.Request]
+) -> None:
+    """The mode is saved as enforce while the pass builds its first report: the pass
+    asked nothing under report, the hook refuses its send and tells the observers once,
+    and the pass ends there as its own refusal does: the snapshot due after it is not
+    read, nothing is sent, no failure is noted and the cursor is left for the next pass."""
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "api.example.com")
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "report")
+    report = due_pass["window"].return_value
+
+    async def built_while_the_mode_is_saved(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+        return dict(report)
+
+    due_pass["window"].side_effect = built_while_the_mode_is_saved
+
+    with pass_context.ensure_pass("adoption_telemetry") as ctx:
+        await adoption_telemetry.run_pass()
+        assert ctx.outcome["status"] == "egress_refused"
+        assert UUID(ctx.outcome["installation_id"]).version == 5
+        assert ctx.cursor == "" and ctx.count == 0 and ctx.failures == []
+    assert collector == []
+    due_pass["snapshot"].assert_not_called()
+    due_pass["told"].assert_called_once_with("loom.clickhouse.com", "enforce")
+
+
+async def test_with_the_listing_off_and_no_list_the_collector_is_refused(
+    monkeypatch: pytest.MonkeyPatch, due_pass: dict[str, Mock]
+) -> None:
+    """Loopback only (enforce, the listing off, an empty allowlist) with adoption reports
+    left on: the pass records the refusal and goes on to its next interval."""
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "")
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+
+    with pass_context.ensure_pass("adoption_telemetry") as ctx:
+        await adoption_telemetry.run_pass()
+        assert ctx.outcome["status"] == "egress_refused" and ctx.failures == []
+    due_pass["send"].assert_not_called()
 
 
 async def test_snapshot_read_limit_skips_only_the_live_report(

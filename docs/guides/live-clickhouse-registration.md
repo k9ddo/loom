@@ -23,7 +23,10 @@ Under `outbound_hosts_mode` `enforce`, list the host in `outbound_hosts_allowlis
 ([outbound hosts](../architecture/security.md#outbound-hosts)). Once a source's spec is
 approved, its hosts are listed for the live calls of its org without the allowlist, so
 turning `enforce` on later keeps it serving
-([approved live hosts](../architecture/security.md#approved-live-hosts)).
+([approved live hosts](../architecture/security.md#approved-live-hosts)). With
+`outbound_hosts_implicit` false an approval lists no host: a source's host that
+`outbound_hosts_allowlist` does not name is reported under `report` and refused under
+`enforce`.
 
 ## Prepare the user on the target
 
@@ -302,7 +305,8 @@ in `changes` the fields that differ with their approved and new values, the audi
 first; `widens_audience` marks a changed operation that may admit someone the approved one
 did not. `hosts_added` lists the source's hosts that the outbound host allowlist does not
 hold and approving the digest lets the org's live calls reach. Under `enforce` it is empty:
-an approval adds no host then, and refuses until a platform admin lists each one. A newer
+an approval adds no host then, and refuses until a platform admin lists each one. With
+`outbound_hosts_implicit` false it is empty too, since an approval adds no host. A newer
 spec replaces a pending one. The approved spec sent again reads `state: unchanged` and
 withdraws a pending one; where its golden check does not stand, after a move to another
 target, it reads `state: pending` and waits for approval there.

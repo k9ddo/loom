@@ -507,9 +507,10 @@ async def recheck(org: str, ns: str, name: str, *, notify: bool) -> dict[str, An
     the registration behind the others due, and refuses with `check_timeout`. With
     `notify`, every run that reads refused tells the owners (`notices.notify_owner`): the
     inbox keeps one notice per registration and UTC day, and the audit row and the metric
-    count the turn to refused once. Under `enforce` it refuses before it runs while this
-    process has not read the approved live hosts (`egress_hosts.unread`): item 1 would
-    refuse a host only they list, and the refused state would stand until the next run."""
+    count the turn to refused once. Under `enforce` with the implicit listing on it refuses
+    before it runs while this process has not read the approved live hosts
+    (`egress_hosts.unread`): item 1 would refuse a host only they list, and the refused
+    state would stand until the next run."""
     if egress_hosts.unread():
         raise BackendUnavailableError(
             "the approved live source hosts are not read yet; check again shortly",

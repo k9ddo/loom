@@ -121,6 +121,14 @@ This switch stops all future adoption reports. Before upgrading, set it to
 `false` if your deployment must continue withholding contact domains or their
 activity.
 
+Under `outbound_hosts_mode=enforce` the worker sends only when the
+[outbound host allowlist](../../architecture/security.md#outbound-hosts) lists the
+collector's host. When it does not, a pass builds no report and sends nothing, shows the
+status `egress_refused` in the worker's detail at `/v1/admin/workers.status`, and Health
+counts the host in its `egress_refused` problem. A send the check refuses after the pass
+asked, because the settings changed meanwhile, shows the same status, and the pass does
+not fail.
+
 ### Adoption dashboard
 
 The [collector deployment guide](../../../deploy/telemetry/README.md) covers the

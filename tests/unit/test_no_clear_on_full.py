@@ -155,6 +155,7 @@ UNBOUNDED: dict[str, str] = {
     "server/core/schema/status.py::_created_cache": _CODE_KEYED,
     "server/core/settings_overrides.py::_applied": _CODE_KEYED,
     "server/core/settings_overrides.py::_assigned": _CODE_KEYED,
+    "server/core/settings_overrides.py::_left_out": _CODE_KEYED,
     "server/core/settings_overrides.py::_started_with": _CODE_KEYED,
     "server/core/settings_overrides.py::_warned": _CODE_KEYED,
     "server/core/tenant_slots.py::_HELD": _IN_FLIGHT,

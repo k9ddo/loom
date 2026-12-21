@@ -11,7 +11,7 @@ import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -275,6 +275,84 @@ def test_no_rows_no_problem_and_pending_is_its_own_warning() -> None:
     assert "egress_refused" not in _problems()
     pending = _problems(egress_pending=True)["egress_pending"]
     assert pending.severity == "warn" and "ops.capabilities" in pending.fix
+    assert "runs a release without the outbound host check" in pending.message
+
+
+def test_pending_with_the_listing_off_says_the_process_still_lists_endpoint_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The process that holds enforcement up may also run no check at all, which the one
+    fleet read does not tell apart: the message names that cause first."""
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    pending = _problems(egress_pending=True)["egress_pending"]
+    assert pending.severity == "warn"
+    assert "outbound_hosts_implicit is false" in pending.message
+    assert "runs no outbound host check or still lists endpoint hosts" in pending.message
+    assert "without the outbound host check" not in pending.message
+    assert pending.fix.endswith("once every live process reads outbound_hosts_implicit.")
+    assert "egress_pending" not in _problems()
+
+
+_RULE = "outbound_hosts_mode: enforce needs outbound_hosts_allowlist, not 'enforce'"
+
+
+@pytest.mark.parametrize("started_with", ["off", "report"])
+def test_a_stored_mode_this_process_ignores_is_a_warning_and_an_admin_sees_the_rule(
+    started_with: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "outbound_hosts_mode", started_with)
+    assert "egress_mode_ignored" not in _problems()
+    anonymous = _problems(egress_mode_ignored=_RULE)["egress_mode_ignored"]
+    assert anonymous.severity == "warn"
+    assert anonymous.message == (
+        "This process ignores the stored outbound_hosts_mode and checks outbound hosts as "
+        f"outbound_hosts_mode={started_with}, the value it started with."
+    )
+    assert "`loom settings reset outbound_hosts_mode`" in anonymous.fix
+    admin = _problems(egress_mode_ignored=_RULE, egress_names="hosts")["egress_mode_ignored"]
+    assert admin.message == f"{anonymous.message} The rule: {_RULE}."
+    assert (admin.severity, admin.fix) == ("warn", anonymous.fix)
+
+
+def test_health_and_the_doctor_name_the_mode_the_last_adopt_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """From the stored row to the answer: `enforce` stored alone does not hold beside an
+    empty allowlist and the listing on, so this process runs `off`; `/v1/health` says so
+    to anyone and with the rule to a platform admin, the doctor with the rule. Once the
+    listing is stored off beside it the mode holds and the problem is gone."""
+    from server import health
+    from server.cli import doctor
+    from server.core import settings_overrides as so
+
+    mode, implicit = "outbound_hosts_mode", "outbound_hosts_implicit"
+    for name in (mode, "outbound_hosts_allowlist", implicit):
+        monkeypatch.setattr(settings, name, type(settings).model_fields[name].default)
+    for name in ("_applied", "_started_with", "_left_out"):
+        monkeypatch.setattr(so, name, {})
+    monkeypatch.setattr(so, "_warned", set())  # `adopt` adds to it in place
+    for name in ("_derived", "_adopted"):  # `adopt` rebinds both: put back after the test
+        monkeypatch.setattr(so, name, getattr(so, name))
+    monkeypatch.setattr(doctor, "_doctor_tier_failures", lambda: None)
+    monkeypatch.setattr(doctor, "_doctor_egress", lambda: ((), False))
+
+    def health_problems(**caller: bool) -> dict[str, Any]:
+        fields = health._health_provider_fields(ch_ok=True, **caller)
+        return {p["code"]: p for p in cast(list[dict[str, Any]], fields["problems"])}
+
+    assert "egress_mode_ignored" not in health_problems()
+    so.adopt({so.KIND: {(mode,): "enforce"}})
+    assert settings.outbound_hosts_mode == "off"
+    anonymous = health_problems()["egress_mode_ignored"]["message"]
+    assert "outbound_hosts_mode=off" in anonymous and "The rule" not in anonymous
+    admin = health_problems(platform_admin=True)["egress_mode_ignored"]["message"]
+    assert "The rule: outbound_hosts_mode: " in admin and "needs outbound_hosts_allowlist" in admin
+    told = {p.code: p for p in doctor._doctor_problems()}["egress_mode_ignored"]
+    assert told.message == admin
+    so.adopt({so.KIND: {(mode,): "enforce", (implicit,): False}})
+    assert settings.outbound_hosts_mode == "enforce"
+    assert "egress_mode_ignored" not in health_problems(platform_admin=True)
+    assert "egress_mode_ignored" not in {p.code for p in doctor._doctor_problems()}
 
 
 @pytest.mark.asyncio
@@ -328,6 +406,77 @@ async def test_the_egress_state_follows_the_mode_and_the_fleet(
     assert await egress.egress_state() == "pending" and egress.last_pending()
     at[0] = True
     egress._fleet.clear()
+    assert await egress.egress_state() == "enforced" and not egress.last_pending()
+    egress._fleet.clear()
+
+
+@pytest.mark.asyncio
+async def test_with_the_listing_off_the_egress_state_waits_for_the_listing_migration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fleet at the check's migration and below the listing's: `enforced` with the
+    listing on, `pending` with it off, each read kept by its own migration, so turning
+    the listing off is seen without waiting for the kept read to end."""
+    reads: list[int] = []
+
+    async def fleet_at(ch: Any, migration: int) -> bool:
+        reads.append(migration)
+        return migration <= hosts.EGRESS_MIGRATION
+
+    monkeypatch.setattr(egress.machines, "fleet_at", fleet_at)
+    monkeypatch.setattr(egress, "get_client", lambda: object())
+    monkeypatch.setattr(egress, "_newest", egress._Newest())
+    egress._fleet.clear()
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    assert await egress.egress_state() == "enforced" and not egress.last_pending()
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    assert not egress.last_pending()  # the listing's migration is not read yet
+    assert await egress.egress_state() == "pending" and egress.last_pending()
+    assert await egress.egress_state() == "pending"
+    assert reads == [hosts.EGRESS_MIGRATION, hosts.EGRESS_IMPLICIT_MIGRATION]
+    # report and off wait for no process, whatever the listing.
+    for mode in ("off", "report"):
+        monkeypatch.setattr(settings, "outbound_hosts_mode", mode)
+        assert await egress.egress_state() == mode and not egress.last_pending()
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", True)
+    assert await egress.egress_state() == "enforced" and not egress.last_pending()
+    assert len(reads) == 2
+    egress._fleet.clear()
+
+
+@pytest.mark.asyncio
+async def test_the_listing_turned_off_again_is_not_answered_from_the_time_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Off, on, off: what `egress_state` answered the first time the listing was off is
+    older than its answer for the listing on, so `last_pending` says nothing of the
+    listing's migration until `egress_state` answers for it again."""
+    oldest = [hosts.EGRESS_IMPLICIT_MIGRATION - 1]
+
+    async def fleet_at(ch: Any, migration: int) -> bool:
+        return migration <= oldest[0]
+
+    monkeypatch.setattr(egress.machines, "fleet_at", fleet_at)
+    monkeypatch.setattr(egress, "get_client", lambda: object())
+    monkeypatch.setattr(egress, "_newest", egress._Newest())
+    egress._fleet.clear()
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    assert await egress.egress_state() == "pending" and egress.last_pending()
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", True)
+    assert not egress.last_pending()  # that answer was for the listing's migration
+    assert await egress.egress_state() == "enforced" and not egress.last_pending()
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    assert not egress.last_pending()
+    # The kept read answers again, and that answer is then the newest.
+    assert await egress.egress_state() == "pending" and egress.last_pending()
+    oldest[0] = hosts.EGRESS_IMPLICIT_MIGRATION  # the rollout ends and the kept reads too
+    egress._fleet.clear()
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", True)
+    assert await egress.egress_state() == "enforced"
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    assert not egress.last_pending()
     assert await egress.egress_state() == "enforced" and not egress.last_pending()
     egress._fleet.clear()
 
@@ -388,6 +537,20 @@ def test_the_gate_migration_holds_no_statement() -> None:
     (path,) = (ROOT / "schemas/migrations").glob(f"{hosts.EGRESS_MIGRATION}_*.sql")
     assert path.name == f"{hosts.EGRESS_MIGRATION}_egress_gate.sql"
     assert [p.name for p in path.parent.glob("*_egress_gate.sql")] == [path.name]
+    statements = [
+        line
+        for line in path.read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("--")
+    ]
+    assert statements == []
+
+
+def test_the_listing_gate_migration_holds_no_statement() -> None:
+    """The constant names the one gate migration of the implicit listing, the newest of
+    the two outbound gates, and no other migration takes its number."""
+    (path,) = (ROOT / "schemas/migrations").glob(f"{hosts.EGRESS_IMPLICIT_MIGRATION}_*.sql")
+    assert path.name == f"{hosts.EGRESS_IMPLICIT_MIGRATION}_egress_implicit_gate.sql"
+    assert [p.name for p in path.parent.glob("*_egress_implicit_gate.sql")] == [path.name]
     statements = [
         line
         for line in path.read_text().splitlines()

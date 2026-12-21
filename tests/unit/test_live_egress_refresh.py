@@ -1,7 +1,7 @@
 """Every process reads the hosts of each org's live sources whose spec is approved into
 the outbound host check: the first read before the process serves, a read replaces them,
 a failed read keeps the last ones, every read is tagged, and under `enforce` the hosts
-read as unread until a read succeeds."""
+read as unread until a read succeeds, unless `outbound_hosts_implicit` is off."""
 
 from __future__ import annotations
 
@@ -99,4 +99,25 @@ async def test_under_enforce_the_hosts_are_unread_until_a_read_succeeds(
     # A read that finds no approved host still reads them.
     monkeypatch.setattr(registrations, "approved_hosts", empty)
     await egress_hosts.refresh()
+    assert not egress_hosts.unread()
+
+
+async def test_with_the_listing_off_nothing_waits_for_a_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No approved host is listed with the implicit listing off, so no check answers
+    differently before a read: a re-check has nothing to wait for. A read still installs
+    the hosts, for when the listing is turned on."""
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    assert egress_hosts.unread()
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", False)
+    assert not egress_hosts.unread()
+
+    async def approved_hosts(ch: Any = None) -> dict[str, frozenset[str]]:
+        return {"acme": frozenset({"db.example.com"})}
+
+    monkeypatch.setattr(registrations, "approved_hosts", approved_hosts)
+    await egress_hosts.refresh()
+    assert hosts._approved == {"acme": frozenset({"db.example.com"})}
+    monkeypatch.setattr(settings, "outbound_hosts_implicit", True)
     assert not egress_hosts.unread()

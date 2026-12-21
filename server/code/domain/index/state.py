@@ -86,17 +86,19 @@ GIT_PROXY_REFUSALS = (
 )
 # Why a network repository job did not run as a plain process (no sandbox here) while
 # outbound_hosts_mode is enforce: no egress proxy sees its connections, so its remote's
-# host is checked before it starts, and a job that names no remote (a dependency
-# download, a submodule update) has no host to check. Fixed sentences that name no host:
+# host is checked before it starts, with the host of the operator's git proxy when git
+# connects through one, and a job that names no remote (a dependency download, a
+# submodule update) has no host to check. Fixed sentences that name no host:
 # a clone's stage, a fetch's error and a tier's record show them to the entry's viewers,
 # and Health names the host to a platform admin.
 EGRESS_REFUSAL = "repository job refused: outbound_hosts_mode is enforce and "
 EGRESS_REMOTE_REFUSAL = EGRESS_REFUSAL + "the remote's host is not on the outbound host allowlist"
+EGRESS_PROXY_REFUSAL = EGRESS_REFUSAL + "the git proxy's host is not on the outbound host allowlist"
 UNCHECKED_NETWORK_REFUSAL = (
     EGRESS_REFUSAL + "without the sandbox the hosts of a network job that names no remote "
     "cannot be checked"
 )
-EGRESS_REFUSALS = (EGRESS_REMOTE_REFUSAL, UNCHECKED_NETWORK_REFUSAL)
+EGRESS_REFUSALS = (EGRESS_REMOTE_REFUSAL, EGRESS_PROXY_REFUSAL, UNCHECKED_NETWORK_REFUSAL)
 # What a clone and the `ls-remote` before an add say when that proxy itself refused
 # git's connection, followed by the status it answered: they show a fixed reason, never
 # git's own words, and a refusal that read `exit 128` would name no cause.

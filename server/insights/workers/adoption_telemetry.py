@@ -17,10 +17,13 @@ from server.clients._http import get_client as get_http_client
 from server.core import pg
 from server.core.ch import get_client
 from server.core.datetimes import utc_now
+from server.core.errors import EgressRefused
+from server.core.hosts import egress_check
 from server.core.pg_profile import recorded_authority
 from server.identity.app.directory import configured_restricted_pairs
 from server.insights.store.adoption_telemetry import domain_snapshot, window_report
 from server.settings import settings
+from server.settings.catalog import url_host
 from server.workers import pass_context, status_store
 
 _COLLECTOR_URL = "https://loom.clickhouse.com/api/v1/adoption"
@@ -147,35 +150,47 @@ async def run_pass() -> None:
     snapshot_due = snapshot_cursor <= (observed_at - _SNAPSHOT_INTERVAL).isoformat()
     if not (window_due or snapshot_due):
         return
+    refused = {"installation_id": str(installation_id), "status": "egress_refused"}
+    # Under enforce a collector the allowlist does not list is refused at the send: asked
+    # here, the pass builds no report it cannot send and tells the observers once. Under
+    # report the send itself tells them, so asking here would tell them twice.
+    if settings.outbound_hosts_mode == "enforce" and egress_check(url_host(_COLLECTOR_URL)):
+        pass_context.record_outcome("adoption_telemetry", refused)
+        return
 
     metadata = {"auth_required": settings.auth_actually_required(), **await _postgres_metadata()}
     if settings.storage == "chdb":
         # Loom Lite: `clickhouse_version` is then the engine chDB embeds.
         metadata["clickhouse_hosting"] = "chdb"
     restricted = configured_restricted_pairs()
-    if window_due:
-        report = await window_report(
-            start, end, installation_id, restricted=restricted, scim_prefix=SCIM_PREFIX, ch=ch
-        )
-        report.update(metadata)
-        if await _send_report(report, "window_start"):
-            window_cursor = start.isoformat()
-            pass_context.set_cursor(f"{window_cursor}/{snapshot_cursor}")
+    try:
+        if window_due:
+            report = await window_report(
+                start, end, installation_id, restricted=restricted, scim_prefix=SCIM_PREFIX, ch=ch
+            )
+            report.update(metadata)
+            if await _send_report(report, "window_start"):
+                window_cursor = start.isoformat()
+                pass_context.set_cursor(f"{window_cursor}/{snapshot_cursor}")
 
-    if not snapshot_due:
-        return
-    snapshot = await domain_snapshot(observed_at, installation_id, restricted=restricted, ch=ch)
-    if snapshot is None:
-        # Wait for the next snapshot interval before repeating a bounded read.
-        pass_context.record_outcome(
-            "adoption_telemetry",
-            {"installation_id": str(installation_id), "snapshot": "read_limit"},
-        )
-    else:
-        snapshot.update(metadata)
-        if not await _send_report(snapshot, "observed_at"):
+        if not snapshot_due:
             return
-    pass_context.set_cursor(f"{window_cursor}/{observed_at.isoformat()}")
+        snapshot = await domain_snapshot(observed_at, installation_id, restricted=restricted, ch=ch)
+        if snapshot is None:
+            # Wait for the next snapshot interval before repeating a bounded read.
+            pass_context.record_outcome(
+                "adoption_telemetry",
+                {"installation_id": str(installation_id), "snapshot": "read_limit"},
+            )
+        else:
+            snapshot.update(metadata)
+            if not await _send_report(snapshot, "observed_at"):
+                return
+        pass_context.set_cursor(f"{window_cursor}/{observed_at.isoformat()}")
+    except EgressRefused:
+        # The check's answer changed after the pass asked: the send's hook told the
+        # observers, and the pass ends as its own refusal does, with no report built after.
+        pass_context.record_outcome("adoption_telemetry", refused)
 
 
 async def _send_report(report: dict[str, Any], timestamp_field: str) -> bool:

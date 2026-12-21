@@ -21,6 +21,7 @@ from server.code.domain.index.state import (
     EGRESS_REFUSAL,
     GIT_PROXY_REFUSAL,
     GIT_PROXY_REFUSED,
+    UNCHECKED_NETWORK_REFUSAL,
     IndexState,
 )
 from server.core.datetimes import parse_iso_dt, to_naive_utc
@@ -614,11 +615,14 @@ def fix_for(kind: str, text: str, *, name_where: bool = True) -> str:
             "Point the pin at a commit that exists, or mirror the submodule."
         )
     if kind == "egress" and EGRESS_REFUSAL in text:
+        # Under LOOM_CODE_GIT_PROXY_URL the sandbox refuses network git, so there it is a
+        # remedy only for the job that names no remote.
+        sandbox = not settings.code_git_proxy_url or UNCHECKED_NETWORK_REFUSAL in text
         return (
             "Loom refused the job: outbound_hosts_mode is enforce, and without the sandbox "
-            "a job reaches only a remote on outbound_hosts_allowlist (the egress_refused "
+            "a job reaches only hosts on outbound_hosts_allowlist (the egress_refused "
             "Health problem names the host) and no job that names no remote runs. List "
-            "the host, or run the workers where the sandbox runs."
+            "the host" + (", or run the workers where the sandbox runs." if sandbox else ".")
         )
     if kind == "egress" and GIT_PROXY_REFUSAL in text:
         return (

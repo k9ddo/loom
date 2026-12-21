@@ -284,6 +284,6 @@ Set a live source's spec, its named operations, for approval.
 | `removed` | `list[str]` |  |
 | `changes` | `list[LiveOpChange]` | What approving the digest would change, field by field. |
 | `header` | `LiveHeaderChange \| None` |  |
-| `hosts_added` | `list[str]` | The source's hosts that approving the digest lets the org's live calls reach and the outbound host allowlist does not list, sorted (none under `enforce`, where an approval adds no host): read for each answer, never stored. |
+| `hosts_added` | `list[str]` | The source's hosts that approving the digest adds to those listed for the org's live calls, sorted (none under `enforce` or while `outbound_hosts_implicit` is false, when an approval lists none): read for each answer, never stored. |
 
 <!-- prettier-ignore-end -->

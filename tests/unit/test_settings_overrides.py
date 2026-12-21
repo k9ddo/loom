@@ -30,6 +30,7 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(so, "_started_with", {})
     monkeypatch.setattr(so, "_derived", set())
     monkeypatch.setattr(so, "_warned", set())
+    monkeypatch.setattr(so, "_left_out", {})
     monkeypatch.setattr(so, "_assigned", {})
     monkeypatch.setattr(settings, LIVE, settings.__class__.model_fields[LIVE].default)
 
@@ -555,6 +556,84 @@ async def test_a_url_credential_from_the_environment_is_never_shown(
     with pytest.raises(ValidationError, match="LOOM_INFERENCE_GATEWAY_HOSTS") as refused:
         await so.change(name, clear=True)
     assert shown in refused.value.message and "s3cret" not in refused.value.message
+
+
+@pytest.fixture
+def outbound_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The three outbound host settings as a process with none of them set starts."""
+    for name in ("outbound_hosts_mode", "outbound_hosts_allowlist", "outbound_hosts_implicit"):
+        monkeypatch.setattr(settings, name, settings.__class__.model_fields[name].default)
+
+
+async def test_the_implicit_listing_stays_off_while_enforce_holds_no_list(
+    stored: dict, outbound_defaults: None
+) -> None:
+    """enforce with an empty allowlist holds only beside the implicit listing off: the
+    listing is neither reset nor set true (422) until the mode is reset or a host listed."""
+    mode, implicit = "outbound_hosts_mode", "outbound_hosts_implicit"
+    with pytest.raises(ValidationError, match="needs outbound_hosts_allowlist"):
+        await so.change(mode, "enforce")
+    await so.change(implicit, "false")
+    await so.change(mode, "enforce")
+    assert stored == {(implicit,): False, (mode,): "enforce"}
+    for change in ({"clear": True}, {"value": "true"}):
+        with pytest.raises(ValidationError, match="needs outbound_hosts_allowlist") as refused:
+            await so.change(implicit, **change)
+        assert refused.value.status_code == 422
+        assert "set outbound_hosts_implicit=false" in refused.value.message
+    assert stored == {(implicit,): False, (mode,): "enforce"}
+    assert (settings.outbound_hosts_mode, settings.outbound_hosts_implicit) == ("enforce", False)
+    # With a host listed the listing may be turned on again.
+    await so.change("outbound_hosts_allowlist", "extractor")
+    await so.change(implicit, clear=True)
+    assert settings.outbound_hosts_implicit is True and (implicit,) not in stored
+    for name in (mode, "outbound_hosts_allowlist"):
+        await so.change(name, clear=True)
+    assert stored == {}
+
+
+def test_adopt_takes_enforce_with_no_list_only_beside_the_listing_off(
+    outbound_defaults: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A process that reads both rows applies both, in either order of the table; one that
+    reads `enforce` alone, as a release that does not know the listing setting does, keeps
+    the mode it started with and says so."""
+    rows = {("outbound_hosts_mode",): "enforce", ("outbound_hosts_implicit",): False}
+    so.adopt({so.KIND: rows})
+    assert (settings.outbound_hosts_mode, settings.outbound_hosts_implicit) == ("enforce", False)
+    so.adopt({so.KIND: dict(reversed(rows.items()))})
+    assert (settings.outbound_hosts_mode, settings.outbound_hosts_implicit) == ("enforce", False)
+    so.adopt({so.KIND: {("outbound_hosts_mode",): "enforce"}})
+    assert (settings.outbound_hosts_mode, settings.outbound_hosts_implicit) == ("off", True)
+    assert [
+        r
+        for r in caplog.records
+        if "outbound_hosts_mode ignored" in r.message
+        and "needs outbound_hosts_allowlist" in r.message
+    ]
+
+
+def test_an_override_left_out_is_named_until_an_adopt_takes_it(
+    outbound_defaults: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The log says a left-out row once; `ignored` says it after every adopt that leaves
+    it out, with the rule, and no longer once the row holds or is gone."""
+    mode, implicit = "outbound_hosts_mode", "outbound_hosts_implicit"
+    assert so.ignored(mode) is None
+    for _ in range(2):
+        so.adopt({so.KIND: {(mode,): "enforce"}})
+        why = so.ignored(mode)
+        assert why is not None and why.startswith("outbound_hosts_mode: ")
+        assert "needs outbound_hosts_allowlist" in why and why.endswith("not 'enforce'")
+        assert so.ignored(implicit) is None
+    assert len([r for r in caplog.records if "outbound_hosts_mode ignored" in r.message]) == 1
+    so.adopt({so.KIND: {(mode,): "enforce", (implicit,): False}})
+    assert so.ignored(mode) is None and settings.outbound_hosts_mode == "enforce"
+    # A value this build's field refuses is left out by its own check.
+    so.adopt({so.KIND: {(mode,): "block"}})
+    assert "not 'block'" in (so.ignored(mode) or "") and settings.outbound_hosts_mode == "off"
+    so.adopt({so.KIND: {}})
+    assert so.ignored(mode) is None
 
 
 def test_adopt_drops_an_override_startup_would_refuse(

@@ -6237,6 +6237,18 @@ def outbound_entry(entry: str) -> str:
         return host
 
 
+def outbound_written(listed: str) -> list[str]:
+    """The entries of an `outbound_hosts_allowlist` value as written, none of them judged:
+    separators alone hold none."""
+    return [e.strip() for e in listed.split(",") if e.strip()]
+
+
+def outbound_entries(listed: str) -> tuple[str, ...]:
+    """The entries of an `outbound_hosts_allowlist` value as `outbound_entry` spells them.
+    ValueError for one that function refuses: for a value the setting's rule accepted."""
+    return tuple(outbound_entry(e) for e in outbound_written(listed))
+
+
 # The gateway check merges these settings with the proposed dashboard configuration.
 _GATEWAY_CHECKED = (
     "llm_provider",
@@ -7405,19 +7417,23 @@ class RuntimeSettings(BaseModel):
     # Idle connections each shared outbound HTTP client keeps for reuse.
     http_client_max_keepalive_connections: int = Field(default=20, ge=0)
     # Hosts outbound calls may reach under outbound_hosts_mode, comma-separated: a host, a
-    # .suffix (a domain and its subdomains) or a CIDR. Endpoint settings' URL hosts are listed
-    # too, and an approved live source's hosts are listed for its org's live calls, even once
-    # removed here.
+    # .suffix (a domain and its subdomains) or a CIDR. While outbound_hosts_implicit is true,
+    # endpoint settings' URL hosts are listed too, and an approved live source's hosts are
+    # listed for its org's live calls, even once removed here.
     outbound_hosts_allowlist: Annotated[str, LIVE] = ""
     # off: no check. report: a call to an unlisted host is logged and sent. enforce: it is
-    # refused (EGRESS_REFUSED); needs a list, and waits until every process runs the check.
+    # refused (EGRESS_REFUSED); needs a list unless outbound_hosts_implicit is false, and
+    # waits until every process checks as this one does.
     outbound_hosts_mode: Annotated[Literal["off", "report", "enforce"], CaseFolded, LIVE] = "off"
+    # true: endpoint settings' hosts, the inference gateway's and an approved live source's are
+    # listed too. false: only the allowlist and loopback are; waits until every process reads it.
+    outbound_hosts_implicit: Annotated[bool, LIVE] = True
 
     @field_validator("outbound_hosts_allowlist")
     @classmethod
     def _check_outbound_hosts(cls, v: str) -> str:
         """Each entry is a host, a `.suffix` of a domain or a CIDR (`outbound_entry`)."""
-        entries = [e.strip() for e in v.split(",") if e.strip()]
+        entries = outbound_written(v)
         if len(entries) > OUTBOUND_HOSTS_MAX:
             raise ValueError(f"outbound_hosts_allowlist: at most {OUTBOUND_HOSTS_MAX} entries")
         for entry in entries:
@@ -7426,19 +7442,20 @@ class RuntimeSettings(BaseModel):
 
     @model_validator(mode="after")
     def _check_outbound_mode(self) -> RuntimeSettings:
-        """enforce with no list would refuse every call to a host no setting names."""
-        if self.outbound_hosts_mode == "enforce" and not self.outbound_host_entries():
+        """enforce with no list would refuse every call to a host no setting names. With
+        outbound_hosts_implicit off no setting names a host, so an empty list is the
+        operator's choice of loopback only."""
+        if (
+            self.outbound_hosts_mode == "enforce"
+            and self.outbound_hosts_implicit
+            and not outbound_entries(self.outbound_hosts_allowlist)
+        ):
             raise ValueError(
                 "outbound_hosts_mode=enforce needs outbound_hosts_allowlist: with no list every "
-                "unlisted host would be refused; use report to see which hosts are called"
+                "unlisted host would be refused; use report to see which hosts are called; or "
+                "set outbound_hosts_implicit=false to admit the allowlist and loopback only"
             )
         return self
-
-    def outbound_host_entries(self) -> tuple[str, ...]:
-        """The allowlist's entries as `outbound_entry` spells them."""
-        return tuple(
-            outbound_entry(e) for e in self.outbound_hosts_allowlist.split(",") if e.strip()
-        )
 
     # ---- timeouts, budgets and caches ----
     # First wait, in seconds, after a worker's pass fails; it doubles per failure up to
