@@ -1064,8 +1064,9 @@ class Rebuild:
         merges start a rollback could not make and by what a run that found the table swapped
         leaves to do by hand. Outside a rollback it names the `--yes` that finishes a swap
         while this run has not both run the steps (if any) and made the check after them, with
-        the flag `swapped_before` asks for. A rollback, or a drop with the old layout live,
-        passes its `--history-checked` to the resume and the drop it names once it read its
+        the flag `swapped_before` asks for. A rollback passes its `--history-checked` to the
+        rollback or `--since` resume it names, and to the drop once its exchange ran; a drop
+        with the old layout live, to the resume and the drop it names; each once it read its
         start or when it was given a time."""
         live, twin, pre = (tr.live_layout(self.ch, n) for n in (self.t, self.twin, self.pre))
         left = not self.a.rollback and not (self.checked and (self.steps_done or not self.steps))
