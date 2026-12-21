@@ -769,21 +769,23 @@ Upgrading to the first release after 1.4 does not roll: it is
    `clusterAllReplicas('<cluster>', system.query_log)`), then run the command its `next:`
    line names with `--history-checked`, which a resume it names later keeps, or restore a
    backup taken before the upgrade. The check covers each erasure until the command starts,
-   or until the time the flag is given on the server's clock, as a `next:` line names it
-   (`--history-checked '2000-01-31 23:59:59'`) for the time its run's check covered to. Past
-   that flag a cut listing cannot show that its table lacks a delete the other took, so the
-   command leaves one from before that time to the check and names one since to run only if
-   the query log shows the table lacks it. After its exchange keep the rollback copy, which
-   alone holds the rows written since the swap. Otherwise its first check
-   refuses (exit 3), on a `--since` resume too, and a later one stops it (exit 6). Its
-   `next:` line names the `ALTER TABLE` statements to run (once it has exchanged, a delete
-   on the live table again too, for the rows a copy back wrote after it), the wait for the
-   new layout's mutations, and the command to run then. A statement on the old layout's
-   copy is accepted while its merges are stopped and runs once the rollback starts them; a
-   rollback that could not start them exits 7 and names the `SYSTEM START MERGES` to run
-   before its `--since`, as a later stop's `next:` line does first. A delete run again
-   removes every row its condition matches then, so run it before the application writes
-   to that scope again.
+   or until the earlier of that start and the time the flag is given, in UTC as one word, as
+   a `next:` line names it for the time its run's check covered to
+   (`--history-checked 2026-12-21T12:00:00Z`; `new_job` passes it as it is). Past that flag
+   a listing that may have dropped a mutation created since that time refuses, naming a new
+   check by hand and the flag bare, and a listing cut before it cannot show that its table
+   lacks a delete the other took, so the command leaves one from before that time to the
+   check and names one since to run only if the query log shows the table lacks it. After
+   its exchange keep the rollback copy, which alone holds the rows written since the swap.
+   Otherwise its first check refuses (exit 3), on a `--since` resume too, and a later one
+   stops it (exit 6). Its `next:` line names the `ALTER TABLE` statements to run (once it
+   has exchanged, a delete on the live table again too, for the rows a copy back wrote after
+   it), the wait for the new layout's mutations, and the command to run then. A statement
+   on the old layout's copy is accepted while its merges are stopped and runs once the
+   rollback starts them; a rollback that could not start them exits 7 and names the
+   `SYSTEM START MERGES` to run before its `--since`, as a later stop's `next:` line does
+   first. A delete run again removes every row its condition matches then, so run it before
+   the application writes to that scope again.
 
    A rebuild stops after the swap (exit 6) when its old table took a delete after the
    run's last check that the live table did not, or when the live table took one from the

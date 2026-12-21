@@ -15,6 +15,7 @@ import signal
 import time
 import uuid
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -445,13 +446,25 @@ class _Result:
 
 # A mutation row's third item: 1 for one created before every time a read counts from (the
 # new layout's creation, a run's start), or the time it was created. A row without one was
-# created after every such time.
-_BEFORE, _LATEST = "1999-12-31 23:59:59", "9999-12-31 23:59:59"
+# created after the new layout's creation and before a run's start; one the fake lands during
+# a run (`mutate_at`), after that start.
+_BEFORE, _LISTED, _LANDED = "1999-12-31 23:59:59", "9999-12-31 23:59:57", "9999-12-31 23:59:59"
+_STARTED = "9999-12-31T23:59:58Z"  # when a run starts, unless the test sets the clock
 
 
 def _created(mutation: tuple[Any, ...]) -> str:
-    when = mutation[2] if len(mutation) > 2 else _LATEST
-    return _BEFORE if when == 1 else str(when)
+    when = mutation[2] if len(mutation) > 2 else _LISTED
+    return _BEFORE if when == 1 else _plain(when)
+
+
+def _plain(when: Any) -> str:
+    """A time as the fake compares it: a UTC time the tool prints (`_at`) as the server's."""
+    return str(when).replace("T", " ").removesuffix("Z")
+
+
+def _at(second: int) -> str:
+    """A time in the first minute of 2000, in UTC as the tool prints it."""
+    return f"2000-01-01T00:00:{second:02d}Z"
 
 
 class _CH:
@@ -513,7 +526,7 @@ class _CH:
             return _Result([(t.get("first_mutation", "0000000000"), len(t.get("mutations", [])))])
         if "countIf(is_done)" in sql:  # the finished ones kept, and those from before a time
             done = [m for m in self.t[name].get("mutations", []) if m[1]]
-            older = sum(1 for m in done if _created(m) < p["s"]) if "<" in sql else 0
+            older = sum(1 for m in done if _created(m) < _plain(p["s"])) if "<" in sql else 0
             return _Result([(len(done), older)])
         if "FROM system.tables" in sql:
             row = self.t.get(name)
@@ -536,7 +549,7 @@ class _CH:
             # A table's (command, done[, created]) rows (`_created`), oldest first; a read
             # from a time leaves out those created before it.
             rows = self.t.get(name, {}).get("mutations", [])
-            since = p["s"] if "create_time >=" in sql else _BEFORE
+            since = _plain(p["s"]) if "create_time >=" in sql else _BEFORE
             return _Result([m[:2] for m in rows if _created(m) >= since])
         if "system.parts" in sql:
             return _Result([(1024,)])
@@ -544,8 +557,10 @@ class _CH:
             return _Result([(self.mutation_count,)])
         if "WHERE toUInt64(`" in sql and ">=" not in sql:  # the rows written since a pass
             return _Result([(0,)])
-        if sql in ("SELECT now()", "SELECT toString(now())"):
+        if sql == "SELECT now()":
             return _Result([(next(self.clock, "2000-01-01 00:00:00"),)])
+        if sql.startswith("SELECT formatDateTime(now(), "):  # in UTC, as `_at` prints it
+            return _Result([(next(self.clock, _STARTED),)])
         table = sql.split("FROM loom.", 1)[1].split()[0].rstrip(")")
         rows = self.t[table]["rows"]
         if "GROUP BY _part" in sql:  # a part, and one more for each step run on the table
@@ -588,7 +603,7 @@ class _CH:
                         self.patches.append("patch-u-all_9_9_0")
                     else:
                         self.t["code_test_facets"].setdefault("mutations", []).append(
-                            (self.erased, 1)
+                            (self.erased, 1, _LANDED)
                         )
             dst, src = words[2], s.split("FROM loom.", 1)[1].split()[0]
             self.t[dst]["rows"] = max(self.t[dst]["rows"], self.t[src]["rows"])
@@ -1696,7 +1711,7 @@ def test_a_rollback_interrupted_before_its_exchange_keeps_its_history_flag(
 
     monkeypatch.setattr(tr, "flush_before_exchange", stop)
     assert _run(ch, "--rollback", "--history-checked", "--yes") == tr.INTERRUPTED
-    assert f"swapped: {_ROLLBACK} --history-checked '{_at(0)}' --yes` undoes it" in _next(
+    assert f"swapped: {_ROLLBACK} --history-checked {_STARTED} --yes` undoes it" in _next(
         capsys.readouterr().out
     )
 
@@ -2045,7 +2060,7 @@ def test_a_rollback_whose_copy_still_holds_a_newer_key_keeps_it(capsys: Any) -> 
     step = _next(capsys.readouterr().out)
     assert step.startswith("run `SYSTEM START MERGES loom.code_test_facets`; the rollback stopped")
     assert (
-        f"{_ROLLBACK} --since 3 --history-checked '{_at(0)}' --yes`, before an erasure runs" in step
+        f"{_ROLLBACK} --since 3 --history-checked {_STARTED} --yes`, before an erasure runs" in step
     )
 
 
@@ -2293,7 +2308,7 @@ def test_a_delete_stop_keeps_the_override_and_the_merges_start_the_run_knows(
         f"(it took one when {tool._TAKEN}): `ALTER TABLE loom.code_test_facets_pre_rebuild "
         f"{body}` then `ALTER TABLE loom.code_test_facets {body}`{tool._AGAIN}; wait"
     )
-    checked = f"--history-checked '{_at(0)}'"
+    checked = f"--history-checked {_STARTED}"
     assert step.endswith(f"{_ROLLBACK} --since 3 {checked} --yes` before an erasure runs")
     assert "MERGES loom.code_test_facets` (a delete" not in step
 
@@ -2437,10 +2452,6 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_del
     assert _dropped(ch)
 
 
-def _at(second: int) -> str:
-    return f"2000-01-01 00:00:{second:02d}"
-
-
 def _cut(on_live: list[tuple[Any, ...]], on_copy: list[tuple[Any, ...]]) -> _CH:
     """After a rollback's exchange, the live table (the old layout) and the copy took
     `on_live` and `on_copy`, and the server keeps one finished mutation: both listings may
@@ -2523,6 +2534,10 @@ def test_a_cut_listing_past_the_check_by_hand_names_a_delete_only_since_the_run_
     ) in step
 
 
+# A table's own `finished_mutations_to_keep`, more than any fake listing holds.
+_KEEPS_ALL = "ReplacingMergeTree(version) SETTINGS finished_mutations_to_keep = 100000"
+
+
 def _named_run(step: str, action: str) -> list[str]:
     """The flags of the last command of the tool with `action` a next step names, as a shell
     splits them."""
@@ -2542,6 +2557,7 @@ def test_a_resume_the_next_step_names_compares_each_delete_since_the_check_by_ha
     after naming a delete to check: a later erasure is named, not dropped with the copy."""
     tables = _rolled_back_tables()
     tables["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1, _at(1))]
+    tables["code_test_facets_pre_rebuild"]["engine_full"] = _KEEPS_ALL  # the old layout's
     ch = _CH(**tables)
     ch.keep, ch.clock = 1, iter([_at(30)])
     ch.newer, ch.newer_stays = [("o", "n", "x")], True  # its postcondition fails
@@ -2563,6 +2579,7 @@ def test_a_resume_the_next_step_names_compares_each_delete_since_the_check_by_ha
     # the copy took too; a second erasure then reaches the live table alone.
     kept = ("(MATERIALIZE INDEX i)", 1, _at(7))
     ch = _cut([(_ERASED_AGAIN, 1, _at(35))], [kept])
+    ch.t["code_test_facets"]["engine_full"] = _KEEPS_ALL
     ch.clock = iter([_at(30), _at(38)])
     assert _run(ch, "--drop-pre-rebuild", "--history-checked", "--yes") == tool.REFUSED
     drop = _named_run(_next(capsys.readouterr().out), "--drop-pre-rebuild")
@@ -2577,13 +2594,115 @@ def test_a_resume_the_next_step_names_compares_each_delete_since_the_check_by_ha
 
 
 def test_the_check_by_hand_takes_a_time_on_the_server_s_clock() -> None:
-    """`--history-checked` given bare covers until the run starts; given a time, until then."""
+    """`--history-checked` given bare covers until the run starts; given a time in UTC, until
+    the earlier of that time and the start. A time without its zone names two instants once
+    a year in a zone with daylight saving, and a forward run has no use for one: both
+    refuse."""
     argv = ["--table", "code_test_facets", "--rollback", "--yes"]
     assert tool.parse([*argv, "--history-checked"]).history_checked is True
     assert tool.parse([*argv, "--history-checked", _at(30)]).history_checked == _at(30)
     assert tool.parse([*argv]).history_checked is None
+    for wrong in ("yesterday", "2000-01-01 00:00:30", "2000-01-01T00:00:30"):
+        with pytest.raises(SystemExit):
+            tool.parse([*argv, "--history-checked", wrong])
+    forward = ["--table", "code_test_facets", "--yes", "--history-checked"]
+    assert tool.parse(forward).history_checked is True
     with pytest.raises(SystemExit):
-        tool.parse([*argv, "--history-checked", "yesterday"])
+        tool.parse([*forward, _at(30)])
+
+
+def test_the_time_a_next_step_names_is_one_word_a_job_passes_as_it_is(capsys: Any) -> None:
+    """The Helm `new_job` splits its command on single spaces and runs it with no shell: the
+    command a `next:` line names, split that way, gives the tool the time it printed."""
+    ch = _CH(**_rolled_back_tables())
+    ch.clock = iter([_at(30)])
+    ch.newer, ch.newer_stays = [("o", "n", "x")], True  # its postcondition fails
+    assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.POSTCONDITION
+    head = "python -P -m scripts.ops.table_rebuild "
+    lines = re.findall(
+        f"`({re.escape(head)}[^`]*--history-checked [^`]*)`", _next(capsys.readouterr().out)
+    )
+    assert lines
+    for line in lines:
+        words = line.split(" ")[4:]  # what the Job runs after `python -P -m <module>`
+        assert tool.parse(words).history_checked == _at(30)
+
+
+def test_a_listing_that_may_have_dropped_a_delete_since_the_time_checked_refuses(
+    capsys: Any,
+) -> None:
+    """A `--history-checked` rollback stops after its exchange; an erasure then reaches the
+    live table, the old layout, alone, and 100 more mutations finish there, so its listing
+    drops the erasure. The resume its `next:` line names finds that delete in neither
+    listing: past the time the check by hand covers to, a listing that may have dropped one
+    refuses, naming a new check by hand and the command with the flag bare, before any copy
+    back."""
+    ch = _CH(**_rolled_back_tables())
+    ch.clock = iter([_at(30)])
+    ch.newer, ch.newer_stays = [("o", "n", "x")], True  # its postcondition fails
+    assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.POSTCONDITION
+    resume = _named_run(_next(capsys.readouterr().out), "--rollback")
+    assert resume[-3:] == ["--history-checked", _at(30), "--yes"]
+    # The erasure at second 40, then 100 more: the server keeps the last 100.
+    ch.t["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1, _at(45))] * 100
+    ch.newer_stays, ch.clock = False, iter([_at(50), _at(51)])
+    copies = len(_copies_back(ch))
+    assert _run(ch, *resume) == tool.REFUSED
+    out = capsys.readouterr().out
+    assert len(_copies_back(ch)) == copies and "ROLLED BACK: loom" not in out
+    assert (
+        "loom.code_test_facets lists 100 finished mutation(s) and `system.mutations` keeps its "
+        f"last 100 (`finished_mutations_to_keep`): a delete it took may no longer show, and "
+        "raising the setting does not bring back one it dropped, one created since "
+        f"{_at(30)}, which the check by hand does not cover"
+    ) in out
+    step = _next(out)
+    assert step.startswith(
+        "loom.code_test_facets_pre_rebuild alone holds the rows written since the swap: keep "
+        f"it. {_CHECK}"
+    )
+    assert f"then {_ROLLBACK} --since 3 --history-checked --yes`; or restore" in step
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_the_time_the_tool_prints_splits_the_real_mutation_times_on_a_real_server(
+    tmp_path: Path,
+) -> None:
+    """On clickhouse-local, the time the tool prints (`server_now`), taken back as
+    `--history-checked` takes it, falls between the `create_time` of a delete a second
+    before and one a second after: the listing read from it names the later alone, and the
+    count of those kept from before it finds the earlier. In a session zone with daylight
+    saving too, since the time is printed and read in UTC."""
+    mig, data = _rebuild_e(tmp_path)
+    run(
+        [f"CREATE TABLE loom.e {_E} ENGINE = ReplacingMergeTree(v) ORDER BY (ns, k)"],
+        "SELECT 1",
+        path=data,
+    )
+    argv = ["--table", "e", "--migrations-dir", str(mig), "--rollback"]
+    utc, zoned = KeptClient(data), _Zoned(data)
+    delete = "ALTER TABLE loom.e DELETE WHERE ns = '{}' SETTINGS mutations_sync = 2"
+    utc.command(delete.format("before"))
+    time.sleep(1.2)
+    printed = [tool.Rebuild(ch, tool.parse(argv)).server_now() for ch in (utc, zoned)]
+    time.sleep(1.2)
+    utc.command(delete.format("after"))
+    for ch, when in zip((utc, zoned), printed, strict=True):
+        job = tool.Rebuild(ch, tool.parse([*argv, "--history-checked", when]))
+        to = job.a.history_checked
+        assert [b for b, _, _ in job.data_mutations("e", to)] == ["DELETE WHERE ns = 'after'"]
+        assert job.listing_full("e", 2, to) == ""  # the earlier one, kept from before it
+        assert job.listing_full("e", 1, tool.checked_time(_at(0)))  # neither is from before
+
+
+class _Zoned(KeptClient):
+    """A `KeptClient` whose session reads and prints `DateTime` in a zone with daylight
+    saving, as a server's `<timezone>` without the client's pin would."""
+
+    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> SimpleNamespace:
+        zone = "SET session_timezone = 'America/New_York'"
+        found = run(["USE loom", zone], sql, parameters, path=self.path)
+        return SimpleNamespace(result_rows=[tuple(r.values()) for r in found])
 
 
 @pytest.mark.parametrize("whole", ["old", "new"])
