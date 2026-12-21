@@ -273,9 +273,9 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
         return Outcome(orgs, landed=True)
     done = cc.recorded(dst, target.database, absorb_id)
     if not done and set(orgs) != set(held_there):
-        _refuse_beside_whole(dst, target.database, checked, source)
+        _refuse_beside_whole(checked)
     elif not done:
-        _refuse_beside_named(dst, target.database, checked, orgs, source)
+        _refuse_beside_named(checked, orgs)
     copied = pg_side is not None and pg_side.copied(absorb_id)
     _check_pass(request, copied)
     owed = _preflight(request, checked, orgs, done, copied, say)
@@ -370,33 +370,34 @@ def _refuse_taken_on(brought: list[str], orgs: list[str], *, postgres: bool) -> 
         )
 
 
-def _refuse_beside_whole(dst: Any, database: str, checked: _Checked, source: Any) -> None:
+def _refuse_beside_whole(checked: _Checked) -> None:
     """Refuse a first pass of some of the source's orgs once an absorb of all of them was
     begun here and has not landed: that absorb copies these orgs already, and its last pass
     brings each org the source holds by then. Once it landed, an org the source took on
     since comes by its own absorb, and one it brought is refused as held here."""
     from server.cli import consolidate_ch as cc
 
+    (dst, target), source = checked.here, checked.there[1]
     every = checked.held_there
     whole = record_key(checked.deployment_id, every, every)
-    if _landed(dst, database, whole):
+    if _landed(dst, target.database, whole):
         return
-    if cc.recorded(dst, database, whole):
+    if cc.recorded(dst, target.database, whole):
         raise AbsorbRefused(
             f"an absorb of every org {source.describe} holds was begun here: run it again "
             "with no --org, which brings each org the source holds"
         )
 
 
-def _refuse_beside_named(
-    dst: Any, database: str, checked: _Checked, orgs: list[str], source: Any
-) -> None:
+def _refuse_beside_named(checked: _Checked, orgs: list[str]) -> None:
     """Refuse a first pass of every org the source holds once an absorb of some of them was
     begun here, landed or not: the pass would copy them again, and its first pass refuses
     the rows that absorb copied as held here. Each such absorb goes on with its own --org,
     and the orgs none of them brought come by theirs."""
     from server.cli import consolidate_ch as cc
 
+    (dst, target), source = checked.here, checked.there[1]
+    database = target.database
     prefix = _key_prefix(checked.deployment_id)
     begun = {k: o for k, o in cc.begun_absorbs(dst, database, prefix).items() if set(o) & set(orgs)}
     if not begun:

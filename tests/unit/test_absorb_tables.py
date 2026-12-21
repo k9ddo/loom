@@ -540,16 +540,16 @@ def test_a_pass_of_some_orgs_refuses_once_an_absorb_of_all_was_begun(
         "_move_row",
         lambda client, db, key, role: {"state": states[key]} if key in states else None,
     )
+    source = argparse.Namespace(describe="the ClickHouse at team-a")
     checked = instance_absorb._Checked(
-        (None, None),
-        (None, None),
+        (None, source),
+        (None, argparse.Namespace(database="loom")),
         None,
         "d1",
         ["acme", "globex"],
         instance_absorb._Telemetry(None, None),
     )
-    source = argparse.Namespace(describe="the ClickHouse at team-a")
-    instance_absorb._refuse_beside_whole(None, "loom", checked, source)
+    instance_absorb._refuse_beside_whole(checked)
     begun["absorb:d1:*"] = {("memory", "all"): cc.Done("p1", 3, 7)}
     states["absorb:d1:*"] = "copying"
     with pytest.raises(
@@ -557,10 +557,10 @@ def test_a_pass_of_some_orgs_refuses_once_an_absorb_of_all_was_begun(
         match="an absorb of every org the ClickHouse at team-a holds was begun here: run it "
         "again with no --org",
     ):
-        instance_absorb._refuse_beside_whole(None, "loom", checked, source)
+        instance_absorb._refuse_beside_whole(checked)
     # Once it landed, an org the source took on since comes by its own absorb.
     states["absorb:d1:*"] = "moved"
-    instance_absorb._refuse_beside_whole(None, "loom", checked, source)
+    instance_absorb._refuse_beside_whole(checked)
 
 
 @pytest.mark.parametrize(

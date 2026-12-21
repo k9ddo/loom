@@ -680,9 +680,12 @@ def test_a_live_pass_holds_back_the_bots_with_the_accounts_and_grants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A bot mints a token from its own row, whose `ns_roles` reach the orgs' namespaces,
-    with no org directory entry: copied early, it would reach content still landing."""
+    with no org directory entry: copied early, it would reach content still landing. A
+    person's verified alias admits them where a list names it, so it waits with the
+    accounts too."""
     copied: list[str] = []
-    tables = {n: object() for n in ("memory", cc.BOTS, "namespace_grants", "org_directory")}
+    names = ("memory", cc.BOTS, "namespace_grants", "person_aliases", "org_directory")
+    tables = {n: object() for n in names}
     monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
     monkeypatch.setattr(cc, "org_tables", lambda client, db: tables)
     monkeypatch.setattr(move_ch, "check_columns", lambda source, target, alias: [])
@@ -707,7 +710,7 @@ def test_a_live_pass_holds_back_the_bots_with_the_accounts_and_grants(
     assert copied == ["memory"]
     copied.clear()
     cc.absorb_all(dataclasses.replace(a, final=True))
-    assert copied == ["memory", cc.BOTS, "namespace_grants", "org_directory"]
+    assert copied == list(names)
 
 
 def test_the_last_pass_reads_the_names_other_orgs_bots_hold_once_for_bots_and_revocations(
