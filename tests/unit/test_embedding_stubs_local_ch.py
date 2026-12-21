@@ -1,7 +1,7 @@
 """The embedding stub read's two statements on `clickhouse local`, against the table as
 schema.sql defines it. With merges stopped, the stub versions of keys the worker has
-filled wait beside the stubs one write queued, newer than them: each key is judged by
-its newest row before the batch's limit, so the waiting stubs come back, a held stub
+filled, poisoned, spent or held wait beside older stubs that are due: each key is judged
+by its newest row before the batch's limit, so the due stubs come back, a held stub
 does not, and an older tombstoned row hides no newer live stub. The fakes elsewhere
 stand in for these reads; here they run (`tests/integration/test_embedding_dim_index.py`
 runs them on a live ClickHouse)."""
@@ -64,3 +64,38 @@ def test_each_key_is_judged_by_its_newest_row_before_the_limit() -> None:
     )
     expected = ["f0000000"] + [f"k{n:07d}" for n in range(waiting)]
     assert sorted(r["memory_key"] for r in rows) == expected
+
+
+def test_a_key_whose_newest_row_is_poisoned_spent_or_held_takes_no_slot() -> None:
+    """A poison mark, a last attempt and a hold each rewrite a due stub at version + 1,
+    and the due row stays a holder until a merge. Each kind's keys outnumber the window
+    (batch x 4) at versions above the stubs that wait, and none takes a slot from them."""
+    batch, waiting, crowd = 5, 5, 21
+    # Each kind: its first version, and the column and value its rewrite sets.
+    kinds = {
+        "p": (100, "embed_failed_at", "now()"),
+        "a": (200, "embed_attempts", "5"),
+        "r": (300, "embed_retry_at", "now64(3) + INTERVAL 1 HOUR"),
+    }
+    key = "concat({kind!r}, leftPad(toString(number), 7, '0'))"
+    inserts = [
+        f"INSERT INTO loom.memory_embeddings ({_COLUMNS}) SELECT {_ROW}, "
+        f"{key.format(kind='w')}, 'fact', 'shared', 'm', 0, now(), number + 1 "
+        f"FROM numbers({waiting})"
+    ]
+    for kind, (first, column, value) in kinds.items():
+        inserts += [
+            f"INSERT INTO loom.memory_embeddings ({_COLUMNS}) SELECT {_ROW}, "
+            f"{key.format(kind=kind)}, 'fact', 'shared', 'm', 0, now(), {first} + 2 * number "
+            f"FROM numbers({crowd})",
+            f"INSERT INTO loom.memory_embeddings ({_COLUMNS}, {column}) SELECT {_ROW}, "
+            f"{key.format(kind=kind)}, 'fact', 'shared', 'm', 0, now(), {first} + 2 * number "
+            f"+ 1, {value} FROM numbers({crowd})",
+        ]
+    local = clickhouse_local.LocalCH(_table(), _NO_MERGES, *inserts)
+    rows = asyncio.run(
+        memory_repo.find_embedding_stubs(
+            batch_size=batch, max_attempts=5, ch=local, exclude_orgs=frozenset()
+        )
+    )
+    assert sorted(r["memory_key"] for r in rows) == [f"w{n:07d}" for n in range(waiting)]
