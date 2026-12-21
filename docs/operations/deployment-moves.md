@@ -68,6 +68,11 @@ dashboard and the API ([absorb from the dashboard](consolidation.md#absorb-from-
   database hold no Loom deployment: the move refuses one that holds memory, documents,
   namespaces or an audit log, since that is another deployment. A database a previous run
   of the same move left half copied is resumed.
+- **Create pg_repack in the target Postgres.** Under the Postgres authority an erasure
+  rewrites a key partition with `pg_repack`, so the target database holds its extension
+  at the version of the client beside each server
+  ([requirements](postgres.md#requirements)): the move refuses a target whose extension it
+  cannot read, or whose library and SQL extension differ.
 - **Pass passwords in the environment.** `LOOM_MOVE_CH_PASSWORD` holds the target
   ClickHouse password when the URL carries none, and `LOOM_MOVE_PG_DSN` the target DSN, so
   neither shows in the process list.
@@ -240,6 +245,7 @@ same bucket settings.
 | `this deployment runs a newer Loom version than this command` | run the move with the build the deployment runs                                                   |
 | `the target ClickHouse holds another deployment`              | give an empty database, or bring the two together with [`loom instance absorb`](consolidation.md) |
 | `the target Postgres holds another deployment`                | give an empty database                                                                            |
+| `the target Postgres cannot run an erasure's key rewrite`     | create the `pg_repack` extension there ([requirements](postgres.md#requirements))                 |
 | `no move goes from clickhouse+postgres down to clickhouse`    | the ladder goes up only                                                                           |
 | `erasures still to run`                                       | start the deployment until they end, then stop it and move                                        |
 | `document ingestion jobs unfinished`                          | let them end, or cancel them                                                                      |

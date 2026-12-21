@@ -1591,3 +1591,65 @@ def test_the_roll_ups_wait_past_the_source_s_last_postgres_beat(
         with pytest.raises(Waited):
             dataclasses.replace(_landing(), side=side)._settle(lambda _: None, lambda: False)
     assert seen == [1_700_000_000_000, 0, 1_600_000_000_000, 0]
+
+
+class _RepackConn:
+    """A target Postgres whose pg_repack extension answers `versions`, or raises `error`."""
+
+    def __init__(self, versions: tuple[str, str] | None, error: Exception | None = None) -> None:
+        self.versions, self.error, self.closed = versions, error, False
+
+    async def fetchrow(self, sql: str) -> dict[str, str]:
+        from server.core.key_rewrite import VERSIONS
+
+        assert sql == VERSIONS
+        if self.error is not None:
+            raise self.error
+        assert self.versions is not None
+        return {"lib": self.versions[0], "sql": self.versions[1]}
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.parametrize(
+    ("versions", "refusal"),
+    [
+        (("1.5.3", "1.5.3"), ""),
+        (None, "its pg_repack extension cannot be read"),
+        (("1.5.3", "1.5.2"), "its pg_repack library is 1.5.3 and its SQL extension 1.5.2"),
+    ],
+    ids=["ready", "no-extension", "versions-differ"],
+)
+def test_a_move_to_postgres_refuses_a_target_whose_pg_repack_cannot_serve_an_erasure(
+    versions: tuple[str, str] | None, refusal: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under the Postgres authority an erasure rewrites the key partition with pg_repack, so
+    a target without the extension, or with its library and SQL at two versions, would serve
+    and fail every such erasure: the move refuses before it writes, and closes its
+    connection whatever the read answers."""
+    import asyncpg
+
+    missing = asyncpg.InvalidSchemaNameError('schema "repack" does not exist')
+    conn = _RepackConn(versions, error=None if versions else missing)
+
+    async def connect(dsn: str, password: str | None = None) -> _RepackConn:
+        assert dsn == "postgres://target"
+        return conn
+
+    async def held(dsn: str, tables: tuple[str, ...]) -> dict[str, int]:
+        return {}
+
+    monkeypatch.setattr(dm.move_pg, "connect", connect)
+    monkeypatch.setattr(dm.move_pg, "held_rows", held)
+    source = _side(dm.CLICKHOUSE, "a")
+    target = _side(dm.POSTGRES, "a", pg="postgres://target")
+    steps = dm.steps_for(source, target)
+    assert steps.switch_authority
+    if refusal:
+        with pytest.raises(MoveRefused, match=re.escape(refusal)) as refused:
+            dm._check_targets(object(), target, steps)
+        assert "CREATE EXTENSION pg_repack" in str(refused.value)
+    else:
+        dm._check_targets(object(), target, steps)
+    assert conn.closed

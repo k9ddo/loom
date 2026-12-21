@@ -124,6 +124,9 @@ _FILENODE = "SELECT pg_relation_filenode($1::regclass)"
 # The rewrite lock of the table named $2.
 _TRY_REWRITE_LOCK = "SELECT pg_try_advisory_lock($1, hashtext($2))"
 
+# The database's pg_repack library and SQL extension versions; a move reads them on its
+# target too (`deployment_move._check_targets`).
+VERSIONS = "SELECT repack.version() AS lib, repack.version_sql() AS sql"
 # Why this process's rewrites cannot run (`check_pg_repack`), '' when they can.
 _unusable = ""
 
@@ -331,7 +334,7 @@ async def _pg_repack_problem() -> str:
             f"pg_repack --version exited {proc.returncode} without a version (its output is logged)"
         )
     try:
-        row = await pg.fetchrow("SELECT repack.version() AS lib, repack.version_sql() AS sql")
+        row = await pg.fetchrow(VERSIONS)
     except Exception as e:  # noqa: BLE001 — a missing extension or grant is the answer
         log.error("content keys: the database's pg_repack extension cannot be read: %s", e)
         return f"the database's pg_repack extension cannot be read ({caller_text(e)})"

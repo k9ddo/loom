@@ -176,6 +176,11 @@ decodes a row, so no datetime is read in the host's zone.
 `server/cli/move_pg.py` copies schema `loom` between two Postgres databases on asyncpg
 connections of its own:
 
+- Before anything is written, a target Postgres that a copy or a switch fills must read
+  its `pg_repack` extension's versions, library and SQL at one (`_check_targets`, with
+  the statement `key_rewrite.check_pg_repack` reads at a server's boot): an erasure under
+  the Postgres authority rewrites a key partition with it. The client beside each server
+  is that server's boot check, since the move may run on another machine.
 - The target is migrated by this build's Postgres migrations on a session of its own
   (`pg_migrate.migrate` with the move's connection): the deployment check of `loom
 migrate` would refuse a database that records no authority yet.

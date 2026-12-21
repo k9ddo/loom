@@ -531,6 +531,34 @@ def _check_targets(tgt: Any, target: Side, steps: Steps) -> None:
                 f"the target Postgres holds another deployment ({held}): give the move an "
                 "empty database"
             )
+        problem = asyncio.run(_repack_problem(target.pg_dsn))
+        if problem:
+            raise MoveRefused(
+                f"the target Postgres cannot run an erasure's key rewrite: {problem}. An "
+                "administrator creates the extension (`CREATE EXTENSION pg_repack`) at the "
+                "version of the `pg_repack` client beside each server"
+            )
+
+
+async def _repack_problem(dsn: str) -> str:
+    """Why the target Postgres's pg_repack extension cannot serve an erasure, '' when it
+    can: readable, its library and SQL at one version. The client beside each server, which
+    must match them, is that server's boot check (`key_rewrite.check_pg_repack`)."""
+    import asyncpg
+
+    from server.core.errors import caller_text
+    from server.core.key_rewrite import VERSIONS
+
+    conn = await move_pg.connect(dsn)
+    try:
+        row = await conn.fetchrow(VERSIONS)
+    except asyncpg.PostgresError as e:  # a missing extension or grant is the answer
+        return f"its pg_repack extension cannot be read ({caller_text(e)})"
+    finally:
+        await conn.close()
+    if row["lib"] != row["sql"]:
+        return f"its pg_repack library is {row['lib']} and its SQL extension {row['sql']}"
+    return ""
 
 
 def _check_stopped(source: Side) -> None:

@@ -2648,6 +2648,8 @@ jobs:
       # (the Dockerfile's pg-repack-builder), from the PGDG archive, as the integration jobs
       # take it. Its package needs a server package, so the binary alone is taken.
       - name: Install pg_repack's client
+        # The consolidate stage starts no Postgres.
+        if: matrix.stage != 'consolidate'
         run: |
           set -euo pipefail
           version=$(sed -n 's/^ARG PG_REPACK_VERSION=//p' Dockerfile)

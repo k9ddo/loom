@@ -25,9 +25,10 @@ refuse to serve.
 
     python scripts/gates/deployment_moves.py [--base v1.4.2] [--bulk 20000] [--require]
 
-Needs Docker, this checkout's virtualenv and `pg_repack`'s client on the PATH, which a
-boot under the Postgres authority checks: the build the Dockerfile pins
-(`PG_REPACK_VERSION`), whose extension the run installs in each Postgres it starts. A
+Needs Docker, this checkout's virtualenv and, for a stage that starts a Postgres (all but
+`consolidate`), `pg_repack`'s client on the PATH, which a boot under the Postgres authority
+checks: the build the Dockerfile pins (`PG_REPACK_VERSION`), whose extension the run
+installs in each Postgres it starts. A
 release is run on the ClickHouse it shipped with: a newer ClickHouse can refuse an older
 release's migrations.
 """
@@ -1257,7 +1258,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--require",
         action="store_true",
-        help="fail rather than skip without Docker or pg_repack's client",
+        help="fail rather than skip without Docker, or without pg_repack's client for a "
+        "stage that starts a Postgres",
     )
     for name, value in VOLUME.items():
         p.add_argument(f"--{name}", type=int, default=value, help=f"volume (default {value})")
@@ -1275,7 +1277,9 @@ def main(argv: list[str] | None = None) -> int:
             "deployment-moves gate " + ("cannot run" if args.require else "skipped") + ": no Docker"
         )
         return 1 if args.require else 0
-    if shutil.which("pg_repack") is None:
+    stages = set(args.stage or ["all"])
+    # Each starts a Postgres, whose server's boot checks the client.
+    if stages & {"all", "ladder", "lite", "consolidate-pg"} and shutil.which("pg_repack") is None:
         print(
             "deployment-moves gate "
             + ("cannot run" if args.require else "skipped")
@@ -1289,7 +1293,6 @@ def main(argv: list[str] | None = None) -> int:
     work.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     try:
-        stages = set(args.stage or ["all"])
         if stages & {"all", "ladder"}:
             ladder(stores, work, base, args.bulk)
         if stages & {"all", "lite"}:
