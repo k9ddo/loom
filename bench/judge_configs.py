@@ -88,7 +88,7 @@ _CHAT_WIRE_CONSTANTS: Final = (
     "server.llm.chat_completions:ChatCompletions.optional",
     "server.llm.traits:EFFORT_ORDER",
     "server.llm.traits:STARVED_FLOOR",
-    "server.llm.traits:MAX_NEGOTIATION",
+    "server.llm.traits:MAX_RESENDS",
     "server.llm.traits:_DEFAULT_SAMPLING_MODELS",
     "server.llm.traits:_DEFAULT_SAMPLING_RE",
 )

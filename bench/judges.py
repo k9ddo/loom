@@ -177,7 +177,7 @@ async def achat(
 
     payload = build()
     r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-    for _ in range(traits.MAX_NEGOTIATION + 1):
+    for _ in range(traits.MAX_RESENDS):
         if not resend(r, payload):
             if learn(model, r, payload):
                 payload = build()

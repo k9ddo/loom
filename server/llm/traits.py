@@ -58,10 +58,13 @@ from typing import Any
 # Reasoning efforts from least to most; the lowest a model accepts is used
 # unless a deployment pins one.
 EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh")
-# Re-sends one attempt may spend learning what its model takes. The OpenAI, local and
-# Anthropic clients and the bench judge allow MAX_NEGOTIATION + 1 re-sends per attempt,
-# of any kind: a refusal, a starved 400 or a cut reply.
+# Refusals one request may spend learning what its model takes: the bench agent loop
+# re-sends a refused request at most this many times.
 MAX_NEGOTIATION = 4
+# Re-sends one attempt of the OpenAI, local and Anthropic clients and of the bench judge
+# may spend, of any kind (a refusal, a starved 400, a cut reply): the refusal budget and
+# a cut reply's re-send.
+MAX_RESENDS = MAX_NEGOTIATION + 1
 
 _PARTIAL_STOPS = frozenset(
     {
