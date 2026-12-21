@@ -465,24 +465,34 @@ class LocalEmbedder:
         """One vector per raw text, in input order, off the event loop: from one
         inference call (fastembed batches internally), from one per batch of a model with
         serial batches or per part of a model with a token budget, each in its turn, or across
-        the streams. A text past the model's limit refuses the call before any inference."""
-        if live := [t for t in texts if t and t.strip()]:
-            await asyncio.to_thread(self._check_sizes, live)
-        return await self._embed(texts)
+        the streams. A text past the model's limit refuses the call before any inference; a
+        model with a token budget splits by the counts that check took."""
+        live = [i for i, t in enumerate(texts) if t and t.strip()]
+        counted = await asyncio.to_thread(self._sized, texts, live) if live else {}
+        return await self._embed(texts, counted=counted)
 
-    def _check_sizes(self, texts: list[str]) -> None:
-        """Refuses the first text past the model's limit (EmbedderInputTooLarge)."""
-        for text in texts:
-            check_size(text, self.max_input_tokens, self.model_name, count=self.count_tokens)
+    def _sized(self, texts: list[str], live: list[int]) -> dict[int, int]:
+        """The token count of each text at a `live` index, refusing the first past the
+        model's limit (EmbedderInputTooLarge)."""
+        counted = {i: self.count_tokens(texts[i]) for i in live}
+        by_text = {texts[i]: n for i, n in counted.items()}
+        for i in live:
+            check_size(texts[i], self.max_input_tokens, self.model_name, count=by_text.__getitem__)
+        return counted
 
     async def _embed(
-        self, texts: list[str], *, query: bool = False, count_on_loop: bool = False
+        self,
+        texts: list[str],
+        *,
+        query: bool = False,
+        count_on_loop: bool = False,
+        counted: dict[int, int] | None = None,
     ) -> list[list[float]]:
         """A vector per text, each a query's (`query`: after the model's query prefix, and
         on the query lane when it fits one, `_on_query_lane`) or a document's; a blank text
         is zeros, sent nowhere. A model with a token budget counts the texts off the event
         loop, or on it with `count_on_loop`, for texts already counted there with the
-        tokenizer loaded."""
+        tokenizer loaded; documents' size check passes its counts as `counted`."""
         from server.llm import customer
         from server.settings import settings
 
@@ -511,7 +521,12 @@ class LocalEmbedder:
             def _counts() -> dict[int, int]:
                 return {i: self.count_tokens(sent[i]) for i in live}
 
-            counts = _counts() if count_on_loop else await asyncio.to_thread(_counts)
+            if counted is not None:
+                counts = counted
+            elif count_on_loop:
+                counts = _counts()
+            else:
+                counts = await asyncio.to_thread(_counts)
             if (
                 query
                 and self._queries is not None

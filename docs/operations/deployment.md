@@ -963,10 +963,11 @@ conflicts and writes `memory.ask` answers. Both default to fakes that need no ne
   `embedding_dim_mismatch` problem.
 - **Local embedder.** The image includes it and the default model's files (`bge-small`),
   pinned to one revision and checked by sha256 at build and at a process's first load,
-  and again once a file's stat changes (at every load on Windows), so a server with no
-  network embeds. The image keeps them in `/app/models`, outside `/app/var`, which the
-  Helm chart mounts its cache volume over. The stack's `env.example` embeds with it. A
-  file that does not match its pin is refused.
+  and again once a file's stat changes (at every load on Windows, or where the file's
+  change time is a whole second), so a server with no network embeds. The image keeps
+  them in `/app/models`, outside `/app/var`, which the Helm chart mounts its cache
+  volume over. The stack's `env.example` embeds with it. A file that does not match its
+  pin is refused.
 - **Another local alias.** `local:bge-base`, `local:minilm`, `local:arctic-m-v2` and
   `local:qwen3-0.6b` are fetched at their pinned revision into
   `LOOM_LOCAL_EMBEDDING_MODEL_DIR` on the first embed, which needs network.
@@ -1195,7 +1196,9 @@ the square of the input.
   the local embedder (a new LLM, a rotated key) keeps each process's loaded model, and
   the check before each such save embeds on it, so it needs no room for a second copy.
   A rebuild to either model embeds each stored text in an inference of its own, one at a
-  time, so it lasts about the stored texts times the table's time for their length: with
+  time, but for `local:arctic-m-v2`'s stored queries, up to eight at once (above). It
+  lasts about the stored texts times the table's time for their length, where a memory
+  has two, its text and its key: with
   `local:qwen3-0.6b` about 7,000 texts of 63 tokens an hour, or 1,200 of 511, and with
   `local:arctic-m-v2` about 9,000 of 64 tokens or 2,500 of 510, at the table's upper
   bounds. Until it ends, data-plane requests get a retryable maintenance response

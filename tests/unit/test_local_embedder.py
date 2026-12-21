@@ -857,6 +857,25 @@ async def test_a_budgeted_model_splits_a_batch_and_answers_in_input_order(
     assert [round(v[0] / v[1]) for v in out] == [16, 2, 8, 2, 2, 8, 2], "in input order"
 
 
+@pytest.mark.asyncio
+async def test_a_budgeted_model_tokenizes_each_document_once(
+    _stub_fastembed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The size check's counts split the batch, so no document is counted twice."""
+    e = _toy(monkeypatch, max_input_tokens=20, max_batch_tokens=20)
+    count_tokens, seen = e.count_tokens, []
+
+    def counted(text: str) -> int:
+        seen.append(text)
+        return count_tokens(text)
+
+    monkeypatch.setattr(e, "count_tokens", counted)
+    texts = [_words(n) for n in (16, 2, 8)]
+    out = await e.embed_many([*texts, "  "])
+    assert sorted(seen) == sorted(texts)
+    assert len(out) == 4 and out[3] == [0.0] * 384
+
+
 def _count_sent(
     monkeypatch: pytest.MonkeyPatch, alias: str, lane: local_mod.Lane = "batches"
 ) -> list[object]:
