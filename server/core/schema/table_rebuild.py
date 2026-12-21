@@ -91,10 +91,10 @@ class Layout:
 
 
 def statement_db() -> str:
-    """The configured database as a statement the tools print for the operator names it:
-    bare when it is a plain identifier, else in double quotes, since the line that prints
-    a statement wraps it in backticks. The tools' own statements say `loom.`, which their
-    client maps there."""
+    """The configured database as a statement the tools print for the operator names it,
+    and an instruction to run one on a table: bare when it is a plain identifier, else in
+    double quotes, since the line that prints a statement wraps it in backticks. The tools'
+    own statements say `loom.`, which their client maps there."""
     return ch_names.quote(ch_names.database(), mark='"')
 
 
@@ -585,11 +585,12 @@ def guidance(
     """The next step from what the three names hold. `live` / `twin` / `pre`: None
     when the name is absent, else whether it holds the target layout; `run` is the
     tool's command line up to its flags; `db` the database a statement it names for the
-    operator names (`statement_db`); `steps`: the declaring file has steps on the
-    old layout, whose run after a swap reads the rollback copy, and this run has not both
-    run them and made the check after them; `unchecked`: this run did not make the check
-    after a swap for a delete the old table took and the live one lacks; `forward_flags`
-    what the `--yes` that finishes such a run takes besides. `settled`, after a swap:
+    operator names, and a table it asks the operator to run one on (`statement_db`);
+    `steps`: the declaring file has steps on the old layout, whose run after a swap reads
+    the rollback copy, and this run has not both run them and made the check after them;
+    `unchecked`: this run did not make the check after a swap for a delete the old table
+    took and the live one lacks; `forward_flags` what the `--yes` that finishes such a run
+    takes besides. `settled`, after a swap:
     True (the default) when the run that swapped ran its post-swap delta copies or the
     tool has none, False when this run stopped before them, None when it is not the run
     that swapped, which alone knows. `rolled_back`, after a rollback's exchange, likewise
@@ -641,7 +642,7 @@ def guidance(
             then = (
                 ""
                 if steps
-                else f"; then run again on loom.{table} each delete or update it took from the "
+                else f"; then run again on {db}.{table} each delete or update it took from the "
                 "exchange time on that run's `swap:` line to the interruption, before the rows "
                 "the post-swap copies brought"
             )

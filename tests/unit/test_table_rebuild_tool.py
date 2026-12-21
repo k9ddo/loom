@@ -672,10 +672,48 @@ def test_a_confirmed_rebuild_copies_swaps_and_checks_the_result(capsys: Any) -> 
     assert "code_test_facets_rebuild" not in ch.t
     kinds = [c.split()[0] for c in _writes(ch)]
     assert kinds[0] == "CREATE" and kinds.count("EXCHANGE") == 1 and "RENAME" in kinds
-    # The time a mutation stops the swap from, read before the check that none is
-    # unfinished: a rollback compares the old table from the twin's creation on.
-    unfinished = next(i for i, q in enumerate(ch.queries) if q.endswith("AND NOT is_done"))
-    assert ch.queries.index("SELECT now()") < unfinished
+
+
+class _MutatedEarly(_CH):
+    """The live table takes a mutation that finishes at once, right after the run's first
+    read of the server's clock or of its unfinished mutations, whichever comes first. The
+    clock moves a second at each read of it and at the mutation, and a count of the
+    mutations created since a time compares their `create_time`."""
+
+    def __init__(self, **tables: dict[str, Any]) -> None:
+        super().__init__(**tables)
+        self.second = 0
+        self.created = ""  # the mutation's create_time once it landed
+
+    def tick(self) -> str:
+        self.second += 1
+        return f"2000-01-01 00:00:{self.second:02d}"
+
+    def query(self, sql: str, parameters: Any = None, settings: Any = None) -> _Result:
+        if sql == "SELECT now()":
+            rows = [(self.tick(),)]
+        elif sql.startswith("SELECT count() FROM system.mutations"):
+            since = (parameters or {}).get("s")
+            rows = [(int(bool(self.created) and since is not None and self.created >= since),)]
+        else:
+            return super().query(sql, parameters, settings)
+        self.queries.append(sql)
+        if not self.created:
+            self.created = self.tick()
+        return _Result(rows)
+
+
+def test_a_mutation_between_the_start_time_and_the_unfinished_check_stops_the_swap(
+    capsys: Any,
+) -> None:
+    """The run reads the time it counts mutations from before it checks that none is
+    unfinished: a mutation that lands between the two reads and finishes before the second
+    was created after that time, so the check after the copy finds it and the run refuses
+    the swap. Read the other way round, neither read would see it."""
+    ch = _MutatedEarly(code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == tool.TOUCHED
+    assert "touched the table during the copy" in capsys.readouterr().out
+    assert not any(c.startswith("EXCHANGE") for c in ch.commands)
 
 
 def test_a_twin_left_behind_is_a_lock_until_restart(capsys: Any) -> None:
@@ -2088,6 +2126,14 @@ def test_the_statements_a_next_step_names_name_the_configured_database(
     assert _next(capsys.readouterr().out).startswith(
         "run `SYSTEM START MERGES loom_b.code_test_facets`; then "
     )
+    # An instruction to run a statement on a table names the database the statement does.
+    ch = _CH(**_rolled_back_tables())
+    ch.mutate_at, ch.by_update = 1, True
+    assert _run(ch, "--rollback", "--yes") == tool.TOUCHED
+    assert _next(capsys.readouterr().out).startswith(
+        "run on loom_b.code_test_facets_pre_rebuild the lightweight UPDATE "
+        "loom_b.code_test_facets took"
+    )
     # A swap that missed a delete the old table took names it for the live table.
     ch = _ErasedAtExchange([(_ERASED, 1)], [], code_test_facets=_table(OLD, 5))
     with monkeypatch.context() as m:
@@ -2103,7 +2149,11 @@ def test_the_statements_a_next_step_names_name_the_configured_database(
     ch.t["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
     ch.keep = 1
     assert _run(ch, "--yes") == tool.TOUCHED
-    assert f"`ALTER TABLE loom_b.code_test_facets {_RAN}`" in _next(capsys.readouterr().out)
+    step = _next(capsys.readouterr().out)
+    assert f"`ALTER TABLE loom_b.code_test_facets {_RAN}`" in step
+    assert "run on loom_b.code_test_facets each of these it did not take" in step
+    assert "on both loom_b.code_test_facets and loom_b.code_test_facets_pre_rebuild (" in step
+    assert "run again on loom_b.code_test_facets each delete or update it took from" in step
     # The guidance after an exchange whose rename did not run names the rename.
     ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_rebuild=_table(OLD, 5))
     assert _run(ch, "--dry-run") == tool.OK
@@ -2237,6 +2287,80 @@ def test_a_delete_on_the_old_table_alone_runs_on_the_new_layout_and_after_an_exc
     assert step.endswith(
         f"{_ROLLBACK}{' --since 3' if flags else ''} --yes` before an erasure runs"
     )
+
+
+_DROP = "`python -P -m scripts.ops.table_rebuild --table code_test_facets --drop-pre-rebuild"
+_FINISH = f"{_ROLLBACK} --since <v> --yes`, <v> from its `rollback:` line"
+
+
+def _dropped(ch: _CH) -> bool:
+    return any(c.startswith("DROP") for c in ch.commands)
+
+
+def test_a_drop_after_a_rollback_keeps_the_copy_while_it_holds_a_key_the_live_table_lacks(
+    capsys: Any,
+) -> None:
+    """A rollback stopped between its exchange and `ROLLED BACK:` leaves the rows written
+    since the swap in the new-layout copy alone: the drop runs the rollback's last read and
+    keeps the copy while it finds an old key the copy holds newer, or the live table lacks,
+    naming the rollback's resume first. Once none is left, it drops the copy."""
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    ch.newer = [("o", "n", "x")]
+    assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED
+    out = capsys.readouterr().out
+    assert not _dropped(ch) and "code_test_facets_pre_rebuild" in ch.t
+    assert (
+        "REFUSED: loom.code_test_facets_pre_rebuild holds 1 key(s) at a newer version than "
+        "loom.code_test_facets, or that it lacks"
+    ) in out
+    assert (
+        _next(out)
+        == f"finish the rollback with {_FINISH}, before an erasure runs; then {_DROP} --yes`"
+    )
+    ch.newer = []
+    assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.OK
+    assert _dropped(ch) and "code_test_facets_pre_rebuild" not in ch.t
+
+
+def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_delete(
+    capsys: Any,
+) -> None:
+    """An erasure after the rollback's exchange reaches the live table, the old layout,
+    alone, and the copy's listing would be the only record that it lacks that delete: the
+    drop keeps the copy and names the statement for it. After `ROLLED BACK:` no copy back
+    wrote rows after that delete, so the live table is not named to take it again; a
+    rollback that did not log it is finished first. Once the copy took it, the drop goes
+    ahead. A listing that may be cut keeps the copy until `--history-checked`."""
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    ch.t["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED
+    out = capsys.readouterr().out
+    assert not _dropped(ch)
+    assert (
+        "1 delete(s) or update(s) ran on loom.code_test_facets and not on "
+        "loom.code_test_facets_pre_rebuild"
+    ) in out
+    step = _next(out)
+    assert step.startswith(
+        f"if the rollback did not log `ROLLED BACK:`, finish it instead with {_FINISH}, which "
+        "names the statements it needs; if it did: run `ALTER TABLE "
+        f"loom.code_test_facets_pre_rebuild {_RAN}`{_AGAIN}"
+    )
+    assert f"ALTER TABLE loom.code_test_facets {_RAN}" not in step
+    assert step.endswith(f"and run it again), then {_DROP} --yes`")
+    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
+    assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.OK and _dropped(ch)
+    # The server keeps one finished mutation of each: either listing may be cut.
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    ch.t["code_test_facets"]["mutations"] = [(_ERASED, 1)]
+    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
+    ch.keep = 1
+    assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED and not _dropped(ch)
+    step = _next(capsys.readouterr().out)
+    assert f"if it did: {_CHECK}" in step
+    assert step.endswith(f"then {_DROP} --history-checked --yes`")
+    assert _run(ch, "--drop-pre-rebuild", "--history-checked", "--yes") == tool.OK
+    assert _dropped(ch)
 
 
 _CHECK = (
@@ -2526,12 +2650,17 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     guide = functools.partial(tr.guidance, "t", "run", db="loom")
     g = lambda live, twin, pre: guide(live, twin, pre)  # noqa: E731
     assert "RENAME TABLE loom.t_rebuild TO loom.t_pre_rebuild" in g(True, False, None)
-    # The statements name the database they are given; the prose keeps the tool's names.
+    # The statements name the database they are given, and so does an instruction to run
+    # one on a table; the other prose keeps the tool's names.
     other = tr.guidance("t", "run", True, False, None, db="loom_b")
     assert other == (
         "the exchange ran but the rename did not: loom.t_rebuild is the old table; run "
         "`RENAME TABLE loom_b.t_rebuild TO loom_b.t_pre_rebuild`, then "
         "`SYSTEM STOP MERGES loom_b.t_pre_rebuild`"
+    )
+    rerun = tr.guidance("t", "run", True, None, False, db="loom_b", unchecked=True)
+    assert (
+        "a delete loom.t_pre_rebuild took that loom.t lacks; then run again on loom_b.t " in rerun
     )
     both = g(True, True, None)
     assert "compare" in both and "RENAME" not in both and "--restart" not in both

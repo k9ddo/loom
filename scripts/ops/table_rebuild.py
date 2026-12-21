@@ -166,7 +166,13 @@ took while its merges were stopped runs only once they start, so a later
 stop's `next:` line names that start first.
 
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
-long enough. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or `--abort-file`) stops
+long enough. With the old layout live, after a rollback's exchange, it first
+runs the rollback's checks and keeps the copy while a delete or update reached
+one table alone, whose record would go with it, or while the copy holds an old
+key at a newer version than the live table, or one the live table lacks, as a
+rollback stopped before `ROLLED BACK:` leaves; its `next:` line names what to
+run first, and `--history-checked` passes a listing that may be cut, as for
+the rollback. `ABORT_REBUILD` in `LOOM_REBUILD_DIR` (or `--abort-file`) stops
 the run between batches before the swap; the twin is left for inspection and
 `--restart` drops it. Once a run reaches its exchange it ignores the file and
 finishes its post-swap delta copies. An interrupted or failed run prints what
@@ -670,7 +676,12 @@ class Rebuild:
         return ""
 
     def copy_refusal(
-        self, new: str, old: str, since: int, exchanged: bool, patches: set[str] | None = None
+        self,
+        new: str,
+        old: str,
+        since: int | None,
+        exchanged: bool,
+        patches: set[str] | None = None,
     ) -> str:
         """Why a copy back from `loom.<new>`, the new layout, into `loom.<old>`, the old one,
         would undo a delete or an update, or ''; sets the next step. Most erasures reach one
@@ -683,12 +694,15 @@ class Rebuild:
         readable until it is done. Once `exchanged`, a copy back may have written rows back
         after a delete on the old table, so that delete runs there again too. With
         `patches`, the old table's patch parts at the exchange, a new one is a lightweight
-        update since, which `system.mutations` does not list."""
+        update since, which `system.mutations` does not list. The drop after a rollback
+        runs it too, as one that copies nothing back (`rolled_back_change`): its next step
+        names the drop again."""
         row = self.table_row(new)
         assert row is not None  # the caller found it
         bound = row[2]
         on_new = self.data_mutations(new)
         on_old = self.data_mutations(old, bound)
+        drop = self.a.drop_pre_rebuild
         # Checked after the reads: below the count then, each listing read was whole.
         if not self.a.history_checked and (
             why := self.new_layout_cut(new) or self.old_table_cut(old, bound)
@@ -701,8 +715,8 @@ class Rebuild:
             check = self.both_check()
             self.next_step = (
                 f"{self.started_merges()}{kept}{check[0].upper()}{check[1:]}, "
-                f"then {self.resume(since, exchanged, history_checked=True)}; or restore a "
-                "backup taken before the upgrade"
+                f"then {self.resume(since, exchanged, history_checked=True)}"
+                + ("" if drop else "; or restore a backup taken before the upgrade")
             )
             return why
         new_k, old_k = {k for _, k, _ in on_new}, {k for _, k, _ in on_old}
@@ -710,19 +724,20 @@ class Rebuild:
         to_new = list(dict.fromkeys(b for b, k, _ in on_old if k not in new_k))
         running = list(dict.fromkeys(b for b, _, done in on_new if not done))
         updated = patches is not None and bool(self.patch_parts(old) - patches)
+        db = tr.statement_db()
         why, run = [], []
         if to_old:
             why.append(
                 f"{len(to_old)} delete(s) or update(s) ran on loom.{new} and not on loom.{old}"
             )
-            run += [f"ALTER TABLE {tr.statement_db()}.{old} {b}" for b in to_old]
+            run += [f"ALTER TABLE {db}.{old} {b}" for b in to_old]
         if to_new:
             why.append(
                 f"{len(to_new)} delete(s) or update(s) ran on loom.{old} and not on loom.{new}"
             )
-            run += [f"ALTER TABLE {tr.statement_db()}.{new} {b}" for b in to_new]
+            run += [f"ALTER TABLE {db}.{new} {b}" for b in to_new]
             if exchanged:
-                run += [f"ALTER TABLE {tr.statement_db()}.{old} {b}" for b in to_new]
+                run += [f"ALTER TABLE {db}.{old} {b}" for b in to_new]
         if running:
             why.append(f"{len(running)} delete(s) or update(s) on loom.{new} are not done yet")
         if updated:
@@ -738,15 +753,15 @@ class Rebuild:
         if steps:
             steps[-1] += _AGAIN
         if updated:
-            steps.append(f"run on loom.{new} the lightweight UPDATE loom.{old} took ({_QUERY_LOG})")
+            steps.append(f"run on {db}.{new} the lightweight UPDATE {db}.{old} took ({_QUERY_LOG})")
         self.next_step = (
             self.started_merges()
             + "".join(f"{s}; " for s in steps)
             + "wait until `SELECT mutation_id, command, latest_fail_reason FROM "
             f"system.mutations WHERE database = '{ch_names.database()}' AND table = '{new}' "
             "AND NOT is_done` returns no row (a failing one names its error: fix its cause, or "
-            f"`KILL MUTATION` it and run it again), then {self.resume(since, exchanged)} before "
-            "an erasure runs"
+            f"`KILL MUTATION` it and run it again), then {self.resume(since, exchanged)}"
+            + ("" if drop else " before an erasure runs")
         )
         return (
             "; ".join(why) + ": a copy back would bring back the rows a delete removed, or "
@@ -754,11 +769,14 @@ class Rebuild:
         )
 
     def resume(self, since: int | None, exchanged: bool, history_checked: bool = False) -> str:
-        """The rollback's command line again, with `--since` once it has exchanged, and
-        `--history-checked` when this run was given it or the step asks for it."""
+        """The command line again: the drop's for a drop, else the rollback's, with `--since`
+        once it has exchanged; with `--history-checked` when this run was given it or the step
+        asks for it."""
+        checked = " --history-checked" if history_checked or self.a.history_checked else ""
+        if self.a.drop_pre_rebuild:
+            return f"`{self.run_line} --drop-pre-rebuild{checked} --yes`"
         flags = f" --since {since}" if exchanged else ""
-        flags += " --history-checked" if history_checked or self.a.history_checked else ""
-        return f"`{self.run_line} --rollback{flags} --yes`"
+        return f"`{self.run_line} --rollback{flags}{checked} --yes`"
 
     def started_merges(self) -> str:
         """The start of the live table's merges, which a rollback could not start, as the
@@ -1137,30 +1155,32 @@ class Rebuild:
             self.hand[0] = self.old_cut_check()
         if not why:
             return OK
-        steps = [f"run `ALTER TABLE {tr.statement_db()}.{self.t} {b}`" for b in run]
+        live_t = f"{tr.statement_db()}.{self.t}"
+        steps = [f"run `ALTER TABLE {live_t} {b}`" for b in run]
         if steps:
             steps[-1] += _AGAIN
         if unsure:
             steps.append(
-                f"run on loom.{self.t} each of these it did not take, which its listing may no "
+                f"run on {live_t} each of these it did not take, which its listing may no "
                 f"longer name (it took one when {_TAKEN}): "
-                + ", ".join(f"`ALTER TABLE {tr.statement_db()}.{self.t} {b}`" for b in unsure)
+                + ", ".join(f"`ALTER TABLE {live_t} {b}`" for b in unsure)
                 + _AGAIN
             )
         if late:
             steps.append(
-                f"`system.mutations` may have dropped a delete or update loom.{self.t} took "
+                f"`system.mutations` may have dropped a delete or update {live_t} took "
                 f"since {_EXCHANGED_AT}, which ran before the rows the post-swap copies or the "
-                f"steps brought: run again on loom.{self.t} each one this `next:` line does not "
+                f"steps brought: run again on {live_t} each one this `next:` line does not "
                 f"name ({_QUERY_LOG}){_AGAIN}"
             )
         # A lightweight update is in no system table but the query log.
         if updated:
             steps.append(
-                f"run on loom.{self.t} the lightweight UPDATE loom.{self.pre} took ({_QUERY_LOG})"
+                f"run on {live_t} the lightweight UPDATE {tr.statement_db()}.{self.pre} took "
+                f"({_QUERY_LOG})"
             )
         if updated_live:
-            steps.append(f"run again the lightweight UPDATE loom.{self.t} took ({_QUERY_LOG})")
+            steps.append(f"run again the lightweight UPDATE {live_t} took ({_QUERY_LOG})")
         self.next_step = "".join(f"{x}; " for x in steps) + self.state_guidance()
         log("STOPPED: " + "; ".join(why))
         return TOUCHED
@@ -1207,18 +1227,19 @@ class Rebuild:
                 f"swap reads, is later than {_EXCHANGED_AT}, an ALTER moved it: {check}"
             )
         hand = [first]
+        live_t = f"{tr.statement_db()}.{self.t}"
         # The live table's deletes come from its whole listing, which only a cut leaves short.
         if cut:
             hand.append(
-                f"`system.mutations` may not name each delete or update loom.{self.t} took since "
+                f"`system.mutations` may not name each delete or update {live_t} took since "
                 f"{_EXCHANGED_AT}, which ran before the rows the steps' run with "
-                f"`--history-checked` brings: after it, run again on loom.{self.t} each one the "
+                f"`--history-checked` brings: after it, run again on {live_t} each one the "
                 f"`next:` line of that run does not name ({_QUERY_LOG}){_AGAIN}"
             )
         if not self.steps:
             self.rerun_live = (
                 "if the swapping run was interrupted before its check, run again on "
-                f"loom.{self.t} each delete or update it took from {_EXCHANGED_AT} until then, "
+                f"{live_t} each delete or update it took from {_EXCHANGED_AT} until then, "
                 f"which ran before the rows the post-swap copies brought ({_QUERY_LOG}){_AGAIN}; "
             )
         self.hand = hand
@@ -1256,9 +1277,10 @@ class Rebuild:
         """The check by hand that each delete since the swapping run's checks cover from is
         on both tables: from the run's start, since a delete between its last check and the
         exchange reached the old table alone, and one on both tables is no difference."""
+        db = tr.statement_db()
         return (
             f"check by hand that each delete or update since {_CHECKS_FROM} is on both "
-            f"loom.{self.t} and loom.{self.pre} ({_QUERY_LOG}; run on one what it lacks)"
+            f"{db}.{self.t} and {db}.{self.pre} ({_QUERY_LOG}; run on one what it lacks)"
         )
 
     def old_cut_check(self) -> str:
@@ -1444,12 +1466,21 @@ class Rebuild:
         return len(keys), rows
 
     def drop_pre(self) -> int:
-        if self.target not in (tr.live_layout(self.ch, self.t), tr.live_layout(self.ch, self.pre)):
+        live, kept = tr.live_layout(self.ch, self.t), tr.live_layout(self.ch, self.pre)
+        if self.target not in (live, kept):
             log(f"REFUSED: neither loom.{self.t} nor loom.{self.pre} has the target layout")
             return REFUSED
-        if not self.exists(self.pre):
+        if kept is None:
             log(f"loom.{self.pre} is already gone")
             return OK
+        if live is None:
+            log(f"REFUSED: no loom.{self.t}; loom.{self.pre} may be the only copy")
+            return REFUSED
+        # The old layout live: a rollback ran its exchange, and only its log shows whether it
+        # finished.
+        if live != self.target and (why := self.rolled_back_change(live)):
+            log(f"REFUSED: {why}; loom.{self.pre} is kept")
+            return REFUSED
         log(f"drop: loom.{self.pre} ({tr.row_count(self.ch, self.pre)} rows); cannot be undone")
         if not self.a.yes:
             log("plan only: pass --yes to drop it")
@@ -1460,6 +1491,38 @@ class Rebuild:
             return POSTCONDITION
         log(f"dropped loom.{self.pre}")
         return OK
+
+    def rolled_back_change(self, old_layout: tr.Layout) -> str:
+        """With the old layout live again after a rollback's exchange, why dropping the
+        new-layout copy would lose what the live table lacks, or ''; sets the next step. The
+        rollback's own checks: a delete or update one of the two took alone (`copy_refusal`),
+        whose record would go with the copy, and an old key the copy holds at a newer version
+        than the live table, or the live table lacks (`newer_sql`), as a rollback stopped
+        before `ROLLED BACK:` leaves. A delete on the live table alone is named for the copy
+        alone: after `ROLLED BACK:` no copy back wrote rows after it, and before it the
+        rollback's resume, named first, runs it on the live table again too."""
+        checked = " --history-checked" if self.a.history_checked else ""
+        finish = (
+            f"`{self.run_line} --rollback --since <v>{checked} --yes`, <v> from its "
+            "`rollback:` line"
+        )
+        if why := self.copy_refusal(self.pre, self.t, None, False):
+            self.next_step = (
+                f"if the rollback did not log `ROLLED BACK:`, finish it instead with {finish}, "
+                f"which names the statements it needs; if it did: {self.next_step}"
+            )
+            return why
+        key = tr.key_columns(old_layout.sorting_key)
+        if not (left := self.q(newer_sql(self.t, self.pre, key, self.version_int))):
+            return ""
+        self.next_step = (
+            f"finish the rollback with {finish}, before an erasure runs; then "
+            f"`{self.run_line} --drop-pre-rebuild{checked} --yes`"
+        )
+        return (
+            f"loom.{self.pre} holds {len(left)} key(s) at a newer version than loom.{self.t}, "
+            "or that it lacks: a rollback stopped before `ROLLED BACK:` has not copied them back"
+        )
 
 
 def parse(argv: list[str] | None) -> argparse.Namespace:
@@ -1485,8 +1548,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument(
         "--history-checked",
         action="store_true",
-        help="with --rollback: each delete or update since the time the swapping run's "
-        "`swap:` line says its checks cover from was checked by hand to be on both tables; "
+        help="with --rollback, or --drop-pre-rebuild after one: each delete or update since "
+        "the time the swapping run's `swap:` line says its checks cover from was checked by "
+        "hand to be on both tables; "
         "with --yes on a swapped table: after its refusal over a column difference or the old "
         "table's cut listing, each delete or update since that time was checked by hand to be "
         "on both tables, and the live table's deletes `system.mutations` may have dropped will "
@@ -1507,8 +1571,6 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     args = ap.parse_args(argv)
     if args.since is not None and not args.rollback:
         ap.error("--since goes with --rollback")
-    if args.history_checked and args.drop_pre_rebuild:
-        ap.error("--history-checked goes with --rollback or --yes, not --drop-pre-rebuild")
     return args
 
 

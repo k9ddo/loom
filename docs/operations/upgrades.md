@@ -642,6 +642,9 @@ Upgrading to the first release after 1.4 does not roll: it is
      since the swap back, then `--drop-pre-rebuild --yes` and `--yes` again. A rollback
      stopped part way names `--rollback --since <v> --yes` in its `next:` line, with the
      version its `rollback:` line printed: run it before the drop and before an erasure.
+     After a rollback's exchange the drop runs the rollback's checks first: it keeps the
+     copy, and names what to run, while the copy holds a key the live table lacks or holds
+     at an older version, or a delete or update reached one of the two tables alone.
    - Some refusals wait for an earlier pending file. A `--yes` that stops on
      `does not restate its columns (differs on [...])` can need a column that file adds,
      as migration 272's rebuild of `operator_edges` needs migration 257's. A precheck can
@@ -704,9 +707,12 @@ Upgrading to the first release after 1.4 does not roll: it is
      kubectl -n loom delete job "$1"
    }
    new_job loom-migrate-check 'loom migrate --dry-run --strict'
-   # If it refuses a table rebuild, run these two for that table, then the dry run again:
+   # If it refuses a table rebuild, its failed Job is kept: read its log, delete it, run
+   # these two for that table, then the dry run again:
+   kubectl -n loom delete job loom-migrate-check
    new_job loom-table-rebuild 'python -P -m scripts.ops.table_rebuild --table <t> --dry-run'
    new_job loom-table-rebuild 'python -P -m scripts.ops.table_rebuild --table <t> --yes'
+   new_job loom-migrate-check 'loom migrate --dry-run --strict'
    ```
 
    A dropped log stream ends `logs -f` early, so read the Job's status, not its log. When
