@@ -161,7 +161,8 @@ under the name its table had when it ran, which the exchange swapped, and each
 node its own: on a cluster read
 `clusterAllReplicas('<cluster>', system.query_log)`, with
 `--session_timezone=UTC`, the zone of every time the tool prints); a resume its
-`next:` line names keeps it, with the time that run's check covered to. Past
+`next:` line names keeps it, with the time that run's check covered to, once that
+run read its start. Past
 it, a listing that may have dropped a mutation created since that time, or a
 table altered since, refuses, naming a new check by hand, and a listing cut
 before it cannot show that its table lacks a delete the other took: the check
@@ -1064,7 +1065,8 @@ class Rebuild:
         merges start a rollback could not make and by what a run that found the table swapped
         leaves to do by hand. Outside a rollback it names the `--yes` that finishes a swap
         while this run has not both run the steps (if any) and made the check after them, with
-        the flag `swapped_before` asks for; a rollback's resume keeps its `--history-checked`."""
+        the flag `swapped_before` asks for; a rollback's resume keeps its `--history-checked`
+        once the rollback read its start."""
         live, twin, pre = (tr.live_layout(self.ch, n) for n in (self.t, self.twin, self.pre))
         left = not self.a.rollback and not (self.checked and (self.steps_done or not self.steps))
         return (

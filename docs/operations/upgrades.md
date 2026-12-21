@@ -762,16 +762,17 @@ Upgrading to the first release after 1.4 does not roll: it is
    raising it does not bring back what a lower value dropped (one lowered and then reset to
    its default reads as unchanged), when a Replicated new layout's oldest listed mutation
    id is not `0000000000` (one dropped or killed), and when the old table was altered since
-   that creation, as a setting lowered and raised again leaves it. Check by hand that each erasure since the time the swapping run's
-   `swap:` line says its checks cover from reached both tables (`system.query_log` lists
-   the statements while its TTL keeps them, each under the name its table had when it ran,
-   which the exchange swapped, and each node its own: on a cluster read
-   `clusterAllReplicas('<cluster>', system.query_log)`, with `--session_timezone=UTC`, the
-   zone of every time the tool prints), then run the command its `next:` line names with
-   `--history-checked`, which a resume it names later keeps, or restore a backup taken
-   before the upgrade. The check covers each erasure until the command starts, or until the
-   earlier of that start and the time the flag is given, in UTC as one word, as a `next:`
-   line names it for the time its run's check covered to
+   that creation, as a setting lowered and raised again leaves it. Check by hand that each
+   erasure since the time the swapping run's `swap:` line says its checks cover from
+   reached both tables (`system.query_log` lists the statements while its TTL keeps them,
+   each under the name its table had when it ran, which the exchange swapped, and each node
+   its own: on a cluster read `clusterAllReplicas('<cluster>', system.query_log)`, with
+   `--session_timezone=UTC`, the zone of every time the tool prints), then run the command
+   its `next:` line names with `--history-checked`, which a resume it names later keeps
+   once the command read its start, or restore a backup taken before the upgrade. The check
+   covers each erasure until the command starts, or until the earlier of that start and the
+   time the flag is given, in UTC as one word, as a `next:` line names it for the time its
+   run's check covered to
    (`--history-checked 2000-01-31T23:59:59Z`; `new_job` passes it as it is). Past that flag
    a listing that may have dropped a mutation created since that time, or a table altered
    since, refuses, naming a new check by hand and the flag bare, and a listing cut before it
