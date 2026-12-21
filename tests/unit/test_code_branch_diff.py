@@ -7,6 +7,7 @@ tests/integration/test_code_branch_diff.py.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from typing import Any
 
@@ -1408,6 +1409,90 @@ async def test_a_commit_written_after_the_repair_is_unstable_until_it_is_indexed
     fake.set_state(TRUNK, "git_head", "f" * 40)
     out = await branch_diff.handle_code_branch_diff(call())
     assert out.base.git_head == "f" * 40 and out.heads_stable
+
+
+def _indexed_elsewhere(monkeypatch: pytest.MonkeyPatch, *namespaces: str) -> None:
+    """Make `namespaces` entries another Loom instance indexes."""
+    entries = [
+        dataclasses.replace(c, indexer="external") if c.namespace in namespaces else c
+        for c in repos_mod.configured_repos()
+    ]
+    monkeypatch.setattr(repos_mod, "configured_repos", lambda: entries)
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_of_a_shipped_heads_own_commit_leaves_the_pair_stable(
+    world, monkeypatch
+) -> None:
+    """A complete snapshot of TRUNK's own commit retires `old.py`. The apply does not
+    rewrite `git_head` for the same commit and writes no repair receipt, so the tombstone
+    stays newer than the head row: on an entry this deployment indexes it reads as a
+    publish in progress. An entry another Loom instance indexes is fenced by its shipment
+    marks, and its rows are not asked: once the snapshot is applied the pair is stable."""
+    from server.code.domain.index.state import SHIPMENT_KEY
+
+    fake, _ = world
+    fake.write_files(TRUNK, {"old.py": None}, H[TRUNK])
+    assert not (await branch_diff.handle_code_branch_diff(call())).heads_stable
+    _indexed_elsewhere(monkeypatch, TRUNK)
+    fake.set_state(TRUNK, SHIPMENT_KEY, "batch-2")
+    fake.reads.clear()
+    out = await branch_diff.handle_code_branch_diff(call())
+    assert out.base.git_head == H[TRUNK] and out.heads_stable
+    assert f"rows:{TRUNK}" not in fake.reads and f"rows:{FEATURE}" in fake.reads
+
+
+@pytest.mark.asyncio
+async def test_a_shipment_half_applied_to_a_shipped_side_is_not_a_stable_diff(
+    world, monkeypatch
+) -> None:
+    """The state names a shipment whose rounds are live under the head before it. The
+    row is inert on an entry this deployment indexes, whose own passes make its index."""
+    from server.code.domain.index.state import SHIPMENT_UNFINISHED_KEY
+
+    fake, _ = world
+    fake.set_state(TRUNK, SHIPMENT_UNFINISHED_KEY, "batch-2")
+    assert (await branch_diff.handle_code_branch_diff(call())).heads_stable
+    _indexed_elsewhere(monkeypatch, TRUNK)
+    assert not (await branch_diff.handle_code_branch_diff(call())).heads_stable
+
+
+@pytest.mark.asyncio
+async def test_a_shipment_applied_while_the_pair_is_read_is_not_a_stable_diff(
+    world, monkeypatch
+) -> None:
+    """A complete snapshot of TRUNK's own commit begins and ends during the reads: neither
+    state read names it unfinished and the head does not move. The shipment applied last
+    differs, so the rows read may be from before it. The next call is stable."""
+    from server.code.domain.index.state import SHIPMENT_KEY
+
+    fake, _ = world
+    _indexed_elsewhere(monkeypatch, TRUNK)
+    fake.set_state(TRUNK, SHIPMENT_KEY, "batch-1")
+    original = fake.live_symbols_for_paths
+
+    async def applied(org, ns, paths, tier):
+        fake.set_state(TRUNK, SHIPMENT_KEY, "batch-2")
+        return await original(org, ns, paths, tier)
+
+    fake.live_symbols_for_paths = applied
+    out = await branch_diff.handle_code_branch_diff(call())
+    assert out.base.git_head == H[TRUNK] and not out.heads_stable
+    assert (await branch_diff.handle_code_branch_diff(call())).heads_stable
+
+
+@pytest.mark.asyncio
+async def test_a_shipment_half_applied_to_a_sibling_makes_the_overlaps_unstable(
+    world, monkeypatch
+) -> None:
+    from server.code.domain.index.state import SHIPMENT_UNFINISHED_KEY
+
+    fake, _ = world
+    _indexed_elsewhere(monkeypatch, OTHER)
+    fake.set_state(OTHER, SHIPMENT_UNFINISHED_KEY, "batch-2")
+    out = await branch_diff.handle_code_branch_diff(call(overlaps=True))
+    assert [o.namespace for o in out.overlaps] == [OTHER]
+    assert not out.heads_stable
 
 
 @pytest.mark.asyncio

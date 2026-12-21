@@ -32,6 +32,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 from server.code.api.models_search import CodeSearchInput, CodeSearchOutput
+from server.code.app import shipments
 from server.code.app.search_legs import resolve_deadline_ms
 from server.code.domain import deadline as code_deadline
 from server.code.domain.repo_groups import MAX_GROUP_MEMBERS
@@ -48,6 +49,9 @@ SingleSearch = Callable[["CodeSearchInput"], Awaitable["CodeSearchOutput"]]
 # The wire model's own cap on `namespaces`; the setting may only lower it.
 MAX_NAMESPACES = 8
 INTERLEAVE = "rank"
+# The fields of a namespace's `as_of` block its fan-out disclosure carries, each when
+# the block has it: an empty block (unknown freshness) adds none.
+FRESHNESS = ("stale", "status", "stale_reason")
 _RISK_ORDER: dict[str, int] = {"low": 0, "medium": 1, "high": 2, "abstain": 3}
 
 # (output, wall ms) per namespace that answered inside the deadline
@@ -92,9 +96,14 @@ async def fan_out(
         inp = inp.model_copy(update={"rerank": "none"})
     request_budget = code_deadline.start(resolve_deadline_ms(inp.deadline_ms))
     timeout_ms = fanout_timeout_ms(request_budget)
-    answered, dropped = await run_all(
-        inp, namespaces, single, timeout_ms=timeout_ms, request_budget=request_budget
-    )
+    from server.code.store.index import CodeRepo
+
+    # one state read before the members' first index read, one after the last (shipments)
+    async with shipments.fan_out_round(CodeRepo(), org, namespaces) as rnd:
+        answered, dropped = await run_all(
+            inp, namespaces, single, timeout_ms=timeout_ms, request_budget=request_budget
+        )
+        await settle(rnd, answered)
     # The per-namespace searches noted their shape in their own tasks; the fan-out is
     # priced as the hybrid it runs, a group's as the waves its members may take
     from server.observability.budget_shape import note_budget_shape
@@ -124,6 +133,21 @@ async def fan_out(
         consumer=inp.consumer,
     )
     return out
+
+
+async def settle(rnd: shipments.Round | None, answered: Answered) -> None:
+    """The fan-out's read after, in one statement for every member another Loom instance
+    indexes, and each such member's block and coverage note made from it. A member's own
+    block was made from the read before; it is replaced here."""
+    from server.code.app.common import embedding_coverage_note, fan_out_blocks, rebased_as_of
+
+    if rnd is None:
+        return
+    for ns, block in (await fan_out_blocks(rnd, list(answered))).items():
+        out = answered[ns][0]
+        out.as_of = rebased_as_of(out.as_of, block)
+        note = await embedding_coverage_note(rnd.repo, rnd.org, ns)
+        out.note = "; ".join(n for n in (out.note, note) if n)
 
 
 async def authorize(org: str, namespaces: list[str], *, op: str = "code.search") -> None:
@@ -319,6 +343,10 @@ def _merge_work(
 def _disclosure(
     answered: Answered, namespaces: list[str], dropped: list[str], *, timeout_ms: int, group: str
 ) -> dict[str, Any]:
+    """What each namespace that answered returned, beside the lead's `as_of`. Its rows
+    are of its own index, so its entry carries that namespace's freshness as its own
+    block has it (`FRESHNESS`): a namespace read while a shipment was applied says stale
+    here, whatever the lead's block says."""
     per: dict[str, Any] = {}
     for ns in namespaces:
         if ns not in answered:
@@ -331,6 +359,7 @@ def _disclosure(
             "route": out.route,
             "commit": str(out.as_of.get("commit") or ""),
             "trace_run_id": out.trace_run_id,
+            **{key: out.as_of[key] for key in FRESHNESS if key in out.as_of},
         }
     return {
         "namespaces": list(namespaces),

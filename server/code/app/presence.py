@@ -15,8 +15,10 @@ namespace with a verdict:
   commit. Chunk coverage is a floor (code.verify's contract), so `absent`
   for grep is "no indexed chunk contains it".
 - `unknown`  — the namespace did not answer: past the deadline, an error,
-  no index watermark, or a `path_prefix` outside its indexed prefixes.
-  `reason` says which. An unknown is never folded into absent.
+  no index watermark, or a `path_prefix` outside its indexed prefixes; or it
+  answered while a shipped index was, or may have been, half applied to it
+  (`shipment_unfinished`), when its rows are of two commits and neither verdict holds
+  at the indexed one. `reason` says which. An unknown is never folded into absent.
 
 A `repo_group` stands for its members, up to 16, authorized by `groups.scope_of`; the ones past
 `fanout_cap()` wait for a slot inside the same deadline. A grep's `deadline_ms` shortens that
@@ -40,6 +42,7 @@ from typing import Any
 from server.code.api.models_grep import CodeGrepInput, CodeGrepOutput
 from server.code.api.models_symbol import CodeSymbolInput, CodeSymbolOutput
 from server.code.app import search_fanout as fanout
+from server.code.app import shipments
 from server.code.domain import deadline as code_deadline
 from server.code.domain.repo_groups import MAX_GROUP_MEMBERS
 from server.core.ch import stops_when_cut
@@ -213,6 +216,23 @@ async def run(
     def member(ns: str) -> Awaitable[Answered]:
         return _one(org, ns, repo, single, sub_for(ns))
 
+    # one state read before the members' first index read, one after the last (shipments)
+    async with shipments.fan_out_round(repo, org, namespaces) as rnd:
+        answered = await _members(namespaces, member, timeout_ms)
+        await _settle(rnd, answered)
+    rows: list[dict[str, Any]] = []
+    for ns in namespaces:
+        if ns not in answered:
+            rows.append(_row(ns, "unknown", ms=timeout_ms, reason="deadline"))
+        else:
+            rows.append(row_of(ns, answered[ns]))
+    return rows
+
+
+async def _members(
+    namespaces: list[str], member: Callable[[str], Awaitable[Answered]], timeout_ms: int
+) -> dict[str, Answered]:
+    """What each namespace that answered inside the deadline answered."""
     slots = asyncio.Semaphore(fanout.fanout_cap())
     with stops_when_cut():
         tasks = {
@@ -230,29 +250,36 @@ async def run(
         t.cancel()
     if pending:
         await asyncio.gather(*pending, return_exceptions=True)
-    rows: list[dict[str, Any]] = []
-    for ns in namespaces:
-        t = tasks[ns]
-        if t in pending:
-            rows.append(_row(ns, "unknown", ms=timeout_ms, reason="deadline"))
-        else:
-            rows.append(row_of(ns, t.result()))
-    return rows
+    return {ns: t.result() for ns, t in tasks.items() if t not in pending}
+
+
+async def _settle(rnd: shipments.Round | None, answered: dict[str, Answered]) -> None:
+    """The read after, in one statement for every member another Loom instance indexes
+    that answered without an error, and each such member's block made from it in place
+    of the provisional one its call made from the read before."""
+    from server.code.app.common import fan_out_blocks
+
+    blocks = await fan_out_blocks(rnd, [ns for ns, a in answered.items() if a[3] is None])
+    for ns, block in blocks.items():
+        out, _, ms, err = answered[ns]
+        answered[ns] = (out, block, ms, err)
 
 
 async def _one(
     org: str, ns: str, repo: Any, single: Callable[[Any], Awaitable[Any]], sub: Any
 ) -> Answered:
-    """One namespace: the op and its provenance block side by side. The op's
-    own error is caught here — a failing namespace is an unknown row, not a
-    failed request — but a cancellation propagates so the deadline holds."""
-    from server.code.app.common import index_as_of
+    """One namespace: the op and the provenance block that holds across it
+    (`as_of_across`; for a namespace another Loom instance indexes, `run` makes the block
+    again from the read after). The op's own error is caught here — a failing namespace
+    is an unknown row, not a failed request — but a cancellation propagates so the
+    deadline holds."""
+    from server.code.app.common import as_of_across, index_as_of
 
     t0 = time.monotonic()
     out: Any = None
     err: BaseException | None = None
     try:
-        out, as_of = await asyncio.gather(single(sub), index_as_of(repo, org, ns))
+        out, as_of = await as_of_across(index_as_of, repo, org, ns, single(sub))
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001 — per-namespace, disclosed as unknown
@@ -307,6 +334,9 @@ def _symbol_row(ns: str, answered: Answered) -> dict[str, Any]:
         return _row(
             ns, "unknown", ms=ms, reason=f"error:{_error_code(err)}", as_of=as_of, definitions=0
         )
+    if as_of.get("stale_reason") == shipments.SHIPMENT_UNFINISHED:
+        reason = shipments.SHIPMENT_UNFINISHED
+        return _row(ns, "unknown", ms=ms, reason=reason, as_of=as_of, definitions=0)
     defs = list(getattr(out, "definitions", []) or [])
     if not defs:
         verdict, reason = _empty_verdict(as_of)
@@ -333,6 +363,9 @@ def _grep_row(ns: str, answered: Answered) -> dict[str, Any]:
         )
     if getattr(out, "not_covered", False):
         return _row(ns, "unknown", ms=ms, reason="not_covered", as_of=as_of, files_total=0)
+    if as_of.get("stale_reason") == shipments.SHIPMENT_UNFINISHED:
+        reason = shipments.SHIPMENT_UNFINISHED
+        return _row(ns, "unknown", ms=ms, reason=reason, as_of=as_of, files_total=0)
     total = int(getattr(out, "files_total", 0) or 0)
     files = list(getattr(out, "files", []) or [])
     if (total <= 0 or not files) and getattr(out, "partial", False):

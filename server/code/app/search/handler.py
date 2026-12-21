@@ -11,7 +11,9 @@ from typing import Any
 from server.code.api.models_search import CodeSearchInput, CodeSearchOutput
 from server.code.app import history as code_history
 from server.code.app.common import (
+    AsOfAcross,
     answer_args,
+    as_of_watch,
     embedding_coverage_note,
     index_as_of,
     new_trace_run_id,
@@ -109,6 +111,7 @@ async def _code_search(input: CodeSearchInput) -> CodeSearchOutput:
         )
         return not_covered
 
+    across = await as_of_watch(index_as_of, repo, org, ns)  # before the first index read
     scope = _scope_of(input)
 
     # A continuation is a point read of the pool an earlier call ranked: no thresholds, no
@@ -116,7 +119,7 @@ async def _code_search(input: CodeSearchInput) -> CodeSearchOutput:
     # re-searched and says so.
     if input.cursor:
         page, fallback, offset = await _serve_search_page(
-            input, org, ns, repo, started, scope=scope
+            input, org, ns, repo, started, scope=scope, across=across
         )
         if page is not None:
             return page
@@ -178,6 +181,7 @@ async def _code_search(input: CodeSearchInput) -> CodeSearchOutput:
         token_budget=token_budget,
         recent_dirs=recent_dirs,
         thresholds=(abstain_threshold, noise_floor, confident_similarity),
+        shipment=across.applied or "",
     )
     # a seen-set shapes the result but is not in the memo key: skip the memo
     memo_on = memo.enabled(input) and not input.exclude_unit_ids
@@ -186,13 +190,7 @@ async def _code_search(input: CodeSearchInput) -> CodeSearchOutput:
             hit = await memo.get(org, ns, memo_key)
         if hit is not None:
             return await _replay_memo_hit(
-                hit,
-                input,
-                org,
-                ns,
-                repo,
-                embedding_model=embedding_model,
-                started=started,
+                hit, input, across, embedding_model=embedding_model, started=started
             )
 
     res = await run_search(
@@ -262,6 +260,7 @@ async def _code_search(input: CodeSearchInput) -> CodeSearchOutput:
         memo_key=memo_key if memo_on else None,
         scope=scope,
         pool_noted=pool_noted,
+        across=across,
     )
 
 
@@ -333,6 +332,7 @@ async def _finish_search(
     memo_key: str | None,
     scope: SearchScope,
     pool_noted: list[str],
+    across: AsOfAcross,
 ) -> CodeSearchOutput:
     """The trace row, the span, the cursor and the output of a searched answer; memoized
     under `memo_key` unless it is transient. `pool_noted`: the notes the ranked pool
@@ -375,7 +375,7 @@ async def _finish_search(
         matched_files=res.matched_files or None,
     )
 
-    as_of = await index_as_of(repo, org, ns)
+    as_of = await across.after()
     next_cursor = _issue_search_cursor(
         input,
         org,
@@ -386,6 +386,7 @@ async def _finish_search(
         indexed_commit=str(as_of.get("commit") or ""),
         scope=scope,
         degraded=pool_noted,
+        shipment=across.applied,
     )
     out = CodeSearchOutput(
         results=res.units,
@@ -468,9 +469,7 @@ async def _annotate_served(res: Any, prefetch: Any, *, reserve: int) -> int:
 async def _replay_memo_hit(
     hit: dict[str, Any],
     input: CodeSearchInput,
-    org: str,
-    ns: str,
-    repo: CodeRepo,
+    across: AsOfAcross,
     *,
     embedding_model: str,
     started: float,
@@ -479,15 +478,17 @@ async def _replay_memo_hit(
     a computed search."""
     from server.code.app import search_memo as memo
 
+    org, ns = across.org, across.ns
+
     trace_run_id = new_trace_run_id()
     out: CodeSearchOutput = memo.replay(
         hit,
         CodeSearchOutput,
-        as_of=await index_as_of(repo, org, ns),
+        as_of=await across.after(),
         trace_run_id=trace_run_id,
     )
     # The coverage is this call's, not the stored search's
-    out.note = await embedding_coverage_note(repo, org, ns)
+    out.note = await embedding_coverage_note(across.repo, org, ns)
     # this call's own wall (the memo probe), not the stored computation's
     with_stage_ms(out.retrieval_work)
     schedule_code_trace(
@@ -572,11 +573,13 @@ def _issue_search_cursor(
     indexed_commit: str,
     scope: SearchScope,
     degraded: Sequence[str] = (),
+    shipment: str | None = None,
 ) -> str:
     """Store the ranked pool (fire-and-forget) and return the cursor for
     the page after the served one; "" when nothing remains, the search
     abstained (the agent was told to grep), the route ranked no pool
-    (symbol routes) or the tier is off."""
+    (symbol routes) or the tier is off. `shipment`: `AsOfAcross.applied` of the
+    search, kept with the pool."""
     from server.code.app import search_cursor as paging
 
     pool = list(getattr(res, "pool", []) or [])
@@ -602,6 +605,7 @@ def _issue_search_cursor(
             "score_explanation": res.score_explanation,
         },
         degraded=list(degraded),
+        shipment=shipment,
     )
     paging.put_pool(
         org,
@@ -617,7 +621,14 @@ def _issue_search_cursor(
 
 
 async def _serve_search_page(
-    input: CodeSearchInput, org: str, ns: str, repo: CodeRepo, started: float, *, scope: SearchScope
+    input: CodeSearchInput,
+    org: str,
+    ns: str,
+    repo: CodeRepo,
+    started: float,
+    *,
+    scope: SearchScope,
+    across: AsOfAcross,
 ) -> tuple[CodeSearchOutput | None, str, int]:
     """(page, "", offset) served from the pool row, or (None, reason, offset)
     when the row could not be read — the caller re-searches and discloses
@@ -724,6 +735,10 @@ async def _serve_search_page(
         consumer=input.consumer,
         page_offset=offset,
     )
+    as_of = await across.after()
+    # by the state that block was made from, after the page's own reads: a shipment that
+    # reached its end while the page was read is one applied since the pool was ranked
+    last = across.applied_after
     return (
         CodeSearchOutput(
             results=units,
@@ -731,10 +746,12 @@ async def _serve_search_page(
             has_more=has_more,
             route=route,
             as_of=paging.disclose(
-                await index_as_of(repo, org, ns),
+                as_of,
                 page_commit=str(row["indexed_commit"] or ""),
                 offset=offset,
                 fallback="",
+                # a pool an earlier build ranked carries no shipment and is not judged by it
+                applied_since=payload.get("shipment", last) != last,
             ),
             retrieval_risk=calib.get("retrieval_risk") or "low",
             retrieval_confidence=float(calib.get("retrieval_confidence") or 0.0),

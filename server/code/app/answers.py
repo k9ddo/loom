@@ -46,6 +46,7 @@ from server.code.app.answers_entry import (
     cache_key_for,
     cache_namespace_ok,
 )
+from server.code.app.common import AsOfAcross
 from server.code.app.history import holds_tracker_records
 from server.code.app.search import CodeSearchResult
 from server.code.domain.units import CodeUnit
@@ -90,6 +91,7 @@ async def ask(
     allow_synthesis: bool = True,
     no_cache: bool = False,
     index_head: str = "",
+    across: AsOfAcross | None = None,
 ) -> AskResult:
     """Answer `question` from the cache, else retrieve and synthesize.
 
@@ -99,7 +101,9 @@ async def ask(
     `index_head`; a release branch reuses its trunk's entry when the files agree.
     `no_cache` skips the reads (the fresh answer still refreshes the entry); an
     unresolved namespace, or a caller whose memory read is narrowed, skips reads and
-    writes."""
+    writes. `across`: the block of an entry another Loom instance indexes, across the
+    answer's reads. The abstain is then kept under the shipment applied last before them
+    as well, and an answer read while a shipment was applied is not stored."""
     from server.llm.cache import exact_cache_scope
 
     qvec: list[float] = []
@@ -124,6 +128,7 @@ async def ask(
         index_head=(index_head or "").strip(),
         started=time.monotonic(),
         cost_at_start=_request_cost(),
+        across=across,
     )
     cacheable = bool(qvec) and cache_namespace_ok(ns) and not _memory_read_narrowed()
     outcome = "bypassed"

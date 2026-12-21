@@ -866,7 +866,11 @@ index could not be read answers a retryable 503 with `reason: index_unread`; a c
 may not write the target answers 403 with `reason: namespace_role`, in maintainer words on a
 trunk. Until every replica runs a build that reads drafts of new documents, the op answers
 503 with `retry_after_s` ([rolling upgrades](../../architecture/rolling-upgrades.md), rule
-350).
+350). For a repository another Loom instance indexes, a document is drafted only while no
+shipped index is half applied, since the index then holds rows of two commits: the op
+answers 503 with `reason: shipment_unfinished` and `retry_after_s` 60. A shipment whose
+apply failed stays half applied until a complete snapshot is shipped. A shipment applied
+while a document's files and facts are read has them read again.
 
 `code.draft_targets` is the read behind the dashboard's draft buttons: for one indexed
 file of the repository's trunk it lists the file's directory and, when the file sits

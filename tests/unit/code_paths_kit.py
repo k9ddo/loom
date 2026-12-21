@@ -287,3 +287,52 @@ def store_record() -> fmt.PathSnapshot:
         STORE_ROWS["facets"],
         STORE_ROWS["contracts"],
     )
+
+
+# The state of each namespace, by state key: (value, detail, version). A plain string is
+# a value with no detail at version 1.
+StateRows = dict[str, dict[str, Any]]
+NOW_NS = 10**18  # ClickHouse's clock as the fake store reads it
+
+
+def serve_state(ch: Any, states: StateRows, *, now_ns: int = NOW_NS) -> Any:
+    """Route the three reads of `loom.code_index_state` a shipment's freshness takes
+    (`state_with_clock`, `all_state`, `all_state_many`) on a `RecordingCH` to `states`,
+    which a test may change between two reads. Returns `ch`."""
+
+    def rows(namespaces: list[tuple[str, str]]) -> list[dict[str, Any]]:
+        out = []
+        for org, ns in namespaces:
+            for key, row in sorted(states.get(ns, {}).items()):
+                value, detail, version = row if isinstance(row, tuple) else (row, "", 1)
+                out.append(
+                    {
+                        "org": org,
+                        "namespace": ns,
+                        "state_key": key,
+                        "state_value": value,
+                        "detail": detail,
+                        "updated_at": None,
+                        "version": version,
+                        "now_ns": now_ns,
+                    }
+                )
+        return out
+
+    ch.on("now_ns", lambda _sql, p: rows([(p["org"], ns) for ns in p["nss"]]))
+    ch.on("{pairs:Array", lambda _sql, p: rows([(o, n) for o, n in p["pairs"]]))
+    ch.on(
+        "SELECT state_key, state_value, detail, updated_at",
+        lambda _sql, p: rows([(p["org"], p["ns"])]),
+    )
+    return ch
+
+
+def state_reads(ch: Any) -> list[Any]:
+    """The statements a `RecordingCH` sent that read `loom.code_index_state` and no other
+    table: the state reads, not a data read with a state subquery."""
+    return [
+        s
+        for s in ch.statements()
+        if "FROM loom.code_index_state" in s.sql and s.sql.count("FROM loom.") == 1
+    ]

@@ -32,6 +32,7 @@ import time
 from typing import Any, Literal
 
 from server.code.api.models_verify import CodePathGuardsInput, CodePathGuardsOutput
+from server.code.app import shipments
 from server.code.app.common import (
     new_trace_run_id,
     require_code_intel,
@@ -60,7 +61,7 @@ CAUSE_NOT_INDEXED = "guards_not_indexed"
 # others not yet, so an absent row is "not walked", not "unconditional".
 CAUSE_INDEXING = "guards_indexing"
 CAUSE_NO_SITE = "hop_without_site"
-# (org, ns) -> (converged, failed read's text or "")
+# (org, ns) -> (converged, failed read's text or ""), for entries this deployment indexes
 _GUARD_STAGE_CACHE: TtlCache[tuple[str, str], tuple[bool, str]] = TtlCache(
     300.0, name="code.guard_stage"
 )
@@ -71,7 +72,10 @@ async def _guard_stage_converged(repo: Any, org: str, ns: str) -> bool:
     the key when its walk completes (or the backfill when it indexed with this extractor);
     while the walk is in flight the key is missing or older. One keyed state read per
     namespace per five minutes; an unreadable state falls back to the row probe alone rather
-    than turning a measured verdict into `unknown`."""
+    than turning a measured verdict into `unknown`. An entry another Loom instance indexes
+    is judged by `_shipped_guard_converged`, and kept for no other call."""
+    if shipments.external(org, ns):
+        return await _shipped_guard_converged(repo, org, ns)
     hit = _GUARD_STAGE_CACHE.get((org, ns))
     if hit is None:
         try:
@@ -86,6 +90,28 @@ async def _guard_stage_converged(repo: Any, org: str, ns: str) -> bool:
     if hit[1]:  # judged converged without the state read
         degradations.partial("code_index", "guard_stage_unread", hit[1])
     return hit[0]
+
+
+async def _shipped_guard_converged(repo: Any, org: str, ns: str) -> bool:
+    """`_guard_stage_converged` for an entry another Loom instance indexes, from the call's
+    read after its last index read (`shipments.Round.settle`): its rows are never of two
+    extractors, so its walk has converged when its recorded `guard` stamp is set and no
+    heal is recorded, whatever the running stamps are (`shipped_stage_converged`). Not
+    while a shipment was being applied at either of the call's reads or was applied
+    between them: the guard rows read may be of two commits. An unreadable state is judged
+    converged, as for any other entry."""
+    from server.code.domain.index.state import shipped_stage_converged
+
+    rnd = await shipments.begin(repo, org, [ns])
+    if rnd is not None:
+        await rnd.settle([ns])
+    state = rnd.after.get(ns) if rnd is not None else None
+    if rnd is None or state is None or rnd.watch(ns).unread:
+        degradations.partial("code_index", "guard_stage_unread", "index state unread")
+        return True
+    if rnd.watch(ns).moved(shipments.marks_of(state)):
+        return False
+    return shipped_stage_converged(state, "guard")
 
 
 async def _unindexed_verdict(
@@ -143,6 +169,8 @@ async def handle_code_path_guards(input: CodePathGuardsInput) -> CodePathGuardsO
     started = time.monotonic()
     org, ns = resolve_code_identity(input.org, input.namespace)
     repo = CodeRepo()
+    # the shipment marks before the first index read (`_shipped_guard_converged`)
+    await shipments.begin(repo, org, [ns])
 
     out = await _path_guards(input, repo, org, ns)
 

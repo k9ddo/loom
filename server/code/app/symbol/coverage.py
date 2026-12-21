@@ -9,6 +9,7 @@ import asyncio
 import logging
 from typing import Any
 
+from server.code.app import shipments
 from server.code.app.symbol.dispatch import PROBE_ERROR_TTL_S
 from server.code.domain.extract.edges_treesitter import is_constructor_name
 from server.code.domain.extract.treesitter import lang_for_path
@@ -228,7 +229,8 @@ async def _declined_calls_for(
     return unresolved, ambiguous
 
 
-# (compiler tier, parser tier, the failed read's kind or "")
+# (compiler tier, parser tier, the failed read's kind or ""), for entries this deployment
+# indexes
 _CTOR_CACHE: TtlCache[tuple[str, str], tuple[bool, bool, str]] = TtlCache(
     3600.0, name="code.ctor_coverage"
 )
@@ -274,26 +276,42 @@ async def _ctor_state(repo: CodeRepo, org: str, ns: str) -> tuple[bool, bool]:
     running extractor stamp (or was indexed by it). Fail closed to (False, False): an
     error can only lower an answer, and that answer is kept only PROBE_ERROR_TTL_S,
     named in `degraded` on every answer that serves it. The read is every request's, so it
-    runs outside a best-effort block."""
+    runs outside a best-effort block.
+
+    An entry another Loom instance indexes reads the rows of the call's state reads
+    (`shipments.Round`) and is kept for no other call: a complete snapshot can move its
+    recorded stamps either way. Its parser tier still needs the running edge stamp, since
+    the constructor edges are what the running parser emits."""
+    if shipments.external(org, ns):
+        rnd = await shipments.begin(repo, org, [ns])
+        state = rnd.latest(ns) if rnd is not None else None
+        if state is None:
+            degradations.partial("code_index", "constructor_coverage_unread", "index state unread")
+            return False, False
+        return _ctor_of(state)
     hit = _CTOR_CACHE.get((org, ns))
     if hit is None:
         ttl: float | None = None
         try:
-            from server.code.app.index.scip_delta import STATE_SCIP_CTOR_CALLS
-            from server.code.domain.extract.extractor_stamp import stage_stamps
-
             with shared_work():
                 state = await repo.all_state(org, ns)
-            scip_ok = state_value(state, STATE_SCIP_CTOR_CALLS) == "1"
-            edge_stamp = state_value(state, "extractor_stamp_edge")
-            ts_ok = bool(edge_stamp) and edge_stamp == stage_stamps()["edge"]
-            hit = (scip_ok, ts_ok, "")
+            hit = (*_ctor_of(state), "")
         except Exception as e:  # noqa: BLE001 — fail closed: an error can only lower an answer
             hit, ttl = (False, False, caller_text(e)), PROBE_ERROR_TTL_S
         _CTOR_CACHE.put((org, ns), hit, ttl_s=ttl)
     if hit[2]:
         degradations.partial("code_index", "constructor_coverage_unread", hit[2])
     return hit[0], hit[1]
+
+
+def _ctor_of(state: dict[str, Any]) -> tuple[bool, bool]:
+    """(`scip_ctor_calls` is "1", the edge stage's recorded stamp is the running one)."""
+    from server.code.app.index.scip_delta import STATE_SCIP_CTOR_CALLS
+    from server.code.domain.extract.extractor_stamp import stage_stamps
+
+    edge_stamp = state_value(state, "extractor_stamp_edge")
+    scip_ok = state_value(state, STATE_SCIP_CTOR_CALLS) == "1"
+    return scip_ok, bool(edge_stamp) and edge_stamp == stage_stamps()["edge"]
 
 
 def _has_ctor_seed(rows: list[dict[str, Any]]) -> bool:

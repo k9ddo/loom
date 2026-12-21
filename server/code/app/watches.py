@@ -27,7 +27,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from server.code.domain.coverage_watch import CoverageWatch
 from server.code.domain.index.state import IndexState
@@ -38,6 +38,9 @@ from server.core.datetimes import naive_utc_now
 from server.core.errors import PreconditionFailedError
 from server.tasks.app.inboxes import next_version, server_version
 
+if TYPE_CHECKING:
+    from server.code.store.index import CodeRepo
+
 log = logging.getLogger(__name__)
 
 ACTOR = "process:code_coverage_notify"
@@ -45,15 +48,36 @@ ACTOR = "process:code_coverage_notify"
 
 async def coverage_for(cfg: Any, commit: str, state: IndexState) -> dict[str, Any]:
     """`code.index_status`'s `commit_coverage` block for `commit`, judged
-    against the heads in `state` (the namespace's `code_index_state` rows)."""
+    against the heads in `state` (the namespace's `code_index_state` rows). For an
+    entry another Loom instance indexes, `state` is read sequentially consistent
+    (`read_states`), and no commit is ready while it names an unfinished shipment."""
     from server.code.app.index.commit_coverage import commit_coverage
     from server.code.app.index.mirrors import history_dir
     from server.code.domain.index.compiler_tiers import compiler_tiers, state_value
+    from server.code.domain.index.repos import externally_indexed
+    from server.code.domain.index.state import shipment_unfinished
 
     tiers = compiler_tiers(cfg.scip_producer, state, {})
     git_dir, gap = await history_dir(cfg)
     head = state_value(state, "git_head")
-    return await commit_coverage(git_dir, commit, head, tiers, gap=gap)
+    unfinished = shipment_unfinished(state, external=externally_indexed(cfg))
+    return await commit_coverage(git_dir, commit, head, tiers, gap=gap, unfinished=unfinished)
+
+
+async def read_states(
+    code_repo: CodeRepo, pairs: list[tuple[str, str]], cfgs: list[Any]
+) -> dict[tuple[str, str], IndexState]:
+    """The namespaces' state in one statement, sequentially consistent when an entry of
+    `cfgs` is another Loom instance's to index: another process applies its shipments and
+    writes the row that names one, and a replica behind it would call a commit ready over
+    a half-applied shipment."""
+    from server.code.domain.index.repos import externally_indexed
+    from server.core.ch import sequential_reads
+
+    if any(externally_indexed(cfg) for cfg in cfgs):
+        with sequential_reads():
+            return await code_repo.all_state_many(pairs)
+    return await code_repo.all_state_many(pairs)
 
 
 def tier_summary(coverage: dict[str, Any]) -> list[dict[str, Any]]:
@@ -243,10 +267,11 @@ async def notify_once(*, limit: int = 5000) -> NotifyResult:
     groups: dict[tuple[str, str], list[CoverageWatch]] = {}
     for w in watches:
         groups.setdefault((w.org, w.namespace), []).append(w)
-    states = await CodeRepo().all_state_many(list(groups))
     with derived_once():  # each namespace is asked for its entry
+        cfgs = {key: repo_for_namespace(*key) for key in groups}
+        states = await read_states(CodeRepo(), list(groups), list(cfgs.values()))
         for (org, ns), rows in groups.items():
-            cfg = repo_for_namespace(org, ns)
+            cfg = cfgs[(org, ns)]
             if cfg is None:
                 unknown += len(rows)
                 if walking:

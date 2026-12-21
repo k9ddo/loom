@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field
 from typing import Any
 
+from server.code.app.common import AsOfAcross
 from server.code.app.search import CodeSearchResult
 from server.code.store.index import CodeRepo
 from server.settings import settings
@@ -165,6 +166,9 @@ class _AskCtx:
     index_head: str
     started: float
     cost_at_start: float
+    # the answer's block across its reads of index rows, for an entry another Loom instance
+    # indexes; None otherwise
+    across: AsOfAcross | None = None
 
 
 def cache_hit_threshold(model: str) -> float:

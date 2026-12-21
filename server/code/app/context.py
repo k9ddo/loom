@@ -25,7 +25,7 @@ from server.code.app.common import (
 )
 from server.code.app.index_status import _s, _ts_or_empty
 from server.code.app.spans import code_span, set_code_span_attributes, span_attrs
-from server.code.app.stable_head import at_stable_head
+from server.code.app.stable_head import at_stable_head, indexed_head, kept_under
 from server.code.store.index import CodeRepo
 from server.core.ch import current_query_tag, set_query_tag
 from server.core.ttl_cache import TtlCache
@@ -265,8 +265,8 @@ async def _render_map(
 ) -> _MapArtifact:
     set_query_tag(current_query_tag() or "code.map")
     key = (org, ns, module_prefix, token_budget)
-    head = await repo.get_state(org, ns, "git_head")
-    if (cached := _MAP_CACHE.get((*key, head))) is not None:
+    head = await indexed_head(repo, org, ns)
+    if (cached := _MAP_CACHE.get((*key, kept_under(org, ns, head)))) is not None:
         return cached
 
     async def build(at: str) -> _MapArtifact:
@@ -277,7 +277,7 @@ async def _render_map(
         repo, org, ns, build, what="rendering the map", head=head
     )
     if kept:  # a map a read left smaller is served, not kept
-        _MAP_CACHE.put((*key, head), artifact)
+        _MAP_CACHE.put((*key, kept_under(org, ns, head)), artifact)
     return artifact
 
 

@@ -8,10 +8,11 @@ namespace is one branch's indexed head, so the answer says what the two indexes 
 what a merge would do. Both heads are pinned in the answer, and `divergence` gives their
 merge-base and ahead/behind counts from the shared git mirror when this process holds it.
 `heads_stable` is false when a head or its commit cursor moves, the definition reads
-disagree, or the rows supply evidence of an unfinished publish. The fence re-reads the
-definition capture, symbols and fingerprints for the paths the diff compared. A commit
-outside the pinned head's history with a different blob at the definition's path, or a
-file blob outside its tree, is also evidence.
+disagree, or the rows supply evidence of an unfinished publish; for an entry another Loom
+instance indexes, also while a shipment is half applied or when one was applied during
+the call. The fence re-reads the definition capture, symbols and fingerprints for the
+paths the diff compared. A commit outside the pinned head's history with a different blob
+at the definition's path, or a file blob outside its tree, is also evidence.
 An earlier writer can start a delete before the request with no cursor: a live file row
 that records chunks over an entirely tombstoned cohort exposes that window even with
 no mirror. A stable result reports agreement of the available checks.
@@ -47,6 +48,7 @@ from server.code.app.common import (
     require_code_intel,
     resolve_code_identity,
 )
+from server.code.app.shipments import external
 from server.code.app.spans import code_span, set_code_span_attributes, span_attrs
 from server.code.domain.index.branch_diff import (
     DefinitionChange,
@@ -95,7 +97,8 @@ async def _compare(
     from server.core.errors import PreconditionFailedError
 
     repo = CodeRepo()
-    (head_commit, base_commit), publishing = await _published_heads(repo, org, [ns, against])
+    before = await _published_heads(repo, org, [ns, against])
+    head_commit, base_commit = before.heads
     missing = [n for n, c in ((ns, head_commit), (against, base_commit)) if not c]
     if missing:
         raise PreconditionFailedError(
@@ -152,13 +155,14 @@ async def _compare(
             input.limit,
         )
     stable = (
-        not publishing
+        not before.busy
         and overlaps_stable
         and await _settled(
             repo,
             org,
             {ns: head_commit, against: base_commit},
             input.path_prefix,
+            applied=before.applied,
             manifests={ns: head_files, against: base_files},
             captures={
                 ns: _Captured(head_capture[0], head_capture[1], tuple(read_paths), reads[ns]),
@@ -203,9 +207,16 @@ async def _compare(
     return out
 
 
-async def _published_heads(
-    repo: CodeRepo, org: str, namespaces: list[str]
-) -> tuple[tuple[str, ...], bool]:
+@dataclass(frozen=True, slots=True)
+class _Published:
+    """What one read of the namespaces' state rows says, by namespace in order."""
+
+    heads: tuple[str, ...]  # each `git_head`
+    applied: tuple[str, ...]  # each shipment applied last, '' for an entry indexed here
+    busy: bool  # whether any is partway through publishing a commit
+
+
+async def _published_heads(repo: CodeRepo, org: str, namespaces: list[str]) -> _Published:
     """Each namespace's `git_head`, and whether any is partway through publishing a
     commit: an incremental pass writing a commit on top of `git_head` (its slice cursor
     names that base), or a bootstrap between its slices (its index cursor set). The
@@ -217,23 +228,37 @@ async def _published_heads(
     clock than the last one, or a replica behind the writer's, still shows the cursor. A
     writer of an earlier build sets no cursor for a commit of one round and clears it
     before `git_head` moves, so a missing cursor proves nothing alone: `_settled` reads
-    the rows too. One read of the namespaces' state rows."""
+    the rows too.
+
+    An entry another Loom instance indexes publishes shipments instead (`ShipmentWatch`):
+    its state names the shipment it applied last, and it is partway through one while its
+    state names a shipment not applied to its end. One read of the namespaces' state
+    rows."""
     from server.code.app.index.bootstrap import CURSOR_KEY
     from server.code.app.index.pass_stream import SLICE_KEY
+    from server.code.domain.index.state import SHIPMENT_KEY, shipment_unfinished
     from server.core.ch import own_write_reads
 
     with own_write_reads():
         states = await repo.all_state_many([(org, n) for n in namespaces])
-    sides = [states.get((org, n)) or {} for n in namespaces]
+    sides = [(states.get((org, n)) or {}, external(org, n)) for n in namespaces]
 
     def value(state: IndexState, key: str) -> str:
         return str((state.get(key) or {}).get("value") or "")
 
-    def busy(state: IndexState) -> bool:
+    def busy(state: IndexState, shipped: bool) -> bool:
         base, dots, _ = value(state, SLICE_KEY).partition("..")
-        return bool(value(state, CURSOR_KEY)) or (bool(dots) and base == value(state, "git_head"))
+        return (
+            bool(value(state, CURSOR_KEY))
+            or (bool(dots) and base == value(state, "git_head"))
+            or shipment_unfinished(state, external=shipped)
+        )
 
-    return tuple(value(s, "git_head") for s in sides), any(busy(s) for s in sides)
+    return _Published(
+        heads=tuple(value(s, "git_head") for s, _ in sides),
+        applied=tuple(value(s, SHIPMENT_KEY) if shipped else "" for s, shipped in sides),
+        busy=any(busy(s, shipped) for s, shipped in sides),
+    )
 
 
 async def _head_tree(org: str, ns: str, head: str, paths: list[str]) -> dict[str, str] | None:
@@ -405,6 +430,7 @@ async def _settled(
     heads: dict[str, str],
     prefix: str,
     *,
+    applied: tuple[str, ...],
     manifests: dict[str, Manifest] | None = None,
     paths: set[str] | None = None,
     captures: dict[str, _Captured] | None = None,
@@ -421,12 +447,21 @@ async def _settled(
     manifests against its tree. When a mirror is unavailable the store checks
     still run. An older publication without a cursor, evidence in the checked
     rows or a usable mirror can be invisible to this fence.
+
+    An entry another Loom instance indexes is fenced by its shipment marks instead of the
+    row versions (`applied`, as the first state read found them): a snapshot of the head's
+    own commit writes rows after a `git_head` row it leaves as it was, which would read as
+    unpublished.
     """
-    after, publishing = await _published_heads(repo, org, list(heads))
-    if publishing or after != tuple(heads.values()):
+    after = await _published_heads(repo, org, list(heads))
+    if after.busy or after.heads != tuple(heads.values()) or after.applied != applied:
         return False
     unnamed = await asyncio.gather(
-        *(repo.rows_after_head(org, n, head, prefix, _chunk_model()) for n, head in heads.items())
+        *(
+            repo.rows_after_head(org, n, head, prefix, _chunk_model())
+            for n, head in heads.items()
+            if not external(org, n)
+        )
     )
     if any(unnamed):
         return False
@@ -769,7 +804,8 @@ async def _overlap_with(
     """(the sibling's head, the definitions it shares with `here`, whether its rows held
     still at that head through the read), None without an index. The sibling is fenced
     as the pair is: its state before the reads, `_settled` after them."""
-    (head,), publishing = await _published_heads(repo, org, [sibling])
+    before = await _published_heads(repo, org, [sibling])
+    (head,) = before.heads
     if not head:
         return None
     wanted = paths[: settings.code_branch_diff_max_definition_paths]
@@ -788,11 +824,12 @@ async def _overlap_with(
     there, _moved = diff_definitions(
         symbols, {p: base.symbols.get(p, []) for p in differing}, fps, base.fingerprints
     )
-    held = not publishing and await _settled(
+    held = not before.busy and await _settled(
         repo,
         org,
         {sibling: head},
         base.prefix,
+        applied=before.applied,
         manifests={sibling: theirs},
         paths=set(wanted),
         captures={

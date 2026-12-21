@@ -41,7 +41,7 @@ from server.code.app.spans import (
     set_code_span_attributes,
     start_stage_wall,
 )
-from server.code.app.stable_head import at_stable_head
+from server.code.app.stable_head import at_stable_head, indexed_state
 from server.code.domain.diagram import (
     CALLS_DEPTH,
     CALLS_DEPTH_TOP,
@@ -87,7 +87,7 @@ async def handle_code_diagram(input: CodeDiagramInput) -> CodeDiagramOutput:
     if input.kind == "service":
         return await _service(input, org, ns, args, started=started)
     repo = CodeRepo()
-    state = await repo.all_state(org, ns)
+    state = await indexed_state(repo, org, ns)
     head = str((state.get("git_head") or {}).get("value") or "")
     if not head:
         raise NotFoundError(f"namespace {ns!r} has no indexed commit; code.index_status says why")
@@ -117,7 +117,7 @@ async def handle_code_diagram(input: CodeDiagramInput) -> CodeDiagramOutput:
             )
         else:
             graph = await build_calls(repo, org, ns, args, input=input)
-        return graph, graph_stamp(await repo.all_state(org, ns))
+        return graph, graph_stamp(await indexed_state(repo, org, ns))
 
     (graph, stamp), at, keepable = await at_stable_head(
         repo, org, ns, build, what="drawing", head=head

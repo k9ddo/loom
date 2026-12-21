@@ -61,6 +61,12 @@ _MAX_TEXT_EXTS = 100  # not a setting: more distinct text-language extensions th
 _EXT_RE = r"\.[^./]+$"  # a path's extension, as `lang_text._ext` reads it
 
 
+def parse_shared_counts(row: StateEntry | None) -> dict[str, int] | None:
+    """The counts a `table_counts` state row publishes; None for no row, or one that
+    holds no count (`StatusMixin._parse_shared_counts`)."""
+    return StatusMixin._parse_shared_counts((row or {}).get("value"))
+
+
 def parse_shared_coverage(
     row: StateEntry | None, fingerprint: str
 ) -> tuple[dict[str, Any], dict[str, int]] | None:

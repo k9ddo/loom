@@ -1511,7 +1511,11 @@ class OverloadedError(LoomServerError):
     namespace holds `WAITING_BATCHES_MAX` batches that wait to be applied, or that would
     take the stored parts of its org's waiting batches past
     `code_paths_org_waiting_max_bytes` (`retry_after_s` 60; nothing was stored), or a part
-    whose start or part lease another upload holds (`retry_after_s` 1).
+    whose start or part lease another upload holds (`retry_after_s` 1); a result a code
+    op builds at one indexed head (a map, a drafted document, a bundle, a diagram, a rename
+    plan) while a shipped index is half applied to an entry another Loom instance indexes
+    (`reason: "shipment_unfinished"`, `retry_after_s` 60; nothing was built), or while that
+    entry's index state cannot be read (`retry_after_s` 1).
     Safe to resend on an idempotent op, or when it came before the handler ran;
     `retry_after_s` is the wait."""
 

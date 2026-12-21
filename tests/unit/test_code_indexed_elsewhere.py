@@ -129,7 +129,10 @@ async def test_a_read_that_serves_without_the_mirror_says_the_entry_is_indexed_e
             row = {"indexed_commit": HEAD, "blob_sha": "b" * 40, "chunk_count": 1, "lang": "py"}
             return {"src/a.py": row}
 
-    async def as_of(*_: Any) -> dict[str, Any]:
+        async def state_with_clock(self, org: str, nss: list[str]) -> Any:
+            return {ns: {} for ns in nss}, 0  # the shipment reads: no shipment yet
+
+    async def as_of(*_: Any, **__: Any) -> dict[str, Any]:
         return {}
 
     monkeypatch.setattr(index_status, "CodeRepo", Repo)

@@ -19,7 +19,7 @@ revision instead.
 | `lag_commits`   | first-parent commits between `commit` and the mirror's fetched tip; `-1` unknown                                                                     |
 | `stale`         | `lag_commits` > `LOOM_CODE_STALE_AFTER_COMMITS` (default 5), or the mirror fetch is overdue                                                          |
 | `status`        | `fresh` (at the tip), `behind` (under the stale threshold), `stale`, `unknown` (lag `-1`)                                                            |
-| `stale_reason`  | `mirror_not_fetched` when the lag is counted against a mirror that stopped fetching                                                                  |
+| `stale_reason`  | `mirror_not_fetched` when the lag is counted against a mirror that stopped fetching; `shipment_unfinished` for a shipped index (below)               |
 | `fetched_at`    | with `stale_reason`: when the mirror last fetched                                                                                                    |
 | `failing_tiers` | present while a tier is failing on the entry: `tier`, `kind`, `failing_since`, `failed_passes`, `fix`, and for a tier with a watermark `lag_commits` |
 
@@ -35,6 +35,30 @@ graphs, references) as possibly behind and read the code you rely on.
 can still be commits behind. When `as_of` is returned, inspect `stale`; without it,
 inspect the relevant watermark through `code.index_status`. When freshness is stale or
 unknown, read files you are about to edit from your checkout.
+
+## An index another Loom instance ships
+
+An entry whose `indexer` is `external` ([repositories](repositories.md)) is indexed
+elsewhere and applied here one shipment at a time. A code call reads such an entry's
+state twice, each read sequentially consistent: once before its first read of index rows
+and once after its last. A fan-out or a repository group reads all such members in one
+statement each time. The answer's freshness is built from the second read, and nothing
+about such an entry is cached per process: not its `as_of` block, not its coverage note.
+
+While a shipment is half applied, or when one was applied between the two reads, the
+answer says so: an `as_of` block is `stale` with `stale_reason: shipment_unfinished` and
+`lag_commits: -1` (`commit` stays the published head, `""` before the first shipment
+ends), a presence verdict is `unknown` with that reason, and an answer built at one head
+refuses with a retryable 503 of that reason. Otherwise `lag_commits` is the lag the last
+shipment carried, and the coverage note comes from the counts it published.
+
+When the first read shows a shipment applied less than
+`LOOM_CH_READ_YOUR_WRITES_WINDOW_S` (default 20 s) ago, the call's reads of index rows
+run sequentially consistent too, so a replica that has not fetched that shipment's rows
+cannot serve them under a settled label. Past the window they are plain reads, on the
+bound the memory plane's
+[read-your-writes](../../architecture/clickhouse.md#read-your-writes) relies on; with the
+window at 0 the label is as strong as the operator chose.
 
 ## The mirror's own age
 

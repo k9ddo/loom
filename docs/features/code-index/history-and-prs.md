@@ -1574,7 +1574,11 @@ definition tag also count, including those of a file that has settled on a const
 A repair at the published head can tombstone rows while `git_head` stays fixed. A
 finished heal, backfill batch, or path retirement records the identity and version
 of the tombstones it wrote. The branch diff settles those rows at that head. A retry
-that writes no tombstones leaves earlier unverified tombstones unsettled.
+that writes no tombstones leaves earlier unverified tombstones unsettled. A namespace
+another Loom instance indexes is fenced by its shipments instead of its rows' versions:
+`heads_stable` is false while a shipment is half applied, or when one was applied during
+the call, also a complete snapshot of the head's own commit, which leaves `git_head`
+where it was.
 
 The git checks compare captured commits with the pinned head and file blobs with its
 tree. After a history rewrite, a commit outside the pinned head's ancestry can supply

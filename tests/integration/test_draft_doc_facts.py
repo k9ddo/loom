@@ -145,6 +145,7 @@ async def _gather(env: _Env, path: str) -> Any:
 
 async def _verdicts(env: _Env, facts: list[Any]) -> set[tuple[str, str]]:
     from server.code.app.citations import verify_index_citations
+    from server.code.app.common import as_of_watch, index_as_of
     from server.code.domain.index import citations as cit
 
     cits = [
@@ -157,7 +158,8 @@ async def _verdicts(env: _Env, facts: list[Any]) -> set[tuple[str, str]]:
         )
         for f in facts
     ]
-    judged = await verify_index_citations(env.repo, ORG, [env.ns], cits, cfg=env.cfg)
+    across = await as_of_watch(index_as_of, env.repo, ORG, env.ns)
+    judged = await verify_index_citations(across, [env.ns], cits, cfg=env.cfg)
     return {(c.verdict, c.reason) for c in judged}
 
 

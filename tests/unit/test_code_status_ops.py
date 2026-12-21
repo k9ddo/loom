@@ -1202,7 +1202,10 @@ async def test_a_commit_question_gets_the_compact_answer_by_default(
     from server.code.api.models_status import CodeIndexStatusInput
     from server.code.app.index import commit_coverage as cc
 
-    async def _cov(git_dir, commit, head, tiers, paths=None, gap=""):
+    async def _cov(
+        git_dir, commit, head, tiers, paths=None, gap="", unfinished=False, unread=False
+    ):
+        assert not (unfinished or unread)  # an entry this deployment indexes ships nothing
         return {
             "commit": commit,
             "in_mirror": True,

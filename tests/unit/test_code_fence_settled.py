@@ -191,6 +191,7 @@ async def _settled(store: _Store, paths: tuple[str, ...] = ("lib.py",)) -> bool:
         "o",
         {"ns": HEAD},
         "",
+        applied=("",),
         manifests={"ns": {p: (store.files[p]["blob"], "") for p in paths}},
         paths=set(paths),
         captures={"ns": held},

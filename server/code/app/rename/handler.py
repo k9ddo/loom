@@ -27,7 +27,7 @@ from server.code.app.common import (
 from server.code.app.rename import reply as replies
 from server.code.app.rename.build import Request, build, cheap_refusal, fold, resolve_target
 from server.code.app.spans import current_stage_ms, start_stage_wall
-from server.code.app.stable_head import at_stable_head
+from server.code.app.stable_head import at_stable_head, indexed_head, indexed_state
 from server.code.domain.index.graph_stamp import graph_stamp
 from server.code.domain.rename import assemble
 from server.code.domain.rename.causes import DIFF_VERDICTS
@@ -80,7 +80,7 @@ async def handle_code_rename_plan(input: CodeRenamePlanInput) -> CodeRenamePlanO
         )
     repo = CodeRepo()
     req = Request(repo, org, ns, input.new_name, changed, started)
-    head = await repo.get_state(org, ns, "git_head")
+    head = await indexed_head(repo, org, ns)
     planned: _Planned = (assemble.refusal("no_index_head", "", None), "rename_plan_refused", {})
     if head:
         planned, _head, _kept = await at_stable_head(
@@ -107,7 +107,7 @@ async def _plan_at(req: Request, input: CodeRenamePlanInput, head: str) -> _Plan
         return replace(found, as_of=head), "rename_plan_refused", {}
     if cause := cheap_refusal(found):
         return assemble.refusal(cause, head, found.info), "rename_plan_refused", {}
-    stamp = graph_stamp(await req.repo.all_state(req.org, req.ns))
+    stamp = graph_stamp(await indexed_state(req.repo, req.org, req.ns))
     parts = {
         "target": fold(found.info.qualified_name),
         "new": req.new,
@@ -122,7 +122,7 @@ async def _plan_at(req: Request, input: CodeRenamePlanInput, head: str) -> _Plan
     async def fill() -> dict[str, Any]:
         plan, sources = await build(req, found, head)
         read.update(sources)
-        if graph_stamp(await req.repo.all_state(req.org, req.ns)) != stamp:
+        if graph_stamp(await indexed_state(req.repo, req.org, req.ns)) != stamp:
             degradations.unkeepable()  # served, not kept: the graph moved under the build
         return plan.to_payload()
 

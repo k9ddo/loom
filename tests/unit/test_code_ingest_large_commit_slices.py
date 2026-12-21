@@ -216,8 +216,7 @@ def _fenced(state: dict[str, str]) -> bool:
             return {(o, ns): {k: {"value": v} for k, v in rows[ns].items()} for o, ns in keys}
 
     both: Any = _Both()
-    _, publishing = asyncio.run(_published_heads(both, "o", ["code-feat", "code-trunk"]))
-    return publishing
+    return asyncio.run(_published_heads(both, "o", ["code-feat", "code-trunk"])).busy
 
 
 def test_a_one_round_commit_is_fenced_from_its_first_write_until_git_head_moves(

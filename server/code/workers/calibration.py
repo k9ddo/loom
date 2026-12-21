@@ -94,23 +94,26 @@ async def _embedded(repo: Any, cfg: Any, model: str) -> bool:
     return bool(await repo.has_embedded_chunk(org, ns, model))
 
 
-async def _fixture_row_outgrown(repo: Any, org: str, ns: str) -> bool:
+async def _fixture_row_outgrown(repo: Any, org: str, ns: str, *, external: bool = False) -> bool:
     """Whether a row recorded as calibrated on the fixed corpus is owed another try: the
     namespace's chunks have reached the running chunk-stage stamp since. The chunker fills
     the doc rows the probes need, so the namespace may now give probes of its own; one
     still too small is tried once a stamp, and one calibrated before its first index wrote
     a chunk stamp records `unstamped`, so it is tried once that index completes. A row with
     no record, written before the source was recorded, is kept: an upgrade must not
-    recalibrate every namespace calibrated before then, each up to ~4,000 embedding calls."""
+    recalibrate every namespace calibrated before then, each up to ~4,000 embedding calls.
+    An entry another Loom instance indexes (`external`) is at its own recorded stamps, not
+    the running ones: a stamp a release moves leaves its chunks where they are, so its
+    recorded chunk stamp counts once it is set."""
     from server.code.domain.extract.extractor_stamp import stage_stamps
     from server.code.domain.index.state import CALIBRATION_SOURCE_KEY
 
     states = await repo.get_states(org, ns, [CALIBRATION_SOURCE_KEY, "extractor_stamp_chunk"])
     source = states.get(CALIBRATION_SOURCE_KEY, "")
     chunks_at = states.get("extractor_stamp_chunk", "")
-    running = stage_stamps()["chunk"]
+    reached = bool(chunks_at) if external else chunks_at == stage_stamps()["chunk"]
     fixture = source not in ("", "namespace")
-    return bool(fixture and chunks_at == running and source != chunks_at)
+    return bool(fixture and reached and source != chunks_at)
 
 
 async def run_pass() -> CodeCalibrationResult:
@@ -129,7 +132,7 @@ async def _run(result: CodeCalibrationResult) -> None:
     if not calibration_applies():
         return  # a fake embedder fails every probe: nothing to calibrate, nothing to log
     from server.code.app.admin import calibrate_namespace
-    from server.code.domain.index.repos import configured_repos
+    from server.code.domain.index.repos import configured_repos, externally_indexed
     from server.code.store.index import CodeRepo
     from server.embedding.embedder import get_embedder
 
@@ -160,9 +163,10 @@ async def _run(result: CodeCalibrationResult) -> None:
             result.checked += 1
         try:
             if outgrown:
-                due = await _fixture_row_outgrown(repo, org, ns) and await _embedded(
-                    repo, cfg, model
-                )
+                external = externally_indexed(cfg)
+                due = await _fixture_row_outgrown(
+                    repo, org, ns, external=external
+                ) and await _embedded(repo, cfg, model)
             elif await get_namespace_calibration_stored_key(org, ns) == shared_key(model):
                 current.append(cfg)  # its row names the served space: a second-sweep candidate
                 continue

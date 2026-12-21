@@ -5,6 +5,7 @@ the entry's write and tombstone."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -21,6 +22,7 @@ from server.code.app.answers_entry import (
     entry_id,
     normalize_question,
 )
+from server.code.app.shipments import SHIPMENT_UNFINISHED
 from server.code.store.index import CodeRepo, build_row
 from server.core import governance_journal
 from server.core.shielded import shielded
@@ -184,9 +186,20 @@ async def _semantic(
     return outcome or "miss", None, 0.0
 
 
+def _abstain_under(ctx: _AskCtx) -> str:
+    """What a cached abstain is kept under, in its row's `indexed_commit`: the index head,
+    and for an entry another Loom instance indexes one digest of that head and the
+    shipment the entry had applied last (`ShipmentWatch`): the abstain of the index before
+    a shipment is not the answer of the index after it."""
+    applied = ctx.across.applied if ctx.across is not None else ""
+    if not applied:
+        return ctx.index_head
+    return hashlib.sha256(f"{ctx.index_head}/{applied}".encode()).hexdigest()[:40]
+
+
 async def _negative(ctx: _AskCtx) -> AskResult | None:
-    """The exact question's cached abstain: same key, same index head, younger than the
-    negative TTL. Never matched semantically."""
+    """The exact question's cached abstain: same key, same index head and last shipment
+    (`_abstain_under`), younger than the negative TTL. Never matched semantically."""
     ttl = int(settings.code_ask_negative_cache_ttl_s)
     if not ttl or not ctx.index_head:
         return None
@@ -197,7 +210,7 @@ async def _negative(ctx: _AskCtx) -> AskResult | None:
         return None
     if normalize_question(str(row.get("question") or "")) != normalize_question(ctx.question):
         return None
-    if _fixed(row.get("indexed_commit")) != ctx.index_head or int(row.get("age_s") or 0) > ttl:
+    if _fixed(row.get("indexed_commit")) != _abstain_under(ctx) or int(row.get("age_s") or 0) > ttl:
         return None
     return AskResult(
         source="abstained",
@@ -360,6 +373,8 @@ async def _remember(ctx: _AskCtx, res: AskResult, llm: Any) -> None:
         cited = sorted({str(c["path"]) for c in res.citations})
         shown = [p for p in res.shown_paths if p not in cited][:_MAX_RETRIEVAL_PATHS]
         hashes = await _current_hashes(ctx.repo, ctx.org, ctx.ns, cited + shown)
+        if await _shipment_between(ctx):
+            return
         row = _entry_row(
             ctx,
             answer=res.answer,
@@ -376,6 +391,18 @@ async def _remember(ctx: _AskCtx, res: AskResult, llm: Any) -> None:
         await shielded(_store_then_check(ctx, row), name="code-ask-answer-store")
     except Exception as e:  # noqa: BLE001 — the answer is served whether or not it is memoized
         logger.warning("code.ask cache write failed: %s", e)
+
+
+async def _shipment_between(ctx: _AskCtx) -> bool:
+    """Whether a shipment may have been applied to an entry another Loom instance indexes
+    during the answer's reads, the hashes' read the last of them: its block, made now,
+    says so or is unknown. A shipment may have written a file between the read of its
+    excerpt and the read of its hash, and the answer kept would pass for one read from
+    the index after it."""
+    if ctx.across is None or ctx.across.watch is None:
+        return False
+    block = await ctx.across.after()
+    return not block or block.get("stale_reason") == SHIPMENT_UNFINISHED
 
 
 async def _erasure_may_have_passed(ctx: _AskCtx) -> bool:
@@ -479,7 +506,7 @@ def _entry_row(
         cited_hashes=cited[1],
         llm_model=llm_model or ctx.key.synth_model,
         retrieval_confidence=confidence,
-        indexed_commit=ctx.index_head[:40],
+        indexed_commit=(_abstain_under(ctx) if kind == "negative" else ctx.index_head)[:40],
         cache_key=digest,
         prompt_version=ctx.key.prompt_version,
         entry_kind=kind,

@@ -23,6 +23,7 @@ from server.code.api.models_symbol import (
     CodeSymbolOutput,
 )
 from server.code.app import lead as code_lead
+from server.code.app import shipments
 from server.code.app import symbol_uses as _uses_brief
 from server.code.app.common import (
     answer_args,
@@ -880,6 +881,7 @@ async def _diff_at_commit(input: CodeEditContextInput, diff_reads: int) -> CodeS
             diff_reads=diff_reads,
             runs_of=runs_of,
         )
+    await _confirm_at(at)
     first_run, last_run = _runs_by_read(input.names, at_head, read_of)
     by_head = {target.name: target for target in out.edit_targets}
     differ = {row["name"]: row for row in differs}
@@ -988,6 +990,14 @@ async def _names_at_head(
     return at, at_head, differs
 
 
+async def _confirm_at(at: AtCommit) -> None:
+    """The names were read at the head they were resolved at (`at_commit.confirm`): the
+    answer's reads of index rows are done."""
+    from server.code.app import at_commit
+
+    await at_commit.confirm(at, op="code.edit_context")
+
+
 async def _edit_context_at_commit(input: CodeEditContextInput) -> CodeSymbolOutput:
     """The answer for a caller's names read at `at_commit`: each name as the head reads
     it, the targets and the names `token_budget` cut under the caller's own names."""
@@ -1001,6 +1011,7 @@ async def _edit_context_at_commit(input: CodeEditContextInput) -> CodeSymbolOutp
         )
     elif kept:
         out = await _single_edit_context(input.model_copy(update={"name": kept[0]}))
+    await _confirm_at(at)
     if input.names:
         out.edit_targets = _caller_targets(out.edit_targets, input.names, at_head)
         cut = set(out.names_not_read)
@@ -1614,6 +1625,7 @@ async def handle_code_symbol(
     start_stage_wall()
     org, ns = resolve_code_identity(input.org, input.namespace)
     repo = CodeRepo()
+    await shipments.begin(repo, org, [ns])  # a shipped entry's state, before any index read
 
     with code_span("symbol.resolve") as sp:
         rows = matched_rows
