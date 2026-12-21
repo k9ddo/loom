@@ -1,8 +1,8 @@
 """The embedding stub read's two statements on `clickhouse local`, against the table as
-schema.sql defines it. With merges stopped, the stub versions of keys the worker has
-filled, poisoned, spent or held wait beside older stubs that are due: each key is judged
-by its newest row before the batch's limit, so the due stubs come back, a held stub
-does not, and an older tombstoned row hides no newer live stub. The fakes elsewhere
+schema.sql defines it. With merges stopped, the stub versions of keys filled,
+tombstoned, poisoned, spent or held since wait beside older stubs that are due: each key
+is judged by its newest row before the batch's limit, so the due stubs come back, a held
+stub does not, and an older tombstoned row hides no newer live stub. The fakes elsewhere
 stand in for these reads; here they run (`tests/integration/test_embedding_dim_index.py`
 runs them on a live ClickHouse)."""
 
@@ -66,9 +66,10 @@ def test_each_key_is_judged_by_its_newest_row_before_the_limit() -> None:
     assert sorted(r["memory_key"] for r in rows) == expected
 
 
-def test_a_key_whose_newest_row_is_poisoned_spent_or_held_takes_no_slot() -> None:
-    """A poison mark, a last attempt and a hold each rewrite a due stub at version + 1,
-    and the due row stays a holder until a merge. Each kind's keys outnumber the window
+def test_a_key_whose_newest_row_is_tombstoned_poisoned_spent_or_held_takes_no_slot() -> None:
+    """A tombstone, a poison mark, attempts at the limit (a lowered max_attempts leaves
+    them without the mark) and a hold each write a newer row of a due stub's key, and the
+    due row stays a holder until a merge. Each kind's keys outnumber the window
     (batch x 4) at versions above the stubs that wait, and none takes a slot from them."""
     batch, waiting, crowd = 5, 5, 21
     # Each kind: its first version, and the column and value its rewrite sets.
@@ -76,6 +77,7 @@ def test_a_key_whose_newest_row_is_poisoned_spent_or_held_takes_no_slot() -> Non
         "p": (100, "embed_failed_at", "now()"),
         "a": (200, "embed_attempts", "5"),
         "r": (300, "embed_retry_at", "now64(3) + INTERVAL 1 HOUR"),
+        "t": (400, "tombstoned_at", "now()"),
     }
     key = "concat({kind!r}, leftPad(toString(number), 7, '0'))"
     inserts = [

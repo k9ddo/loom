@@ -4,7 +4,7 @@ read skips every granule whose rows all carry a vector, and a migrate run that t
 out on the build leaves one mutation that the next run waits on. The stub read judges
 each key by its newest version before it takes a batch, so the stub versions of keys
 the worker has filled, which wait for a merge, take no slot, and past the primary
-index's key cap it skips the rows older than every stub.
+index's key cap it skips the rows older than every due stub.
 
 Each case copies loom.memory_embeddings into a database of its own, without the index,
 and runs the migration file there (`LOOM_CH_DATABASE`), so the server's workers never
@@ -387,7 +387,13 @@ def test_a_held_stub_is_read_once_its_retry_time_passes_with_the_condition_cache
         "VALUES ('itest-dim', 'ns', 'agent', '-', '-', 'g0000000', 'fact', 'shared', 'm', 0, "
         "now(), 1)"
     )
-    assert _stubs(ch_client, env, f"itest-dim-{uuid.uuid4().hex[:8]}") == ["g0000000"]
+    first = _stubs(ch_client, env, f"itest-dim-{uuid.uuid4().hex[:8]}")
+    held = ch_client.query(
+        f"SELECT count() FROM {db}.memory_embeddings "
+        "WHERE memory_key = 'h0000000' AND embed_retry_at > now64(3)"
+    ).result_rows[0][0]
+    assert held, "the setup outlasted the 15 s hold: h0000000 was due at the first read"
+    assert first == ["g0000000"]
     for _ in range(40):
         due = ch_client.query(
             f"SELECT count() FROM {db}.memory_embeddings WHERE embed_retry_at <= now64(3)"

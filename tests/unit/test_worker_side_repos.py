@@ -173,7 +173,7 @@ async def test_find_embedding_stubs_skips_final_when_empty() -> None:
 
 
 @pytest.mark.asyncio
-async def test_find_embedding_stubs_prunes_the_final_read_to_the_batch_keys() -> None:
+async def test_find_embedding_stubs_prunes_the_final_read_to_the_window_keys() -> None:
     ch = StubCH()
     key = {
         "org": "o",
@@ -185,7 +185,7 @@ async def test_find_embedding_stubs_prunes_the_final_read_to_the_batch_keys() ->
         "embedding_model": "m",
         "memory_key": "k1",
     }
-    ch.query_all_returns.append([key])  # the batch's keys
+    ch.query_all_returns.append([key])  # the window's keys
     ch.query_all_returns.append([{**key, "embedding_dim": 0, "version": 7}])  # FINAL
     rows = await memory_repo.find_embedding_stubs(
         batch_size=50, max_attempts=3, ch=ch, org_filter="o", exclude_orgs=frozenset()
@@ -215,7 +215,7 @@ _STUB_COLS = (
 
 class _KeyedCH(StubCH):
     """Answers each read of the stub selection from the keys it binds, ordered and
-    cut as ClickHouse would: the batch's keys, then the FINAL read's rows, held
+    cut as ClickHouse would: the window's keys, then the FINAL read's rows, held
     groups last, then the oldest first."""
 
     def __init__(self, candidates: list[dict[str, Any]]) -> None:

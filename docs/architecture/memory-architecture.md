@@ -366,7 +366,12 @@ rows and hold them without a call, each with the hold's retry time. The stub sta
 reads the oldest `embedding_worker_batch_size` rows of the newest
 `embedding_worker_batch_size` x 4 by version, each key judged by its newest row: a key the
 worker has filled keeps its stub version in the table until a merge, newer than the stubs
-the same write queued that wait, and takes no place among them. A writer held with more
+the same write queued that wait, and takes no place among them. Past 10,000 keys with a
+due stub the key set no longer prunes that statement through the primary index: it reads
+the key and flag columns, never the vectors, of the namespaces that hold a due stub, from
+the oldest due stub's version on, so a due stub as old as their rows (a reindex or a
+reclassification writes one at the memory's version) makes it read those namespaces
+whole. A writer held with more
 newer stubs than those selections set aside before the hold ends, about
 `embedding_worker_batch_size` x (30 seconds / `embedding_worker_interval_seconds` + 4) for
 an unanswered probe, 1000 with the defaults, keeps the other writers' older rows out of
