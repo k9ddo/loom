@@ -311,7 +311,11 @@ user adds a repository by its path on the server's disk: a checkout or a bare re
 under a directory that `LOOM_CODE_LOCAL_ROOTS` lists.
 
 ```bash
-LOOM_CODE_LOCAL_ROOTS=~/src loom server    # or in the env file; read at start
+# in the server's environment or its env file
+LOOM_CODE_LOCAL_ROOTS=~/src
+```
+
+```bash
 loom call code.repo.add org=<org> repo=/home/me/src/widgets
 ```
 
@@ -319,9 +323,9 @@ loom call code.repo.add org=<org> repo=/home/me/src/widgets
 starting with `~/`. It is empty by default, which refuses every path, and it is read at
 start: the server resolves the links in each entry then, and a change takes a restart.
 `code.repo.add` and `code.repo.remote_branches` take the path from a call without a
-token that arrives over HTTP from this machine (the dashboard, `loom call`, the SDKs).
-Every other caller gets the refusal of a path it always got, before anything is read
-from the disk, so the answer says nothing of what the disk holds
+token that arrives over HTTP from this machine, as the CLI, the SDKs and the dashboard
+call. Every other caller gets the refusal of a path it always got, before anything is
+read from the disk, so the answer says nothing of what the disk holds
 ([why](../../architecture/security.md#a-path-the-one-user-names)).
 
 - **What is written as a path.** An absolute path, or `file://` followed by one, whose
@@ -352,20 +356,21 @@ from the disk, so the answer says nothing of what the disk holds
   `LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED` says: a host without it answers
   `SANDBOX_UNAVAILABLE`.
 
-Each refusal of a path under a listed directory names its reason (`BAD_REPO`):
+Each refusal of a path names its reason (`BAD_REPO`):
 
-| The path                                                             | What the call answers                                                                                |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| is under no listed directory after its links are resolved, or absent | one sentence for both: the path is not under a directory `LOOM_CODE_LOCAL_ROOTS` lists               |
-| is under a listed directory that is the server's home or above it    | no repository job mounts that directory: list a directory below it (`~/src` can be listed, `~` not)  |
-| is under a listed directory that is a system path, such as `/usr`    | no repository job mounts it as a repository's directory: list another                                |
-| is inside Loom's data directory (its mirrors and checkouts)          | the path is inside Loom's data directory                                                             |
-| is under `<listed directory>/var`                                    | repository jobs cannot read it: every job hides the `var` of a directory it mounts                   |
-| does not exist, or is a file                                         | which of the two                                                                                     |
-| holds no `.git` and is no bare repository                            | the path is not a git repository                                                                     |
-| is a linked worktree (`git worktree add`)                            | the path of its main repository, which is the one to add                                             |
-| has any other `.git` file (a submodule, a separate git directory)    | its git directory is elsewhere and is not read: add the repository that holds it                     |
-| has a `.git` that is a link                                          | the link is not followed: add the repository it points to                                            |
+| The path                                                          | What the call answers                                                                                           |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| is under no listed directory after its links are resolved         | one sentence, whether the path is there or not: the path is not under a directory `LOOM_CODE_LOCAL_ROOTS` lists |
+| is under a listed directory that is the server's home or above it | no repository job mounts that directory: list a directory below it (`~/src` can be listed, `~` not)             |
+| is under a listed directory that is a system path, such as `/usr` | no repository job mounts it as a repository's directory: list another                                           |
+| is inside Loom's data directory (its mirrors and checkouts)       | the path is inside Loom's data directory                                                                        |
+| is under `<listed directory>/var`                                 | repository jobs cannot read it: every job hides the `var` of a directory it mounts                              |
+| does not exist, or is a file                                      | which of the two                                                                                                |
+| is one the server has no permission to check                      | the path cannot be read by the server                                                                           |
+| holds no `.git` and is no bare repository                         | the path is not a git repository                                                                                |
+| is a linked worktree (`git worktree add`)                         | the path of its main repository, which is the one to add                                                        |
+| has any other `.git` file (a submodule, a separate git directory) | its git directory is elsewhere and is not read: add the repository that holds it                                |
+| has a `.git` that is a link                                       | the link is not followed: add the repository it points to                                                       |
 
 The same directory added again, as its path, its `file://` URL or through a link,
 answers `REPO_EXISTS`. While no directory is listed, the user's call answers the
@@ -384,9 +389,12 @@ A job that reads any entry's path under a listed directory, an operator's entry
 included, mounts the listed directory and not the path, so a link at that path that
 leads out of the listed directory is not followed.
 
-A coding agent's session in the checkout finds the index by the entry's name:
-`LOOM_CODE_REPO=local/<10 hex>/<name>`, as `code.repos` and the add's answer give it
-([naming the repository](../integrations/claude-code.md#which-repository-a-session-reads)).
+The coding-agent plugins find a checkout's index from its remotes, which do not name an
+entry added by path. Name it for them by the last part of its `repo`:
+`LOOM_CODE_REPO=<name>`, a bare name, which matches while one repository the caller
+reads has it
+([the configured repository](../integrations/claude-code.md#the-mcp-entry-and-its-header-helper)).
+Any other client names the entry's namespace on its `code.*` calls.
 
 ## Markdown files as documents
 

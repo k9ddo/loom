@@ -2155,11 +2155,11 @@ does not, the ingest pass skips the entry and names the reason on the pass note,
 not clone it, and no compiler tier runs. The mirror and the index it has stay readable.
 The reasons, in the order they are asked:
 
-| Reason                                                                                                   | What changed                                                                                                           | To resume                                                              |
-| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `repository added by path, no clone or fetch without the sandbox`                                        | this host cannot run the repository-job sandbox; `LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED` does not lift it             | make the sandbox available (`loom doctor` says why it is not)          |
-| `repository added by path, no clone or fetch unless the server is single-user and only this machine reaches it` | sign-in is on, or the bind, listen or public address or a trusted proxy lets another machine reach the server   | add the repository by its remote, or return the server to one user     |
-| `repository added by path, no clone or fetch: its path is not under a directory LOOM_CODE_LOCAL_ROOTS lists`   | the directory was taken off `LOOM_CODE_LOCAL_ROOTS`, or the process runs without the setting                    | list the directory again and restart, or remove the entry              |
+| Reason                                                                                                          | What changed                                                                                                  | To resume                                                          |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `repository added by path, no clone or fetch without the sandbox`                                               | this host cannot run the repository-job sandbox; `LOOM_CODE_SELF_SERVICE_GIT_UNSANDBOXED` does not lift it    | make the sandbox available (`loom doctor` says why it is not)      |
+| `repository added by path, no clone or fetch unless the server is single-user and only this machine reaches it` | sign-in is on, or the bind, listen or public address or a trusted proxy lets another machine reach the server | add the repository by its remote, or return the server to one user |
+| `repository added by path, no clone or fetch: its path is not under a directory LOOM_CODE_LOCAL_ROOTS lists`    | the directory was taken off `LOOM_CODE_LOCAL_ROOTS`, or the process runs without the setting                  | list the directory again and restart, or remove the entry          |
 
 `loom code init`, when it would clone the mirror, and `loom code reconcile` and
 `loom code backfill`, when they would fetch, exit with `<org>/<namespace>: <reason>`.
@@ -2170,9 +2170,11 @@ it answers as the server does. `loom code reconcile --no-fetch`, a backfill pinn
 with the reason, and also when its caller is not the one user.
 
 A local remote of any entry that sits under a listed directory is read with that
-directory mounted, not the path: an operator entry whose remote is a link under a listed
-directory to a repository outside it is no longer read. Write such an entry's remote as
-the repository's own path.
+directory mounted, not the path, so an operator entry whose remote is a link under a
+listed directory to a repository outside it is not read: write such an entry's remote as
+the repository's own path. Every read of a local remote, an operator entry's included,
+sets `GIT_NO_LAZY_FETCH=1`, which asks git to fetch no object the repository at the path
+lacks: a partial clone there is read as it stands.
 
 ### Git through a forward proxy
 

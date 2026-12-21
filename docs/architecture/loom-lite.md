@@ -487,6 +487,23 @@ the repositories `LOOM_CODE_REPOS_JSON` lists. Native Windows lacks the reposito
 sandbox and the resource limits for bounded code parsing. Use WSL 2 for repository jobs,
 bounded code parsing and instance transfers.
 
+With its defaults Lite is a single-user server that only this machine reaches
+([the one user](security.md#the-one-user)), so its user adds a checkout on the machine
+by its path, under a directory `LOOM_CODE_LOCAL_ROOTS` lists
+([a checkout on a single-user server](../features/code-index/repositories.md#a-checkout-on-a-single-user-server)).
+The setting goes in the data directory's `loom.env`, followed by a restart, or in the
+environment of an ephemeral start, which reads no `loom.env`. The home directory cannot
+be listed, since no repository job mounts it; a directory below it, such as `~/src`,
+can. A path inside the directories where Lite keeps its mirrors and checkouts is
+refused. With Lite running, the `loom` command that comes with it sends the call:
+
+```bash
+uvx --python 3.13 --from clickhouse-loom-lite loom call code.repo.add org=<org> repo=/home/me/src/widgets
+```
+
+With authentication turned on, Lite takes no path and stops reading the checkouts it
+has ([why](security.md#a-path-the-one-user-names)).
+
 ## Packaging
 
 Two wheels, both pure Python:

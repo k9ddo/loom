@@ -309,6 +309,24 @@ def test_a_missing_path_and_a_file_under_a_listed_directory_are_named(host: Any)
     assert _refusal(src / "notes.txt") == f"{src}/notes.txt is not a directory"
 
 
+def test_a_check_the_server_may_not_make_refuses_the_path(
+    host: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when a check `admit` has no permission to make (a listed directory under
+    one the server may not search) ends the call as an error of the server, or when the
+    refusal shows the path the error names: it need not be the one the caller sent."""
+    _home, src = host
+    repo = _checkout(src / "repo")
+
+    def _denied(*_args: Any, **_kwargs: Any) -> Any:
+        raise PermissionError(13, "Permission denied", "/elsewhere/private")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sandbox, "mount_refusal", _denied)
+        refusal = _refusal(repo)
+    assert refusal == f"{repo} cannot be read by the server (PermissionError)"
+
+
 def test_a_listed_home_directory_or_one_above_it_admits_nothing(
     host: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -612,11 +630,21 @@ def test_the_rule_names_its_first_reason(
 
 
 def test_no_skip_sentence_holds_a_path(local_server: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fails when a reason shows the entry's path: a reason reaches pass notes and
-    health text, which other principals read once sign-in is on."""
+    """Fails when a reason the rule answers shows the entry's path or its name: a reason
+    reaches pass notes and health text, which other principals read once sign-in is
+    on."""
     cfg = _path_entry("/work/src/private-name")
-    reasons = [local_paths.SANDBOX_SKIP, local_paths.SINGLE_USER_SKIP, local_paths.ROOT_SKIP]
-    assert len(set(reasons)) == 3
+    reasons = []
+    with monkeypatch.context() as stopped:
+        stopped.setattr(sandbox, "_available", False)
+        reasons.append(local_paths.path_entry_skip(cfg))
+    with monkeypatch.context() as stopped:
+        single_user.serve(stopped, **single_user.NOT_LOCAL["sign-in on"])
+        reasons.append(local_paths.path_entry_skip(cfg))
+    with monkeypatch.context() as stopped:
+        _list(stopped, "/work/other")
+        reasons.append(local_paths.path_entry_skip(cfg))
+    assert len(set(reasons)) == 3 and all(reasons)
     for reason in reasons:
         assert "private-name" not in reason and "/work" not in reason and cfg.repo not in reason
 

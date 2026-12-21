@@ -1689,7 +1689,7 @@ Add a repository's branch as a new read-only index.
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
-| `repo` | `str` | required | GitHub owner/name or an HTTPS/SSH Git URL. |
+| `repo` | `str` | required | GitHub owner/name or an HTTPS/SSH Git URL; on a single-user server also an absolute path, or its file:// URL, under a directory LOOM_CODE_LOCAL_ROOTS lists. |
 | `branch` | `str` | `''` | Blank asks the remote for its symbolic default branch. |
 | `join_policy` | `Literal['open', 'approval']` | `'open'` | `open`: any org member joins at once; `approval`: a maintainer approves each request. |
 | `classification` | `Literal['standard', 'restricted']` | `'standard'` | `standard` or `restricted` (a reader needs an approved grant and a token that names the namespace). |
@@ -1755,7 +1755,7 @@ What a Git remote shows before anything is written — every branch with its hea
 | --- | --- | --- | --- |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The org adding the repository. |
-| `repo` | `str` | required | GitHub owner/name or an HTTPS/SSH Git URL. |
+| `repo` | `str` | required | GitHub owner/name or an HTTPS/SSH Git URL; on a single-user server also an absolute path, or its file:// URL, under a directory LOOM_CODE_LOCAL_ROOTS lists. |
 | `access_token` | `str` | `''` | Token for a private HTTPS remote; used once. |
 | `git_proxy_identity` | `str` | `''` | The user name this read presents to the deployment's git proxy; only a platform admin may set it. |
 | `query` | `str` | `''` | Case-insensitive substring of the branch name to match. |

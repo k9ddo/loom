@@ -203,22 +203,21 @@ async def _named_remote(repo: str, access_token: str, proxy_identity: str) -> tu
             raise ValidationError(f"{e}{hint}", code="BAD_REPO") from None
     try:
         path = server_path(repo)
-    except ValueError as e:
-        raise ValidationError(str(e), code="BAD_REPO") from None
-    if access_token or proxy_identity:
-        raise ValidationError(
-            "a repository added by path takes no access_token and no git_proxy_identity",
-            code="BAD_REPO",
-        )
-    if not await asyncio.to_thread(sandbox_available):
-        raise ValidationError(
-            "adding a repository by path needs the repository-job sandbox, which this host "
-            "cannot run (`loom doctor` says why)",
-            code="SANDBOX_UNAVAILABLE",
-        )
-    try:
+        if access_token or proxy_identity:
+            raise ValidationError(
+                "a repository added by path takes no access_token and no git_proxy_identity",
+                code="BAD_REPO",
+            )
+        if not await asyncio.to_thread(sandbox_available):
+            raise ValidationError(
+                "adding a repository by path needs the repository-job sandbox, which this "
+                "host cannot run (`loom doctor` says why)",
+                code="SANDBOX_UNAVAILABLE",
+            )
         name, resolved = await asyncio.to_thread(local_paths.admit, path)
     except ValueError as e:
+        # `server_path`'s or `admit`'s sentence: Loom's words, and of the disk only what
+        # the one user asked about.
         raise ValidationError(str(e), code="BAD_REPO") from None
     return name, resolved, "git"
 

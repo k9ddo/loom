@@ -32,6 +32,7 @@ RUNS_REPO_CODE = {"code_scip_delta", "code_scip_jvm_delta"}
 class _Cfg:
     org = "o"
     namespace = "code-x"
+    repo = "o/x"
     git_branch = ""
     scip_producer = ""
     scip_extra_producers: tuple[str, ...] = ()

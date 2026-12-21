@@ -13021,6 +13021,40 @@ in ClickHouse as before.
      `tests/unit/test_catalog_cards.py` check N's side; the mixed-version gate checks a
      catalogue chain read on by the other replica of N, and N-1's answer to N's cursor.
 
+596. **`code.repo.add` takes a path under a listed directory from the one user of a
+     single-user server** (no migration, no stored form, no wire field): N reads
+     `LOOM_CODE_LOCAL_ROOTS`, empty by default, and while it lists a directory
+     `code.repo.add` and `code.repo.remote_branches` take a path on the server from
+     the one user of a single-user server that only this machine reaches
+     ([which paths](../features/code-index/repositories.md#a-checkout-on-a-single-user-server)).
+     The add writes a `loom.code_repos` row whose `repo` is `local/<10 hex>/<name>`
+     and whose `git_remote` is the path with its links resolved. N-1 does not read the
+     setting and answers `BAD_REPO` for a path from every caller, so while both
+     serve, the answer depends on the replica that serves the call. The row is one
+     N-1 reads as a registry entry with a local remote (rule 584): a process of N-1
+     clones and fetches it with the path itself mounted and not the listed directory,
+     on a host without the sandbox as a plain process unless
+     `LOOM_CODE_SANDBOX_REQUIRED` is set, and goes on reading it after sign-in is
+     turned on, the server is opened to another machine or the directory is taken off
+     the list, where every process of N stops (`local_paths.path_entry_skip`). So
+     list a directory only once every process that reads the registry runs N, a
+     `loom code` command included, and before a rollback below N remove the entries
+     added by path (`code.repo.remove`), then unset the setting. N asks that rule of
+     a registry entry with a local remote only where its `repo` has that form, which
+     no row N-1 wrote has unless an operator entry is named so and a branch was
+     added to it (rule 584): N reads such a branch only where the rule holds. With a
+     directory listed, a job of N that reads the local remote of any entry under it
+     mounts the listed directory and not the path, so an operator entry whose remote
+     is a link under a listed directory to a repository outside it is read by N-1 and
+     not by N; with none listed N mounts what N-1 mounts. N sets
+     `GIT_NO_LAZY_FETCH=1` on every read of a local remote, an operator entry's
+     included, and N-1 does not. No fleet gate: a path is admitted only on a server
+     one machine reaches. `tests/unit/test_code_local_paths.py`,
+     `tests/unit/test_code_repo_self_service.py` and
+     `tests/unit/test_repo_job_sandbox.py` check N's side, and
+     `tests/unit/test_repo_job_sandbox_hostile.py` the reads inside the sandbox; the
+     mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

@@ -1488,6 +1488,10 @@ settings:
   # platform_admin). False: each op's own role decides. [restart]
   # code_self_service_platform_admin_only: false
 
+  # Directories a path given to code.repo.add may sit under on a single-user server,
+  # comma-separated, each absolute or starting `~/`; empty refuses every path. [restart]
+  # code_local_roots: ""
+
   # Where the code ingest worker clones a self-service entry's bare mirror (one per
   # repository of an org, shared by its branches) and keeps its compiler-tier checkout
   # (one per entry). [restart]

@@ -57,7 +57,8 @@ def admit(path: str) -> tuple[str, str]:
     otherwise, with nothing else read); it holds nothing a stored path may not; the
     listed directory is one a job mounts; the path is outside Loom's data and outside
     the listed directory's `var/`, which every job hides; it is a directory; it holds a
-    repository of its own (`_git_refusal`)."""
+    repository of its own (`_git_refusal`). A check the server has no permission to
+    make refuses the path too."""
     if not path.startswith("/") or not storable_path(path):
         raise ValueError(NOT_LISTED)
     resolved = os.path.realpath(path)
@@ -69,9 +70,17 @@ def admit(path: str) -> tuple[str, str]:
             f"{path} leads, after its symlinks are resolved, to a path with a control "
             "character or a byte that is not UTF-8, which is not stored"
         )
-    if refusal := _root_refusal(root) or _place_refusal(path, resolved, root):
-        raise ValueError(refusal)
-    if refusal := _git_refusal(path, resolved):
+    try:
+        refusal = (
+            _root_refusal(root)
+            or _place_refusal(path, resolved, root)
+            or _git_refusal(path, resolved)
+        )
+    except OSError as e:
+        # A directory the server may not search. The kind alone: the error's text names
+        # a path, which need not be the one the caller sent.
+        refusal = f"{path} cannot be read by the server ({type(e).__name__})"
+    if refusal:
         raise ValueError(refusal)
     return path_repo_name(resolved), resolved
 

@@ -296,6 +296,7 @@
  "code_jit_risk_refit_interval_s": 604800,
  "code_jit_risk_window_months": 12,
  "code_link_revise_model": "",
+ "code_local_roots": "",
  "code_map_render_attempts": 3,
  "code_merge_shas_log_timeout_s": 8.0,
  "code_merge_shas_max_log_commits": 5000,

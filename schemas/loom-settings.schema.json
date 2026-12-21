@@ -1726,6 +1726,11 @@
           "type": "string",
           "description": "The code-link `revise` judge: does a memory's claim still hold for its code's new text."
         },
+        "code_local_roots": {
+          "default": "",
+          "type": "string",
+          "description": "Directories a path given to code.repo.add may sit under on a single-user server, comma-separated, each absolute or starting `~/`; empty refuses every path."
+        },
         "code_map_render_attempts": {
           "default": 3,
           "minimum": 1,
