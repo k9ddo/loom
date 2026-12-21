@@ -59,3 +59,22 @@ def test_no_env_in_the_working_directory_reads_nothing(
     monkeypatch.chdir(cwd / "sub")
     app._load_dotenv_like_the_container()
     assert "ZZ_DOTENV_A" not in os.environ
+
+
+def test_a_loom_env_file_from_home_is_the_file_settings_reads(
+    cwd: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings expands a `~` in LOOM_ENV_FILE, so the keys copied into the environment
+    come from that file too: a provider key there reaches the provider."""
+    import os
+
+    from server.core.env_file import env_file_path
+
+    (cwd / "home").mkdir()
+    (cwd / "home" / "loom.env").write_text("ZZ_DOTENV_A=home\n")
+    monkeypatch.setenv("HOME", str(cwd / "home"))
+    monkeypatch.setenv("USERPROFILE", str(cwd / "home"))
+    monkeypatch.setenv("LOOM_ENV_FILE", "~/loom.env")
+    assert env_file_path() == str(cwd / "home" / "loom.env")
+    app._load_dotenv_like_the_container()
+    assert os.environ["ZZ_DOTENV_A"] == "home"

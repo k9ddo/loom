@@ -313,7 +313,7 @@ class _Extractor:
         from dotenv import dotenv_values
 
         # Its own settings from Lite's settings file, the shell's over them.
-        read = dotenv_values(self.env_file) if self.env_file else {}
+        read = dotenv_values(Path(self.env_file).expanduser()) if self.env_file else {}
         env = {k: v for k, v in read.items() if k.startswith("LOOM_EXTRACTOR_") and v is not None}
         env |= {k: v for k, v in os.environ.items() if k.startswith("LOOM_EXTRACTOR_")}
         env |= {
@@ -524,10 +524,6 @@ def _server_env(settings: Any, data: Path, *, ephemeral: bool = False) -> dict[s
         # The server and the restore commands must read identical UTF-8 migration bytes.
         env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     env.setdefault("LOOM_ENV_FILE", str(data / SETTINGS_FILE))
-    if named := env.get("LOOM_ENV_FILE"):
-        # The server's settings expand a `~` but its dotenv copy opens the path as given:
-        # expanded, both read the file Lite read.
-        env["LOOM_ENV_FILE"] = str(Path(named).expanduser())
     if settings.jwt_secret_is_dev_default():
         env["LOOM_JWT_SECRET"] = secret(data)
     if ephemeral and "adoption_telemetry_enabled" not in settings.model_fields_set:

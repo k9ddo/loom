@@ -179,7 +179,10 @@ for the Docker stack, into `loom.env`, and names the model to pull.
 directory with no `LOOM_LLM_PROVIDER`, non-empty `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or
 `ANTHROPIC_API_KEY` set, so a start that repeats it keeps your edits. A key alone
 chooses its provider: with one in Lite's environment, it writes nothing and extraction
-runs on that provider. A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` that names another LLM
+runs on that provider. A key only in `loom.env` also stops the write, but the server Lite
+starts does not choose its provider from that file, so it runs the fake LLM unless an
+LLM is saved in Models & keys: export the key, or set `LOOM_LLM_PROVIDER` in `loom.env`,
+as the start's note says. A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` that names another LLM
 in Lite's environment wins over `loom.env`, so it stops a `--local-llm ollama` start
 with exit 2, and `LOOM_LOCAL_MODELS=ollama` writes nothing and says to unset it, then
 start with the option.

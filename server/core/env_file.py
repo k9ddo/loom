@@ -11,8 +11,10 @@ import os
 
 
 def env_file_path() -> str | None:
-    """LOOM_ENV_FILE, else `.env` in the working directory; empty reads none."""
-    return os.environ.get("LOOM_ENV_FILE", ".env") or None
+    """LOOM_ENV_FILE, else `.env` in the working directory; empty reads none. A `~` is
+    expanded, as `Settings` expands it, so every reader opens the file `Settings` reads."""
+    named = os.environ.get("LOOM_ENV_FILE", ".env")
+    return os.path.expanduser(named) if named else None
 
 
 def settings_file_path(from_dotenv: str | None) -> str | None:

@@ -1302,8 +1302,8 @@ def test_loom_env_file_naming_the_directorys_own_loom_env_is_as_if_unset(
     started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env, local_llm="ollama")
     assert code == 0 and len(started) == 2
     assert _settings_file(data) == LITE_PRESET
-    # The server gets it with `~` expanded, the file Lite read, and as given otherwise.
-    assert started[-1].env["LOOM_ENV_FILE"] == str(Path(env["LOOM_ENV_FILE"]).expanduser())
+    # The server gets it as given: its settings and its dotenv copy both expand a `~`.
+    assert started[-1].env["LOOM_ENV_FILE"] == env["LOOM_ENV_FILE"]
     # The variable writes on a new directory.
     fresh = tmp_path / "variable"
     env = {"LOOM_ENV_FILE": named(fresh), "LOOM_LOCAL_MODELS": "ollama"}

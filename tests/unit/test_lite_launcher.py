@@ -976,11 +976,13 @@ def test_lite_says_whether_ask_ai_has_its_local_model() -> None:
     assert said == f"  The model jobs run qwen3:4b at {root}"
 
 
+@pytest.mark.parametrize("named", [None, "~/lite/loom.env"], ids=["loom.env", "named from ~"])
 def test_the_extractor_takes_its_own_settings_from_lite_s_settings_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, named: str | None
 ) -> None:
     """`LOOM_EXTRACTOR_*` lines in `<data>/loom.env` reach the extractor, under the
-    shell's; nothing else of the file does."""
+    shell's; nothing else of the file does. A `LOOM_ENV_FILE` from `~` names the same
+    file, as the server's settings read it."""
     data = tmp_path / "lite"
     data.mkdir()
     (data / lite.SETTINGS_FILE).write_text(
@@ -989,7 +991,9 @@ def test_the_extractor_takes_its_own_settings_from_lite_s_settings_file(
     monkeypatch.delenv("LOOM_ENV_FILE", raising=False)
     monkeypatch.delenv("LOOM_EXTRACTOR_OCR_LANGUAGES", raising=False)
     monkeypatch.setenv("LOOM_EXTRACTOR_MEMORY_MB", "512")
-    (extractor, _server), _, code = _lite(monkeypatch, data, health=[None, _UP])
+    home = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    env = {"LOOM_ENV_FILE": named, **home} if named else None
+    (extractor, _server), _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
     assert code == 0
     assert extractor.env["LOOM_EXTRACTOR_OCR_LANGUAGES"] == "deu"
     assert extractor.env["LOOM_EXTRACTOR_MEMORY_MB"] == "512"
