@@ -556,10 +556,11 @@ class LocalEmbedder:
         deadline cut) does not run, so a failed search leaves the lane no work once a bound
         has passed, and a caller that comes after that starts another. One a caller left
         without its vector, before its end or before the event loop handed it the vector,
-        keeps that vector, which no query cache holds, even when another caller received it,
-        while the last of its callers still counts: a retry that reaches the lane meanwhile,
-        or another caller with its key that sends the same text, takes it, and the first
-        query a request sends to the lane after that drops it (`_drop_kept`). A failure
+        keeps that vector (the org's query cache holds it only once a caller received it,
+        and private work's none) while the last of its callers still counts, even when
+        another caller received it: a retry that reaches the lane meanwhile, or another
+        caller with its key that sends the same text, takes it, and the first query a
+        request sends to the lane after that drops it (`_drop_kept`). A failure
         raises in every caller waiting on it, is not kept, and the next call sends the text
         again.
 
