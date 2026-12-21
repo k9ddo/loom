@@ -6896,7 +6896,8 @@ class ProviderSettings(ModelSettings):
     def llm_disabled(self) -> bool:
         """True under LOOM_LLM_PROVIDER=none: no server-side LLM job runs
         (Ask AI keeps LOOM_ASSISTANT_PROVIDER). Read at call time, so a model
-        configuration saved or reset at runtime applies to the next pass or request."""
+        configuration saved or reset at runtime holds from the next pass or request once
+        it is applied (a save that queues a rebuild, once the rebuild commits)."""
         return self.llm_provider == "none"
 
     # Reasoning effort sent to OpenAI models. "" = the lowest the model accepts

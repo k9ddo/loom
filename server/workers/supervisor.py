@@ -468,7 +468,8 @@ def _task_name(spec: WorkerSpec) -> str:
 
 _STALE_LEASE_RECHECK_SECONDS = 1.0
 # The longest a `needs_llm` worker waits under LOOM_LLM_PROVIDER=none before it reads the
-# setting again: a weekly worker would otherwise start up to a week after an LLM is saved.
+# setting again: a weekly worker would otherwise start up to a week after an LLM comes
+# into force.
 # not a setting: a look reads no statement, so a shorter wait costs nothing worth tuning
 _LLM_DISABLED_RECHECK_SECONDS = 60.0
 # The shortest such wait: some interval settings have no lower bound, and a wait of 0
@@ -635,9 +636,10 @@ async def _begin_loop(spec: WorkerSpec) -> tuple[float, LoopState]:
     state = LoopState()
     if held_for_llm(spec.needs_llm):
         # It runs no pass at boot, so there is no burst to spread, and the interval's
-        # stagger would hold off an LLM saved meanwhile (a week for code_summary). Its
-        # first look is offset by its name: the held workers keep that phase between
-        # looks, so a save does not start them all in one second.
+        # stagger would hold off an LLM that comes into force meanwhile (a week for
+        # code_summary). Its first look is offset by its name: the held workers keep that
+        # phase between looks, so an LLM coming into force does not start them all in
+        # one second.
         recheck = _llm_recheck_seconds(spec)
         stagger = float(zlib.crc32(spec.name.encode("utf-8")) % max(1, int(recheck)))
     elif stagger > 0 and await first_pass_is_due(spec):

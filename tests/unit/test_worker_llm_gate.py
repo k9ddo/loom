@@ -384,6 +384,7 @@ async def test_a_save_that_queues_a_rebuild_turns_the_resolver_on_once_the_rebui
     # A refresh while the rebuild runs holds model work and applies nothing.
     await runtime.load_active_configuration(stored)
     assert gate.closed and in_force() == ("none", False, True, False)
+    assert sup._hold_back(resolver) == 10.0
     # The rebuild commits the row, and the next refresh applies the configuration.
     committed = {**stored[0], "state": "active", "version": stored[0]["version"] + 1}
     await runtime.load_active_configuration([committed])
