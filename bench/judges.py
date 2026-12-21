@@ -184,11 +184,9 @@ async def achat(
             else:
                 reply = take(r)
                 field = cap_field(payload)
-                room = (
-                    traits.starved_cap(model, max_tokens, int(payload[field]))
-                    if reply.starved and field
-                    else None
-                )
+                if not (reply.starved and field):
+                    return reply.text.strip()
+                room = traits.starved_cap(model, max_tokens, int(payload[field]))
                 if room is None:
                     return reply.text.strip()
                 payload[field] = room
