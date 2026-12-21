@@ -602,7 +602,7 @@ class LocalEmbedder:
                 current = flights.get(key)
                 if current is None or current.future is not done:
                     return
-                if (current.waiters and not current.missed) or _failed(done):
+                if not current.missed or _failed(done):
                     del flights[key]
 
         with guard:
