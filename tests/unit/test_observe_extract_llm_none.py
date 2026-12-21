@@ -104,8 +104,8 @@ class _World:
             out = MemorySetFromMessagesOutput(deferred=defer)  # queued before any step runs
             if not defer:
                 self._at("replay")  # before the extract step asks the model
-                # Under none the extract step asks no model: it extracts nothing and leaves
-                # the note the replay reads.
+                # Under none the extract step asks no model: it extracts nothing and
+                # records the skip the replay reads.
                 if settings.llm_disabled():
                     pipeline.note_extraction_skipped()
                 else:

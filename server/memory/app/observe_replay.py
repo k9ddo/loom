@@ -13,7 +13,6 @@ from typing import Any
 
 from server.core.errors import LLMDisabledError
 from server.memory.api.models_bulk import MemorySetFromMessagesInput, _Message
-from server.observability import degradations
 
 _PAYLOAD_LINE = re.compile(r"^(input|output):\s*(.*)$", re.S)
 _KEPT_LINE = re.compile(r"^(\[[a-z_]+\]|error:|paths?:|files?:)", re.I)
@@ -168,7 +167,7 @@ async def _extract_replay(session: dict[str, Any], msgs: list[Any], observation_
     )
     # Facts, not verbatim chunks — the replayed lines are
     # already stored as the episodic observations themselves.
-    with suppress_chunk_layer(), degradations.unit(), skips_watched() as skipped:
+    with suppress_chunk_layer(), skips_watched() as skipped:
         out = await handle_memory_set_from_messages(extract_in)
     # A queued replay is the extraction queue's, as any queued window is.
     if skipped and not out.deferred:

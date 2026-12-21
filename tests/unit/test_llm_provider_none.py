@@ -649,9 +649,9 @@ async def _replay() -> int:
 async def test_a_replay_whose_extract_step_asked_no_model_refuses(
     no_llm: Any, capture_env: Any
 ) -> None:
-    """The real handler's extract step notes `extraction_skipped` under none and defers
-    nothing; `_extract_replay` reads that note and raises, so `observe_extract` marks
-    none of the session's observations done."""
+    """The real handler's extract step skips extraction under none and defers nothing;
+    `_extract_replay` reads the skip `note_extraction_skipped` records and raises, so
+    `observe_extract` marks none of the session's observations done."""
     with pytest.raises(LLMDisabledError):
         await _replay()
     assert capture_env.calls == []
