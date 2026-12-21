@@ -777,14 +777,14 @@ Upgrading to the first release after 1.4 does not roll: it is
    (rule 177). Wait as well before choosing `local:arctic-m-v2` or `local:qwen3-0.6b`,
    which a build before them does not list: that build refuses to start on a saved one,
    and with `LOOM_EMBEDDING_MODEL` naming one it starts and refuses every embed
-   (rule 586).
+   (rule 587).
    Under native Bedrock, the code summary cards, code descriptions and namespace
    categories that a build before these aliases embedded through `embed` (the summary
    worker, `loom code describe`, category registration) keep Cohere's `search_query`
    vectors beside the `search_document` vectors a build with them writes, until each row
    is written again. Search still compares them: both requests name the same model and
    width, so both kinds are in one space, compared at a slightly different similarity
-   (rule 586). To re-embed them as documents, save the same model in Settings › Models &
+   (rule 587). To re-embed them as documents, save the same model in Settings › Models &
    keys under another ID that names it, at the same width: with or without the `bedrock:`
    routing prefix, or as its inference profile. The saved model is the embedding's
    identity, so that save queues a rebuild, which re-embeds every stored vector through
@@ -1847,7 +1847,7 @@ commits, a process of the previous build refuses to start (rule 177). The same h
 before rolling back to a build that does not list `local:arctic-m-v2` or
 `local:qwen3-0.6b` while one is saved, and where `LOOM_EMBEDDING_MODEL` names one, change
 it to a model the previous build lists and rebuild first: that build refuses every embed
-with an alias it does not know (rule 586). A rollback to a
+with an alias it does not know (rule 587). A rollback to a
 build that does not know a curator's drafted answers is not supported while a
 `curator_draft` row is in `loom.learnings_queue`: set `curator_mode` to `off` in every
 namespace and delete those rows first
