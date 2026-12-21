@@ -191,7 +191,8 @@ async def find_embedding_stubs(
     #   (migration 173). A key the worker has filled keeps its stub version until a
     #   merge, so each holder is judged by its newest row before the LIMIT: one write
     #   queues thousands (an import, a restore), and the versions the worker filled are
-    #   newer than those it has not.
+    #   newer than those it has not. A stub row in another month's partition than its
+    #   key's newest row never merges with it, so that key stays a holder on every pass.
     # - A held row makes no key a holder. A hold rewrites the stub at version + 1
     #   (_carry_signals in the embedding worker): until a merge drops the earlier due
     #   row, that row puts its key in the key set and can set the floor, and the
