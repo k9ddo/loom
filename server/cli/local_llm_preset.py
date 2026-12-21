@@ -159,12 +159,45 @@ def updated(text: str, values: Mapping[str, str]) -> tuple[str, list[str]]:
     return bom + body, changed
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    port = parts.port
+    return scheme, parts.hostname or "", None if port == _DEFAULT_PORTS.get(scheme) else port
+
+
+class _WithinOrigin(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to the scheme, host and port of the request it answers, with
+    the request's credential, as the server's model client does (`server.clients._http`).
+    Another redirect is the answer, an error the probes read as no server there."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if _origin(newurl) != _origin(req.full_url):
+            return None
+        hop = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if hop is not None:
+            for name, value in req.unredirected_hdrs.items():
+                hop.add_unredirected_header(name, value)
+        return hop
+
+
 def _get_json(url: str) -> Any:
     """The JSON body of a GET to `url`. A `user:password@` in it goes as Basic auth, as
-    the server's httpx sends it, in a header a redirect does not carry: the standard
-    library would read it as part of the host, and put it in a proxy's CONNECT line.
-    Loopback goes direct, as install.sh's `curl --noproxy '*'`: a proxy cannot reach a
-    server on this machine."""
+    the server's httpx sends it, on each redirect within the same origin and to no other
+    address (`_WithinOrigin`): the standard library would read it as part of the host,
+    and put it in a proxy's CONNECT line. Loopback goes direct, as install.sh's `curl
+    --noproxy '*'`: a proxy cannot reach a server on this machine."""
     from server.core.hosts import is_loopback_host
 
     parts = urlsplit(url)
@@ -175,7 +208,9 @@ def _get_json(url: str) -> Any:
         basic = base64.b64encode(pair.encode()).decode()
         request.add_unredirected_header("Authorization", f"Basic {basic}")
     direct = is_loopback_host(parts.hostname or "")
-    handlers = [urllib.request.ProxyHandler({})] if direct else []
+    handlers: list[urllib.request.BaseHandler] = [_WithinOrigin()]
+    if direct:
+        handlers.append(urllib.request.ProxyHandler({}))
     with urllib.request.build_opener(*handlers).open(request, timeout=_PROBE_S) as answer:
         return json.load(answer)
 

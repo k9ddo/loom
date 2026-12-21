@@ -320,8 +320,8 @@ def test_the_sources_of_the_package_name_a_standard_library_opener_in_three_modu
     opener; `lite.py`, whose two calls go to the Lite server it started; and
     `local_llm_preset.py`, whose opener asks a model server whether it answers and which
     models it lists, past any proxy for a loopback address, as install.sh's `curl
-    --noproxy` does. A base URL's `user:password@` goes there in a header a redirect does
-    not carry."""
+    --noproxy` does. A base URL's `user:password@` goes there in a header, which it
+    sends again only on a redirect within the same origin, and it follows no other."""
     root = Path(server.cli.__file__).parent
     found = {}
     for path in sorted(root.rglob("*.py")):

@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from server.core import runtime_overrides as ro
+from server.core import settings_display
 from server.core import settings_overrides as so
 from server.core.errors import ValidationError, register_exception_handler
 from server.settings import settings
@@ -442,7 +443,7 @@ async def test_a_live_url_carries_no_credential(stored: dict, no_assistant: None
     ],
 )
 def test_a_url_is_starred_at_least_up_to_an_at_after_its_slashes(value: str, shown: str) -> None:
-    assert so._redacted(value) == shown
+    assert settings_display.redacted(value) == shown
 
 
 @pytest.mark.parametrize(
@@ -459,8 +460,8 @@ def test_redaction_takes_linear_time(unit: str, shown: str) -> None:
     def cost(size: int) -> float:
         count = size // len(unit)
         started = time.process_time()
-        assert so._redacted(unit * count) == shown * count
-        assert so._has_url_at(unit * count) == (shown != unit)
+        assert settings_display.redacted(unit * count) == shown * count
+        assert settings_display.has_url_at(unit * count) == (shown != unit)
         return time.process_time() - started
 
     assert_linear(cost, 25_000, 100_000, floor=0.05)

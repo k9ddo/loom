@@ -253,7 +253,8 @@ def ephemeral(
     option: "ollama" writes the local-LLM preset into the new directory, so that Lite's
     model jobs run on the Ollama of this machine, over a provider key in the
     environment. Lite exits instead (RuntimeError) while the environment sets
-    `LOOM_LLM_PROVIDER` to a provider other than `local`, or sets `LOOM_ENV_FILE`.
+    `LOOM_LLM_PROVIDER` to a provider other than `local` or to an empty value, or sets
+    `LOOM_ENV_FILE`.
     "off" leaves the preset out; None leaves it to `LOOM_LOCAL_MODELS` in the
     environment. The local embedding model stays in the directory every Lite shares
     (`LOOM_LOCAL_EMBEDDING_MODEL_DIR`, by default `~/.loom/models`), so only the first

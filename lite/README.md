@@ -183,9 +183,9 @@ with one in Lite's environment, it writes nothing and extraction runs on that pr
 A key only in `loom.env` also stops the write, though the server Lite starts does not
 choose its provider from it ([what to
 set](https://github.com/ClickHouse/loom/blob/main/docs/getting-started/models-and-keys.md#on-loom-lite)).
-A `LOOM_LLM_PROVIDER` that names a provider other than `local` in Lite's environment
-wins over `loom.env`, so it stops a `--local-llm ollama` start with exit 2, and
-`LOOM_LOCAL_MODELS=ollama` writes nothing and says to unset it, then start with the
+A `LOOM_LLM_PROVIDER` that names a provider other than `local`, or is empty, in Lite's
+environment wins over `loom.env`, so it stops a `--local-llm ollama` start with exit 2,
+and `LOOM_LOCAL_MODELS=ollama` writes nothing and says to unset it, then start with the
 option. A `LOOM_LLM_MODEL` there alone runs on the preset's provider: the option writes
 the preset and says that the model's variable wins over `loom.env`.
 

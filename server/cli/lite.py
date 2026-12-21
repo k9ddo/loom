@@ -44,6 +44,11 @@ from server.cli.up import _http_get_json, print_connect
 from server.core.document_formats import serves_documents
 from server.core.env_file import env_file_path
 from server.core.file_lock import lock_exclusive
+from server.core.llm_provider import (
+    DEFAULT_MODEL_BY_PROVIDER,
+    KEY_ENV_BY_PROVIDER,
+    resolve_llm_provider,
+)
 
 # Under the data directory: the root secret the server signs with and seals the keys
 # saved in the dashboard with (kept with the data it decrypts); the running server's
@@ -622,7 +627,6 @@ def _llm_chosen(settings: Any) -> bool:
     """Whether Lite's settings choose an LLM that the server Lite starts chooses as well: a
     provider or a model, or a provider's key in the environment. A key only in Lite's
     settings file is `_key_only_in_file`'s."""
-    from server.core.llm_provider import DEFAULT_MODEL_BY_PROVIDER
 
     if settings.llm_provider_source() != "nothing set":
         return True
@@ -637,8 +641,6 @@ def _key_only_in_file(settings: Any, env_file: str | None) -> tuple[str, str] | 
     keys, else None. The server Lite starts does not choose its provider from such a key,
     as the note from `_llm_kept` says."""
     from dotenv import dotenv_values
-
-    from server.core.llm_provider import KEY_ENV_BY_PROVIDER
 
     if settings.llm_provider_source() != "nothing set":
         return None
@@ -682,7 +684,6 @@ def _reads_as_preset(key: str, value: str) -> bool:
     count as the server resolves the pair: an empty provider is another LLM, while an
     empty model or `Local` is the preset's own. Any other key is validated as its settings
     field is, so `False` or `0` reads as false and `1800.0` as 1800."""
-    from server.core.llm_provider import resolve_llm_provider
     from server.settings import Settings
     from server.settings._live import coerce
 
@@ -705,7 +706,6 @@ def _llm_shadowing() -> list[str]:
     them to a provider other than the preset's `local`: the preset would not choose the
     server's provider. Empty otherwise; a model the local provider runs in place of the
     preset's is named by the write's warning (`_reads_as_preset`)."""
-    from server.core.llm_provider import resolve_llm_provider
 
     found = [hit for key in ("LOOM_LLM_PROVIDER", "LOOM_LLM_MODEL") if (hit := _environ(key))]
     pair = {**local_llm_preset.lite_preset(), **{name.upper(): value for name, value in found}}
@@ -803,7 +803,6 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
     """Set the preset's lines in `target` and keep every other line as it is, a symlink
     followed rather than replaced. Whether the file changed; None once a failure is
     said."""
-    from server.core.llm_provider import resolve_llm_provider
 
     path = target.resolve()
     # The file can hold keys, and on Windows a rewrite takes the access list of the
@@ -1273,13 +1272,13 @@ def _banner(settings: Any, url: str, health: dict[str, Any], *, ephemeral: bool 
 def _held_assistant(settings: Any, url: str) -> Any | None:
     """`settings` with Ask AI's live settings as the server at `url` holds them; None when
     the server does not say (a model change in progress answers 503). The server lists a
-    URL with its credential as `***` (`settings_overrides.shown`), so a held value equal to
+    URL with its credential as `***` (`settings_display.shown`), so a held value equal to
     this start's as the server lists it is taken as this start's own, credential included;
     a masked one that differs hides a credential this start does not know, and
     `_local_models` leaves it out."""
     import urllib.request
 
-    from server.core import settings_overrides
+    from server.core import settings_display
 
     held: dict[str, Any] = {}
     for prefix in ("assistant_", "local_llm_"):
@@ -1299,7 +1298,7 @@ def _held_assistant(settings: Any, url: str) -> Any | None:
             if isinstance(r, dict)
             and r.get("live")
             and r.get("name") in type(settings).model_fields
-            and r.get("value") != settings_overrides.shown(r["name"], getattr(settings, r["name"]))
+            and r.get("value") != settings_display.shown(r["name"], getattr(settings, r["name"]))
         }
     return settings.model_copy(update=held)
 
@@ -1312,7 +1311,7 @@ def _local_models(live: Any | None, health: dict[str, Any], url: str) -> list[st
     a restart in the server but not in this start's settings, so a line the server does not
     answer for (`live` None, for Ask AI's) is left out rather than name a server or model
     no longer used."""
-    from server.core import settings_overrides
+    from server.core import settings_display
 
     runs: list[tuple[str, str, str]] = []
     if live is not None and live.assistant_enabled and live.assistant_provider == "local":
@@ -1322,7 +1321,7 @@ def _local_models(live: Any | None, health: dict[str, Any], url: str) -> list[st
         runs.append(("The model jobs run", jobs, root))
     # A root still masked hides a credential this start does not know (`_held_assistant`):
     # probed with the mask, it would be refused, and the line would say no server answers.
-    runs = [run for run in runs if not settings_overrides.holds_masked_url(run[2])]
+    runs = [run for run in runs if not settings_display.holds_masked_url(run[2])]
     lines = [""] if runs else []
     listed: dict[str, set[str] | None] = {}
     for what, model, base_url in runs:

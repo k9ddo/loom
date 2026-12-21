@@ -312,7 +312,8 @@ def test_the_probe_sends_a_base_urls_credential_as_the_server_does() -> None:
     """Fails when a base URL's `user:password@` goes anywhere but a Basic Authorization
     header, as the server's httpx sends it: the standard library reads it as part of the
     host, so the banner would say nothing answers a gateway the server reaches, and a
-    proxy's CONNECT line would carry it. A redirect does not carry the header."""
+    proxy's CONNECT line would carry it. A redirect within the origin carries it, as the
+    server's client sends it there."""
     seen: list[tuple[str, str | None, str | None]] = []
 
     class Recorded(_ModelServer):
@@ -336,8 +337,35 @@ def test_the_probe_sends_a_base_urls_credential_as_the_server_does() -> None:
     assert seen == [
         ("GET /v1/models HTTP/1.1", host, f"Basic {basic}"),
         ("GET /gateway/v1/models HTTP/1.1", host, f"Basic {base64.b64encode(b'u:p').decode()}"),
-        ("GET /v1/models HTTP/1.1", host, None),
+        ("GET /v1/models HTTP/1.1", host, f"Basic {base64.b64encode(b'u:p').decode()}"),
     ]
+
+
+def test_the_probe_follows_no_redirect_to_another_address() -> None:
+    """The server's model client takes a redirect to another scheme, host or port as the
+    answer and sends nothing there: fails when the probe follows it, and says a model is
+    served that every server call misses."""
+    reached: list[str] = []
+
+    class Elsewhere(_ModelServer):
+        def do_GET(self) -> None:
+            reached.append(self.path)
+            super().do_GET()
+
+    with _serving(Elsewhere) as other:
+        target = f"http://127.0.0.1:{other.server_address[1]}/v1/models"
+
+        class Moved(_ModelServer):
+            def do_GET(self) -> None:
+                self.send_response(307)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        with _serving(Moved) as server:
+            root = f"http://u:p@127.0.0.1:{server.server_address[1]}/v1"
+            assert local_llm_preset.served_models(root) is None
+    assert reached == []
 
 
 def test_local_llm_ollama_writes_the_preset_owner_only(

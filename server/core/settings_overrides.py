@@ -15,7 +15,7 @@ stored (settings that refuse with no override at all judge none: each is taken a
 field takes it). Another LIVE field a validator settles from an override (a Vertex
 provider routes the assistant's model) is applied with it, stores nothing, and goes back
 with it. A listing, the audit and a refusal show a URL's text after its `//` as `***` at
-least up to its last `@` (`_SPANS`). A check judges the values in force in the process
+least up to its last `@` (`settings_display`). A check judges the values in force in the process
 that runs it: a `loom settings set` from a CLI started with another environment than the
 servers' is judged against the CLI's, and each server judges the stored set again when it
 adopts it.
@@ -23,9 +23,7 @@ adopts it.
 
 from __future__ import annotations
 
-import json
 import logging
-import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -35,6 +33,7 @@ from server.core import runtime_overrides as ro
 from server.core.errors import LoomServerError, ValidationError
 from server.core.governance_fields import UNREAD
 from server.core.repo_base import _CHClient
+from server.core.settings_display import has_url_at, holds_masked_url, redacted, shown
 from server.settings import Settings, settings
 from server.settings._env import is_secret_field
 from server.settings._live import coerce, is_live, to_json
@@ -57,38 +56,6 @@ _warned: set[tuple[str, str]] = set()
 _adopted = False
 # source -> the fields code outside this module set on `settings` (`register_source`).
 _assigned: dict[str, Callable[[], Iterable[str]]] = {}
-# A URL's userinfo may end at any `@` after its `//`: one span runs to the next whitespace (a
-# password may hold an unencoded `/`), the other to the next `/` (it may hold whitespace).
-# Each is masked up to its last `@` and a refusal counts an `@` in either, so a display hides
-# whatever a refusal catches, at times more than the userinfo. Each match consumes its span:
-# both passes are linear.
-_SPANS = (re.compile(r"(//)(\S*)"), re.compile(r"(//)([^/]*)"))
-
-
-# What a display puts in place of a URL's text after its `//`, up to its last `@`.
-_MASK = "***"
-
-
-def _masked(m: re.Match[str]) -> str:
-    slashes, span = m.group(1), m.group(2)
-    at = span.rfind("@")
-    return m.group(0) if at < 0 else f"{slashes}{_MASK}{span[at:]}"
-
-
-def holds_masked_url(value: Any) -> bool:
-    """Whether `value`, as `shown` gives it, hides a URL's text up to an `@`. No override
-    holds such an `@` (`check_field`), so the hidden text is a started-with value's."""
-    return f"{_MASK}@" in str(value)
-
-
-def _has_url_at(value: Any) -> bool:
-    """Whether a URL in `value` (its JSON text when not a string) holds an `@` after its
-    `//`, within either span `_SPANS` masks, masked as `***@` or not. Such an `@` may end
-    userinfo, though it need not (`http://host/v1?user=a@b`)."""
-    text = value if isinstance(value, str) else json.dumps(value, default=str)
-    return any("@" in m.group(2) for span in _SPANS for m in span.finditer(text))
-
-
 _LIVE = frozenset(n for n, f in Settings.model_fields.items() if is_live(f))
 
 
@@ -122,7 +89,7 @@ def check_field(name: str, value: Any) -> Any:
         raise ValidationError(
             f"{name} is read once at startup: set LOOM_{name.upper()} and restart instead"
         )
-    if _has_url_at(value):
+    if has_url_at(value):
         raise ValidationError(
             f"{name}: a live value is stored and audited, so no URL in it may hold an `@` "
             f"after its `//`: set LOOM_{name.upper()} in the environment instead"
@@ -130,23 +97,7 @@ def check_field(name: str, value: Any) -> Any:
     try:
         return coerce(Settings, name, value)
     except PydanticValidationError as e:
-        raise ValidationError(_redacted(f"{name}: {_rule(e)}, not {value!r}")) from e
-
-
-def _redacted(value: Any) -> Any:
-    """`value` with every URL in its text shown as `***` after its `//`, at least up to its
-    last `@` (`_SPANS`): a value from the environment may hold a credential, and a listing,
-    the audit and a refusal show it. The second span reads what the first left, so it can
-    mask past the `@` a refusal counts (`//a/b@c d@e/f` shows as `//***@e/f`)."""
-    if isinstance(value, str):
-        for span in _SPANS:
-            value = span.sub(_masked, value)
-        return value
-    if isinstance(value, list):
-        return [_redacted(v) for v in value]
-    if isinstance(value, dict):
-        return {k: _redacted(v) for k, v in value.items()}
-    return value
+        raise ValidationError(redacted(f"{name}: {_rule(e)}, not {value!r}")) from e
 
 
 def _whole(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -183,8 +134,8 @@ def _refusal(
     try:
         _whole(base)
     except PydanticValidationError as broken:
-        return ValidationError(_redacted(f"{name}: not judged, {_unheld(broken)}"))
-    return ValidationError(_redacted(f"{name}: {_rule(e)}, not {value!r}"))
+        return ValidationError(redacted(f"{name}: not judged, {_unheld(broken)}"))
+    return ValidationError(redacted(f"{name}: {_rule(e)}, not {value!r}"))
 
 
 def _unheld(e: PydanticValidationError) -> str:
@@ -240,9 +191,7 @@ async def change(
             matches = False
         if not matches:
             raise SettingMovedError(
-                _redacted(
-                    f"{name} is {previous!r}, not the expected {expected!r}; nothing changed"
-                ),
+                redacted(f"{name} is {previous!r}, not the expected {expected!r}; nothing changed"),
                 current=previous,
             )
     _judged(name, value, clear, snapshot)
@@ -354,7 +303,7 @@ def _together(
         if said not in _warned:
             _warned.add(said)
             log.warning(
-                "setting overrides taken as stored, not judged: %s", _redacted(_unheld(broken))
+                "setting overrides taken as stored, not judged: %s", redacted(_unheld(broken))
             )
         return dict(fields)
     taken: dict[str, Any] = {}
@@ -444,14 +393,6 @@ def _sources() -> dict[str, str]:
         else:
             out[name] = "default"
     return out
-
-
-def shown(name: str, value: Any) -> Any:
-    """JSON for the listing and the audit; a set secret shows only its length
-    (`Settings._mask`), a URL at least up to its last `@` as `***` (`_redacted`)."""
-    if is_secret_field(name):
-        return settings._mask(name, value)
-    return _redacted(to_json(Settings, name, value))
 
 
 def rows(*, prefix: str = "", changed: bool = False) -> list[dict[str, Any]]:
