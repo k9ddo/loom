@@ -530,9 +530,9 @@ traits once per model per process:
   reports become the model's reserve (twice the most seen, at most
   `LOOM_LLM_HIDDEN_REASONING_RESERVE_MAX`), added to every caller's cap. A reply that hit
   the cap with no visible text is re-sent once at the caller's cap plus that ceiling,
-  whatever reserve the cut request carried, so no request asks for more; a cut request
-  that already carried the whole ceiling is not re-sent, and so a re-send cut again, or a
-  retry of a failed re-send cut again, ends the call. A 400 that refuses a field or an
+  within the model's learned output limit, whatever reserve the cut request carried, so
+  no request asks for more; a cut request that already carried that much is not re-sent,
+  and so a re-send cut again, or a retry of a failed re-send cut again, ends the call. A 400 that refuses a field or an
   effort, or names the model's output limit, rebuilds the request at a first send's cap,
   the caller's cap plus the learned reserve, without the re-send's room, also when it
   answers a re-send, so a cut reply to it is re-sent under the same rule. When a cut

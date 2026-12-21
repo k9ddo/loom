@@ -116,8 +116,7 @@ async def achat(
                 },
                 hidden=_anthropic._thinking_tokens(data),
                 starved=starved,
-                # A thinking-starved reply carries thinking blocks: it showed reasoning.
-                reasoned=starved,
+                reasoned=any(b.get("type") == "thinking" for b in data.get("content") or []),
             )
 
         def cap_field(sent: dict[str, Any]) -> str | None:

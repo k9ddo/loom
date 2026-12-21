@@ -18,13 +18,14 @@ are learned from provider responses, once per model:
   word of it. Usage reports how many the model spent; the model's reserve is
   twice the most it has spent (at most `llm_hidden_reasoning_reserve_max`) and
   is added to every caller's cap (`output_cap`). A reply that hit the cap with no
-  visible text is re-sent once at the caller's cap plus the ceiling, whatever
-  reserve the cut request carried, unless that request already had as much
-  (`starved_cap`), so a re-send or a retry of one, cut again, is not sent again;
-  the ceiling bounds the re-send, and a reply bills only the tokens it used. A
-  re-send is negotiated as a first send is: a 400 to it that refuses a field or
-  effort, or names the output limit, rebuilds the request at a first send's cap,
-  and a cut reply to the rebuilt request is re-sent by the same rule.
+  visible text is re-sent once at the caller's cap plus the ceiling, within the
+  model's learned output limit, whatever reserve the cut request carried, unless
+  that request already had as much (`starved_cap`), so a re-send or a retry of
+  one, cut again, is not sent again; the ceiling bounds the re-send, and a reply
+  bills only the tokens it used. A re-send is negotiated as a first send is: a
+  400 to it that refuses a field or effort, or names the output limit, rebuilds
+  the request at a first send's cap, and a cut reply to the rebuilt request is
+  re-sent by the same rule.
   Every reply sets the reserve by its reasoning count. A cut reply that reports
   no count but showed reasoning (a block it opened with `<think>`, a reasoning
   field or item, thinking blocks) teaches the reserve a count of `STARVED_FLOOR`
