@@ -1,8 +1,9 @@
 """`loom authority switch`'s copies, from a live ClickHouse into a Postgres database of the
 test's own (`server/cli/authority_switch.py`): each column of a stored answer lands as
-`idempotency._pg_store` leaves a done one, the roles a replay checks included, and the
-Postgres store's replay reads it back (`_copy_idempotency`); each ended erasure of the
-ledger lands in the Postgres ledger's shape, completed or abandoned (`_copy_ledger`)."""
+`idempotency._pg_store` leaves a done one but plain, the roles a replay checks included,
+and once the first boot's seal ran over it the Postgres store's replay opens it with them
+(`_copy_idempotency`); each ended erasure of the ledger lands in the Postgres ledger's
+shape, completed or abandoned (`_copy_ledger`)."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from typing import Any
 import pytest
 
 from server.cli import authority_switch
-from server.core import idempotency, pg
+from server.core import content_keys, idempotency, pg
 from tests.integration._pg_database import own_database
 from tests.integration._resources import unique_org
 
@@ -79,6 +80,25 @@ async def test_the_switch_copies_every_column_of_a_stored_answer(ch: Any) -> Non
             rows = await conn.fetch(
                 "SELECT * FROM loom.idempotency WHERE org = $1 ORDER BY key_hash", org
             )
+            # The first boot under the Postgres authority seals the answers stored plain.
+            after = None
+            while True:
+                async with conn.transaction():
+                    _, after = await content_keys.seal_plain(
+                        conn, idempotency.ANSWERS, after, 1000, 32 << 20
+                    )
+                if after is None:
+                    break
+            sealed = {
+                r["key_hash"]: dict(r)
+                for r in await conn.fetch("SELECT * FROM loom.idempotency WHERE org = $1", org)
+            }
+            hits = {
+                key: await idempotency._done_hit(
+                    conn, idempotency.Scope(key=key, org=org, subject="human:ana"), row
+                )
+                for key, row in sealed.items()
+            }
         finally:
             await conn.close()
 
@@ -122,11 +142,15 @@ async def test_the_switch_copies_every_column_of_a_stored_answer(ch: Any) -> Non
             "handler_checks": None,
         },
     }
-    # The replay a retry gets checks the roles the handler was admitted at.
-    hit = idempotency._done_hit(got[f"{org}-checked"])
-    assert hit.handler_checks == {"ops": "reader", "notes": "writer"}
-    assert hit.row_namespace == "team"
-    assert idempotency._done_hit(got[f"{org}-plain"]).handler_checks == {}
+    # Sealed by the boot, the replay a retry gets opens the answer and checks the roles
+    # the handler was admitted at.
+    assert set(sealed[f"{org}-checked"]["response_body"]) == {"enc"}
+    checked, plain = hits[f"{org}-checked"], hits[f"{org}-plain"]
+    assert checked is not None and plain is not None
+    assert checked.body == {"id": "m-1", "version": 1}
+    assert checked.handler_checks == {"ops": "reader", "notes": "writer"}
+    assert checked.row_namespace == "team"
+    assert (plain.body, plain.handler_checks) == (None, {})
 
 
 async def test_the_switch_copies_each_ended_erasure_of_the_ledger(ch: Any) -> None:
