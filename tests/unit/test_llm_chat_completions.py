@@ -486,7 +486,7 @@ _NO_COUNT = {"prompt_tokens": 1, "completion_tokens": 100}
 
 
 @pytest.mark.parametrize(
-    ("cut", "room"),
+    ("reply", "room"),
     [
         (_content("<think>The user wants the facts. First, the", "length", _NO_COUNT), True),
         (
@@ -502,21 +502,41 @@ _NO_COUNT = {"prompt_tokens": 1, "completion_tokens": 100}
             True,
         ),
         (_content("\n\n  \n", "length", _NO_COUNT), False),
-        (None, False),
+        (
+            {
+                "choices": [
+                    {
+                        "message": {"content": "ok", "reasoning": "The user wants the facts."},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": _NO_COUNT,
+            },
+            False,
+        ),
+        (_OK, False),
     ],
-    ids=["cut-inside-the-block", "cut-in-a-reasoning-field", "cut-in-whitespace", "never-cut"],
+    ids=[
+        "cut-inside-the-block",
+        "cut-in-a-reasoning-field",
+        "cut-in-whitespace",
+        "answered-with-a-reasoning-field",
+        "never-cut",
+    ],
 )
 def test_a_model_cut_in_its_reasoning_with_no_count_carries_room_on_its_next_call(
-    monkeypatch, cut: dict | None, room: bool
+    monkeypatch, reply: dict, room: bool
 ) -> None:
     """A server that leaves reasoning in the content, or returns it in a field of its own,
     may report no reasoning tokens. A reply cut in that reasoning teaches the starved
     floor's reserve, so the model's next call goes out with twice the floor over its cap.
     A reply cut with no text and no reasoning to show, such as a run of whitespace, is
-    re-sent once but teaches nothing, and a model never cut keeps the bare cap."""
+    re-sent once but teaches nothing; a model never cut keeps the bare cap, also when its
+    answer comes with reasoning it showed."""
     from server.settings import settings
 
-    first = [_Resp(200, cut), _Resp(200, _OK)] if cut else [_Resp(200, _OK)]
+    cut = reply["choices"][0].get("finish_reason") == "length"
+    first = [_Resp(200, reply), _Resp(200, _OK)] if cut else [_Resp(200, reply)]
     sent, results = _complete_results(
         "a-thinking-model", monkeypatch, [*first, _Resp(200, _OK)], calls=2
     )
