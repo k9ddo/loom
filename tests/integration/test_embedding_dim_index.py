@@ -1,6 +1,6 @@
 """The embedding_dim index on memory_embeddings against a live ClickHouse: once the
-migration builds it for the parts a table already has, the embedding worker's stub
-read skips every granule whose rows all carry a vector, and a migrate run that times
+migration builds it for the parts a table already has, the embedding worker's scan for
+stubs skips every granule whose rows all carry a vector, and a migrate run that times
 out on the build leaves one mutation that the next run waits on. The stub read judges
 each key by its newest version before it takes a batch, so the stub versions of keys
 the worker has filled, which wait for a merge, take no slot, and past the primary
@@ -199,7 +199,7 @@ def _recorded(ch: Any, db: str) -> bool:
     return bool(rows[0][0])
 
 
-def test_the_stub_read_skips_granules_without_a_stub(
+def test_the_scan_for_stubs_skips_granules_without_a_stub(
     ch_client: Any, copy: tuple[str, dict[str, str], Path]
 ) -> None:
     db, env, mig_dir = copy

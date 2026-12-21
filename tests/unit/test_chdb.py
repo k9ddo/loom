@@ -974,7 +974,7 @@ def test_a_boot_copies_rows_a_rebuild_finds_in_the_old_layout(engine: Path, tmp_
 @_REAL_ENGINE
 def test_the_embedding_dim_index_is_built_for_the_parts_lite_already_has(engine: Path) -> None:
     """The migration's MATERIALIZE runs on the engine as the boot runs it, waited on in
-    system.mutations, and the stub read then skips the granules without a stub."""
+    system.mutations, and the scan for stubs then skips the granules without a stub."""
     from server.core.paths import MIGRATIONS_DIR
     from server.core.schema import migrate
 
