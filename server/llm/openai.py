@@ -170,27 +170,29 @@ def learn_from_refusal(wire: Wire, model: str, r: httpx.Response, payload: dict[
 
 def resend_starved(
     wire: Wire, model: str, cap: int, r: httpx.Response, payload: dict[str, Any]
-) -> bool:
-    """Whether `r` is a starved 400 (`traits.starved_error`) that `payload` now
-    re-sends: it is noted as a cut reply that showed reasoning (`traits.note_reply`),
-    and its cap is set by `traits.resend_room` from `cap`, the caller's own. False when
-    `payload` already had the room. The rule is in server/llm/traits.py."""
+) -> dict[str, Any] | None:
+    """The request to re-send when `r` is a starved 400 (`traits.starved_error`), noted
+    as a cut reply that showed reasoning (`traits.note_reply`): `payload` at
+    `traits.resend_payload`'s cap from `cap`, the caller's own. None for any other answer,
+    or when `payload` already had the room. The rule is in server/llm/traits.py."""
     cap_field = wire.cap_field(payload)
     body = _error_body(r)
     if cap_field is None or body is None or not traits.starved_error(body):
-        return False
+        return None
     traits.note_reply(model, 0, starved=True, reasoned=True)
-    return traits.resend_room(model, cap, payload, cap_field)
+    return traits.resend_payload(model, cap, payload, cap_field)
 
 
-def _resend_cut(wire: Wire, model: str, cap: int, reply: Reply, payload: dict[str, Any]) -> bool:
-    """Whether `reply`, the answer to `payload`, hit its cap with no visible text and
-    `payload` now re-sends it, its cap set by `traits.resend_room` from `cap`, the
-    caller's own. False when `payload` already had the room."""
+def _resend_cut(
+    wire: Wire, model: str, cap: int, reply: Reply, payload: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The request to re-send when `reply`, the answer to `payload`, hit its cap with no
+    visible text: `payload` at `traits.resend_payload`'s cap from `cap`, the caller's own.
+    None for any other reply, or when `payload` already had the room."""
     cap_field = wire.cap_field(payload)
     if cap_field is None or not reply.starved:
-        return False
-    return traits.resend_room(model, cap, payload, cap_field)
+        return None
+    return traits.resend_payload(model, cap, payload, cap_field)
 
 
 # The Responses API refuses a smaller `max_output_tokens`.
@@ -428,18 +430,22 @@ class OpenAILLMClient:
             with attempt:
                 gen.note_attempt()
                 r = await _post(client, url, headers, payload)
-                # Each answer but the last may be re-sent: a starved 400 or a cut reply with
-                # room, whose helper raises `payload`'s cap in place when it answers True,
-                # or a refusal, rebuilt. At most traits.MAX_RESENDS per attempt, of any kind.
+                # Each answer but the last may be re-sent (a starved 400 or a cut reply with
+                # room, a refusal rebuilt): at most traits.MAX_RESENDS per attempt, of any
+                # kind.
                 for _ in range(traits.MAX_RESENDS):
-                    if not resend_starved(wire, model, call.max_tokens, r, payload):
-                        if learn_from_refusal(wire, model, r, payload):
-                            # Without what it refused, at a first send's cap.
-                            payload = wire.payload(model, call)
-                        else:
-                            reply = self._read(url, r, billed)
-                            if not _resend_cut(wire, model, call.max_tokens, reply, payload):
-                                return reply
+                    again = resend_starved(wire, model, call.max_tokens, r, payload)
+                    if again is not None:
+                        payload = again
+                    elif learn_from_refusal(wire, model, r, payload):
+                        # Without what it refused, at a first send's cap.
+                        payload = wire.payload(model, call)
+                    else:
+                        reply = self._read(url, r, billed)
+                        again = _resend_cut(wire, model, call.max_tokens, reply, payload)
+                        if again is None:
+                            return reply
+                        payload = again
                     r = await _post(client, url, headers, payload)
                 return self._read(url, r, billed)
         raise RuntimeError("LLM retry loop exited without result")

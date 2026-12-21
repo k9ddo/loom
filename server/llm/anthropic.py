@@ -155,11 +155,15 @@ def _note(model: str, data: dict[str, Any]) -> None:
     )
 
 
-def _resend_cut(model: str, cap: int, data: dict[str, Any], payload: dict[str, Any]) -> bool:
-    """Whether `data`, the answer to `payload`, was thinking-starved and `payload` now
-    re-sends it, its `max_tokens` set by `traits.resend_room` from `cap`, the caller's own.
-    False when `payload` already had the room."""
-    return _thinking_starved(data) and traits.resend_room(model, cap, payload, "max_tokens")
+def _resend_cut(
+    model: str, cap: int, data: dict[str, Any], payload: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The request to re-send when `data`, the answer to `payload`, was thinking-starved:
+    `payload` at `traits.resend_payload`'s `max_tokens` from `cap`, the caller's own. None
+    for any other answer, or when `payload` already had the room."""
+    if not _thinking_starved(data):
+        return None
+    return traits.resend_payload(model, cap, payload, "max_tokens")
 
 
 def _payload(
@@ -369,16 +373,17 @@ class AnthropicLLMClient:
             with attempt:
                 gen.note_attempt()
                 r = await _post(client, self.model, key, payload, who)
-                # Each answer but the last may be re-sent: a refusal, rebuilt, or a
-                # thinking-starved reply with room, whose `_resend_cut` raises `payload`'s
-                # cap in place when it answers True. At most traits.MAX_RESENDS per attempt,
+                # Each answer but the last may be re-sent (a refusal rebuilt, a
+                # thinking-starved reply with room): at most traits.MAX_RESENDS per attempt,
                 # of any kind.
                 for _ in range(traits.MAX_RESENDS):
                     refused = _refusal(self.model, r, payload)
                     if refused is None:
                         data = self._read(r, payload, billed)
-                        if not _resend_cut(self.model, max_tokens, data, payload):
+                        again = _resend_cut(self.model, max_tokens, data, payload)
+                        if again is None:
                             return data
+                        payload = again
                     else:
                         if refused == _SCHEMA_REJECTED:
                             schema = None  # the directive still names it

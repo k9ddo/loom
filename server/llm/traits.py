@@ -199,15 +199,14 @@ def starved_cap(model: str, cap: int, sent: int) -> int | None:
     return room if room > sent else None
 
 
-def resend_room(model: str, cap: int, payload: dict[str, Any], field: str) -> bool:
-    """Whether a request cut at `payload[field]` is re-sent: True with that cap set to
-    `starved_cap`'s room from `cap`, the caller's own; False, `payload` unchanged, when
-    it already had that room."""
+def resend_payload(
+    model: str, cap: int, payload: dict[str, Any], field: str
+) -> dict[str, Any] | None:
+    """The request to re-send in place of `payload`, which was cut at `payload[field]`:
+    a copy with that cap set to `starved_cap`'s room from `cap`, the caller's own; None
+    when `payload` already had that room."""
     room = starved_cap(model, cap, int(payload[field]))
-    if room is None:
-        return False
-    payload[field] = room
-    return True
+    return None if room is None else {**payload, field: room}
 
 
 def _error_text(body: Any) -> tuple[str, str]:

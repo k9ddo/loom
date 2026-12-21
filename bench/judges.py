@@ -99,8 +99,8 @@ async def achat(
         def learn(model_name: str, resp: httpx.Response, sent: dict[str, Any]) -> bool:
             return _anthropic._refusal(model_name, resp, sent) is not None
 
-        def resend(resp: httpx.Response, sent: dict[str, Any]) -> bool:
-            return False  # the Messages API stops at the cap; it sends no starved 400
+        def resend(resp: httpx.Response, sent: dict[str, Any]) -> dict[str, Any] | None:
+            return None  # the Messages API stops at the cap; it sends no starved 400
 
         def read(data: dict[str, Any]) -> _Reply:
             blocks = data.get("content") or []
@@ -139,7 +139,7 @@ async def achat(
         def learn(model_name: str, resp: httpx.Response, sent: dict[str, Any]) -> bool:
             return _openai.learn_from_refusal(wire, model_name, resp, sent)
 
-        def resend(resp: httpx.Response, sent: dict[str, Any]) -> bool:
+        def resend(resp: httpx.Response, sent: dict[str, Any]) -> dict[str, Any] | None:
             return _openai.resend_starved(wire, model, max_tokens, resp, sent)
 
         def read(data: dict[str, Any]) -> _Reply:
@@ -170,20 +170,21 @@ async def achat(
 
     payload = build()
     r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-    # A starved 400 or a cut reply with room is re-sent with `payload`'s cap raised in
-    # place (`resend`, `traits.resend_room`); a refusal is rebuilt.
     for _ in range(traits.MAX_RESENDS):
-        if not resend(r, payload):
-            if learn(model, r, payload):
-                payload = build()
-            else:
-                reply = take(r)
-                field = cap_field(payload)
-                if not (
-                    reply.starved
-                    and field
-                    and traits.resend_room(model, max_tokens, payload, field)
-                ):
-                    return reply.text.strip()
+        if (again := resend(r, payload)) is not None:
+            payload = again
+        elif learn(model, r, payload):
+            payload = build()
+        else:
+            reply = take(r)
+            field = cap_field(payload)
+            again = (
+                traits.resend_payload(model, max_tokens, payload, field)
+                if reply.starved and field
+                else None
+            )
+            if again is None:
+                return reply.text.strip()
+            payload = again
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     return take(r).text.strip()

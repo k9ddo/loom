@@ -79,7 +79,7 @@ _CHAT_WIRE: Final = (
     "server.llm.openai:is_starved",
     "server.llm.traits:note_reply",
     "server.llm.traits:starved_cap",
-    "server.llm.traits:resend_room",
+    "server.llm.traits:resend_payload",
     "server.llm.traits:_reserve_max",
     "server.llm.traits:note_hidden",
 )

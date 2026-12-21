@@ -331,6 +331,8 @@ class CachedLLMClient:
             try:
                 from server.observability.cost_accumulator import llm_cost_usd
 
+                # An estimate: a re-sent call stores the tokens of all its requests, priced
+                # here as one request, whose rate may step up past a prompt-size tier.
                 usd = llm_cost_usd(self.model, tokens_in, tokens_out)
                 saved_usd += usd
                 self.saved_usd += usd
