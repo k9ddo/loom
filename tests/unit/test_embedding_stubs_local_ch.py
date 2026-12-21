@@ -1,7 +1,7 @@
 """The embedding stub read's two statements on `clickhouse local`, against the table as
 schema.sql defines it. With merges stopped, the stub versions of keys filled,
 tombstoned, poisoned, spent or held since wait beside older stubs that are due: each key
-is judged by its newest row before the batch's limit, so the due stubs come back, a held
+is judged by its newest row before the window's limit, so the due stubs come back, a held
 stub does not, and an older tombstoned row hides no newer live stub. The fakes elsewhere
 stand in for these reads; here they run (`tests/integration/test_embedding_dim_index.py`
 runs them on a live ClickHouse)."""
