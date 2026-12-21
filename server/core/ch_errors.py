@@ -40,6 +40,9 @@ TOO_MANY_BYTES_CODE = 307
 TIMEOUT_EXCEEDED_CODE = 159  # not a setting: ClickHouse's error code
 # The server, the user or the query ran out of memory (MEMORY_LIMIT_EXCEEDED).
 MEMORY_LIMIT_EXCEEDED_CODE = 241  # not a setting: ClickHouse's error code
+# UNFINISHED, which a mutation awaited with `mutations_sync` (or `lightweight_deletes_sync`)
+# raises when it failed on a part or some replicas have not applied it.
+UNFINISHED_CODE = 341  # not a setting: ClickHouse's error code
 # A function given a type it cannot read (ILLEGAL_TYPE_OF_ARGUMENT).
 ILLEGAL_TYPE_OF_ARGUMENT_CODE = 43
 
