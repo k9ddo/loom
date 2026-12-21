@@ -137,17 +137,68 @@ async def test_store_page_writes_a_namespace_scoped_json_blob_with_a_ttl() -> No
 
 
 @pytest.mark.asyncio
+async def test_a_page_is_kept_for_the_page_ttl_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page parked with no `ttl_s` is kept for `search_page_ttl_s`, read on the call."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "search_page_ttl_s", 90)
+    ch = _CH()
+    await sp.store_page(
+        ch,
+        org="o",
+        namespace="n",
+        agent="*",
+        user_id="-",
+        session_id="-",
+        run_id="-",
+        content=_encode(1, 2, [_hit("b", 0.8)]),
+    )
+    row = ch.inserts[0][1][0]
+    assert (row["expires_at"] - row["created_at"]).total_seconds() == 90
+    assert row["summary"] == "memory.search ranked tail"
+
+
+@pytest.mark.asyncio
 async def test_load_page_reads_by_namespace_and_rejects_foreign_shapes() -> None:
     good = _encode(1, 2, [_hit("b", 0.8)])
     ch = _CH(good)
-    payload = await sp.load_page(ch, org="o", namespace="n", blob_key="page/x")
+    payload = await sp.load_page(
+        ch, org="o", namespace="n", blob_key="page/x", version=sp.PAGE_VERSION, op="memory.search"
+    )
     assert payload and payload["candidates_total"] == 2
     sql, params = ch.queries[0]
     assert "expires_at > now()" in sql and params == {"org": "o", "ns": "n", "key": "page/x"}
-    assert await sp.load_page(_CH(None), org="o", namespace="n", blob_key="page/x") is None
-    assert await sp.load_page(_CH("not json"), org="o", namespace="n", blob_key="page/x") is None
     assert (
-        await sp.load_page(_CH(json.dumps({"v": 99})), org="o", namespace="n", blob_key="page/x")
+        await sp.load_page(
+            _CH(None),
+            org="o",
+            namespace="n",
+            blob_key="page/x",
+            version=sp.PAGE_VERSION,
+            op="memory.search",
+        )
+        is None
+    )
+    assert (
+        await sp.load_page(
+            _CH("not json"),
+            org="o",
+            namespace="n",
+            blob_key="page/x",
+            version=sp.PAGE_VERSION,
+            op="memory.search",
+        )
+        is None
+    )
+    assert (
+        await sp.load_page(
+            _CH(json.dumps({"v": 99})),
+            org="o",
+            namespace="n",
+            blob_key="page/x",
+            version=sp.PAGE_VERSION,
+            op="memory.search",
+        )
         is None
     )
 
@@ -156,12 +207,29 @@ async def test_load_page_reads_by_namespace_and_rejects_foreign_shapes() -> None
 async def test_previous_build_cannot_load_a_parked_governed_definition(monkeypatch) -> None:
     hit = _hit("definition/mrr", 0.9).model_copy(update={"governed": True})
     content = _encode(1, 2, [hit])
-    current = await sp.load_page(_CH(content), org="o", namespace="n", blob_key="page/x")
+    current = await sp.load_page(
+        _CH(content),
+        org="o",
+        namespace="n",
+        blob_key="page/x",
+        version=sp.PAGE_VERSION,
+        op="memory.search",
+    )
     assert current and current["hits"][0]["governed"] is True
 
     # The previous reader has the same loader and accepts only its format version.
     monkeypatch.setattr(sp, "PAGE_VERSION", 1)
-    assert await sp.load_page(_CH(content), org="o", namespace="n", blob_key="page/x") is None
+    assert (
+        await sp.load_page(
+            _CH(content),
+            org="o",
+            namespace="n",
+            blob_key="page/x",
+            version=sp.PAGE_VERSION,
+            op="memory.search",
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -531,7 +599,7 @@ def test_a_page_without_the_filter_has_no_reviewed_only_key() -> None:
 def test_stage_not_parked() -> None:
     hit = _hit("k", 0.9)
     hit.said_by, hit.stage = "assistant", "undecided"
-    parked = sp._parked(hit)
+    parked = sp.parked_row(hit)
     assert "said_by" not in parked and "stage" not in parked
     # a page reads them again from the tags and heads, as the first page did
     back = sp.unparked(parked)

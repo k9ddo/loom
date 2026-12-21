@@ -452,6 +452,33 @@ def test_a_page_ordered_by_date_names_its_cursor(
     assert result == (1, "more: --cursor c3\n", "")
 
 
+def test_an_answer_cut_to_its_reply_chars_names_the_page_that_reads_the_rest(
+    wired: Wire, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cut = {
+        "reason": "reply_budget",
+        "dropped": 4,
+        "next": {"op": SEARCH, "arguments": {"page": "page/abc@1", "query": "q"}},
+    }
+    answer = _answer(_hit(), truncated=True, cut=cut, next_cursor=None)
+    server, (code, out, _) = _search(wired, capsys, answer, "q", "--reply-chars", "4000")
+    assert code == 0 and _sent(server)["reply_chars"] == 4000
+    assert out.endswith("\nmore: --page page/abc@1\n")
+    server, _ = _search(
+        wired, capsys, _answer(_hit()), "q", "--reply-chars", "4000", "--page", "page/abc@1"
+    )
+    assert _sent(server) == {
+        "org": "acme",
+        "namespace": "team",
+        "query": "q",
+        "reply_chars": 4000,
+        "page": "page/abc@1",
+    }
+    # A page can hold no hit, every one withheld since, and still name the next one.
+    _, result = _search(wired, capsys, _answer(truncated=True, cut=cut), "q", "--page", "p")
+    assert result == (1, "more: --page page/abc@1\n", "")
+
+
 def test_skipped_namespaces_coverage_and_notes(
     wired: Wire, capsys: pytest.CaptureFixture[str]
 ) -> None:

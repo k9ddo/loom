@@ -14,6 +14,7 @@ adds nothing and never a claim.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from server.observability import degradations
@@ -48,11 +49,16 @@ def _refs(edges: list[dict[str, Any]], src_ref: str, rel: str, direction: str) -
     return out[:_MAX_REFS]
 
 
+def kind_of(row: Mapping[str, Any]) -> str:
+    """A live row's kind: `pr` or `issue`."""
+    return "pr" if row.get("is_pr") else "issue"
+
+
 def fact_of(row: dict[str, Any], edges: list[dict[str, Any]]) -> dict[str, Any]:
     """The compact QA fact for one live row. Only keys with a value."""
     ref = f"{row.get('repo') or ''}#{int(row.get('number') or 0)}"
     is_pr = bool(row.get("is_pr"))
-    fact: dict[str, Any] = {"kind": "pr" if is_pr else "issue"}
+    fact: dict[str, Any] = {"kind": kind_of(row)}
 
     def put(key: str, value: Any) -> None:
         if value in ("", None, [], 0, -1):
@@ -177,4 +183,4 @@ def tracker_fact_line(num: int, fact: dict[str, Any]) -> str:
     return f"[tracker] #{num}: " + "; ".join(parts) + "."
 
 
-__all__ = ["fact_of", "tracker_fact_line", "tracker_facts_for_numbers"]
+__all__ = ["fact_of", "kind_of", "tracker_fact_line", "tracker_facts_for_numbers"]

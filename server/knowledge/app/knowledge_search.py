@@ -25,9 +25,7 @@ from server.core.read_envelope import (
     Applied,
     Coverage,
     LegCoverage,
-    coverage_add_leg,
     fanout_leg,
-    finish_coverage,
     present_coverage,
 )
 from server.core.vectors.private_first import search_private_first
@@ -100,7 +98,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
 
     from server.embedding import Embedder
-    from server.knowledge.app.search import ChunkHit
+    from server.knowledge.app.search import ChunkHit, HybridSearchQuery
     from server.knowledge.app.search_legs import LegPools
     from server.knowledge.app.source_ranking import RankedHit
     from server.knowledge.app.source_search_passes import SearchPasses
@@ -176,37 +174,15 @@ class _SearchRenderer:
         top, next_cursor = _page(self.input, literal_first(noise_last(all_hits)), edge)
         if self.input.narrow_spans and top:
             await _narrow_spans(self.embedder, self.query_vec, top, proofs=proofs)
-        found: dict[Key, PageDocument] = {}
-        marked: hit_marks.ServedPage | None = None
-        rules: dict[str, ReviewRules] | None = None
-        if self.document_fields:
-            # The reads go to the stored addresses: a hit `fill` drops is not applied.
-            page = asyncio.gather(
-                _documented(self.input, top),
-                hit_marks.read(self.input.org, top, op="knowledge.search"),
-                hit_marks.reader_rules(self.input.org, top, op="knowledge.search"),
-            )
-            if option == "include":
-                # The page's archives, read beside its other reads.
-                (found, marked, rules), lmap = await asyncio.gather(
-                    page, lifecycle.read(self.input.org, top, reach)
-                )
-            else:
-                found, marked, rules = await page
-        if proofs is not None:
-            await proofs.check()
-        if marked is not None:
-            top = hit_marks.apply(top, found, marked, order=self.input.order, rules=rules)
-            hit_marks.note_lowered(top)
-        else:
-            for hit in top:
-                # Publication checks establish access to this revision, independent of
-                # factual review.
-                hit.use_guidance = document_guidance(hit.source_class, hit._source_state)
-        if self.document_fields:
-            if lmap is not None:
-                lifecycle.label(top, lmap)
-            hit_evidence.fill(top, found, lmap)
+        top = await dressed_hits(
+            self.input,
+            top,
+            documents=self.document_fields,
+            lmap=lmap,
+            read_lifecycles=option == "include",
+            proofs=proofs,
+            keep_order=self.input.order != "relevance",
+        )
         missed = _missed(
             self.input, top, skipped=bool(self.skipped), dropped=bool(dropped or archived)
         )
@@ -290,6 +266,60 @@ class _SearchRenderer:
                 reranked=bool(reranked_by),
             )
         return all_hits, reranked_by, archived, applied
+
+
+async def dressed_hits(
+    input: KnowledgeSearchInput,
+    top: list[_SearchHit],
+    *,
+    documents: bool,
+    lmap: lifecycle_domain.LifecycleMap | None,
+    read_lifecycles: bool,
+    proofs: SearchProofs | None,
+    keep_order: bool,
+) -> list[_SearchHit]:
+    """The hits of a page as a search serves them. With `documents`, each gets its
+    document's fields, its code marks and their note, its lifecycle and its evidence,
+    from reads of its stored address: the lifecycles `lmap` a ranking already read (None
+    when that read failed), or with `read_lifecycles` those read here beside the others;
+    without `documents`, its use guidance alone. With `keep_order` every hit keeps its
+    place; without, a hit an open mark ranks lower moves below its fresh peers, as in a
+    relevance order. `proofs`, the publication check of a page of mirrored copies, is
+    rechecked once the reads end."""
+    found: dict[Key, PageDocument] = {}
+    marked: hit_marks.ServedPage | None = None
+    rules: dict[str, ReviewRules] | None = None
+    if documents:
+        # The reads go to the stored addresses: a hit `fill` drops is not applied.
+        page = asyncio.gather(
+            _documented(input, top),
+            hit_marks.read(input.org, top, op="knowledge.search"),
+            hit_marks.reader_rules(input.org, top, op="knowledge.search"),
+        )
+        if read_lifecycles:
+            # The page's archives, read beside its other reads.
+            (found, marked, rules), lmap = await asyncio.gather(
+                page, lifecycle.read(input.org, top, reach_of(input.org))
+            )
+        else:
+            found, marked, rules = await page
+    if proofs is not None:
+        await proofs.check()
+    if marked is not None:
+        # `apply` moves a lowered hit in relevance order alone.
+        order = "recent" if keep_order else "relevance"
+        top = hit_marks.apply(top, found, marked, order=order, rules=rules)
+        hit_marks.note_lowered(top)
+    else:
+        for hit in top:
+            # Publication checks establish access to this revision, independent of
+            # factual review.
+            hit.use_guidance = document_guidance(hit.source_class, hit._source_state)
+    if documents:
+        if lmap is not None:
+            lifecycle.label(top, lmap)
+        hit_evidence.fill(top, found, lmap)
+    return top
 
 
 def knowledge_leg(
@@ -507,25 +537,46 @@ class SearchRequest:
 async def handle_knowledge_search(input: KnowledgeSearchInput) -> KnowledgeSearchOutput:
     if input.include_hidden:  # before any read
         document_rules.require_person("include_hidden")
-    if input.page.strip():
-        return _page_expired(input)
     # Under the Postgres authority every ClickHouse read below counts on one of the org's
     # scan slots, as a memory search's do.
     with scan_slots.counting(input.org):
+        if input.page.strip():
+            return await _parked_page(input)
         return await _knowledge_search(input)
 
 
-def _page_expired(input: KnowledgeSearchInput) -> KnowledgeSearchOutput:
-    """The answer to a `page`: no knowledge search parks one, so every handle is unknown
-    and answers no hits with `page_expired`, before any read."""
-    cov = Coverage(complete=True, summary="")
-    coverage_add_leg(cov, LegCoverage(leg="knowledge", state="searched", hits=0))
-    return KnowledgeSearchOutput(
-        results=[],
+async def _parked_page(input: KnowledgeSearchInput) -> KnowledgeSearchOutput:
+    """The page `input.page` names of the hits a reply budget cut from an earlier search:
+    each read again by its key under the caller's current access, in parked order, those
+    that fail counted `changed_since_page`. No search runs. A handle that is unknown,
+    expired, of another op or parked for another principal answers no hits with
+    `page_expired`."""
+    # Imported here: `parked` reads documents through `parked_reads`, which imports this
+    # module.
+    from server.knowledge.app import parked_reads
+    from server.memory.app.loom_search import parked
+
+    found = await parked.read_page("knowledge.search", input.org, input.namespace, input.page)
+    answer = await parked.serve_page(op="knowledge.search", found=found)
+    if answer is None:
+        return KnowledgeSearchOutput(
+            results=[],
+            embedding_model=get_embedder().model_name,
+            coverage=parked.expired_coverage("knowledge", view=input.coverage),
+            abstain_code="page_expired",
+        )
+    hits = answer.hits("knowledge")
+    coverage = parked.page_coverage(answer, view=input.coverage)
+    metrics.record_coverage("knowledge.search", coverage)
+    output = KnowledgeSearchOutput(
+        results=hits,
+        code_note=parked_reads.served_note(hits),
         embedding_model=get_embedder().model_name,
-        coverage=finish_coverage(cov, empty=True, view=input.coverage),
-        abstain_code="page_expired",
+        coverage=coverage,
+        applied=answer.applied,
     )
+    output._parked_page = answer.parked_page()
+    return output
 
 
 async def _knowledge_search(input: KnowledgeSearchInput) -> KnowledgeSearchOutput:
@@ -1193,6 +1244,45 @@ def default_vector_leg_rows(org: str, namespace: str) -> int:
     return fused_rows(page_rows(asked, _rerank_pool(_rerank_endpoint(asked))))
 
 
+def scoped_query(
+    input: KnowledgeSearchInput,
+    namespaces: Sequence[str],
+    *,
+    model: str,
+    query_vec: list[float],
+    top_k: int,
+    words: list[str],
+    **legs: Any,
+) -> HybridSearchQuery:
+    """The query a search of `input` over `namespaces` reads with: its scope and every
+    filter it asks for, `words` being the query's words (`bm25.tokenize`), and the legs'
+    inputs `legs`."""
+    from server.knowledge.app.search import HybridSearchQuery
+
+    return HybridSearchQuery(
+        org=input.org,
+        namespaces=tuple(namespaces),
+        embedding_model=model,
+        query_vec=query_vec,
+        top_k=top_k,
+        tags=list(input.tags or []),
+        tags_every=input.tags_every,
+        exclude_tags=list(input.exclude_tags),
+        since_seconds=input.since_seconds,
+        dated=date_range(input.since, input.until),
+        uri_prefixes=list(input.uri_prefix or []),
+        session_ids=list(input.session_ids),
+        source_classes=list(input.source_classes),
+        formats=list(input.formats),
+        block_types=list(input.block_types),
+        every_token=words if input.match == "all" else [],
+        docset=docset_of(input),
+        brute_force=input.brute_force,
+        include_hidden=input.include_hidden,
+        **legs,
+    )
+
+
 def _namespaces_search(
     input: KnowledgeSearchInput,
     embedder: Embedder,
@@ -1216,7 +1306,6 @@ def _namespaces_search(
     stopped."""
     from server.knowledge.app import bm25 as knowledge_bm25
     from server.knowledge.app import pg_serving
-    from server.knowledge.app.search import HybridSearchQuery
     from server.knowledge.app.search_legs import collect
     from server.knowledge.domain.exact_keys import query_keys
 
@@ -1227,34 +1316,20 @@ def _namespaces_search(
 
     page_k = page_rows(input, pool)
     recent = input.order == "recent"
-    dated = date_range(input.since, input.until)
 
     async def _ranked(namespaces: list[str], top_k: int) -> LegPools:
-        base = HybridSearchQuery(
-            org=input.org,
-            namespaces=tuple(namespaces),
-            embedding_model=embedder.model_name,
+        base = scoped_query(
+            input,
+            namespaces,
+            model=embedder.model_name,
             query_vec=query_vec,
             top_k=top_k,
-            tags=list(input.tags or []),
-            tags_every=input.tags_every,
-            exclude_tags=list(input.exclude_tags),
-            since_seconds=input.since_seconds,
-            dated=dated,
-            uri_prefixes=list(input.uri_prefix or []),
-            session_ids=list(input.session_ids),
-            source_classes=list(input.source_classes),
-            formats=list(input.formats),
-            block_types=list(input.block_types),
-            every_token=words if input.match == "all" else [],
-            docset=docset_of(input),
+            words=words,
             literals=literals,
             tokens=tokens,
             keys=keys,
             recent=recent,
             after=after if recent else None,
-            brute_force=input.brute_force,
-            include_hidden=input.include_hidden,
         )
         return await collect(
             base,
@@ -1394,15 +1469,32 @@ def _as_search_hits(
 ) -> list[_SearchHit]:
     """The hits the legs ranked as a search serves them, each with its ref and how it
     matched: also `literal` when the request's literal string held for every hit."""
+    # Imported here: `parked` reads documents through `parked_reads`, which imports this
+    # module.
+    from server.memory.app.loom_search import parked
+
     also = ("literal",) if literal else ()
+    noting = parked.noting()
     all_hits: list[_SearchHit] = []
     for ns, hits in results_per_ns:
         for h in hits:
             # The revision this search read, for a receipt of a hit the answer keeps.
             note_document(ns, h.source_uri, revision=h.revision, doc_version=h.doc_version)
+            ref = hit_ref(ns, h.source_uri, h.chunk_idx, h.doc_version)
+            matched_by = ordered_matches((*h.matched, *also))
+            if noting:
+                # Where a cut parks the hit: its key, and a mirrored copy's stored row,
+                # which its dump leaves out.
+                parked.note(
+                    "knowledge",
+                    ref,
+                    parked.chunk_ref(
+                        ns, h.source_uri, h.chunk_idx, h.doc_version, h.revision, h.stored_at
+                    ),
+                )
             hit = _SearchHit(
-                ref=hit_ref(ns, h.source_uri, h.chunk_idx, h.doc_version),
-                matched_by=ordered_matches((*h.matched, *also)),
+                ref=ref,
+                matched_by=matched_by,
                 source_uri=h.source_uri,
                 chunk_idx=h.chunk_idx,
                 content=h.content,

@@ -14,6 +14,7 @@ import {
   refSymbols,
   registerOntologyTerm,
   type OntologyEntry,
+  type OntologyRef,
 } from "../api/structure";
 import { confirmAction } from "../components/ConfirmDialog";
 import { toast } from "../components/Toast";
@@ -552,6 +553,86 @@ describe("TermDialog", () => {
       await waitFor(() => expect(registerOntologyTerm).toHaveBeenCalledTimes(1));
       expect(sent()).toMatchObject({ usage_notes: "Billing owns it." });
       expect(sent()).not.toHaveProperty("code_refs");
+    });
+
+    /** `withRefs(n)` whose ref `i` (from 0) is in `state`, the others current. */
+    const flagged = (n: number, i: number, state: Partial<OntologyRef>) => {
+      const e = withRefs(n);
+      const refs = e.code_refs.map(
+        (shown, j): OntologyRef => ({
+          ref: shown,
+          declared: e.code_refs_declared[j],
+          state: "current",
+          now: "",
+          change: "",
+          commit: "3f2a9c1e0b7d55aa11bb22cc33dd44ee55ff6677",
+          signature_before: "",
+          signature_now: "",
+          members_before: [],
+          members_now: [],
+          confirmed_by: "",
+          confirmed_at: null,
+          confirmed_note: "",
+          ...(j === i ? state : {}),
+        }),
+      );
+      return { ...e, refs, possibly_stale: true };
+    };
+
+    it("says on a changed ref's field that a save keeps its flag, until the ref is typed over", async () => {
+      open(flagged(2, 0, { state: "changed", change: "signature" }));
+      const words = "Changed · signature change. Saving keeps this flag; after saving, use Still accurate to clear it.";
+      expect(refField(1)).toHaveAccessibleDescription(words);
+      expect(refField(2)).not.toHaveAccessibleDescription(words);
+      await userEvent.type(refField(1), "x");
+      expect(screen.queryByText(words)).toBeNull();
+    });
+
+    it("moves a renamed ref to where its code is now, sent in its id form, the focus kept on its field", async () => {
+      open(flagged(1, 0, { state: "renamed", now: "acme/app:src/bill.py#Bill" }));
+      expect(refField(1)).toHaveAccessibleDescription("Renamed: its code is now acme/app:src/bill.py#Bill.");
+      await userEvent.click(screen.getByRole("button", { name: "Use new location for code ref 1" }));
+      expect(refField(1)).toHaveValue("acme/app:src/bill.py#Bill");
+      expect(refField(1)).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Use new location for code ref 1" })).toBeNull();
+      await save();
+      await waitFor(() => expect(registerOntologyTerm).toHaveBeenCalledTimes(1));
+      expect(sent()).toMatchObject({ code_refs: ["0a1b2c3d4e:src/bill.py#Bill"] });
+    });
+
+    // Fails if a save is let through that the server refuses for the removed code: the
+    // person is told which ref to fix before saving.
+    it("holds Save while a ref's code was removed, until that ref is removed", async () => {
+      open(flagged(2, 1, { state: "missing" }));
+      const words = "Remove or replace code ref 2; its code was removed.";
+      expect(refField(2)).toHaveAccessibleDescription(words);
+      const button = screen.getByRole("button", { name: "Save" });
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveAccessibleDescription(words);
+      await save();
+      expect(registerOntologyTerm).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: "Remove code ref 2" }));
+      expect(screen.getByRole("button", { name: "Save" })).not.toHaveAttribute("aria-disabled");
+      await save();
+      await waitFor(() => expect(registerOntologyTerm).toHaveBeenCalledTimes(1));
+      expect(sent()).toMatchObject({ code_refs: ["0a1b2c3d4e:src/f0.py"] });
+    });
+
+    it("saves a term with a removed ref's code when its refs could not all be read, since none can change", async () => {
+      open({ ...flagged(2, 1, { state: "missing" }), code_refs_unread: true });
+      await userEvent.type(screen.getByLabelText("Usage notes"), "x");
+      await save();
+      await waitFor(() => expect(registerOntologyTerm).toHaveBeenCalledTimes(1));
+    });
+
+    it("says a save that leaves the term possibly stale how to clear it, and hands the term back", async () => {
+      const stored = flagged(1, 0, { state: "changed", change: "members" });
+      vi.mocked(registerOntologyTerm).mockResolvedValueOnce({ registered: true, entry: stored });
+      const { onSaved } = open(stored);
+      await userEvent.type(screen.getByLabelText("Usage notes"), "x");
+      await save();
+      await waitFor(() => expect(onSaved).toHaveBeenCalledExactlyOnceWith(stored));
+      expect(toast).toHaveBeenCalledWith("Saved Customer. Still possibly stale: confirm it with Still accurate.", "ok");
     });
 
     it("suggests a repository, a path and a symbol, picked with the arrows and Enter", async () => {

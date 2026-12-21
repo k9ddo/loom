@@ -836,6 +836,9 @@ def test_a_registered_provider_adds_its_cards_in_namespace_and_name_order(
                 )
             ]
 
+        async def index_lines(self, org: str, namespace: str) -> list[catalog.IndexLine]:
+            return []
+
     monkeypatch.setattr(catalog, "_providers", [])
     catalog.register_provider(_Sets())
     assert [(c.type, c.name) for c in _ask().sources] == [

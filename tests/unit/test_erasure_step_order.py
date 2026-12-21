@@ -238,6 +238,14 @@ def _release_erased(namespaces: int) -> tuple[str, tuple[tuple[str, str], ...]]:
     return ("legal_holds.release_erased", (*lease * namespaces, (D, "loom.legal_holds")))
 
 
+def _catalog_index(namespaces: int) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """The catalogue lines deleted under every erased namespace's index lease, each taken
+    first and released last."""
+    return _usage_events(
+        "knowledge_catalog_index.delete", (D, "loom.knowledge_catalog_index"), namespaces
+    )
+
+
 def _push_delete(namespaces: int) -> tuple[str, tuple[tuple[str, str], ...]]:
     return (
         "knowledge_source_push.delete",
@@ -381,6 +389,7 @@ NS_TRACE: list[tuple[str, tuple[tuple[str, str], ...]]] = [
             (L, "loom.code_hook_events"),
         ),
     ),
+    ("live_handles.delete", ((L, "loom.live_handles"),)),
     ("search_misses.delete", ((D, "loom.search_misses"),)),
     ("knowledge_gaps.delete", ((D, "loom.knowledge_gaps"),)),
     (
@@ -725,6 +734,7 @@ USER_TRACE: list[tuple[str, tuple[tuple[str, str], ...]]] = [
             (L, "loom.code_hook_events"),
         ),
     ),
+    ("live_handles.delete", ((L, "loom.live_handles"),)),
     ("search_misses.delete", ((D, "loom.knowledge_gaps"), (D, "loom.search_misses"))),
     (
         "knowledge_reports.delete",
@@ -801,14 +811,16 @@ def _with_tail(
 def _claims(
     trace: list[tuple[str, tuple[tuple[str, str], ...]]], namespaces: int
 ) -> list[tuple[str, tuple[tuple[str, str], ...]]]:
-    """`trace` with the usage events' delete under one claim per erased namespace, and the
-    legal holds' marks under one lease per erased namespace."""
+    """`trace` with the usage events' delete under one claim per erased namespace, the
+    legal holds' marks under one lease per erased namespace, and the catalogue lines'
+    delete under one index lease per erased namespace, after the source stats'."""
     step = "memory_usage_events.delete"
     usage = _usage_events(step, (D, "loom.memory_usage_events"), namespaces)
     holds = _release_erased(namespaces)
-    return [
-        usage if name == step else holds if name == holds[0] else (name, w) for name, w in trace
-    ]
+    out = [usage if name == step else holds if name == holds[0] else (name, w) for name, w in trace]
+    stats = next(i for i, (name, _) in enumerate(out) if name == "knowledge_source_stats.delete")
+    out.insert(stats + 1, _catalog_index(namespaces))
+    return out
 
 
 async def test_user_saga_trace(run: Any) -> None:

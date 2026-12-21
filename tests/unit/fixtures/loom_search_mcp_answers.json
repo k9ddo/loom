@@ -5,7 +5,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'where do I go': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'where do I go': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -60,7 +60,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -130,6 +143,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -142,7 +156,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'where do I go': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nReading rule: as given at this session's first search \u2014 the fact row or CURRENT FACTS line beats a digest, trust the most recent, cite each claim with its [memory_key].\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'where do I go': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nReading rule: as given at this session's first search \u2014 the fact row or CURRENT FACTS line beats a digest, trust the most recent, cite each claim with its [memory_key].\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -197,7 +211,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -267,6 +294,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -281,7 +309,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'where do I go': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'where do I go': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -336,7 +364,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -406,6 +447,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -420,7 +462,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'where do I go': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\nWhy each was served:\n  [fav_place] why: fact hit from namespace alice; similarity=0.58; rank_score=0.55; mode=semantic, foreign+1.00, semantic+0.58, reinforcement-0.03\n  [chunk:c955:0] why: chunk hit, semantic+0.41, token_density+0.04\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'where do I go': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\nWhy each was served:\n  [fav_place] why: fact hit from namespace alice; similarity=0.58; rank_score=0.55; mode=semantic, foreign+1.00, semantic+0.58, reinforcement-0.03\n  [chunk:c955:0] why: chunk hit, semantic+0.41, token_density+0.04\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -477,7 +519,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -547,6 +602,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -561,7 +617,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'q': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze]\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'q': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze]\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -618,7 +674,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -686,6 +755,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -700,7 +770,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'q': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'q': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -755,7 +825,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -839,7 +922,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'q': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, documents, the profile, conversations.\nloom_search 'q': 2 memory, 1 profile, 1 knowledge, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -894,7 +977,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -980,7 +1076,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, documents, the profile, conversations, issues and releases. Trimmed by request options: 3 held back by a leading answer.\ntracker record (qa-acme): this looks ALREADY REPORTED \u2014 the same defect (1):\n  - #101 Crash in merge https://x/101\n\nloom_search 'crash in merge': 2 memory, 1 profile, 1 knowledge, 2 conversation hits. Withheld 2 memory, 1 conversations hit(s): the tracker verdict answers (explain=true shows them).\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, documents, the profile, conversations, issues and releases. Trimmed by request options: 3 held back by a leading answer.\ntracker record (qa-acme): this looks ALREADY REPORTED \u2014 the same defect (1):\n  - #101 Crash in merge https://x/101\n\nloom_search 'crash in merge': 2 memory, 1 profile, 1 knowledge, 2 conversation hits. Withheld 2 memory, 1 conversations hit(s): the tracker verdict answers (explain=true shows them).\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nKnowledge hits: cite a hit by its link when it has one, else by its [source_uri].\n  - [loom://runbooks/freeze] The freeze starts two days before the cut.\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -1064,7 +1160,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -1134,6 +1243,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1218,6 +1328,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1232,7 +1343,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, the profile. Not searched: documents (unavailable), conversations (unavailable). An empty result is not evidence of absence.\nloom_search 'q': 2 memory, 1 profile hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)"
+      "text": "Searched memory, the profile. Not searched: documents (unavailable), conversations (unavailable). An empty result is not evidence of absence.\nloom_search 'q': 2 memory, 1 profile hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)"
      }
     ],
     "isError": false,
@@ -1289,7 +1400,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -1335,6 +1459,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1404,7 +1529,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -1474,6 +1612,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1626,6 +1765,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1778,6 +1918,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",
@@ -1792,7 +1933,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory.\nloom_search 'q': 2 memory hits.\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)"
+      "text": "Searched memory.\nloom_search 'q': 2 memory hits.\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)"
      }
     ],
     "isError": false,
@@ -1832,7 +1973,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -1883,7 +2037,7 @@
     "content": [
      {
       "type": "text",
-      "text": "Searched memory, the profile, conversations. Not searched: documents (cut off: ran out of time). An empty result is not evidence of absence.\nloom_search 'q': 2 memory, 1 profile, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; next_page serves the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
+      "text": "Searched memory, the profile, conversations. Not searched: documents (cut off: ran out of time). An empty result is not evidence of absence.\nloom_search 'q': 2 memory, 1 profile, 2 conversation hits.\n\nProfile hits:\n  - [home_city] (ns=alice) Lives in Berlin\n\nHow to read the memories below: You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below. You answer a question using ONLY the stored memories provided below.\n\nMemory hits (2 of 38; memory.cut.next reads the rest):\n[2026-09-18 18:42] [fav_place] (semantic) \"mountain\" (#fav_place)\n\nPast-session turns (quotes, not current facts; a memory, when shown, is the current answer). Read around one: loom_op {\"op\": \"conversation.get\", \"arguments\": {\"ref\": \"session:ID#N\", \"window\": 3}}. No said= means the session's user wrote it; no by= means the session is yours.\n  - [session:4ab6#3 2026-07-14 \"Where to go\"] which location are you on?\n  - [session:9c01#1 2026-07-15 said=assistant by=bob ns=team] the other thread\n  More turns: loom_op {\"op\": \"conversation.search\", \"arguments\": {\"query\": \"<words>\", \"phrase\": \"<exact text>\", \"since\": \"YYYY-MM-DD\"}}"
      }
     ],
     "isError": false,
@@ -1939,7 +2093,20 @@
       "namespaces_searched": [
        "alice"
       ],
-      "next_page": "page/e533e035bf78456a6d5d@0",
+      "cut": {
+       "reason": "limit",
+       "next": {
+        "tool": "loom_search",
+        "arguments": {
+         "page": "page/e533e035bf78456a6d5d@0",
+         "query": "where do I go",
+         "namespace": "alice",
+         "sections": [
+          "memory"
+         ]
+        }
+       }
+      },
       "abstain": false,
       "retrieval_confidence": 0.597,
       "retrieval_risk": "medium"
@@ -2002,6 +2169,7 @@
     "since": null,
     "until": null,
     "sections": [
+     "catalog",
      "conversations",
      "knowledge",
      "memory",

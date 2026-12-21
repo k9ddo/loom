@@ -158,8 +158,9 @@ hash is refused instead of overwriting.
 
 2. **Search once per question.** Over MCP, `loom_search` covers memory, profile, knowledge and
    conversations in one call. In the SDK, use `agent.memory.search(query)`, or
-   `agent.memory.ask(question)` for a cited answer. Page with `next_page` only when the answer
-   needs more rows (a list, a count).
+   `agent.memory.ask(question)` for a cited answer. Read more rows only when the answer
+   needs them (a list, a count): over MCP, send the `memory.cut.next` call `loom_search`
+   names as it is; in the SDK, search with `paging=True` and pass `next_page` as `page`.
 3. **Treat an abstain as an answer.** `abstain: true` means nothing cleared the similarity
    gates; reply "not in memory", not with the nearest weak hit. `abstain_code` names the gate
    ([abstain codes](../features/memory/search-and-ask.md)). While `pending_extraction` is above

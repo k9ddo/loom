@@ -1838,6 +1838,17 @@
           "type": "string",
           "description": "CSV path prefixes of the scalar entry that are indexed; everything else is skipped. Empty = the whole tree (the ingest denylist still applies)."
         },
+        "code_paths_apply_enabled": {
+          "default": false,
+          "type": "boolean",
+          "description": "Take the index another Loom instance ships for an entry whose `indexer` is `external` (code.paths_ingest). Off: the operation refuses every part."
+        },
+        "code_paths_org_waiting_max_bytes": {
+          "default": 4294967296,
+          "minimum": 1,
+          "type": "integer",
+          "description": "A new shipment of an org starts only while the stored parts of its shipments that wait to be applied, with the new one's first part, hold at most this many bytes; past it the start is refused with a retry. A started shipment takes all its parts whatever this is, up to 64 GiB."
+        },
         "code_pr_backfill_months": {
           "default": 12,
           "type": "integer",
@@ -4893,6 +4904,19 @@
           "type": "number",
           "description": "Seconds a live result may be served from a process's cache at most; an operation's cache time and the registration's permission lag only shorten it. 0 caches nothing, and each identical read calls the source itself."
         },
+        "live_handle_max_bytes_per_org": {
+          "default": 1073741824,
+          "minimum": 1048576,
+          "type": "integer",
+          "description": "Most bytes of row JSON one organization's unexpired live handles hold; past it, a cut call stores no handle and answers its cut with no next."
+        },
+        "live_handle_ttl_s": {
+          "default": 900,
+          "maximum": 86400,
+          "minimum": 60,
+          "type": "integer",
+          "description": "Seconds the stored rest of a live result cut to its reply budget can be paged; a request may ask for less with handle_ttl_s, whose wire bound is this maximum."
+        },
         "live_leg_min_ms": {
           "default": 200,
           "minimum": 0,
@@ -5143,7 +5167,14 @@
         "mcp_code_upload_tools": {
           "default": false,
           "type": "boolean",
-          "description": "Serve the compiler-tier upload ops (code.scip_ingest, code.scip_status) over MCP, which hides both when off. On, an upload is accepted, on every transport, only for a namespace that has a repository entry."
+          "description": "Serve the upload ops (code.scip_ingest, code.scip_status, code.paths_ingest, code.paths_status) over MCP, which hides them when off. On, a compiler-tier upload is accepted, on every transport, only for a namespace that has a repository entry."
+        },
+        "mcp_loom_search_catalog_min_similarity": {
+          "default": 0.3,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number",
+          "description": "Cosine similarity a catalogue card's line needs to be a loom_search hit; a card whose name the query names exactly is served whatever its similarity."
         },
         "mcp_loom_search_floor_mode": {
           "default": "drop",
@@ -6666,12 +6697,6 @@
           "minimum": 0,
           "type": "integer",
           "description": "An org's requests scanning memory vectors past which a new one answers 429, across the deployment (each process takes its share). Under the Postgres authority, the org's own scan slots, counted across the cell, which every statement of its searches holds (server/core/scan_slots.py). 0 = no cap."
-        },
-        "memory_search_page_ttl_s": {
-          "default": 1800,
-          "minimum": 1,
-          "type": "integer",
-          "description": "Seconds a parked page (a `paging=true` search's tail) stays fetchable before the TTL merge reclaims it."
         },
         "memory_search_per_key_cap": {
           "default": 3,
@@ -8394,6 +8419,13 @@
           "type": "number",
           "description": "The factor, 0 to 1, a search with `lifecycle: down_rank` multiplies an archived source's or namespace's hit score by; a namespace's archived_down_rank_factor overrides it for its hits."
         },
+        "search_page_ttl_s": {
+          "default": 1800,
+          "maximum": 86400,
+          "minimum": 60,
+          "type": "integer",
+          "description": "Seconds a parked page stays readable: a `paging=true` memory search's ranked tail, or the hits a reply budget cut from a search. A page past it answers `page_expired`."
+        },
         "search_scope_ceiling_rows": {
           "default": 1000000,
           "minimum": 0,
@@ -9578,6 +9610,27 @@
           "default": "",
           "type": "string",
           "description": "Google Cloud project that owns the Vertex AI requests, required with the Vertex provider."
+        },
+        "vocabulary_cache_bytes": {
+          "default": 67108864,
+          "maximum": 1073741824,
+          "minimum": 8388608,
+          "type": "integer",
+          "description": "Bytes of compiled vocabularies each server process keeps, least recently used dropped first; read when the cache is first used, so a change takes effect at the next restart."
+        },
+        "vocabulary_entries_max": {
+          "default": 5000,
+          "maximum": 20000,
+          "minimum": 100,
+          "type": "integer",
+          "description": "Deliverable vocabulary terms a namespace compiles, in kind and name order; a term past it is not delivered, and the pack's meta and namespace.list_ontology count it."
+        },
+        "vocabulary_section_tokens": {
+          "default": 250,
+          "maximum": 2000,
+          "minimum": 0,
+          "type": "integer",
+          "description": "Tokens of context.pack's \"Team vocabulary\" section and of what a plugin adds per prompt, read as at least 80 (the startup index takes at most 100); 0 turns delivery off."
         },
         "web_workers": {
           "default": 1,

@@ -413,7 +413,7 @@ class _Stores:
 
 
 @pytest.fixture
-def stores(monkeypatch: pytest.MonkeyPatch) -> _Stores:
+def stores(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Stores]:
     s = _Stores()
 
     async def next_namespace(after: tuple[str, str]) -> tuple[str, str] | None:
@@ -442,7 +442,8 @@ def stores(monkeypatch: pytest.MonkeyPatch) -> _Stores:
     monkeypatch.setattr(state_retention, "_now", lambda: AT.timestamp())
     monkeypatch.setattr(state_retention, "_round", None)
     pass_context.begin(RETENTION_WORKER)
-    return s
+    yield s
+    pass_context.clear()
 
 
 RETENTION_WORKER = "knowledge_pg_retention_sweep"

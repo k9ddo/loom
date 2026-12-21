@@ -40,6 +40,8 @@ RECALLED_SECTIONS = frozenset(
         "knowledge",
         "conversations",
         "runs",
+        # admin-written text, escaped like recalled text so a term cannot open a tag
+        "vocabulary",
     }
 )
 
@@ -303,10 +305,14 @@ def _under_item(text: str, at: int) -> bool:
     return text.startswith("  ", at) or bool(_CHECK_LINE.match(text, at))
 
 
+# The fewest tokens a section's budget gives it, whatever the default or override says.
+SECTION_TOKENS_MIN = 80
+
+
 def _section_budget(input: Any, name: str, fallback_tokens: int) -> int:
     override = input.section_token_budgets.get(name)
     tokens = override if override is not None else fallback_tokens
-    return max(80, int(tokens)) * 4
+    return max(SECTION_TOKENS_MIN, int(tokens)) * 4
 
 
 # Query-independent sections lead, so the rendered pack starts with the
@@ -324,6 +330,7 @@ _DEFAULT_SECTION_ORDER = [
     "namespace_health",
     "namespace_guide",
     "mentor",
+    "vocabulary",
     "memory_stack",
     "memories",
     "taken_up_memories",
@@ -349,6 +356,7 @@ _DEFAULT_SECTION_TOKENS: dict[str, dict[str, int]] = {
         "namespace_health": 100,
         "namespace_guide": 200,
         "mentor": 120,
+        "vocabulary": 250,
         "profile": 700,
         "memories": 500,
         "taken_up_memories": 300,
@@ -366,6 +374,7 @@ _DEFAULT_SECTION_TOKENS: dict[str, dict[str, int]] = {
         "namespace_health": 100,
         "namespace_guide": 200,
         "mentor": 120,
+        "vocabulary": 250,
         "profile": 450,
         "memories": 750,
         "taken_up_memories": 300,
@@ -383,6 +392,7 @@ _DEFAULT_SECTION_TOKENS: dict[str, dict[str, int]] = {
         "namespace_health": 100,
         "namespace_guide": 200,
         "mentor": 120,
+        "vocabulary": 250,
         "profile": 350,
         "memories": 900,
         "taken_up_memories": 300,
@@ -400,6 +410,7 @@ _DEFAULT_SECTION_TOKENS: dict[str, dict[str, int]] = {
         "namespace_health": 100,
         "namespace_guide": 200,
         "mentor": 120,
+        "vocabulary": 250,
         "profile": 400,
         "memories": 700,
         "taken_up_memories": 300,
@@ -419,6 +430,7 @@ _BLOCK_LABELS = {
     "namespace_guide": "core.namespace_guide",
     "skills": "core.skills",
     "other_namespaces": "core.other_namespaces",
+    "vocabulary": "core.vocabulary",
     "memories": "recall.memories",
     "taken_up_memories": "recall.taken_up_memories",
     "procedures": "skill.procedures",
@@ -477,13 +489,17 @@ def _stable_sections(input: Any) -> set[str]:
         stable.add("memory_stack")
     if not (input.query or "").strip() and input.mode == "startup":
         stable.add("memories")
+    if input.mode == "startup":
+        # the index: names in kind and name order, the same for every reader and query
+        stable.add("vocabulary")
     return stable
 
 
 # The sections served on top of the caller's `token_budget`: the listing of
-# published skills and the content of other namespaces (their guides and pins, and
-# the hits a `taken_up` pack asks for), which spend none of the home sections' budget.
-ADDED_SECTIONS = frozenset({"skills", "other_namespaces", "taken_up_memories"})
+# published skills, the content of other namespaces (their guides and pins, and
+# the hits a `taken_up` pack asks for) and the team vocabulary, which spend none of the
+# home sections' budget.
+ADDED_SECTIONS = frozenset({"skills", "other_namespaces", "taken_up_memories", "vocabulary"})
 
 
 def added_chars(

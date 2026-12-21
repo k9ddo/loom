@@ -129,7 +129,6 @@
       "namespaces_skipped": [],
       "candidates_total": 1,
       "stale_dropped": 0,
-      "next_page": "",
       "page_offset": 0,
       "chunk_share": 0.0,
       "embedding_model": "fake-ngram-3072",

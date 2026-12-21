@@ -2,7 +2,8 @@
 register resolves its code refs against the index and stores the whole row, a reader who
 cannot read the repository is served the refs as a count, and a write by that reader
 keeps them; a ref the index does not hold, and one in a repository the writer cannot
-read, are refused with the server's words."""
+read, are refused with the server's words; and each reader is told of a term only the
+refs it may read, in the pack, the try and the startup manifest."""
 
 from __future__ import annotations
 
@@ -263,3 +264,106 @@ async def test_a_ref_the_index_or_the_writer_cannot_reach_is_refused(
         parameters={"org": ORG, "ns": ns},
     )
     assert result.result_rows == [(0,)]
+
+
+NOTES = "Excludes test accounts, which carry is_test."
+DEFINED = "A paying account, net of refunds."
+QUERY = "which customer pays the most"
+
+
+@dataclasses.dataclass
+class _Told:
+    """What one reader is told of the namespace's vocabulary."""
+
+    tried: str  # the try's line for QUERY
+    pack: Any  # a task pack for QUERY
+    tight: Any  # the same with the vocabulary section at its least
+    manifest: Any  # a startup pack's manifest
+
+
+async def _told(ns: str) -> _Told:
+    from server.identity.api.models_ontology_try import NamespaceTryOntologyInput
+    from server.identity.app.namespace_ontology_try import handle_namespace_try_ontology
+    from server.memory.api.models_context import ContextPackInput
+    from server.memory.app.context_pack import handle_context_pack
+
+    tried = await handle_namespace_try_ontology(
+        NamespaceTryOntologyInput(org=ORG, namespace=ns, prompt=QUERY)
+    )
+    [matched] = tried.matched
+    pack = {"org": ORG, "namespace": ns, "agent": "a"}
+    tight = {"vocabulary": 40}  # read as the least, 80 tokens
+    startup = ContextPackInput(**pack, mode="startup", vocabulary_manifest=True)
+    return _Told(
+        matched.line,
+        await handle_context_pack(ContextPackInput(**pack, query=QUERY)),
+        await handle_context_pack(
+            ContextPackInput(**pack, query=QUERY, section_token_budgets=tight)
+        ),
+        (await handle_context_pack(startup)).vocabulary_manifest,
+    )
+
+
+async def _govern(ns: str, key: str, value: dict[str, Any]) -> None:
+    """`value` saved under `key` for the whole namespace and promoted: a governed
+    definition."""
+    from server.memory.api.models_crud import MemoryGetInput, MemorySetInput
+    from server.memory.api.models_lifecycle import MemoryPromoteInput
+    from server.memory.app.handlers import handle_memory_get
+    from server.memory.app.promote import handle_memory_promote
+    from server.memory.app.write import handle_memory_set
+
+    row = {"org": ORG, "namespace": ns, "agent": "-", "memory_key": key}
+    await handle_memory_set(MemorySetInput(**row, value=value, memory_type="definition"))
+    got = await handle_memory_get(MemoryGetInput(**row))
+    await handle_memory_promote(MemoryPromoteInput(**row, approved_sha256=got.content_sha256))
+
+
+async def test_each_reader_is_told_only_the_refs_it_may_read(
+    indexed: _Indexed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A term with refs into the repository, and a governed definition of it. A reader of
+    the repository gets the refs in the try's line, the pack's (as a count when the
+    section is tight) and the manifest's, with their file under `paths`, and the pack
+    leaves the definition out (R3.8). A reader without the repository gets the same
+    notes with no Code part and no path, and the definition in place of the line."""
+    from server.memory.app import context_pack
+    from server.settings import settings
+
+    # In-process, a first pack's imports can hold the loop past the term leg's wait and
+    # the memories' wait for the vocabulary plan.
+    monkeypatch.setattr(settings, "memory_term_leg_wait_ms", 30_000)
+    monkeypatch.setattr(context_pack, "_VOCABULARY_WAIT_S", 30.0)
+    ns = f"vocab-{uuid.uuid4().hex[:8]}"
+    symbols = ("Customer", "Customer.save", "Account", "Account.save")
+    refs = [f"{indexed.name}:models/customer.py#{symbol}" for symbol in symbols]
+    with _admin(ns, indexed.trunk):
+        await _register(ns, name="customer", usage_notes=NOTES, code_refs=refs)
+        await _govern(ns, "definition/customer", {"term": "customer", "body": DEFINED})
+        reader = await _told(ns)
+    with _admin(ns):
+        blind = await _told(ns)
+    notes = f"customer. Notes: {NOTES}"
+    full = f"{notes} Code: {', '.join(refs[:3])}, +1 more"
+
+    assert reader.tried == full
+    assert reader.pack.sections["vocabulary"].endswith(f"\n- {full}")
+    assert DEFINED not in reader.pack.rendered
+    assert reader.tight.sections["vocabulary"].endswith(
+        f"\n- {notes} Code: 4 refs; read them with loom_op "
+        '{"op": "namespace.list_ontology", "arguments": {"names": ["customer"]}}'
+    )
+    [entry] = reader.manifest.entries
+    assert (entry.line, entry.has_refs, entry.file_line) == (full, True, notes)
+    assert reader.manifest.paths == {f"{indexed.rid}:models/customer.py": [0]}
+
+    assert blind.tried == notes
+    for pack in (blind.pack, blind.tight):
+        assert DEFINED in pack.sections["memories"] and "vocabulary" not in pack.sections
+        assert pack.section_meta["vocabulary"]["shadowed"] == [
+            {"id": "entity_type/customer", "by": f"memory:{ns}/definition/customer", "line": notes}
+        ]
+    [entry] = blind.manifest.entries
+    assert (entry.line, entry.has_refs, entry.file_line) == (notes, False, "")
+    assert blind.manifest.paths == {}
+    assert indexed.rid not in blind.manifest.model_dump_json()

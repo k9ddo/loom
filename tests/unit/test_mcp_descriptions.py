@@ -3,7 +3,8 @@ an unconfirmed one as a lead and name where the person confirms it: the decision
 (its Unconfirmed label) or `loom review show <memory_id>`, since a review queue page of
 the default window need not hold it. `namespace.register_ontology` names the vocabulary
 fields an entry takes, `facts.traverse` says what a closure walks and what it does not,
-and `namespace.confirm_ontology` says what a confirmation records."""
+`namespace.confirm_ontology` says what a confirmation records, and
+`namespace.try_ontology` what it shows."""
 
 from __future__ import annotations
 
@@ -67,11 +68,17 @@ def test_loom_search_says_an_empty_result_is_not_absence() -> None:
     assert EMPTY_RESULT_RULE in _search_text()
 
 
-def test_register_ontology_names_the_vocabulary_fields_and_promises_no_delivery() -> None:
-    # Agents are not told an entry's usage notes, so the text says nothing of delivery.
+def test_register_ontology_names_the_vocabulary_fields_agents_are_told() -> None:
     assert TOOL_DESCRIPTIONS["namespace.register_ontology"] == (
-        "Register an entity type or relation verb for a namespace's graph, with usage notes, "
-        "code refs (<repo>:<path>#<Symbol>), aliases and transitive (admin)."
+        "Register an entity type or relation verb for a namespace's graph, with usage notes "
+        "agents are told, code refs (<repo>:<path>#<Symbol>), aliases and transitive (admin)."
+    )
+
+
+def test_try_ontology_says_what_it_shows_and_that_it_reads_no_memory() -> None:
+    assert TOOL_DESCRIPTIONS["namespace.try_ontology"] == (
+        "Show which team vocabulary terms a prompt, or a read of a file, would give an agent, "
+        "with the exact text; reads no memory."
     )
 
 

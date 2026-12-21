@@ -1396,6 +1396,21 @@ upgrade to v1.4.2 first with the [upgrade procedure](#upgrade-procedure), which 
    until it has copied the signing keys, so a publish run before that fails. Publish a root
    change with a later upgrade, once the new build serves ([the root
    secret](./deployment.md#identity-and-authentication)).
+
+   Under the Postgres authority, an administrator creates the `pg_repack` extension in the
+   database before the first process starts ([requirements](./postgres.md#requirements)):
+   the first boot seals every stored memory row under its content key and rewrites the three
+   tables that hold them before it serves, which lengthens that boot by the time a
+   `VACUUM FULL` of them takes
+   ([content keys](../architecture/storage-authority.md#content-keys)). Raise the startup
+   probe's budget (`probes.startup.failureThreshold`) to cover it where that may pass 15
+   minutes: a pod stopped mid-seal keeps the pages it sealed, but starts the rewrite over.
+   The volume needs room for it: the seal writes each row again, larger (the ciphertext is
+   base64), beside the old row it leaves dead, and `VACUUM FULL` then writes each of
+   `loom.memory_current`, `loom.memory_journal` and `loom.shared_current` anew, with its
+   indexes, before it drops its old files. Plan free space of about twice the largest of the
+   three tables with its indexes, plus the size of the other two; a volume that runs out
+   fails the boot mid-`VACUUM FULL`.
    - **Helm**: `helm upgrade` with the new `image.tag`, `--wait` and a `--timeout` above the
      startup budget (15 minutes) plus `minReadySeconds` (the grace period, with
      `postgres.connectionBudget` set), and never with `--atomic` or a deploy tool's
@@ -1937,6 +1952,14 @@ them. A namespace erasure the previous build runs leaves the rules stored in tha
 namespace or reading from it: namespace names, conditions and the owner's subject, no
 memory value. Run the erasure again once the newer build serves
 ([copy rules](../architecture/copy-rules.md#rolling-upgrades), rule 92).
+After a rollback to a build without live handles, the pages of cut live results the newer
+build stored in `loom.live_handles` stay until their TTL drops them: up to
+`live_handle_ttl_s` after they were written (at most 86,400 s, 900 s by default), 900 s
+more, then within 75 minutes. Nothing reads them, but a namespace or user erasure the
+previous build completes meanwhile leaves its pages, upstream rows and the calls that made
+them, and reports no residue: that build's erasure has no step for the table. Request each
+such erasure again once the newer build serves alone
+([live broker](../architecture/live-broker.md#rolling-upgrades), rule 591).
 Do not roll back past the build that adds the document bucket while any catalog row
 names an object in it: an older build answers those downloads `410 BLOB_GONE`, its
 erasure deletes the rows and cannot reach their objects, and its sweep never walks the

@@ -259,10 +259,10 @@ const BUDGET: Record<
     mine: [memoryRow(NS), memoryRow("factory"), memoryRow("bench")],
     allow: { "/v1/task.counts": 1 },
   },
-  // The page and the sidebar's badge share one count of every queue (`namespace.worklist`).
-  // The first queue reads its rows and counts them; the restate flags are one audit read.
-  // The pending suggestions, which that read leaves out, are one more worklist count of
-  // their kind alone, read by the page alone.
+  // The page and the sidebar's badge share one count of every queue (`namespace.worklist`),
+  // two calls, since one call names at most 20 kinds. The first queue reads its rows and
+  // counts them; the restate flags are one audit read. The pending suggestions, which that
+  // count leaves out, are one more worklist count of their kind alone, read by the page alone.
   "Review queue + Sidebar": {
     render: () => (
       <>
@@ -282,7 +282,7 @@ const BUDGET: Record<
       "/v1/memory.health": 1,
       // The Runs rail badge: the viewer's runs that need them, in every namespace they read.
       "/v1/run.active": 1,
-      "/v1/namespace.worklist": 2,
+      "/v1/namespace.worklist": 3,
     },
   },
   // The questions' text is one read of their inbox, never one per row.
@@ -302,8 +302,9 @@ const BUDGET: Record<
     view: "memories",
     // The task inbox bell asks for counts once per two minutes.
     allow: {
-      // The Review queue badge's count: one count of every queue, no rows.
-      "/v1/namespace.worklist": 1,
+      // The Review queue badge's count: one count of every queue, no rows, in two calls of at
+      // most 20 kinds each.
+      "/v1/namespace.worklist": 2,
       "/v1/cost.budget_status": 1,
       "/v1/agents.connected": 1,
       // Whether the namespace holds a watched edge, on the agents badge's ticks.

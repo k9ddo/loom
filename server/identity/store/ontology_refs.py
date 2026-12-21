@@ -226,6 +226,19 @@ async def stale_rows(
     )
 
 
+async def delivery_states(
+    org: str, namespace: str, *, ch: _CHClient | None = None
+) -> list[dict[str, Any]]:
+    """The namespace's live rows with what the vocabulary build reads of each: where the
+    code is now, its shown state and change, and whether an admin confirmed it."""
+    return await _by_namespace(
+        org,
+        namespace,
+        "kind, name, declared, path, qualified_name, shown_state, change_kind, confirmed_at",
+        ch=ch,
+    )
+
+
 async def in_code_namespace(org: str, cns: str, *, ch: _CHClient | None = None) -> list[RefRow]:
     """Every live row of the repository: one key-prefix range."""
     found = await (ch or _default_client()).query_all(

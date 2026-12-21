@@ -1,7 +1,8 @@
 """A source's upstream budget pause against a running server, under either memory
 authority: a sync turn whose first call meets a rate limit leaves the source's budget
 paused, and the instant its sync status names (`sync.paused_until`) is the one
-`knowledge.source.list`, `knowledge.source.inspect` and the catalogue card name as
+`knowledge.source.list`, `knowledge.source.inspect`, the catalogue card and the org's list of
+every source (`knowledge.source.list_org`, which reads the source as paused) name as
 `rate.paused_until`, to the second, with the rate a namespace administrator declared; a
 reader of the namespace reads no rate.
 
@@ -106,6 +107,13 @@ def test_rate_pause_agrees(
     cards = _post(control_plane_url, admin, "knowledge.catalog", {"org": org, "namespace": ns})
     [card] = [c for c in cards["sources"] if c["name"] == NAME]
     assert card["rate"] == rate
+    # The org's list of every source reads the same budget, and the pause as its state.
+    org_admin = mint_test_token(
+        org=org, namespaces=["*"], roles=["org_admin"], subject="oa@example.com"
+    )
+    page = _post(control_plane_url, org_admin, "knowledge.source.list_org", {"org": org})
+    [row] = [r for r in page["sources"] if (r["namespace"], r["name"]) == (ns, NAME)]
+    assert (row["state"], row["rate"]) == ("paused", rate)
 
     if auth_on_sync(control_plane_url):
         reader = mint_test_token(

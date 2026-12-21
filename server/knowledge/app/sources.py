@@ -568,11 +568,6 @@ def _require_served(src: KnowledgeSource) -> None:
         )
 
 
-def _wire_kind(src: KnowledgeSource) -> str:
-    # Any worker marker reads as `mcp`, so a client can tell every worker row apart.
-    return "mcp" if domain.is_worker_source(src) else src.kind
-
-
 async def _require_source_admin(
     org: str,
     namespace: str,
@@ -1214,7 +1209,7 @@ async def handle_knowledge_source_list(
         entries.append(
             KnowledgeSourceEntry(
                 name=s.name,
-                kind=_wire_kind(s),
+                kind=domain.wire_kind(s),
                 credential_mode=s.credential_mode,
                 access=s.access,
                 owner_subject=await _owner_shown(s, details, viewer),
@@ -1438,7 +1433,7 @@ async def handle_knowledge_source_inspect(
         )
         output = KnowledgeSourceInspectOutput(
             name=src.name,
-            kind=_wire_kind(src),
+            kind=domain.wire_kind(src),
             credential_mode=src.credential_mode,
             access=src.access,
             owner_subject=await _owner_shown(src, details, viewer),
@@ -1912,6 +1907,7 @@ async def _add_shared(
         if card_changes:
             await catalog_admin.insert_add_card(src, card_changes)
         await store.insert_source(src)
+    catalog_admin.start_index(src)
     return out
 
 
@@ -3140,6 +3136,7 @@ async def handle_knowledge_source_remove(
                 await _end_import_jobs(src)
     # After the lease: candidates are paged, and a failure leaves them to governance.
     await _cancel_candidates(src, unsettled.get(src.name, []))
+    catalog_admin.start_index(src)
     withheld = src.access == domain.MIRRORED_ACCESS
     if change is not None:
         # Outside the sources lease: the change is written and the row inactive, so the

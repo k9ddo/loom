@@ -15,9 +15,12 @@ from server.core.errors import (
     NotFoundError,
     OverloadedError,
     SchemaPendingError,
+    ValidationError,
 )
+from server.core.read_envelope import NextCall
 from server.transport import mcp_call, mcp_outcome
 from server.transport.mcp_refusals import classify_tool_errors, refusal_body, refusal_text
+from server.transport.next_render import Listing
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -81,7 +84,9 @@ def test_the_text_line_carries_the_next_step() -> None:
     ) == ("TASK_NOT_CLAIMABLE: task is 'triage' Next: the owner accepts it via task.accept")
 
 
-def _fail(monkeypatch: pytest.MonkeyPatch, e: BaseException) -> tuple[dict[str, Any], list[dict]]:
+def _fail(
+    monkeypatch: pytest.MonkeyPatch, e: BaseException, listing: Listing | None = None
+) -> tuple[dict[str, Any], list[dict]]:
     events: list[dict] = []
     monkeypatch.setattr(mcp_call, "_emit_mcp_event", lambda *a, **k: events.append(k))
     monkeypatch.setattr(mcp_outcome, "_emit_mcp_event", lambda *a, **k: events.append(k))
@@ -103,6 +108,7 @@ def _fail(monkeypatch: pytest.MonkeyPatch, e: BaseException) -> tuple[dict[str, 
         None,
         rl_ns="ns",
         elapsed_ms=3,
+        listing=None if listing is None else lambda: listing,
     )
     return out, events
 
@@ -120,6 +126,25 @@ def test_a_refusal_is_an_iserror_result_recorded_under_its_code(
     )
     assert res["content"][0]["text"] == "LOCKED: locked"
     assert events[0]["error_code"] == "LOCKED" and events[0]["success"] is False
+
+
+@pytest.mark.parametrize(
+    ("tools", "rendered"),
+    [
+        ({"loom_query"}, {"tool": "loom_query", "arguments": {"calls": [{"op": "a/b/c"}]}}),
+        (set(), None),
+    ],
+)
+def test_a_refusal_names_its_next_call_as_the_connection_calls_it(
+    monkeypatch: pytest.MonkeyPatch, tools: set[str], rendered: dict[str, Any] | None
+) -> None:
+    nxt = NextCall(op="live.query", arguments={"calls": [{"op": "a/b/c"}]})
+    e = ValidationError("this handle expired", reason="handle_expired", next=nxt.model_dump())
+    out, _ = _fail(monkeypatch, e, Listing(transport="mcp", tools=frozenset(tools), writes=False))
+    res = out["result"]
+    assert res["isError"] is True and res["structuredContent"].get("next") == rendered
+    said = ' Next: call loom_query with {"calls": [{"op": "a/b/c"}]}'
+    assert res["content"][0]["text"].endswith(said) is (rendered is not None)
 
 
 def test_a_bug_stays_a_json_rpc_error_recorded_as_internal(monkeypatch: pytest.MonkeyPatch) -> None:

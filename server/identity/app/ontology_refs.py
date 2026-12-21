@@ -25,7 +25,7 @@ from server.code.app import memory_links as code
 from server.code.app.index import erasing
 from server.code.app.repo_scope import repositories_by_id, retired_code_namespace
 from server.code.domain.index.repos import registry_unread, repo_for_namespace
-from server.core import leases, org_registry
+from server.core import governance_journal, leases, org_registry
 from server.core.ch import sequential_reads
 from server.core.datetimes import naive_utc_now_ms
 from server.identity.app.code_refs import ResolvedRef, resolve_stored
@@ -465,8 +465,11 @@ async def _retired(result: RefsReconcileResult, refused: list[str]) -> None:
             ):
                 if await erasing.being_erased(org, cns):
                     continue
-                await store.delete_code_namespace(org, cns)
-                await forget_owed(org, [cns])
+                # `code.repo.remove` or `code.repo.remove_all` recorded the removal before
+                # it wrote the retirement.
+                with governance_journal.journalled_by("code.repo.remove"):
+                    await store.delete_code_namespace(org, cns)
+                    await forget_owed(org, [cns])
         except (leases.LeaseBusy, leases.LeaseUnavailable):
             result.busy += 1
             continue

@@ -39,11 +39,12 @@ from server.identity.api.models_namespace_catalog import (
     NamespaceListOntologyOutput,
     NamespaceRegisterOntologyInput,
     NamespaceRegisterOntologyOutput,
+    VocabularyDelivery,
     _OntologyEntry,
     _OntologyRef,
     _RelationAttribute,
 )
-from server.identity.app import code_refs, ontology_refs
+from server.identity.app import code_refs, ontology_refs, vocabulary
 from server.identity.app.code_refs import ResolvedRef
 from server.identity.domain import relations
 from server.identity.domain.code_refs import shown_ref, split_stored
@@ -54,6 +55,8 @@ from server.identity.domain.vocabulary import (
     DESCRIPTION_CHARS,
     DESCRIPTION_WIRE_MAX,
     VOCABULARY_MIGRATION,
+    Delivery,
+    delivery_of,
     kept,
 )
 from server.identity.domain.vocabulary_fold import key_text
@@ -153,12 +156,7 @@ async def handle_namespace_register_ontology(
     if input.code_refs is not None:
         await code_refs.require_code_refs_writable()
     stored, rows, live = await _read_for_register(input)
-    if len(input.description) > DESCRIPTION_WIRE_MAX and input.description != (stored or {}).get(
-        "description"
-    ):
-        n = len(input.description)
-        text = _TEXT["description_too_long"].format(max=DESCRIPTION_WIRE_MAX, n=n)
-        raise ValidationError(text, reason="description_too_long", count=n)
+    _check_description(input, stored)
     now = naive_utc_now_seconds()
     # `version` is the second of `updated_at`: a change in the same second still wins.
     updated_at = now if stored is None else max(now, to_naive_utc(stored["updated_at"]) + _SECOND)
@@ -195,7 +193,7 @@ async def handle_namespace_register_ontology(
             after = await _live_rows(org, ns, row)
     previous: _OntologyEntry | None = None
     if stored is not None:
-        previous = _served(stored, refs.view, live)
+        previous = _served(stored, refs.view, _delivery([stored], unfiltered=False), live)
     elif seed is not None:
         previous = _seed_served(seed)
     return NamespaceRegisterOntologyOutput(
@@ -206,7 +204,69 @@ async def handle_namespace_register_ontology(
         name=input.name,
         status=input.status,
         previous=previous,
-        entry=_served(row, refs.view, after),
+        entry=_served(row, refs.view, _delivery([row], unfiltered=False), after),
+    )
+
+
+def _check_description(
+    input: NamespaceRegisterOntologyInput, stored: Mapping[str, Any] | None
+) -> None:
+    """A new or changed description over the bound is refused; a stored one is accepted
+    back unchanged whatever its length, so a status write that re-sends it never fails."""
+    n = len(input.description)
+    if n > DESCRIPTION_WIRE_MAX and input.description != (stored or {}).get("description"):
+        text = _TEXT["description_too_long"].format(max=DESCRIPTION_WIRE_MAX, n=n)
+        raise ValidationError(text, reason="description_too_long", count=n)
+
+
+async def preview_entry(
+    input: NamespaceRegisterOntologyInput, *, status: str | None, description: str | None
+) -> tuple[dict[str, Any], RefView, list[RefRow]]:
+    """The vocabulary fields of the row a register of `input` would store, how the caller
+    sees its refs, and the stored entry's live ref rows: `status` and `description` None
+    keep the stored ones, and the register's own checks of fields, names and refs run,
+    with the same refusals. Nothing is written. The relation fields are not checked: a
+    preview sends none."""
+    _refuse_misplaced(input, {})
+    org, ns = input.org, input.namespace
+    with sequential_reads():
+        stored = await store.read_entry(org, ns, input.kind, input.name)
+        held = stored or {}
+        input = input.model_copy(
+            update={
+                "status": status or held.get("status") or "accepted",
+                "description": (held.get("description") or "")
+                if description is None
+                else description,
+            }
+        )
+        rows = []
+        if input.aliases is not None or _name_checked(input, stored):
+            rows = await store.read_snapshot(org, ns, chars=DESCRIPTION_CHARS)
+        live = await _live_rows(org, ns, stored)
+    _check_description(input, stored)
+    _check_names(input, stored, rows)
+    refs = await _final_refs(input, stored, live)
+    row = {
+        "kind": input.kind,
+        "name": input.name,
+        "status": input.status,
+        "description": input.description,
+        "aliases": list(dict.fromkeys(kept(input.aliases, held.get("aliases"), []))),
+        "usage_notes": kept(input.usage_notes, held.get("usage_notes"), ""),
+        "code_refs": refs.final,
+        "transitive": kept(input.transitive, held.get("transitive"), False),
+    }
+    return row, refs.view, live
+
+
+def _delivery(rows: Iterable[Mapping[str, Any]], *, unfiltered: bool) -> Delivery:
+    """Which of `rows` agents are told; the entry cap is checked only when `rows` holds
+    every accepted entry of the namespace (`unfiltered`)."""
+    return delivery_of(
+        rows,
+        section_tokens=settings.vocabulary_section_tokens,
+        entries_max=settings.vocabulary_entries_max if unfiltered else None,
     )
 
 
@@ -598,20 +658,28 @@ def _relation_wire(rel: RelationDef) -> dict[str, Any]:
     }
 
 
-def _served(row: Mapping[str, Any], view: RefView, live: Sequence[RefRow] = ()) -> _OntologyEntry:
-    """A stored entry as the list serves it: a relation verb with its relation fields, an
-    entry of a seed name with every one at its default taking the seed's, an entity type
-    with its aliases, and the code refs in repositories `view` reads, in display and in
-    id form, each with its state from the entry's `live` rows; the others are only
-    counted, and only said to be stale."""
-    fields = _kind_fields(row)
+def shown_refs(refs: Iterable[str], view: RefView) -> tuple[list[str], list[str]]:
+    """The refs in repositories `view` reads, in display and in id form, in order."""
     shown: list[str] = []
     declared: list[str] = []
-    for ref in row.get("code_refs") or ():
+    for ref in refs:
         repo_id, path, symbol = split_stored(ref)
         if name := view.repository(repo_id):
             shown.append(shown_ref(name, path, symbol))
             declared.append(ref)
+    return shown, declared
+
+
+def _served(
+    row: Mapping[str, Any], view: RefView, delivery: Delivery, live: Sequence[RefRow] = ()
+) -> _OntologyEntry:
+    """A stored entry as the list serves it: a relation verb with its relation fields, an
+    entry of a seed name with every one at its default taking the seed's, an entity type
+    with its aliases, the code refs in repositories `view` reads, in display and in id
+    form, each with its state from the entry's `live` rows (the others only counted, and
+    only said to be stale), and whether agents are told it."""
+    fields = _kind_fields(row)
+    shown, declared = shown_refs(row.get("code_refs") or (), view)
     stale = stale_rows(row, live)
     status = str(row["status"])
     return _OntologyEntry(
@@ -631,6 +699,7 @@ def _served(row: Mapping[str, Any], view: RefView, live: Sequence[RefRow] = ()) 
         possibly_stale=bool(stale),
         stale_hidden=any(view.repository(r["repo_id"]) is None for r in stale),
         rejected=status == "tombstoned" and not row.get("ever_accepted", 1),
+        delivered=(str(row["kind"]), str(row["name"])) in delivery.delivered,
         **fields,
     )
 
@@ -748,6 +817,12 @@ async def handle_namespace_list_ontology(
         rows = await store.read_entries(input.org, input.namespace, kind=kind, status=input.status)
     wanted = {key_text(n) for n in input.names}
     entries: list[_OntologyEntry] = []
+    # A read of every accepted entry decides the entry cap; under a kind or another status
+    # it is not checked, and the answer says nothing of the namespace's delivery.
+    unfiltered = (
+        input.origin != "seed" and input.kind is None and input.status in (None, "accepted")
+    )
+    delivery = _delivery(rows, unfiltered=unfiltered)
     if input.origin != "seed":
         # Filtered by name before the view, so a lookup of one term checks only the
         # repositories of its own refs.
@@ -763,7 +838,7 @@ async def handle_namespace_list_ontology(
                 input.org, input.namespace, Role.ADMIN, hides_answer=False
             )
             view = replace(view, admin=admin)
-        entries = [_served(r, view, live.get((r["kind"], r["name"]), ())) for r in shown]
+        entries = [_served(r, view, delivery, live.get((r["kind"], r["name"]), ())) for r in shown]
     if seeds:
         registered = {r["name"] for r in rows if r["kind"] == "relation_verb"}
         entries += [
@@ -778,6 +853,11 @@ async def handle_namespace_list_ontology(
         entries=entries,
         org=input.org,
         namespace=input.namespace,
+        delivery=VocabularyDelivery(
+            enabled=delivery.enabled, deliverable=delivery.deliverable, capped=delivery.capped
+        )
+        if unfiltered
+        else None,
     )
 
 
@@ -866,10 +946,12 @@ _registrations = 0
 
 
 def _forget(org: str, namespace: str) -> None:
-    """Drop the namespace's snapshot and void the reads under way."""
+    """Drop the namespace's snapshot and void the reads under way, and move the
+    namespace's vocabulary generation."""
     global _registrations
     _registrations += 1
     _ontology_cache.pop((org, namespace), None)
+    vocabulary.forget(org, namespace)
 
 
 async def _snapshot(org: str, namespace: str) -> OntologySnapshot:

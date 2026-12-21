@@ -183,7 +183,9 @@ def test_repo_root_prefers_explicit_then_cwd(
 @pytest.mark.parametrize(
     ("env", "mode"),
     [
-        ({}, "single-user"),
+        ({}, "trust-network"),  # compose passes ${LOOM_AUTH_REQUIRED:-true}
+        ({"LOOM_AUTH_REQUIRED": ""}, "trust-network"),
+        ({"LOOM_IDENTITY_PROVIDER": "gateway"}, "gateway"),
         ({"LOOM_AUTH_REQUIRED": "false", "LOOM_IDENTITY_PROVIDER": ""}, "single-user"),
         ({"LOOM_AUTH_REQUIRED": "true"}, "trust-network"),  # compose pins LOOM_SELF_SIGNUP=open
         ({"LOOM_AUTH_REQUIRED": "true", "LOOM_IDENTITY_PROVIDER": "gateway"}, "gateway"),
@@ -473,6 +475,7 @@ def test_up_auth_on_mints_through_the_container_and_prints_token(root: Path, sta
         ]
     ]
     assert "trust-network mode" in out
+    assert "sign-up also works at http://localhost:7777/." in out
     assert "EYJ.TOKEN" in out and up.TOKEN_FILE in out
     # `_shell_words` double-quotes the URL (it carries `?`) and the header
     assert (
@@ -481,6 +484,27 @@ def test_up_auth_on_mints_through_the_container_and_prints_token(root: Path, sta
     ) in out
     assert 'api_key=os.environ["LOOM_API_KEY"]' in out
     assert 'namespace="team"' in out and '"org": "acme"' in out
+
+
+def test_up_with_auth_off_under_another_provider_offers_no_sign_up(
+    root: Path, stack, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when the connect block of a gateway stack with auth off offers sign-up: with
+    auth off the dashboard shows no sign-in under any provider. Fails too when a stack
+    whose .env leaves LOOM_AUTH_REQUIRED unset, which compose runs with auth on, is
+    told it opens without sign-in."""
+    (root / ".env").write_text("LOOM_AUTH_REQUIRED=false\nLOOM_IDENTITY_PROVIDER=gateway\n")
+    stack([(200, OK_BODY)])
+    assert up._cmd_up(_args(root, subject="me")) == 0
+    out = capsys.readouterr().out
+    assert "gateway mode" in out and "TOK.EN" in out
+    assert "the dashboard opens without sign-in." in out
+    assert "sign-up" not in out
+    (root / ".env").write_text("LOOM_IDENTITY_PROVIDER=gateway\n")
+    assert up._cmd_up(_args(root, subject="me")) == 0
+    out = capsys.readouterr().out
+    assert "sign-up also works at http://localhost:7777/." in out
+    assert "without sign-in" not in out
 
 
 def test_up_auth_on_mint_failure_prints_the_manual_command(
@@ -599,26 +623,18 @@ def test_the_install_command_of_the_connect_block_names_the_stack_it_wires(
 
 
 def test_the_single_user_line_names_the_servers_default_not_the_snippets_namespace(
-    capsys: pytest.CaptureFixture[str],
+    root: Path, stack, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Fails when `loom up --namespace work` on a single-user stack says a call that
     names no namespace uses `work`: the server fills one from its .env, and the flag
     changes only the snippets, which name `work` themselves."""
-    env = {"LOOM_DEFAULT_NAMESPACE": "team"}
-    args = argparse.Namespace(subject="you", org=None, namespace="work")
-    _, org, namespace = up._resolve_identity(args, env)
-    up.print_connect(
-        base_url="http://localhost:7777",
-        mode="single-user",
-        org=org,
-        namespace=namespace,
-        token="",
-        build_commit="a",
-        filled="/".join(up._server_scope(env)),
-    )
+    with (root / ".env.example").open("a") as f:
+        f.write("LOOM_DEFAULT_NAMESPACE=team\n")
+    stack([(0, None), (0, None), (200, OK_BODY)])
+    assert up._cmd_up(_args(root, namespace="work")) == 0
     out = capsys.readouterr().out
     assert "names no namespace uses dev/team." in out
-    assert "work" in out.split("Dashboard:")[1]
+    assert '"namespace": "work"' in out
 
 
 def _empty_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

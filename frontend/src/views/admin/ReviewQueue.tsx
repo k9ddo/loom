@@ -154,10 +154,10 @@ const OtherDecisionsPanel = lazy(() => import("./OtherDecisions").then((m) => ({
  * Review queue — what waits for a person in a namespace, in two groups.
  *
  * To decide: a tab per queue, with its count, shown while something waits in it, while it is
- * open, or when the address asks for it. The counts are one namespace.worklist answer
- * (`sharedReviewWork`), the one the sidebar's badge sums, and the pending suggestions, a
- * worklist count of their own (`sharedSuggestionCount`), since that answer and the badge
- * leave them out. A queue whose kinds the caller's role is not shown is left out, and one
+ * open, or when the address asks for it. The counts are the namespace.worklist counts
+ * (`sharedReviewWork`) the sidebar's badge sums, and the pending suggestions, a worklist
+ * count of their own (`sharedSuggestionCount`), since those counts and the badge leave them
+ * out. A queue whose kinds the caller's role is not shown is left out, and one
  * the role reads but does not settle says who does.
  *   - Conflicts:   pairs of memories that disagree on a value
  *   - Proposals:   facts on trial, accepted or rejected by hand
@@ -240,6 +240,7 @@ export const OTHER_KINDS = [
   "user_contradicted",
   "evidence_changed",
   "stale_section",
+  "stale_term",
   "stale_verification",
   "review",
   "suite_draft",

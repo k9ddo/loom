@@ -6,15 +6,12 @@ from __future__ import annotations
 from contextlib import nullcontext
 from typing import Any
 
-from server.core.ch import get_client
 from server.core.diagnostics import private_work
 from server.core.errors import ValidationError
 from server.core.past_time import Instants, Kind
 from server.core.read_envelope import (
     UNREAD_REASONS,
     Coverage,
-    LegCoverage,
-    coverage_add_leg,
     finish_coverage,
 )
 from server.core.request_work import mirror_marked
@@ -23,17 +20,19 @@ from server.knowledge.domain.search_match import check_every_token
 from server.memory.api.models_loom_search import SearchInput, SearchOutput
 from server.memory.api.models_search import MemorySearchInput
 from server.memory.app import past_time
+from server.memory.app.loom_search import parked
 from server.memory.app.loom_search.fanout import (
     SERVED_APPLIED,
     SERVED_LIVE_LEGS,
     SERVED_MEMORY_HITS,
+    memory_section,
     search_sections,
 )
 from server.memory.app.loom_search.plan import build_plan
 from server.memory.app.loom_search.sections import BudgetDeadline, SearchPlan
 from server.memory.app.search import date_window
 from server.memory.app.search.output import page_expired_output
-from server.memory.app.search_pages import read_parked
+from server.memory.app.search_pages import PAGE_VERSION
 from server.observability import degradations, metrics
 
 # The kinds the search returns with no time field and not with one.
@@ -41,16 +40,17 @@ _LEFT_OUT_AT_A_PAST_TIME: tuple[Kind, ...] = ("documents", "conversations", "tra
 
 
 def _page_expired(input: SearchInput) -> SearchOutput:
-    """The answer to a `page` that is unknown or expired: empty, its memory section the
-    memory leg's own answer to that page (`page_expired`), and no leg run, so the caller
-    runs the search again rather than reading a later page's other sections as the whole
-    answer."""
-    cov = Coverage(complete=True, summary="")
-    coverage_add_leg(cov, LegCoverage(leg="memory", state="searched", hits=0))
+    """The answer to a `page` that is unknown, expired, of a version this build does not
+    read or parked for another principal: empty, `page_expired`, its memory section the
+    memory leg's own answer to an expired page, and no leg run, so the caller runs the
+    search again rather than reading a later page's other sections as the whole answer."""
     return SearchOutput.model_validate(
         {
-            "coverage": finish_coverage(cov, empty=True, view=input.coverage),
-            "memory": page_expired_output().model_dump(),
+            "coverage": parked.expired_coverage("memory", view=input.coverage),
+            "memory": memory_section(
+                page_expired_output().model_dump(), input.query, input.namespace
+            ),
+            "abstain_code": "page_expired",
         }
     )
 
@@ -79,7 +79,7 @@ async def _search_at(input: SearchInput, instants: Instants) -> SearchOutput:
             searched=_LEFT_OUT_AT_A_PAST_TIME,
         )
     assert found.coverage is not None  # a search at another time always answers one
-    memory = found.model_dump(mode="json")
+    memory = memory_section(found.model_dump(mode="json"), input.query, input.namespace)
     memory.pop("coverage", None)
     empty: dict[str, Any] = {"results": []}
     out = SearchOutput(
@@ -128,12 +128,19 @@ async def handle_search(input: SearchInput) -> SearchOutput:
     )
     if instants is not None:
         return await _search_at(input, instants)
-    parked = None
+    memory_page = None
     if input.page.strip():
-        parked = await read_parked(get_client(), input.org, input.namespace, input.page)
-        if parked is None:
+        # A page of the memory leg's ranked tail continues the fan-out; one of the hits a
+        # reply budget cut is served from its parked refs alone.
+        found = await parked.read_page("search.query", input.org, input.namespace, input.page)
+        version = found[2].get("v") if found is not None else None
+        if found is None or version not in (PAGE_VERSION, parked.PAGE_VERSION_REFS):
             return _page_expired(input)
-    plan = await build_plan(input, parked=parked)
+        if version == parked.PAGE_VERSION_REFS:
+            page = await parked.search_query_page(input, found)
+            return page if page is not None else _page_expired(input)
+        memory_page = found
+    plan = await build_plan(input, parked=memory_page)
     payload, cov = await search_sections(plan, BudgetDeadline())
     with private_work() if mirror_marked() else nullcontext():
         _record_gap_miss(plan, payload, cov)
@@ -147,6 +154,7 @@ async def handle_search(input: SearchInput) -> SearchOutput:
         out = SearchOutput.model_validate({**payload, "coverage": coverage, "applied": applied})
         out._memory_hits = served
         out._live_legs = live_legs
+        out._repo_namespace = plan.repo_namespace
         return out
 
 

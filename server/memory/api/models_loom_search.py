@@ -30,7 +30,14 @@ from pydantic import (
 from typing_extensions import TypedDict
 
 from server.core.content_tag import CONTENT
-from server.core.read_envelope import Applied, Coverage, CoverageView, NextCall
+from server.core.read_envelope import (
+    Applied,
+    Coverage,
+    CoverageView,
+    Cut,
+    NextCall,
+    SourceState,
+)
 from server.core.tag_sql import BlankFreeTags
 from server.knowledge.api.models_discussion import DiscussionHit
 from server.knowledge.api.models_docset import (
@@ -40,6 +47,7 @@ from server.knowledge.api.models_docset import (
     WholeIdentifier,
     clean_uri_prefixes,
 )
+from server.knowledge.domain.catalog_card import IndexCardType
 from server.knowledge.domain.lifecycle import LifecycleOption
 from server.live.domain.model import LegResult
 from server.memory.domain.quote_turns import LinkKind
@@ -60,8 +68,8 @@ class SearchInput(ReplyChars):
     `namespace` is the namespace the search addresses (and is authorized
     against); `namespace_scope="all_mine"` also reads the caller's own
     memory-kind namespaces, see
-    docs/concepts/identities-and-namespaces.md#reading-several-namespaces. `page` is a
-    `memory.next_page` handle from an earlier answer."""
+    docs/concepts/identities-and-namespaces.md#reading-several-namespaces. `page` is the
+    handle of an earlier answer's `cut.next` or `memory.cut.next`."""
 
     org: str
     namespace: str
@@ -156,8 +164,13 @@ class SearchInput(ReplyChars):
             "default false leaves them out."
         ),
     )
-    # A `memory.next_page` handle from an earlier answer, to read the memory leg's next page;
-    # empty = the first page.
+    # A page handle from an earlier answer, to read the hits it left out: the `page` of a
+    # cut reply's `cut.next`, or of the memory section's `cut.next`, which reads the memory
+    # leg's next page. A cut reply's page runs no search: each hit is read again under the
+    # caller's current access, in its first place, and one that changed or that the caller
+    # may no longer read is counted in `coverage.withheld.changed_since_page`. One unknown,
+    # expired (after `search_page_ttl_s`) or parked for another caller answers no hits with
+    # `abstain_code: "page_expired"`: run the search again. Empty = the first page.
     page: str = Field(default="", max_length=120)
     # List every cited turn of a meeting or chat knowledge hit, up to 20; default false.
     include_turns: bool = False
@@ -275,6 +288,41 @@ class SearchSection(  # type: ignore[call-arg]  # mypy does not read PEP 728 `ex
 
     results: list[Annotated[SearchSectionHit, WrapValidator(_preserve_section_order)]]
     error: str
+    # Where the section's own list stops short: the memory section's `cut.next` reads the
+    # memory leg's next page. Absent when the section holds every hit it found.
+    cut: Cut
+
+
+class CatalogSearchHit(BaseModel):
+    """A catalogue card the query names or means: where to read, never an answer.
+
+    Its `next` fetches the whole card (`catalog://<namespace>/<card>`); an item's fetches
+    its source's card."""
+
+    # source, item, repository_set, registration, operation or composite.
+    type: IndexCardType
+    name: str
+    namespace: str
+    kind: str
+    # The first sentence of the card's or the item's description; null for an item the
+    # reader sees by name alone, or one with no description.
+    description: Annotated[str | None, CONTENT] = None
+    # How the source is read (`index`, `rolling(<days>)`, `cache(<ttl>s)`, `live`,
+    # `none`); null for an item the reader sees by name alone.
+    mode: str | None = None
+    state: SourceState
+    # A catalogue hit carries no record time: it says where to look.
+    evidence: Literal["discovery"] = "discovery"
+    next: NextCall | None = None
+
+
+class CatalogSearchSection(TypedDict, total=False):
+    """The catalogue cards the query named exactly, then those it means, best first."""
+
+    results: list[CatalogSearchHit]
+    error: str
+    skipped: str
+    cut_off: str
 
 
 class SearchOutput(BaseModel):
@@ -292,15 +340,25 @@ class SearchOutput(BaseModel):
     # The live legs of the `live` section, as served: its read receipts. Private, never on
     # the wire.
     _live_legs: tuple[LegResult, ...] = PrivateAttr(default=())
+    # On a parked page, the blob it was read from, the index in it of each served hit's
+    # ref and of the first ref the page did not read (None at the list's end): where a
+    # further cut continues (`parked.park`). Private, never on the wire.
+    _parked_page: tuple[str, list[int], int | None] | None = PrivateAttr(default=None)
+    # The repository namespace whose documents a code scope added to the knowledge
+    # section ("" for none): a cut parks it, and its pages read those documents' refs
+    # as that leg searched them (`parked.park`). Private, never on the wire.
+    _repo_namespace: str = PrivateAttr(default="")
 
     @model_serializer(mode="wrap")
     def _drop_absent_sections(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        for key in ("tracker", "live"):
+        for key in ("tracker", "live", "catalog"):
             if data.get(key) is None:
                 data.pop(key, None)
         if not data.get("applied"):
             data.pop("applied", None)
+        if data.get("abstain_code") is None:
+            data.pop("abstain_code", None)
         return data
 
     # What the answer covers: each section's leg (searched, partly searched past a
@@ -321,6 +379,9 @@ class SearchOutput(BaseModel):
     # Request options served differently from how they were asked, such as a
     # `live_deadline_ms` past its ceiling; absent when every option was served as sent.
     applied: list[Applied] = Field(default_factory=list)
+    # `page_expired` when the request's `page` is unknown, expired or parked for another
+    # caller, with no hits: run the search again. Absent otherwise.
+    abstain_code: str | None = None
     # The `memory.search` result plus the scoped repository's decisions, rendered as a
     # reader block, without the hits the calibration flagged below its threshold
     # (unless every hit is flagged).
@@ -334,3 +395,8 @@ class SearchOutput(BaseModel):
     profile: Annotated[dict[str, Any], CONTENT] = Field(default_factory=dict)
     # The `conversation.search` hits under `results`.
     conversations: Annotated[dict[str, Any], CONTENT] = Field(default_factory=dict)
+    # Catalogue cards whose name the query holds, then those whose line it means at the
+    # catalogue similarity floor (`mcp_loom_search_catalog_min_similarity`) or above,
+    # each as its reader is shown it. Absent when the request's `sections` leave it out,
+    # on a later page and at another time (`known_as_of`, `as_of`).
+    catalog: CatalogSearchSection | None = None

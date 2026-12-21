@@ -52,6 +52,7 @@ from tests.integration._payloads import _post, _Seed, _synth_payload
 from tests.integration._resources import (
     decided_nothing_for_a_writer,
     grant_rows,
+    minted_identity,
     past_rate_limit,
     past_rate_limit_sync,
     register_rows,
@@ -202,6 +203,7 @@ _SKIP_OPS = {
     "code.refresh",
     "code.reindex",
     "code.scip_ingest",
+    "code.paths_ingest",
     "code.outcome",
     "code.hook_events",
     "code.calibrate",
@@ -223,6 +225,7 @@ _CODE_PLANE_UNPROBED = {
     "code.agent_use",
     "code.agent_sessions",
     "code.session_timeline",
+    "code.paths_status",
     "code.ask",
     "code.callers",
     "code.callees",
@@ -15560,3 +15563,129 @@ async def test_an_account_that_comes_to_hold_a_verified_alias_reads_nothing_of_t
     zed = person("zed", [own_ns, old_ns], ["viewer"])
     assert _reads_copy(control_plane_url, zed, org, mine, nonce) is False
     assert _reads_copy(control_plane_url, xan, org, mine, nonce) is True
+
+
+async def test_a_parked_page_presented_by_another_caller_of_its_namespace_is_a_missing_one(
+    control_plane_url: str, mint_test_token: Any
+) -> None:
+    """The handle a reply-budget cut names is no page to another caller of the same
+    namespace: it answers as an unknown handle does, with no hits and no count, and leaves
+    the page as it was for its own caller."""
+    from tests.integration import test_parked_pages as pages
+
+    me = minted_identity(mint_test_token, "leak-parked-caller")
+    org, ns = me["org"], me["namespace"]
+    other = mint_test_token(org=org, namespaces=[ns], roles=["viewer"], subject="other@loom.test")
+    async with pages._client(control_plane_url, me["token"]) as http:
+        await pages._documents(http, org, ns, 12)
+        full = await pages._found(http, pages._search(org, ns), 12)
+        cut = await pages._post(
+            http, "knowledge.search", pages._search(org, ns, reply_chars=pages._budget(full, 4))
+        )
+        arguments = cut["cut"]["next"]["arguments"]
+        mine = await pages._page(http, "knowledge.search", arguments)
+        assert mine["results"]
+        unknown = {**arguments, "page": "page/0123456789abcdef0123@1"}
+        async with pages._client(control_plane_url, other) as theirs:
+            foreign = await pages._post(theirs, "knowledge.search", arguments)
+            missing = await pages._post(theirs, "knowledge.search", unknown)
+        assert foreign == missing
+        assert foreign["results"] == [] and foreign["abstain_code"] == "page_expired"
+        assert foreign["coverage"]["complete"] is False
+        assert not foreign["coverage"].get("withheld")
+        again = await pages._post(http, "knowledge.search", arguments)
+    assert again == mine
+
+
+async def test_a_parked_page_presented_in_another_namespace_is_a_missing_one(
+    control_plane_url: str, mint_test_token: Any
+) -> None:
+    """A caller of another namespace of the org who presents the handle in its own
+    namespace gets the answer an unknown handle gets, which counts nothing withheld; in
+    the page's namespace it is refused as for any read there. Neither changes the page
+    for its own caller."""
+    from tests.integration import test_parked_pages as pages
+
+    org, ns, theirs = unique_org("leak-parked-ns"), "ledgers", "elsewhere"
+    mine = mint_test_token(org=org, namespaces=[ns], roles=["writer"], subject="ana@loom.test")
+    other = mint_test_token(org=org, namespaces=[theirs], roles=["writer"], subject="ben@loom.test")
+    async with pages._client(control_plane_url, mine) as http:
+        await pages._documents(http, org, ns, 12)
+        full = await pages._found(http, pages._search(org, ns), 12)
+        cut = await pages._post(
+            http, "knowledge.search", pages._search(org, ns, reply_chars=pages._budget(full, 4))
+        )
+        arguments = cut["cut"]["next"]["arguments"]
+        first = await pages._page(http, "knowledge.search", arguments)
+        assert first["results"]
+        async with pages._client(control_plane_url, other) as them:
+            moved = {**arguments, "namespace": theirs}
+            unknown = {**moved, "page": "page/0123456789abcdef0123@1"}
+            foreign = await pages._post(them, "knowledge.search", moved)
+            missing = await pages._post(them, "knowledge.search", unknown)
+            assert foreign == missing
+            assert foreign["results"] == [] and foreign["abstain_code"] == "page_expired"
+            assert not foreign["coverage"].get("withheld")
+            for body in (arguments, {**arguments, "page": unknown["page"]}):
+                refused = await them.post("/v1/knowledge.search", json=body)
+                assert refused.status_code == 403, refused.text[:300]
+        again = await pages._post(http, "knowledge.search", arguments)
+    assert again == first
+
+
+async def test_a_parked_page_withholds_a_namespace_its_caller_lost_and_serves_the_rest(
+    control_plane_url: str, mint_test_token: Any
+) -> None:
+    """The caller reads a second namespace through a grant. After the grant is revoked,
+    the page still serves the hits of the namespace the token names, and counts the
+    second namespace's hits `changed_since_page`, with none of their text and no count
+    beyond them."""
+    from tests.integration import test_parked_pages as pages
+
+    org, home, shared = unique_org("leak-parked-grant"), "home", "shared"
+    reader = f"reader-{uuid.uuid4().hex[:6]}"
+    admin = mint_test_token(
+        org=org, namespaces=[home, shared], roles=["admin", "writer"], subject="owner@loom.test"
+    )
+    token = mint_test_token(org=org, namespaces=[home], roles=["viewer"], subject=reader)
+    grant = {"org": org, "namespace": shared, "subject": reader}
+    async with pages._client(control_plane_url, admin) as owner:
+        await pages._documents(owner, org, home, 6)
+        for i in range(6):
+            content = "Shared harbor ledger " + "harbor ledger " * (3 - i % 3) + "tideline " * 40
+            await pages._post(
+                owner,
+                "knowledge.upsert",
+                {
+                    "org": org,
+                    "namespace": shared,
+                    "source_uri": f"doc://shared/{i}",
+                    "content": content,
+                },
+            )
+        await pages._post(owner, "grants.create", {**grant, "role": "viewer"})
+        body = pages._search(org, home, namespaces=[shared])
+        async with pages._client(control_plane_url, token) as http:
+
+            async def reads(status: int) -> bool:
+                read = await http.post("/v1/knowledge.search", json=pages._search(org, shared))
+                return read.status_code == status
+
+            # A grant reaches each process at its next read of the grants.
+            await eventually(lambda: reads(200), max_wait=30, description="the grant is read")
+            full = await pages._found(http, body, 12)
+            order = [(h["namespace"], h["source_uri"]) for h in full["results"]]
+            cut = await pages._post(
+                http, "knowledge.search", {**body, "reply_chars": pages._budget(full, 3)}
+            )
+            kept = len(cut["results"])
+            lost = [hit for hit in order[kept:] if hit[0] == shared]
+            assert lost and len(lost) < len(order) - kept, order
+            await pages._post(owner, "grants.revoke", grant)
+            await eventually(lambda: reads(403), max_wait=30, description="the revoke is read")
+            page = await pages._rest(http, "knowledge.search", cut)
+    assert "abstain_code" not in page
+    served = [(h["namespace"], h["source_uri"]) for h in page["results"]]
+    assert served == [hit for hit in order[kept:] if hit[0] != shared]
+    assert pages._withheld(page) == len(lost)
+    assert "tideline" not in json.dumps(page)

@@ -278,10 +278,9 @@ def _synthetic_tool_descriptors_core() -> list[dict[str, Any]]:
                 "use it; if empty, answer from this conversation. Coverage says what "
                 f"was searched. {EMPTY_RESULT_RULE} Re-call on a NEW question, "
                 "never the same one in a turn.\n\n"
-                "**Paging.** When `memory.next_page` is set AND the answer is "
-                "not in hand (a list, a count), call again with "
-                "it as `page`; stop when it is empty or the "
-                "answer is complete.\n\n"
+                "**Paging.** When `cut.next` or `memory.cut.next` is set AND the "
+                "answer is not in hand (a list, a count), make that call; stop when "
+                "none is set or the answer is complete.\n\n"
                 "Namespaces and trackers are selected server-side; "
                 "no namespace argument. Under a code scope, defect reports also "
                 "get a duplicate verdict. Do NOT call for general "
@@ -337,7 +336,7 @@ def _synthetic_tool_descriptors_core() -> list[dict[str, Any]]:
                         "type": "string",
                         "default": "",
                         # The tool's description says what a page is.
-                        "description": "`memory.next_page` of a previous response.",
+                        "description": "The `page` of a previous response's `next`.",
                     },
                     "explain": {
                         "type": "boolean",
@@ -1175,8 +1174,8 @@ def _memory_section_lines(
             )
         total = int(memory.get("candidates_total") or 0)
         head = "\nMemory hits"
-        if memory.get("next_page"):
-            head += f" ({len(mem_hits)} of {total}; next_page serves the rest)"
+        if memory.get("cut"):
+            head += f" ({len(mem_hits)} of {total}; memory.cut.next reads the rest)"
         out.append(head + ":")
         out.append(block)
         if explain:
@@ -1483,6 +1482,29 @@ def _knowledge_hit_lines(
     return lines
 
 
+CATALOG_HEADER = (
+    "Catalogue cards (where to look, not answers; fetch the address that ends a line to "
+    "read the card):"
+)
+
+
+def _catalog_hit_line(h: dict[str, Any]) -> str:
+    """One catalogue hit of `loom_search`'s text: its type, namespace and name, how its
+    source is read, its description, then the card's address."""
+    facts = ", ".join(str(f) for f in (h.get("kind"), h.get("mode"), h.get("state")) if f)
+    said = f" {h['description']}" if h.get("description") else ""
+    uri = ((h.get("next") or {}).get("arguments") or {}).get("source_uri") or ""
+    head = f"[{h.get('type')}: {h.get('namespace')}/{h.get('name')}]"
+    return f"  - {head} ({facts}){said} {uri}".rstrip()
+
+
+def _catalog_lines(payload: dict[str, Any], top_k: int) -> list[str]:
+    """The catalogue section of `loom_search`'s text: its header and a line per hit, or
+    nothing without a hit."""
+    hits = (payload.get("catalog") or {}).get("results") or []
+    return ["\n" + CATALOG_HEADER, *map(_catalog_hit_line, hits[:top_k])] if hits else []
+
+
 def search_answer(
     payload: dict[str, Any],
     arguments: dict[str, Any],
@@ -1580,6 +1602,7 @@ def search_answer(
                 else ""
             )
             lines.append(f"  - [{hit['provider']}: {title}] {hit['url']} {excerpt}".rstrip())
+    lines.extend(_catalog_lines(payload, top_k))
     structured = lean_search_result(
         payload, arguments, namespace, why_note, reads_by_address=reads_by_address
     )

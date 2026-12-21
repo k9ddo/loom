@@ -11,8 +11,8 @@ claims and a run's writes are the jobs core's."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from typing import Any, Protocol
+from collections.abc import Sequence
+from typing import Any
 from uuid import UUID
 
 from server.core import pg
@@ -50,20 +50,6 @@ _DUE_NOW = (
 )
 
 
-class Scope(Protocol):
-    """A caller's org scope (`server.auth.context.OrgScopeFilter`) as Postgres terms."""
-
-    def pg_terms(self, bind: Callable[[Any], str]) -> list[str]: ...
-
-
-def _scope_terms(scope: Scope | None, args: list[Any]) -> list[str]:
-    def bind(value: Any) -> str:
-        args.append(value)
-        return f"${len(args)}"
-
-    return [] if scope is None else scope.pg_terms(bind)
-
-
 async def page(
     org: str,
     *,
@@ -71,36 +57,36 @@ async def page(
     projection: str,
     status: str,
     limit: int,
-    scope: Scope | None,
+    scope: pg.Scope | None,
 ) -> list[Any]:
     """The failures of the org (or the namespace) newest first, with their payloads: the
     page is chosen on `jobs_repair_by_org` (or `jobs_by_namespace_kind`) first, so only its
     own payloads are read."""
-    args: list[Any] = [org, list(STATES[status])]
+    args = pg.Args(org, list(STATES[status]))
     where = ["org = $1", "kind = 'projection_repair'", "state = ANY($2::text[])"]
     if namespace:
-        args.append(namespace)
-        where.append(f"namespace = ${len(args)}")
+        where.append(f"namespace = {args(namespace)}")
     if projection:
-        args.append(projection)
-        where.append(f"summary->>'projection' = ${len(args)}")
-    where += _scope_terms(scope, args)
-    args.append(int(limit))
+        where.append(f"summary->>'projection' = {args(projection)}")
+    if scope is not None:
+        where += scope.pg_terms(args)
+    limited = args(int(limit))
     return await pg.fetch(
         "SELECT j.id, j.org, j.namespace, j.agent, j.state, j.last_error, j.summary, "
         "j.payload, j.created_at, j.finished_at FROM loom.jobs j JOIN ("
         f"SELECT org, id FROM loom.jobs WHERE {' AND '.join(where)} "
-        f"ORDER BY created_at DESC, id DESC LIMIT ${len(args)}) p "
+        f"ORDER BY created_at DESC, id DESC LIMIT {limited}) p "
         "ON j.org = p.org AND j.id = p.id ORDER BY j.created_at DESC, j.id DESC",
-        *args,
+        *args.values,
     )
 
 
-async def resolve(org: str, ids: Sequence[UUID], *, scope: Scope | None) -> None:
+async def resolve(org: str, ids: Sequence[UUID], *, scope: pg.Scope | None) -> None:
     """The active failures among `ids` resolved, within the caller's scope."""
-    args: list[Any] = [org, list(ids)]
-    scoped = "".join(f" AND {term}" for term in _scope_terms(scope, args))
-    await pg.execute(_RESOLVE.format(scope=scoped), *args)
+    args = pg.Args(org, list(ids))
+    terms = scope.pg_terms(args) if scope is not None else []
+    scoped = "".join(f" AND {term}" for term in terms)
+    await pg.execute(_RESOLVE.format(scope=scoped), *args.values)
 
 
 async def due_now(org: str, ids: Sequence[UUID], *, graced: Sequence[str], grace_s: float) -> None:

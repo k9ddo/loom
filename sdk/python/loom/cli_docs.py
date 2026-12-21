@@ -375,6 +375,7 @@ CLI_TEXT: Mapping[str, str] = {
     "cli.search.not_searched": "not searched: {names}; name one with --namespace to search it",
     "cli.search.not_searched_more": " and {n} more",
     "cli.search.more": "more: --cursor {cursor}",
+    "cli.search.more_page": "more: --page {page}",
     "cli.hidden.counts": "{namespace}: {n} not checked ({m} with a stored original, {k} without)",
     "cli.hidden.effect": (
         "With --apply each document with a stored original is re-extracted from it. One "

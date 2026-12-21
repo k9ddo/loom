@@ -30,6 +30,13 @@ clocks row. That phase has its own share of the pass, so a large retag never hol
 source's clocks back, and it writes nothing until every live replica runs the stats
 table's migration.
 
+Beside them an index lane refreshes the catalogue index (`catalog_section.refresh_index`)
+of each active namespace that holds an active source or index rows, of an org that takes
+work, CATALOG_CONCURRENCY at once; none starts past `stop_at`, and each embeds until then
+at most, leaving the rest for the next pass. An inactive namespace that holds index rows,
+such as one a build without the index erased, is refreshed as retired: its lines become
+tombstones, purged after their keep.
+
 Beside the retags, a probe lane runs the examples of every active source's card that are
 due (`catalog_probe.due`): changed since their last run, or a day old. One probe runs at a
 time, the oldest first, in no retag slot, so a probe waiting on the embedder holds no
@@ -63,7 +70,7 @@ from server.core import leases, org_registry
 from server.core.background import bounded_gather, gather_or_cancel
 from server.core.ch import query_tag, sequential_reads
 from server.core.datetimes import as_aware_utc, utc_now
-from server.knowledge.app import catalog_probe, catalog_stats, catalog_tags
+from server.knowledge.app import catalog_probe, catalog_section, catalog_stats, catalog_tags
 from server.knowledge.app.catalog_tags import Owner, RetagResult
 from server.knowledge.domain.card_tag_state import OwnerState, moved
 from server.knowledge.domain.card_tags import Wanted
@@ -418,10 +425,42 @@ async def probe_sources(reads: PassReads, refused: Collection[str] | None) -> li
     return [s for s in srcs if (s.org, s.namespace) not in inactive]
 
 
+async def index_lane(
+    reads: PassReads, refused: Collection[str] | None, *, stop_at: float, tally: Tally
+) -> None:
+    """The catalogue index of each namespace that holds an active source or index rows, of
+    an org that takes work, refreshed CATALOG_CONCURRENCY at once; none starts past
+    `stop_at`, and one namespace's failure stops no other. An inactive namespace holds no
+    active source here, and its index rows are refreshed as retired: tombstones only."""
+    try:
+        srcs = await probe_sources(reads, refused)
+        held = list(
+            org_registry.taken(await catalog_store.indexed_namespaces(), refused, lambda p: p[0])
+        )
+        inactive = await reads.inactive_namespaces(held)
+    except Exception as e:  # noqa: BLE001 — a failed index read must not stop the retags
+        pass_context.note_failure(e, "catalog index")
+        return
+    places = sorted({(s.org, s.namespace) for s in srcs} | set(held))
+
+    async def refresh(org: str, namespace: str) -> None:
+        if time.monotonic() >= stop_at:
+            tally.behind = True
+            return
+        retired = (org, namespace) in inactive
+        try:
+            await catalog_section.refresh_index(org, namespace, stop_at=stop_at, retired=retired)
+        except Exception as e:  # noqa: BLE001 — one namespace's refresh must not stop the others
+            pass_context.note_failure(e, "catalog index")
+
+    await bounded_gather(CATALOG_CONCURRENCY, [refresh(*p) for p in places])
+
+
 async def run_once(*, refresh_stop_at: float, stop_at: float, reads: PassReads) -> Tally:
     """One pass of the leg over every card owner it takes of an org that takes work: the
     due sources' catalogue rows until `refresh_stop_at` (`refresh_phase`), then the
-    retags and beside them the due probes (`probe_lane`), none started past `stop_at`.
+    retags and beside them the due probes (`probe_lane`) and the index refreshes
+    (`index_lane`), none started past `stop_at`.
     The states and wanted tags read at the start order the retags and pass over the owners
     with nothing to do; a visit reads its owner's again under the lease."""
     tally = Tally()
@@ -454,10 +493,11 @@ async def run_once(*, refresh_stop_at: float, stop_at: float, reads: PassReads) 
         ((o, w, states.get((o.org, *o.state_at))) for o, w in zip(found, wanted, strict=True)),
         key=lambda v: _order(v[2]),
     )
-    # A retag that raises stops the lane too: no probe outlives the pass.
+    # A retag that raises stops the lanes too: no probe or refresh outlives the pass.
     await gather_or_cancel(
         bounded_gather(CATALOG_CONCURRENCY, [visit(*v) for v in visits]),
         probe_lane(reads, refused, stop_at=stop_at, tally=tally),
+        index_lane(reads, refused, stop_at=stop_at, tally=tally),
     )
     metrics_gauges.set_tags_pending(tally.pending)
     return tally

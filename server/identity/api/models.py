@@ -780,7 +780,7 @@ class NamespaceListMineOutput(BaseModel):
     completes_registration: list[_CompletableEntry] = Field(default_factory=list)
 
 
-class NamespaceListAccessibleInput(BaseModel):
+class NamespaceListAccessibleInput(ReplyChars):
     org: str
 
 

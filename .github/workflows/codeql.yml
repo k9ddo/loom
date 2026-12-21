@@ -151,7 +151,7 @@ jobs:
               assert not path.is_symlink() and path.is_file()
               size = path.stat().st_size
               # Each file is read whole to be hashed, so the bound is per file; it must hold an SDK's generated wire models.
-              assert 0 < size <= 4 * 1024 * 1024, f"{name} is {size} bytes; the bound per file is {4 * 1024 * 1024}"
+              assert 0 < size <= 6 * 1024 * 1024, f"{name} is {size} bytes; the bound per file is {6 * 1024 * 1024}"
               total += size
               assert total <= 20 * 1024 * 1024
               expected[str(path.resolve()).lstrip("/")] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -225,7 +225,7 @@ jobs:
                   name = entry.filename.lstrip("/")
                   if name not in expected:
                       continue
-                  assert entry.file_size <= 4 * 1024 * 1024, f"{name} is {entry.file_size} bytes; the bound per file is {4 * 1024 * 1024}"
+                  assert entry.file_size <= 6 * 1024 * 1024, f"{name} is {entry.file_size} bytes; the bound per file is {6 * 1024 * 1024}"
                   total += entry.file_size
                   assert total <= 20 * 1024 * 1024
                   assert hashlib.sha256(source.read(entry)).hexdigest() == expected[name]

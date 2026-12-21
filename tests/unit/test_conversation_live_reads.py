@@ -185,7 +185,7 @@ CALLS: dict[str, tuple[Call, dict[str, list[dict[str, Any]]]]] = {
         {},
     ),
     "conversation_window": (
-        lambda ch: session_lexical.conversation_window("o", "ns", "t", 1, 5, ch=ch),
+        lambda ch: session_lexical.conversation_window("o", "ns", "t", range(1, 6), ch=ch),
         {},
     ),
     "batch_page": (lambda ch: batches.batch_page("o", "ns", ["w"], "b", turns=10, ch=ch), {}),
@@ -266,7 +266,7 @@ DIGESTS = {
     "batch_size": "b23e6ce0b41cabbc",
     "candidate_partitions": "27d3741e58b980cd",
     "conversation_turn_numbers": "d9b5e2f5358d3771",
-    "conversation_window": "eb0fdeac933c22f5",
+    "conversation_window": "1341b4bb049a24d8",
     "count_thread_msgs": "394c2f7c6a9244a2",
     "embedding_state": "a29fd399524e7e52",
     "export_conversations": "6335d0775065e261",
@@ -714,6 +714,9 @@ ALLOWED = {
     "server/knowledge/api/models_conversations.py": "wire models",
     "server/memory/api/models_context.py": "wire models",
     "server/memory/app/context_pack.py": "the request's user, read through session search",
+    "server/memory/app/loom_search/parked.py": (
+        "a section's name and the user a parked list is stored under, no statement"
+    ),
     "server/observability/event_args.py": "event arguments, no statement",
     "server/settings/catalog.py": "setting comments",
     "server/transport/lean_results.py": "wire fields",

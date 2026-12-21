@@ -22,7 +22,7 @@ const HeaderSearch = lazy(() => loadHeaderSearch().then((m) => ({ default: m.Hea
 import { PendingApprovalsBell } from "../components/PendingApprovalsBell";
 import { TaskInboxBell } from "../components/TaskInboxBell";
 import { IconButton } from "../components/IconButton";
-import { Unavailable } from "../components/ui";
+import { Unavailable } from "../components/ui/Unavailable";
 import { Tip } from "../components/ui/Tooltip";
 import { useMedia } from "../lib/useMedia";
 import { adminRoleLabel } from "../lib/role";

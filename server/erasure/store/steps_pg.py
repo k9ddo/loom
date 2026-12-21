@@ -102,6 +102,7 @@ from server.core import (
     content_deliveries,
     grant_cache,
     jobs,
+    key_rewrite,
     lease_writes,
     mode_steps,
     object_store,
@@ -450,11 +451,16 @@ async def _erase_page(
         # In the rows' transaction, so the key goes with them. The ciphertext they leave in
         # freed pages and backups stays readable until the key's partition is rewritten and
         # the backups and WAL archived before then expire (storage-authority.md).
-        await conn.execute(DELETE_CONTENT_KEYS_SQL, *args[:3])
+        keys_deleted = await conn.execute(DELETE_CONTENT_KEYS_SQL, *args[:3]) != "DELETE 0"
+        if keys_deleted:
+            await _mark_keys_deleted(conn, org)
         if last and user_id is not None:
             await _mark_step(conn, org)
-        # Last, so the counter row is the last lock taken and held only to the commit.
+        # Last, the org's counter row and then the key partition's, as a decision purge
+        # takes them, so each is held only to the commit.
         await usage_counts.apply(conn, org, org_quota.MEMORIES, -int(heads["live"]), key=org)
+        if keys_deleted:
+            await key_rewrite.count_delete(conn, org)
     leases = [float(x) for x in [*removed["left_s"], *earlier, *sends, *job_leases]]
     return int(heads["n"]) + shared + int(follow), leases, last
 
@@ -732,6 +738,16 @@ def _storable(namespace: str | Sequence[str]) -> list[str]:
     return [n for n in names if not pg.unstorable(n)]
 
 
+async def _mark_keys_deleted(conn: Any, org: str) -> None:
+    """The running saga's ledger row marked, in this transaction, as having deleted
+    content keys, so its `content_keys.rewrite` runs (`_rewrite_keys`)."""
+    from server.erasure.store import mutations, pg_ledger
+
+    saga, _ = mutations.current_saga()
+    if saga:
+        await pg_ledger.mark_keys_deleted(conn, org, saga)
+
+
 async def delete_pg_memory_by_namespace(org: str, namespace: str | Sequence[str]) -> int:
     names = _storable(namespace)
     if pg.unstorable(org) or not names:
@@ -743,6 +759,33 @@ async def delete_pg_memory_by_user(org: str, user_id: str) -> int:
     if pg.unstorable((org, user_id)):
         return 0  # no row holds what Postgres cannot store
     return await _erase(org, None, user_id)
+
+
+async def rewrite_keys_by_namespace(org: str, namespace: str | Sequence[str]) -> int:
+    del namespace  # an org's keys share one partition
+    return await _rewrite_keys(org)
+
+
+async def rewrite_keys_by_user(org: str, user_id: str) -> int:
+    del user_id  # an org's keys share one partition
+    return await _rewrite_keys(org)
+
+
+async def _rewrite_keys(org: str) -> int:
+    """The org's content key partition rewritten after the steps that deleted the scope's
+    keys (`key_rewrite.rewrite`), when one did, then the step marked, so a restore from
+    before the rewrite runs it again."""
+    from server.erasure.store import mutations, pg_ledger
+
+    if pg.unstorable(org):
+        return 0  # Postgres holds no key of it
+    saga, _ = mutations.current_saga()
+    # A saga whose pages deleted no key leaves no key to rewrite out.
+    if not saga or await pg_ledger.keys_deleted(org, saga):
+        await key_rewrite.rewrite(org)
+    async with pg.transaction() as conn:
+        await _mark_step(conn, org)
+    return 0
 
 
 async def _erase_knowledge(org: str, namespaces: list[str] | None, user_id: str | None) -> int:
@@ -1174,7 +1217,7 @@ async def _refuse_parts_elsewhere(org: str, namespaces: list[str]) -> None:
     elsewhere = await pg.fetchval(_PARTS_ELSEWHERE, org, namespaces, root)
     if elsewhere:
         raise RuntimeError(
-            f"{elsewhere} compiler-tier upload job(s) of this scope keep parts outside "
+            f"{elsewhere} upload job(s) of this scope (code_scip, code_paths) keep parts outside "
             "LOOM_DOCUMENT_S3_BUCKET and LOOM_DOCUMENT_S3_PREFIX"
         )
 
@@ -3741,6 +3784,11 @@ PG_NO_MEMORY_CONTENT: dict[str, str] = {
         "the key a memory's sealed rows are encrypted under, per (org, namespace, memory_id); "
         "no content; deleted with the last row of its memory (`_erase_page`) and with the org."
     ),
+    "loom.content_key_rewrites": (
+        "how many transactions deleted a key in each content key partition, and how many "
+        "its last finished rewrite covered; no content; erasure deletes none."
+    ),
+    "loom.content_seal": "whether a boot sealed the rows stored plain; no tenant data.",
     "loom.pg_migrations": "the migration ledger; no tenant data.",
     "loom.idempotency_fences": (
         "when an erasure last removed an org's replay answers, the census's bound; no content."
@@ -3846,6 +3894,11 @@ PG_NO_MEMORY_CONTENT: dict[str, str] = {
         "admin-authored record schemas and the fields of each; no memory content; no "
         "erasure step reaches them, as none reaches loom.memory_schemas, and they are "
         "deleted with the org."
+    ),
+    "loom.job_headers": (
+        "the header a shipped index's job carries: the indexer's build, settings and "
+        "stamps, no memory content; deleted with its job (ON DELETE CASCADE), which "
+        "`pg_cell_jobs.delete` deletes with the namespace's jobs."
     ),
 }
 

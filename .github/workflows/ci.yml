@@ -1347,6 +1347,7 @@ jobs:
           tests/integration/test_projection_failures_restricted.py
           tests/integration/test_mirror_checked_search_http.py
           tests/integration/test_mirror_checked_list_http.py
+          tests/integration/test_parked_pages.py::test_a_hit_changed_or_no_longer_readable_is_counted_and_the_rest_served
           tests/integration/test_assigned_mirror_source.py::test_the_probe_is_invisible_to_every_other_principal
           tests/integration/test_assigned_mirror_source.py::test_a_list_older_than_the_bound_is_withheld_and_counted
           tests/integration/test_assigned_mirror_source.py::test_a_groups_only_list_admits_nobody
@@ -1667,11 +1668,17 @@ jobs:
       - name: Let ClickHouse reach Postgres (the SQL surface's grants)
         run: docker network connect loom-pg-net loom-ch
       # psql, pg_dump and pg_restore of the server's major, first on PATH, for the
-      # backup drill's Postgres stages (tests/integration/test_backup_drill_pg.py).
-      - name: Install the Postgres client of the server's major
-        if: ${{ matrix.profile == 'storage' }}
+      # backup drill's Postgres stages (tests/integration/test_backup_drill_pg.py); and
+      # in every profile pg_repack's client, which an erasure runs: the build of the
+      # image's PG_REPACK_VERSION, as the container's extension is
+      # (dev/ci_start_postgres.sh), from the PGDG archive, which keeps every build. Its
+      # package needs a server package, which would start a second Postgres here, so the
+      # binary alone is taken.
+      - name: Install the Postgres client and pg_repack of the server's major
         env:
           PG_MAJOR: ${{ matrix.postgres }}
+          PROFILE: ${{ matrix.profile }}
+          PG_REPACK_VERSION: 1.5.3-3
         run: |
           set -euo pipefail
           keys=/usr/share/postgresql-common/pgdg
@@ -1682,9 +1689,21 @@ jobs:
           codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
           echo "deb [signed-by=$keys/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $codename-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          echo "deb [signed-by=$keys/apt.postgresql.org.asc] https://apt-archive.postgresql.org/pub/repos/apt $codename-pgdg-archive main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg-archive.list >/dev/null
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends "postgresql-client-$PG_MAJOR"
-          echo "/usr/lib/postgresql/$PG_MAJOR/bin" >> "$GITHUB_PATH"
+          if [ "$PROFILE" = storage ]; then
+            sudo apt-get install -y -q --no-install-recommends "postgresql-client-$PG_MAJOR"
+            echo "/usr/lib/postgresql/$PG_MAJOR/bin" >> "$GITHUB_PATH"
+          fi
+          sudo apt-get install -y -q --no-install-recommends libpq5
+          release=$(. /etc/os-release && echo "$VERSION_ID")
+          repack=$(mktemp -d)
+          (cd "$repack" \
+            && apt-get download "postgresql-$PG_MAJOR-repack=$PG_REPACK_VERSION.pgdg$release+1" \
+            && dpkg-deb -x ./*.deb .)
+          sudo install -m 0755 "$repack/usr/lib/postgresql/$PG_MAJOR/bin/pg_repack" /usr/local/bin/pg_repack
+          pg_repack --version
       - name: Create the router directory's database
         run: docker exec loom-pg psql -U loom -d loom -qc "CREATE DATABASE loom_router"
       - name: Start Postgres with pg_clickhouse
@@ -2089,6 +2108,7 @@ jobs:
           tests/integration/test_code_scip_jobs_pg.py
           tests/integration/test_code_scip_carry_pg.py
           tests/integration/test_code_scip_bucket_pg.py
+          tests/integration/test_code_paths_jobs_pg.py
           tests/integration/test_instance_transfers_ch.py::test_an_org_exports_downloads_uploads_and_imports
           tests/integration/test_instance_transfers_ch.py::test_a_boot_under_the_postgres_authority_carries_the_ledger_into_jobs
           tests/integration/test_pg_journal_partitions.py

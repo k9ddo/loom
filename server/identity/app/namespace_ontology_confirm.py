@@ -30,6 +30,7 @@ from server.identity.api.models_ontology_confirm import (
     NamespaceConfirmOntologyInput,
     NamespaceConfirmOntologyOutput,
 )
+from server.identity.app import vocabulary
 from server.identity.app.namespace_ontology import (
     KIND_WORD,
     RefView,
@@ -111,6 +112,7 @@ async def handle_namespace_confirm_ontology(
             if confirmed:
                 held.sending()
                 await refs_store.insert(confirmed)
+                vocabulary.forget(org, ns)  # this process's next pack drops the marker
     except leases.LeaseBusy as e:
         raise _busy(e.name, org, first, view) from None
     by_ref = {r["declared"]: r for r in confirmed}

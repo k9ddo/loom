@@ -1,0 +1,704 @@
+{
+ "format_version": 2,
+ "schemas": {
+  "header": {
+   "additionalProperties": false,
+   "properties": {
+    "ahead": {
+     "default": -1,
+     "maximum": 4294967295,
+     "minimum": -1,
+     "title": "Ahead",
+     "type": "integer"
+    },
+    "base_sha": {
+     "default": "",
+     "title": "Base Sha",
+     "type": "string"
+    },
+    "build": {
+     "maxLength": 64,
+     "minLength": 1,
+     "title": "Build",
+     "type": "string"
+    },
+    "chain": {
+     "items": {
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "integer"
+       }
+      ],
+      "type": "array"
+     },
+     "maxItems": 200,
+     "title": "Chain",
+     "type": "array"
+    },
+    "commit_sha": {
+     "title": "Commit Sha",
+     "type": "string"
+    },
+    "complete": {
+     "default": false,
+     "title": "Complete",
+     "type": "boolean"
+    },
+    "extractor_stamp": {
+     "maxLength": 64,
+     "title": "Extractor Stamp",
+     "type": "string"
+    },
+    "format_version": {
+     "minimum": 0,
+     "title": "Format Version",
+     "type": "integer"
+    },
+    "language_stamps": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "maxProperties": 16,
+     "title": "Language Stamps",
+     "type": "object"
+    },
+    "paths": {
+     "maximum": 4294967295,
+     "minimum": 0,
+     "title": "Paths",
+     "type": "integer"
+    },
+    "remote_head": {
+     "default": "",
+     "title": "Remote Head",
+     "type": "string"
+    },
+    "settings": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "maxProperties": 64,
+     "title": "Settings",
+     "type": "object"
+    },
+    "shape": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "maxProperties": 64,
+     "title": "Shape",
+     "type": "object"
+    },
+    "stage_stamps": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "maxProperties": 16,
+     "title": "Stage Stamps",
+     "type": "object"
+    },
+    "total_parts": {
+     "maximum": 16384,
+     "minimum": 1,
+     "title": "Total Parts",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "format_version",
+    "commit_sha",
+    "total_parts",
+    "paths",
+    "build",
+    "extractor_stamp",
+    "stage_stamps",
+    "language_stamps",
+    "shape",
+    "settings"
+   ],
+   "title": "PathsHeader",
+   "type": "object"
+  },
+  "live_paths": {
+   "additionalProperties": false,
+   "properties": {
+    "live_paths": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Live Paths",
+     "type": "array"
+    }
+   },
+   "required": [
+    "live_paths"
+   ],
+   "title": "LivePaths",
+   "type": "object"
+  },
+  "path": {
+   "$defs": {
+    "ChunkRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "chunk_id": {
+       "title": "Chunk Id",
+       "type": "string"
+      },
+      "content": {
+       "title": "Content",
+       "type": "string"
+      },
+      "content_hash": {
+       "title": "Content Hash",
+       "type": "string"
+      },
+      "context_description": {
+       "default": "",
+       "title": "Context Description",
+       "type": "string"
+      },
+      "context_source": {
+       "default": "structural",
+       "enum": [
+        "structural",
+        "llm"
+       ],
+       "title": "Context Source",
+       "type": "string"
+      },
+      "context_text": {
+       "default": "",
+       "title": "Context Text",
+       "type": "string"
+      },
+      "doc_lines": {
+       "default": [],
+       "items": {
+        "maximum": 4294967295,
+        "minimum": 0,
+        "type": "integer"
+       },
+       "title": "Doc Lines",
+       "type": "array"
+      },
+      "end_line": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "End Line",
+       "type": "integer"
+      },
+      "indexed_commit": {
+       "default": "",
+       "title": "Indexed Commit",
+       "type": "string"
+      },
+      "kind": {
+       "default": "other",
+       "enum": [
+        "function",
+        "class_skeleton",
+        "comment_block",
+        "file_header",
+        "other"
+       ],
+       "title": "Kind",
+       "type": "string"
+      },
+      "lexemes": {
+       "default": "",
+       "title": "Lexemes",
+       "type": "string"
+      },
+      "scope": {
+       "default": "",
+       "title": "Scope",
+       "type": "string"
+      },
+      "start_line": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "Start Line",
+       "type": "integer"
+      },
+      "symbol_ids": {
+       "default": [],
+       "items": {
+        "type": "string"
+       },
+       "title": "Symbol Ids",
+       "type": "array"
+      }
+     },
+     "required": [
+      "chunk_id",
+      "content",
+      "content_hash"
+     ],
+     "title": "ChunkRecord",
+     "type": "object"
+    },
+    "EdgeRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "confidence": {
+       "default": 1.0,
+       "title": "Confidence",
+       "type": "number"
+      },
+      "edge_kind": {
+       "enum": [
+        "calls",
+        "includes",
+        "inherits",
+        "overrides",
+        "uses_type",
+        "fixture_use",
+        "reads",
+        "writes"
+       ],
+       "title": "Edge Kind",
+       "type": "string"
+      },
+      "from_qualified_name": {
+       "default": "",
+       "title": "From Qualified Name",
+       "type": "string"
+      },
+      "from_symbol_id": {
+       "title": "From Symbol Id",
+       "type": "string"
+      },
+      "indexed_commit": {
+       "default": "",
+       "title": "Indexed Commit",
+       "type": "string"
+      },
+      "line": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "Line",
+       "type": "integer"
+      },
+      "to_qualified_name": {
+       "default": "",
+       "title": "To Qualified Name",
+       "type": "string"
+      },
+      "to_symbol_id": {
+       "title": "To Symbol Id",
+       "type": "string"
+      }
+     },
+     "required": [
+      "edge_kind",
+      "to_symbol_id",
+      "from_symbol_id"
+     ],
+     "title": "EdgeRecord",
+     "type": "object"
+    },
+    "FacetRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "confidence": {
+       "default": 1.0,
+       "title": "Confidence",
+       "type": "number"
+      },
+      "facet_kind": {
+       "title": "Facet Kind",
+       "type": "string"
+      },
+      "indexed_commit": {
+       "default": "",
+       "title": "Indexed Commit",
+       "type": "string"
+      },
+      "line": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "Line",
+       "type": "integer"
+      },
+      "name": {
+       "title": "Name",
+       "type": "string"
+      },
+      "ordinal": {
+       "default": 0,
+       "maximum": 65535,
+       "minimum": 0,
+       "title": "Ordinal",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "facet_kind",
+      "name"
+     ],
+     "title": "FacetRecord",
+     "type": "object"
+    },
+    "FileRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "blob_sha": {
+       "default": "",
+       "title": "Blob Sha",
+       "type": "string"
+      },
+      "chunk_count": {
+       "default": 0,
+       "maximum": 65535,
+       "minimum": 0,
+       "title": "Chunk Count",
+       "type": "integer"
+      },
+      "content_hash": {
+       "default": "",
+       "title": "Content Hash",
+       "type": "string"
+      },
+      "index_error": {
+       "default": "",
+       "title": "Index Error",
+       "type": "string"
+      },
+      "indexed_commit": {
+       "default": "",
+       "title": "Indexed Commit",
+       "type": "string"
+      },
+      "lang": {
+       "default": "",
+       "title": "Lang",
+       "type": "string"
+      },
+      "loc": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "Loc",
+       "type": "integer"
+      },
+      "module": {
+       "default": "",
+       "title": "Module",
+       "type": "string"
+      },
+      "size_bytes": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "Size Bytes",
+       "type": "integer"
+      },
+      "symbol_count": {
+       "default": 0,
+       "maximum": 65535,
+       "minimum": 0,
+       "title": "Symbol Count",
+       "type": "integer"
+      }
+     },
+     "title": "FileRecord",
+     "type": "object"
+    },
+    "GuardRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "from_symbol_id": {
+       "title": "From Symbol Id",
+       "type": "string"
+      },
+      "guard_kinds": {
+       "default": [],
+       "items": {
+        "type": "string"
+       },
+       "title": "Guard Kinds",
+       "type": "array"
+      },
+      "guards": {
+       "default": [],
+       "items": {
+        "type": "string"
+       },
+       "title": "Guards",
+       "type": "array"
+      },
+      "indexed_commit": {
+       "default": "",
+       "title": "Indexed Commit",
+       "type": "string"
+      },
+      "site_callees": {
+       "default": [],
+       "items": {
+        "maximum": 4294967295,
+        "minimum": 0,
+        "type": "integer"
+       },
+       "title": "Site Callees",
+       "type": "array"
+      },
+      "site_guards": {
+       "default": [],
+       "items": {
+        "items": {
+         "maximum": 255,
+         "minimum": 0,
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       "title": "Site Guards",
+       "type": "array"
+      },
+      "sites": {
+       "default": [],
+       "items": {
+        "maximum": 4294967295,
+        "minimum": 0,
+        "type": "integer"
+       },
+       "title": "Sites",
+       "type": "array"
+      }
+     },
+     "required": [
+      "from_symbol_id"
+     ],
+     "title": "GuardRecord",
+     "type": "object"
+    },
+    "MissRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "call_text": {
+       "default": "",
+       "title": "Call Text",
+       "type": "string"
+      },
+      "callee_name": {
+       "title": "Callee Name",
+       "type": "string"
+      },
+      "candidates": {
+       "default": 0,
+       "maximum": 65535,
+       "minimum": 0,
+       "title": "Candidates",
+       "type": "integer"
+      },
+      "disposition": {
+       "enum": [
+        "unresolved",
+        "ambiguous"
+       ],
+       "title": "Disposition",
+       "type": "string"
+      },
+      "from_qualified_name": {
+       "default": "",
+       "title": "From Qualified Name",
+       "type": "string"
+      },
+      "from_symbol_id": {
+       "title": "From Symbol Id",
+       "type": "string"
+      },
+      "indexed_commit": {
+       "default": "",
+       "title": "Indexed Commit",
+       "type": "string"
+      },
+      "line": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "Line",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "callee_name",
+      "from_symbol_id",
+      "disposition"
+     ],
+     "title": "MissRecord",
+     "type": "object"
+    },
+    "SymbolRecord": {
+     "additionalProperties": false,
+     "properties": {
+      "doc_comment": {
+       "default": "",
+       "title": "Doc Comment",
+       "type": "string"
+      },
+      "end_line": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "End Line",
+       "type": "integer"
+      },
+      "indexed_commit": {
+       "default": "",
+       "title": "Indexed Commit",
+       "type": "string"
+      },
+      "kind": {
+       "default": "",
+       "title": "Kind",
+       "type": "string"
+      },
+      "name": {
+       "default": "",
+       "title": "Name",
+       "type": "string"
+      },
+      "qualified_name": {
+       "title": "Qualified Name",
+       "type": "string"
+      },
+      "return_type": {
+       "default": "",
+       "title": "Return Type",
+       "type": "string"
+      },
+      "signature": {
+       "default": "",
+       "title": "Signature",
+       "type": "string"
+      },
+      "start_line": {
+       "default": 0,
+       "maximum": 4294967295,
+       "minimum": 0,
+       "title": "Start Line",
+       "type": "integer"
+      },
+      "symbol_id": {
+       "title": "Symbol Id",
+       "type": "string"
+      }
+     },
+     "required": [
+      "qualified_name",
+      "symbol_id"
+     ],
+     "title": "SymbolRecord",
+     "type": "object"
+    }
+   },
+   "additionalProperties": false,
+   "properties": {
+    "chunks": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/ChunkRecord"
+     },
+     "title": "Chunks",
+     "type": "array"
+    },
+    "contracts": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/FacetRecord"
+     },
+     "title": "Contracts",
+     "type": "array"
+    },
+    "deleted": {
+     "default": false,
+     "title": "Deleted",
+     "type": "boolean"
+    },
+    "edges": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/EdgeRecord"
+     },
+     "title": "Edges",
+     "type": "array"
+    },
+    "facets": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/FacetRecord"
+     },
+     "title": "Facets",
+     "type": "array"
+    },
+    "file": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/FileRecord"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "guards": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/GuardRecord"
+     },
+     "title": "Guards",
+     "type": "array"
+    },
+    "misses": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/MissRecord"
+     },
+     "title": "Misses",
+     "type": "array"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    },
+    "symbols": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/SymbolRecord"
+     },
+     "title": "Symbols",
+     "type": "array"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "title": "PathSnapshot",
+   "type": "object"
+  }
+ },
+ "shape_keys": [
+  "embed_exclude",
+  "exclude",
+  "exclude_generated",
+  "git_branch",
+  "ignore_file",
+  "include_contrib",
+  "include_contrib_paths",
+  "namespace",
+  "path_prefixes",
+  "repo"
+ ]
+}

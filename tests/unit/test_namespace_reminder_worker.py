@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -107,7 +107,7 @@ class Field:
 
 
 @pytest.fixture
-def land(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Iterator[Field]:  # noqa: F811
+def land(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Field:  # noqa: F811
     held = Field(desk)
 
     async def fleet_at(_ch: object, migration: int) -> bool:
@@ -127,8 +127,7 @@ def land(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Iterator[Field]:  # noq
     monkeypatch.setattr(app, "waiting", waiting)
     monkeypatch.setattr(app.time, "monotonic", held.clock.monotonic)
     monkeypatch.setattr(app.settings, "public_base_url", "https://loom.example.com")
-    yield held
-    pass_context.clear()
+    return held
 
 
 def _outcome(**counts: int) -> dict[str, int]:

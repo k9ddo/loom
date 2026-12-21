@@ -153,6 +153,8 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
         "dashboard",
     ),
     "code.path_guards": ("sdk_method",),
+    "code.paths_ingest": ("sdk_method",),
+    "code.paths_status": ("sdk_method",),
     "code.pr_check": ("sdk_method",),
     "code.read": (
         "sdk_method",
@@ -854,6 +856,10 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
         "sdk_example",
         "dashboard",
     ),
+    "knowledge.source.list_org": (
+        "sdk_method",
+        "dashboard",
+    ),
     "knowledge.source.live": ("sdk_method",),
     "knowledge.source.parse_links": (
         "sdk_method",
@@ -1012,7 +1018,10 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
     "live.source.add": ("sdk_method",),
     "live.source.approve": ("sdk_method",),
     "live.source.check": ("sdk_method",),
-    "live.source.list": ("sdk_method",),
+    "live.source.list": (
+        "sdk_method",
+        "dashboard",
+    ),
     "live.source.remove": ("sdk_method",),
     "live.source.rotate": ("sdk_method",),
     "live.source.set_spec": ("sdk_method",),
@@ -1402,7 +1411,10 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
         "sdk_method",
         "dashboard",
     ),
-    "namespace.confirm_ontology": ("sdk_method",),
+    "namespace.confirm_ontology": (
+        "sdk_method",
+        "dashboard",
+    ),
     "namespace.delete": (
         "sdk_method",
         "dashboard",
@@ -1502,6 +1514,7 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
         "sdk_method",
         "dashboard",
     ),
+    "namespace.try_ontology": ("sdk_method",),
     "namespace.tune": (
         "sdk_method",
         "dashboard",

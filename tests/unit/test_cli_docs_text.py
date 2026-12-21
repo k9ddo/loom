@@ -146,6 +146,7 @@ KEYS = {
     "cli.search.not_searched",
     "cli.search.not_searched_more",
     "cli.search.more",
+    "cli.search.more_page",
     "cli.search.speakers_more",
     "cli.deleted.person",
     "cli.deleted.moved",

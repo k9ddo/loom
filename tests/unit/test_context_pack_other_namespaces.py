@@ -826,8 +826,13 @@ def test_context_pack_section_positions(monkeypatch: pytest.MonkeyPatch) -> None
         "conversations": "_pack_conversations",
         "runs": "_pack_runs",
     }
-    # `decisions` and `taken_up_memories` are written by the memories producer.
-    assert set(producers) == set(_DEFAULT_SECTION_ORDER) - {"decisions", "taken_up_memories"}
+    # `decisions` and `taken_up_memories` are written by the memories producer, and
+    # `vocabulary` by a plan that runs beside the producers.
+    assert set(producers) == set(_DEFAULT_SECTION_ORDER) - {
+        "decisions",
+        "taken_up_memories",
+        "vocabulary",
+    }
 
     def _answers(section: str) -> Any:
         async def _producer(*a: Any, **k: Any) -> str:

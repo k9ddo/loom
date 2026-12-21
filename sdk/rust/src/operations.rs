@@ -2499,6 +2499,25 @@ impl crate::Client {
         self.call("knowledge.source.set_rules", &request, options)
             .await
     }
+    /// Call `knowledge.source.list_org`.
+    pub async fn knowledge_source_list_org(
+        &self,
+        request: crate::SourceListOrgInput,
+    ) -> Result<crate::SourceListOrgOutput, crate::Error> {
+        self.knowledge_source_list_org_with_options(request, crate::CallOptions::default())
+            .await
+            .map(|result| result.data)
+            .map_err(|failure| failure.error)
+    }
+    /// Call `knowledge.source.list_org` with per-request options and metadata.
+    pub async fn knowledge_source_list_org_with_options(
+        &self,
+        request: crate::SourceListOrgInput,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<crate::SourceListOrgOutput>, crate::CallFailure> {
+        self.call("knowledge.source.list_org", &request, options)
+            .await
+    }
     /// Call `knowledge.catalog`.
     pub async fn knowledge_catalog(
         &self,
@@ -5544,6 +5563,24 @@ impl crate::Client {
         self.call("namespace.confirm_ontology", &request, options)
             .await
     }
+    /// Call `namespace.try_ontology`.
+    pub async fn namespace_try_ontology(
+        &self,
+        request: crate::NamespaceTryOntologyInput,
+    ) -> Result<crate::NamespaceTryOntologyOutput, crate::Error> {
+        self.namespace_try_ontology_with_options(request, crate::CallOptions::default())
+            .await
+            .map(|result| result.data)
+            .map_err(|failure| failure.error)
+    }
+    /// Call `namespace.try_ontology` with per-request options and metadata.
+    pub async fn namespace_try_ontology_with_options(
+        &self,
+        request: crate::NamespaceTryOntologyInput,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<crate::NamespaceTryOntologyOutput>, crate::CallFailure> {
+        self.call("namespace.try_ontology", &request, options).await
+    }
     /// Call `mentor.brief`.
     pub async fn mentor_brief(
         &self,
@@ -8559,6 +8596,42 @@ impl crate::Client {
         options: crate::CallOptions,
     ) -> Result<crate::CallResult<crate::CodeScipStatusOutput>, crate::CallFailure> {
         self.call("code.scip_status", &request, options).await
+    }
+    /// Call `code.paths_ingest`.
+    pub async fn code_paths_ingest(
+        &self,
+        request: crate::CodePathsIngestInput,
+    ) -> Result<crate::CodePathsIngestOutput, crate::Error> {
+        self.code_paths_ingest_with_options(request, crate::CallOptions::default())
+            .await
+            .map(|result| result.data)
+            .map_err(|failure| failure.error)
+    }
+    /// Call `code.paths_ingest` with per-request options and metadata.
+    pub async fn code_paths_ingest_with_options(
+        &self,
+        request: crate::CodePathsIngestInput,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<crate::CodePathsIngestOutput>, crate::CallFailure> {
+        self.call("code.paths_ingest", &request, options).await
+    }
+    /// Call `code.paths_status`.
+    pub async fn code_paths_status(
+        &self,
+        request: crate::CodePathsStatusInput,
+    ) -> Result<crate::CodePathsStatusOutput, crate::Error> {
+        self.code_paths_status_with_options(request, crate::CallOptions::default())
+            .await
+            .map(|result| result.data)
+            .map_err(|failure| failure.error)
+    }
+    /// Call `code.paths_status` with per-request options and metadata.
+    pub async fn code_paths_status_with_options(
+        &self,
+        request: crate::CodePathsStatusInput,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<crate::CodePathsStatusOutput>, crate::CallFailure> {
+        self.call("code.paths_status", &request, options).await
     }
     /// Call `code.reindex`.
     pub async fn code_reindex(

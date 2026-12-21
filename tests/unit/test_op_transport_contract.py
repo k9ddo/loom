@@ -101,6 +101,7 @@ _BODIES: dict[str, dict[str, Any]] = {
     "code.scip_ingest": {"batch_id": "00000000-0000-4000-8000-000000000001"},
     # A timeline names a session or a run: one of the two.
     "code.session_timeline": {"session_id": "s"},
+    "code.paths_ingest": {"batch_id": "00000000-0000-4000-8000-000000000001"},
     "knowledge.synthesize": {"source_uris": ["doc://a"]},
     # A speaker preview names one identifier of the person at least.
     "erasure.speaker_preview": {"namespaces": ["n"], "identifiers": {"emails": ["a@b.c"]}},
@@ -206,8 +207,9 @@ _BODIES: dict[str, dict[str, Any]] = {
     "knowledge.draft_decide": {"draft_id": "00000000-0000-4000-8000-000000000005"},
     # A live source's spec is approved by its digest, 64 lower-case hex characters.
     "live.source.approve": {"digest": "a" * 64},
-    # A live call names an operation, or a live source with a statement.
-    "live.query": {"calls": [{"op": "team/events/daily"}]},
+    # A live call names an operation, or a live source with a statement; a request runs
+    # calls or reads a page of a handle, never both.
+    "live.query": {"calls": [{"op": "team/events/daily", "params": {}}]},
 }
 
 
@@ -552,17 +554,19 @@ def test_an_op_kept_off_mcp_is_refused_there_for_every_role(env: _Env) -> None:
 def test_the_upload_ops_keep_their_role_floor_where_mcp_serves_them(
     env: _Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`mcp_code_upload_tools` takes the two upload ops off the hidden roster; the gates
+    """`mcp_code_upload_tools` takes the upload ops off the hidden roster; the gates
     then hold them as they hold every op on MCP."""
     monkeypatch.setattr(settings, "mcp_code_upload_tools", True)
     by_name = {op.name: op for op in ALL_OPERATIONS}
-    ingest, status = by_name["code.scip_ingest"], by_name["code.scip_status"]
-    refused = _mcp(ingest, _body(ingest), Role.VIEWER)["result"]
-    assert refused["isError"] and refused["structuredContent"]["code"] == "AUTH_INSUFFICIENT"
-    assert env.ran == []
-    assert not _mcp(ingest, _body(ingest), Role.WRITER)["result"]["isError"]
-    assert not _mcp(status, _body(status), Role.VIEWER)["result"]["isError"]
-    assert env.ran == ["code.scip_ingest", "code.scip_status"]
+    for upload in ("scip", "paths"):
+        env.ran.clear()
+        ingest, status = by_name[f"code.{upload}_ingest"], by_name[f"code.{upload}_status"]
+        refused = _mcp(ingest, _body(ingest), Role.VIEWER)["result"]
+        assert refused["isError"] and refused["structuredContent"]["code"] == "AUTH_INSUFFICIENT"
+        assert env.ran == []
+        assert not _mcp(ingest, _body(ingest), Role.WRITER)["result"]["isError"]
+        assert not _mcp(status, _body(status), Role.VIEWER)["result"]["isError"]
+        assert env.ran == [f"code.{upload}_ingest", f"code.{upload}_status"]
 
 
 def test_another_orgs_admin_reaches_no_handler_the_transport_can_check(env: _Env) -> None:

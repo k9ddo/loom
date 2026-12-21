@@ -1,0 +1,135 @@
+{
+  "description": "Live results of common shapes, as their rows are read: the reference set the formats are measured on.",
+  "results": [
+    {
+      "name": "time_series",
+      "columns": [["ts", "DateTime"], ["service", "String"], ["requests", "UInt64"], ["errors", "UInt64"], ["p99_ms", "Float64"]],
+      "rows": [
+        ["2026-01-01T00:00:00Z", "checkout", 1200, 0, 180.5],
+        ["2026-01-01T01:00:00Z", "checkout", 1237, 7, 192.75],
+        ["2026-01-01T02:00:00Z", "checkout", 1274, 3, 205.0],
+        ["2026-01-01T03:00:00Z", "checkout", 1311, 10, 217.25],
+        ["2026-01-01T04:00:00Z", "checkout", 1348, 6, 229.5],
+        ["2026-01-01T05:00:00Z", "checkout", 1385, 2, 180.5],
+        ["2026-01-01T06:00:00Z", "checkout", 1422, 9, 192.75],
+        ["2026-01-01T07:00:00Z", "checkout", 1459, 5, 205.0],
+        ["2026-01-01T08:00:00Z", "checkout", 1496, 1, 217.25],
+        ["2026-01-01T09:00:00Z", "checkout", 1533, 8, 229.5],
+        ["2026-01-01T10:00:00Z", "checkout", 1570, 4, 180.5],
+        ["2026-01-01T11:00:00Z", "checkout", 1607, 0, 192.75],
+        ["2026-01-01T12:00:00Z", "checkout", 1644, 7, 205.0],
+        ["2026-01-01T13:00:00Z", "checkout", 1681, 3, 217.25],
+        ["2026-01-01T14:00:00Z", "checkout", 1718, 10, 229.5],
+        ["2026-01-01T15:00:00Z", "checkout", 1755, 6, 180.5],
+        ["2026-01-01T16:00:00Z", "checkout", 1792, 2, 192.75],
+        ["2026-01-01T17:00:00Z", "checkout", 1829, 9, 205.0],
+        ["2026-01-01T18:00:00Z", "checkout", 1866, 5, 217.25],
+        ["2026-01-01T19:00:00Z", "checkout", 1903, 1, 229.5],
+        ["2026-01-01T20:00:00Z", "checkout", 1940, 8, 180.5],
+        ["2026-01-01T21:00:00Z", "checkout", 1977, 4, 192.75],
+        ["2026-01-01T22:00:00Z", "checkout", 2014, 0, 205.0],
+        ["2026-01-01T23:00:00Z", "checkout", 2051, 7, 217.25]
+      ]
+    },
+    {
+      "name": "logs_constant_service",
+      "columns": [["ts", "DateTime64(3)"], ["service", "String"], ["host", "String"], ["level", "String"], ["message", "String"]],
+      "rows": [
+        ["2026-01-01T00:00:00.000Z", "api", "api-1.example.com", "error", "timeout talking to db"],
+        ["2026-01-01T00:01:13.037Z", "api", "api-1.example.com", "warn", "slow response from cache"],
+        ["2026-01-01T00:02:26.074Z", "api", "api-1.example.com", "error", "bad gateway"],
+        ["2026-01-01T00:03:39.111Z", "api", "api-1.example.com", "info", "request served"],
+        ["2026-01-01T00:04:52.148Z", "api", "api-1.example.com", "error", "retrying upstream call"],
+        ["2026-01-01T00:05:05.185Z", "api", "api-1.example.com", "warn", "timeout talking to db"],
+        ["2026-01-01T00:06:18.222Z", "api", "api-1.example.com", "error", "slow response from cache"],
+        ["2026-01-01T00:07:31.259Z", "api", "api-1.example.com", "info", "bad gateway"],
+        ["2026-01-01T00:08:44.296Z", "api", "api-1.example.com", "error", "request served"],
+        ["2026-01-01T00:09:57.333Z", "api", "api-1.example.com", "warn", "retrying upstream call"],
+        ["2026-01-01T00:10:10.370Z", "api", "api-1.example.com", "error", "timeout talking to db"],
+        ["2026-01-01T00:11:23.407Z", "api", "api-1.example.com", "info", "slow response from cache"],
+        ["2026-01-01T00:12:36.444Z", "api", "api-1.example.com", "error", "bad gateway"],
+        ["2026-01-01T00:13:49.481Z", "api", "api-1.example.com", "warn", "request served"],
+        ["2026-01-01T00:14:02.518Z", "api", "api-1.example.com", "error", "retrying upstream call"],
+        ["2026-01-01T00:15:15.555Z", "api", "api-1.example.com", "info", "timeout talking to db"],
+        ["2026-01-01T00:16:28.592Z", "api", "api-1.example.com", "error", "slow response from cache"],
+        ["2026-01-01T00:17:41.629Z", "api", "api-1.example.com", "warn", "bad gateway"],
+        ["2026-01-01T00:18:54.666Z", "api", "api-1.example.com", "error", "request served"],
+        ["2026-01-01T00:19:07.703Z", "api", "api-1.example.com", "info", "retrying upstream call"],
+        ["2026-01-01T00:20:20.740Z", "api", "api-1.example.com", "error", "timeout talking to db"],
+        ["2026-01-01T00:21:33.777Z", "api", "api-1.example.com", "warn", "slow response from cache"],
+        ["2026-01-01T00:22:46.814Z", "api", "api-1.example.com", "error", "bad gateway"],
+        ["2026-01-01T00:23:59.851Z", "api", "api-1.example.com", "info", "request served"],
+        ["2026-01-01T00:24:12.888Z", "api", "api-1.example.com", "error", "retrying upstream call"],
+        ["2026-01-01T00:25:25.925Z", "api", "api-1.example.com", "warn", "timeout talking to db"],
+        ["2026-01-01T00:26:38.962Z", "api", "api-1.example.com", "error", "slow response from cache"],
+        ["2026-01-01T00:27:51.999Z", "api", "api-1.example.com", "info", "bad gateway"],
+        ["2026-01-01T00:28:04.036Z", "api", "api-1.example.com", "error", "request served"],
+        ["2026-01-01T00:29:17.073Z", "api", "api-1.example.com", "warn", "retrying upstream call"]
+      ]
+    },
+    {
+      "name": "wide_accounts",
+      "columns": [["account_id", "UInt64"], ["name", "String"], ["region", "LowCardinality(String)"], ["plan", "String"], ["seats", "UInt32"], ["mrr", "Decimal(18, 2)"], ["active", "Bool"], ["created_at", "DateTime"], ["updated_at", "DateTime"], ["owner", "String"], ["tier", "UInt8"], ["score", "Float64"], ["currency", "String"], ["country", "String"]],
+      "rows": [
+        [1000, "acme-00", "eu-west", "team", 5, "199.00", false, "2025-01-10T08:00:00Z", "2026-01-01T00:00:00Z", "owner0@example.com", 1, 0.5, "EUR", "DE"],
+        [1001, "acme-01", "us-east", "business", 8, "249.00", true, "2025-02-11T08:00:00Z", "2026-01-01T00:00:00Z", "owner1@example.com", 2, 0.525, "EUR", "DE"],
+        [1002, "acme-02", "ap-south", "enterprise", 11, "299.00", true, "2025-03-12T08:00:00Z", "2026-01-01T00:00:00Z", "owner2@example.com", 3, 0.55, "EUR", "DE"],
+        [1003, "acme-03", "eu-west", "team", 14, "349.00", true, "2025-04-13T08:00:00Z", "2026-01-01T00:00:00Z", "owner3@example.com", 1, 0.575, "EUR", "DE"],
+        [1004, "acme-04", "us-east", "business", 17, "399.00", false, "2025-05-14T08:00:00Z", "2026-01-01T00:00:00Z", "owner0@example.com", 2, 0.6, "EUR", "DE"],
+        [1005, "acme-05", "ap-south", "enterprise", 20, "449.00", true, "2025-06-15T08:00:00Z", "2026-01-01T00:00:00Z", "owner1@example.com", 3, 0.625, "EUR", "DE"],
+        [1006, "acme-06", "eu-west", "team", 23, "499.00", true, "2025-07-16T08:00:00Z", "2026-01-01T00:00:00Z", "owner2@example.com", 1, 0.65, "EUR", "DE"],
+        [1007, "acme-07", "us-east", "business", 26, "549.00", true, "2025-08-17T08:00:00Z", "2026-01-01T00:00:00Z", "owner3@example.com", 2, 0.675, "EUR", "DE"],
+        [1008, "acme-08", "ap-south", "enterprise", 29, "599.00", false, "2025-09-18T08:00:00Z", "2026-01-01T00:00:00Z", "owner0@example.com", 3, 0.7, "EUR", "DE"],
+        [1009, "acme-09", "eu-west", "team", 32, "649.00", true, "2025-01-19T08:00:00Z", "2026-01-01T00:00:00Z", "owner1@example.com", 1, 0.725, "EUR", "DE"],
+        [1010, "acme-10", "us-east", "business", 35, "699.00", true, "2025-02-10T08:00:00Z", "2026-01-01T00:00:00Z", "owner2@example.com", 2, 0.75, "EUR", "DE"],
+        [1011, "acme-11", "ap-south", "enterprise", 38, "749.00", true, "2025-03-11T08:00:00Z", "2026-01-01T00:00:00Z", "owner3@example.com", 3, 0.775, "EUR", "DE"],
+        [1012, "acme-12", "eu-west", "team", 41, "799.00", false, "2025-04-12T08:00:00Z", "2026-01-01T00:00:00Z", "owner0@example.com", 1, 0.8, "EUR", "DE"],
+        [1013, "acme-13", "us-east", "business", 44, "849.00", true, "2025-05-13T08:00:00Z", "2026-01-01T00:00:00Z", "owner1@example.com", 2, 0.825, "EUR", "DE"],
+        [1014, "acme-14", "ap-south", "enterprise", 47, "899.00", true, "2025-06-14T08:00:00Z", "2026-01-01T00:00:00Z", "owner2@example.com", 3, 0.85, "EUR", "DE"]
+      ]
+    },
+    {
+      "name": "sparse",
+      "columns": [["id", "UInt64"], ["note", "Nullable(String)"], ["count", "Nullable(UInt32)"], ["ratio", "Nullable(Float64)"], ["weight", "Nullable(Float64)"], ["tag", "Nullable(String)"]],
+      "rows": [
+        [0, "note 0", 0, null, 0.0, null],
+        [1, null, null, null, null, null],
+        [2, null, null, null, null, null],
+        [3, null, 30, null, null, null],
+        [4, null, null, null, null, null],
+        [5, "note 5", null, null, null, null],
+        [6, null, 60, null, null, null],
+        [7, null, null, null, 2.3333, null],
+        [8, null, null, null, null, null],
+        [9, null, 90, null, null, null],
+        [10, "note 10", null, null, null, null],
+        [11, null, null, null, null, null],
+        [12, null, 120, null, null, null],
+        [13, null, null, null, null, null],
+        [14, null, null, null, 4.6667, null],
+        [15, "note 15", 150, null, null, null],
+        [16, null, null, null, null, null],
+        [17, null, null, null, null, null],
+        [18, null, 180, null, null, null],
+        [19, null, null, null, null, null],
+        [20, "note 20", null, null, null, null],
+        [21, null, 210, null, 7.0, null],
+        [22, null, null, null, null, null],
+        [23, null, null, null, null, null],
+        [24, null, 240, null, null, null]
+      ]
+    },
+    {
+      "name": "single_row",
+      "columns": [["total", "UInt64"], ["since", "DateTime"], ["label", "String"]],
+      "rows": [
+        [48213, "2026-01-01T00:00:00Z", "all services"]
+      ]
+    },
+    {
+      "name": "empty",
+      "columns": [["ts", "DateTime"], ["value", "Float64"]],
+      "rows": []
+    }
+  ]
+}

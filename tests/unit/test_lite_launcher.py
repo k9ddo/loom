@@ -1046,6 +1046,31 @@ def test_the_banner_names_ask_ais_model_as_the_server_holds_it(
     assert lite._held_assistant(start, "http://127.0.0.1:7781") is start
 
 
+def test_the_banner_says_what_a_call_without_a_token_gets_only_where_it_gets_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when the single-user line names another org or namespace than the server
+    fills from its settings, or shows under another provider with auth off, where a call
+    without a token is filled with nothing and the dashboard has no sign-in."""
+    import urllib.request
+
+    def refused(request: Any, timeout: float) -> Any:
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(urllib.request, "urlopen", refused)
+    common: dict[str, Any] = {"storage": "chdb", "auth_required": False}
+    filled = Settings(**common, self_signup_org="acme", default_namespace="team")
+    lite._banner(filled, "http://127.0.0.1:7781", {})
+    assert "names no namespace uses acme/team." in capsys.readouterr().out
+    lite._banner(Settings(**common, identity_provider="gateway"), "http://127.0.0.1:7781", {})
+    out = capsys.readouterr().out
+    assert "No login and no token" not in out
+    assert "sign in or sign up" not in out
+    assert "must name its org and namespace" in out
+    lite._banner(Settings(storage="chdb", auth_required=True), "http://127.0.0.1:7781", {})
+    assert "sign in or sign up at http://127.0.0.1:7781/" in capsys.readouterr().out
+
+
 def _restored(tmp_path: Path) -> Path:
     """A data directory as a Lite start leaves it, with the engine's metadata/."""
     data = tmp_path / "lite"

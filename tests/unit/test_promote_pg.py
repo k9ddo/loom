@@ -403,6 +403,11 @@ async def test_the_shared_head_commit_writes_a_demotes_record_before_its_job(
         async def execute(self, sql: str, *_a: Any) -> None:
             log.append(sql.split()[0])
 
+        async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            # The head's content key, read back after the commit made it.
+            log.append(sql.split()[0])
+            return [{"org": "o", "namespace": "ns", "key_id": HEAD, "key": bytes(32)}]
+
     tx = _Tx()
 
     async def record(rows: list[dict[str, Any]], *, conn: Any) -> None:

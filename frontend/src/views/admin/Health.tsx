@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Badge, type BadgeState } from "@clickhouse/click-ui/Badge";
 import { Button } from "@clickhouse/click-ui/Button";
 import { ButtonGroup } from "@clickhouse/click-ui/ButtonGroup";
@@ -49,6 +49,7 @@ import {
 import { NO_NAMESPACE_PICKED, useNamespaceRoleRead } from "../../lib/namespaceRole";
 import { callReason } from "../../lib/callReason";
 import { isCollectionName } from "../../lib/namespace";
+import { administered } from "./administered";
 import { NamespaceHealthPanel } from "./NamespaceHealth";
 import { ProjectionFailuresPanel } from "./ProjectionFailures";
 import { RepairsPanel } from "./Repairs";
@@ -223,9 +224,13 @@ function parseWorkersStatus(d: unknown): { rows: WorkerRow[]; store: WorkersStor
   return { rows: parsed.filter((r): r is WorkerRow => r !== null), store };
 }
 
+// Loaded with its tab: the boot chunk carries no part of it.
+const HealthSources = lazy(() => import("./HealthSources").then((m) => ({ default: m.HealthSources })));
+
 // Health answers two questions, one tab each: is Loom working right now, and is what it
-// stores any good. One name per tab, for its trigger and the document title.
-const HEALTH_TABS = { working: "Is it working", good: "Is it good" } as const;
+// stores any good; a third lists the state of every source an admin runs. One name per tab,
+// for its trigger and the document title.
+const HEALTH_TABS = { working: "Is it working", good: "Is it good", sources: "Sources" } as const;
 type HealthTab = keyof typeof HEALTH_TABS;
 const TAB_IDS = Object.keys(HEALTH_TABS) as HealthTab[];
 
@@ -259,6 +264,10 @@ export function Health() {
   const whoami = useStore((s) => s.whoami);
   const seesWorkers = hasPlatformAdminClaim(whoami);
   const seesOrg = hasOrgAdminClaim(whoami);
+  // Sources lists every source of the org for an org or platform admin, and those of the
+  // namespaces they administer for a namespace admin; it is hidden from anyone else.
+  const mine = useStore((s) => s.myNamespaces);
+  const seesSources = seesOrg || seesWorkers || administered(whoami, mine).length > 0;
   // The namespace's section reads memory.health (VIEWER); every repair is ADMIN, as
   // memory.sweep_expired is, and none reads on open. Both are this namespace's, so they stay
   // for every role: a role that cannot read or repair sees the section with what it needs,
@@ -277,7 +286,8 @@ export function Health() {
   useEffect(() => {
     if (urlParam("tab") !== null && asked(urlParam("tab")).tab === null) setViewParam("tab", null);
   }, []);
-  const open = at.tab ?? home;
+  // A tab the role does not see opens the home tab.
+  const open = at.tab === "sources" && !seesSources ? home : (at.tab ?? home);
   const selectTab = (tab: HealthTab) => {
     setAt({ tab, section: null });
     setViewParam("tab", tab === home ? null : tab);
@@ -302,6 +312,11 @@ export function Health() {
           <TabTrigger value="good" icon="check-in-circle">
             {HEALTH_TABS.good}
           </TabTrigger>
+          {seesSources && (
+            <TabTrigger value="sources" icon="database">
+              {HEALTH_TABS.sources}
+            </TabTrigger>
+          )}
         </Tabs.TriggersList>
         <Tabs.Content value="working">
           <div className="space-y-8">
@@ -363,6 +378,13 @@ export function Health() {
             <ConsolidationsSection arrived={arrived("consolidations")} />
           </div>
         </Tabs.Content>
+        {seesSources && (
+          <Tabs.Content value="sources">
+            <Suspense fallback={<TableSkeleton label="Loading the sources" />}>
+              <HealthSources />
+            </Suspense>
+          </Tabs.Content>
+        )}
       </Tabs>
     </PageContainer>
   );

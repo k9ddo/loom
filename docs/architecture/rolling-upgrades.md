@@ -9376,15 +9376,16 @@ in ClickHouse as before.
      checks that N serves a decision's record as `memory.chain`'s seed
      (`decision_schema_across`).
 
-450. **The Review queue's badge and tab counts read one `namespace.worklist` answer** (no
-     migration): N's dashboard counts the rail's badge and each Review queue tab but
-     Suggestions from one `count_only` `namespace.worklist` answer, where N-1's read a
-     count per tab. N takes a new input, `fresh`, which reads the count with sequential
-     consistency; the dashboard sends it on the first count it reads after a decision
-     taken in the Review queue, a draft review or a skill's page. That read leaves the
-     suggestions out: the page counts them in a second `count_only` `namespace.worklist`
-     read, of the `link_suggestion` kind alone, each time a worklist answer arrives,
-     sending `fresh` on the first count after a decision. While both builds serve:
+450. **The Review queue's badge and tab counts read `count_only` `namespace.worklist` calls**
+     (no migration): N's dashboard counts the rail's badge and each Review queue tab but
+     Suggestions from `count_only` `namespace.worklist` calls, each naming at most 20 kinds,
+     the bound on `kinds` that N-1 holds too, where N-1's read a count per tab. N takes a
+     new input, `fresh`, which reads the count with sequential consistency; the dashboard
+     sends it on the first count it reads after a decision taken in the Review queue, a
+     draft review or a skill's page. Those calls leave the suggestions out: the page counts
+     them in another `count_only` `namespace.worklist` read, of the `link_suggestion` kind
+     alone, each time a worklist answer arrives, sending `fresh` on the first count after a
+     decision. While both builds serve:
      - N-1 ignores `fresh` and names it in `ignored_args`: a count it answers right after
        a decision can miss that decision until the next read.
      - N-1 does not know the `link_suggestion` kind (rule 531) and names it in
@@ -12866,6 +12867,117 @@ in ClickHouse as before.
      `source_worker/tests/test_main.py` that a resource profile without one keeps the
      digest a build without field profiles computes.
 
+590. **Team vocabulary delivered to agents** (no migration: N reads the columns of
+     entry 582 and the ref rows of entry 588): N serves `context.pack`'s `vocabulary` section, the op
+     `namespace.try_ontology`, and `delivered` and `delivery` on
+     `namespace.list_ontology`. N-1 answers none of them. It names the pack's
+     `include_vocabulary`, `vocabulary_seen`, `vocabulary_query` and
+     `vocabulary_manifest` in `ignored_args` and serves the pack without the section or
+     its meta, refuses `only_sections` naming `vocabulary` with 422 `VALIDATION_FAILED`,
+     and answers `namespace.try_ontology` with the 404 of a route it does not have,
+     which `loom ontology try` prints as "this server cannot try a prompt yet" (a dry
+     run of `loom ontology set` prints no line then); `loom ontology list` prints `-`
+     under DELIVERED for an answer without the field. Each replica compiles a
+     namespace's vocabulary in its own process memory, keyed by a generation only its
+     own register or confirm of the namespace moves, so after a register on one replica
+     another serves the terms it compiled before for up to
+     `namespace_ontology_cardinality_ttl_s`, whatever its build. Nothing is stored, so a
+     rollback leaves nothing behind. `tests/unit/test_context_pack_vocabulary.py`,
+     `tests/unit/test_vocabulary_cache.py` and `tests/unit/test_namespace_try_ontology.py`
+     check N's side; the mixed-version gate does not check this rule.
+
+591. **Pages of cut live results** (`loom.live_handles`, migration `318_live_handles.sql`;
+     `handles.HANDLES_MIGRATION`; wire change on `live.query`): N stores the rows of a
+     call cut to its reply budget as a handle that `cut.next` pages, with the call that
+     made them on the first page. N-1 does not know the table: its namespace and user
+     erasures have no `live_handles.delete` step, and its residue census does not count
+     it. So `handles.store` writes nothing until `machines.fleet_at_cached` says every
+     live replica runs migration 318; until then, or while no heartbeat has been read, a
+     cut call answers its preview and `cut` with no `handle` and no `next`, and
+     `loom.live.handle_refusals` counts it under `reason: fleet`. No row exists while N-1
+     serves a roll forward, so its erasures miss none. N-1 serves `handle`, `offset`,
+     `limit`, `format` and `handle_ttl_s` sent beside `calls` as unknown fields, named in
+     `ignored_args`, and runs the calls; it refuses a page read, which sends `handle` and
+     no `calls`, with a validation error for the missing `calls`, and a call's `max_rows`
+     or `format` as an unknown key of the call. N refuses `offset`, `limit` and `format`
+     beside `calls`, and `handle_ttl_s`, `deadline_ms` and `max_age_s` beside `handle`.
+     On a rollback an N replica reads the fleet up to `FLEET_CACHE_S` (30 s) late, so it
+     may store a handle for that long after the first N-1 replica starts, and a `next` it
+     gave that N-1 serves is refused as above; the client runs the call again. The rows
+     stay until their TTL drops them: a row expires at most `live_handle_ttl_s` (86,400 s
+     at most, 900 s by default) after it was written, is kept 900 s past that, and is
+     dropped within 75 minutes more: its partition holds one hour of expiries and takes
+     a TTL drop at most every 900 s (`merge_with_ttl_timeout`).
+     Nothing reads them meanwhile, but a namespace or user erasure N-1 completes in that
+     time leaves the pages it should have deleted, upstream rows and the calls that made
+     them, and reports no residue: request it again once N serves alone, whose erasure
+     deletes them ([live broker](live-broker.md#rolling-upgrades), the
+     [rollback note](../operations/upgrades.md#rollback)). An org deletion N-1 runs
+     reaches the table through its `org` column (`org_scope.org_tables`).
+     `tests/unit/test_live_handles.py` checks the gate and the refusals; the
+     mixed-version gate does not check this rule.
+
+592. **A page of the hits a reply budget cut** (no migration; `search_pages.store_page`).
+     A `search.query` or `knowledge.search` reply that N cuts to its budget parks the
+     hits it left out as a version 3 list in `loom.context_blobs`, holding the address
+     of each document, conversation and tracker hit and the row of each memory hit, and
+     its `cut.next` names a `page` of it. N-1, a release that serves `reply_chars`, reads
+     only the version 2 list a memory search parks: its `search.query` answers a version
+     3 page `page_expired` with no hits, and its `knowledge.search` answers every page
+     so, and the caller runs the search again. N serves a version 2 page that N-1 parked
+     as the memory section's next page. N's `search.query` names the memory section's
+     next page in `memory.cut.next`, where N-1 answers `memory.next_page`. The setting
+     `memory_search_page_ttl_s` is named `search_page_ttl_s` on N. Each build reads only
+     its own name, from the environment, the settings file and a runtime override, and
+     logs the other as unknown, so a deployment that changed the value sets it under
+     both names until every replica runs N. After a rollback N-1 answers the version 3
+     lists `page_expired` until they expire. `tests/unit/test_parked_refs.py` checks
+     that a version 2 reader answers a version 3 list as missing, and the mixed-version
+     gate checks both directions on both ops.
+
+593. **Shipped indexes are jobs under the Postgres authority** (Postgres migration
+     `140_job_headers.sql`, `loom.job_headers`). Under the Postgres authority N keeps a
+     `code.paths_ingest` batch as a `loom.jobs` row of kind `code_paths`, with a hash row
+     per part (rule 408) and its header in `loom.job_headers`; it writes no
+     `code_paths_batches` row and takes no start or part lease for a batch. No build before
+     N has the op, so no batch is staged before N boots and none is carried, and the full
+     stop the first release after 1.4 needs covers the new table: no N-1 process serves
+     beside N. With `document_object_store=s3` N keeps a job's parts in the document bucket
+     under the job's own prefix, else in `code_paths_parts`, as for a compiler-tier job
+     (rule 408). Under the ClickHouse authority the tables and leases are those of a build
+     without this rule. A batch staged in `code_paths_batches` is not carried when a
+     deployment moves to the Postgres authority later: it expires there, and its indexer
+     ships the entry again. A rollback is the full stop's restore; N-1 reads neither the
+     jobs nor `job_headers`, and the bucket's lifecycle rule expires their objects.
+     `tests/integration/test_code_paths_jobs_pg.py` checks the jobs; the mixed-version gate
+     does not check this rule.
+
+594. **Catalogue hits** (`320_knowledge_catalog_index.sql`, a new table;
+     `catalog.INDEX_MIGRATION`): N keeps one line per catalogue card in
+     `loom.knowledge_catalog_index`, with its embedding, and answers `search.query`
+     with a `catalog` section ranked from it
+     ([catalogue hits](../features/knowledge.md#catalogue-hits)). N writes no line until
+     `machines.fleet_at` says every live process runs migration 320, since N-1's
+     namespace erasure does not delete the table; until then N's `catalog` section
+     answers no hit. N-1 answers `search.query` without a `catalog` section, and a
+     client reads its absence as no catalogue hit. N answers `knowledge.get` of a
+     `catalog://<namespace>/<card>` address with the card; N-1 looks the address up as a
+     document and answers `found: false`, so a hit's `next` that N-1 serves finds
+     nothing, and the caller reads the card with `knowledge.catalog`. N refuses a
+     document write at a `catalog://` address (422); N-1 stores one, which N lists and
+     searches but answers on `knowledge.get` with the card, as it does a document any
+     earlier build stored there (`knowledge.list` with `uri_prefix` `catalog://` finds
+     them, and `knowledge.delete` removes them). A rollback leaves
+     the table, which N-1 neither reads nor erases: a namespace N-1 erases keeps its
+     lines, which no reader is shown since their cards are gone, until every live
+     process runs migration 320 again. N's governance pass then also visits each
+     inactive namespace that holds index rows, turns each of its lines into a tombstone
+     with nothing embedded, and purges the tombstones 30 days later.
+     `tests/unit/test_catalog_index.py` checks the gate and the tombstones of an
+     inactive namespace, `tests/unit/test_catalog_leg.py` that the pass visits it, and
+     the mixed-version gate checks that N-1 answers `search.query` without a `catalog`
+     section and a `catalog://` address as `found: false` (`catalog_section_across`).
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)
@@ -12889,6 +13001,9 @@ third process of this build with a changed dashboard bundle and one no-op migrat
   `loom_knowledge_get`, and answers a call to `loom_knowledge_get` as it answers
   `loom_fetch`; a base build serves `loom_knowledge_get`, and answers `loom_fetch` as an
   unknown tool unless it lists it (`fetch_tool_rename_across`, rule 457);
+- this build answers `search.query` with a `catalog` section and a base build without
+  the section answers it without one, and each answers the `catalog://` address of a
+  card the namespace does not hold as `found: false` (`catalog_section_across`, rule 594);
 - a `knowledge.upsert` and a `knowledge.bulk_add` entry that name a revision that is not
   live are stored by neither on a build that knows `expected_revision`, which answers
   `conflict`; a base build that does not names the field in `ignored_args` on the upsert

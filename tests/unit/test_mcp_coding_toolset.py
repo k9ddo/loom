@@ -312,7 +312,7 @@ def test_activation_triggers_are_one_list_on_both_tiers():
     for must in (
         "One call per question",
         "Paging",
-        "next_page",
+        "cut.next",
         "Do NOT call for general knowledge",
     ):
         assert must in coding_s["description"], must

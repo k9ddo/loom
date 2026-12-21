@@ -810,11 +810,11 @@ former one:
 - A memory outside the entry's code namespaces that is tagged `repo:<former id>` is no
   longer linked to the code of the entry's trunk.
 
-An entry's `indexer` key says who builds its index: `local` (the default) or `external`.
-An `external` entry is not cloned, fetched or indexed by this deployment's workers, and
-no replica keeps a mirror of it: another Loom instance builds its index. No operation of
-this build takes an index from another instance, so such an entry has no index.
-`code.repos` and `code.index_status` report the entry's `indexer`. A value that is
+An entry's `indexer` key says who builds its index: `local` (the default) or `external`. An
+`external` entry is not cloned, fetched or indexed by this deployment's workers, and no
+replica keeps a mirror of it: another Loom instance builds its index. This build stages what
+that instance ships (`code.paths_ingest`) and applies none of it, so such an entry has no
+index. `code.repos` and `code.index_status` report the entry's `indexer`. A value that is
 neither skips the entry: the server logs the reason once and counts the entry in
 `loom.code.repos_config_errors`. What such an entry refuses is in the
 [runbook](../../operations/code-index-operations.md#an-entry-indexed-by-another-loom-instance).

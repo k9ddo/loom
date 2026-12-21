@@ -4,8 +4,9 @@ transitive flag of a relation verb, their bounds, and the pure rules of a regist
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Final
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
 
 # The number of schemas/migrations/315_ontology_vocabulary.sql: a vocabulary field is
 # stored only once every live replica runs it. tests/unit/test_schema_baseline.py ties
@@ -39,3 +40,34 @@ def kept[T](sent: T | None, stored: T | None, default: T) -> T:
     if sent is not None:
         return sent
     return default if stored is None else stored
+
+
+@dataclass(frozen=True, slots=True)
+class Delivery:
+    """Whether agents are told a namespace's entries: delivery is on (`enabled`), how many
+    entries are deliverable, how many of those are past the entry cap, and the (kind,
+    name) of each entry agents are told."""
+
+    enabled: bool
+    deliverable: int
+    capped: int
+    delivered: frozenset[tuple[str, str]]
+
+
+def delivery_of(
+    rows: Iterable[Mapping[str, Any]], *, section_tokens: int, entries_max: int | None
+) -> Delivery:
+    """Which of the stored entries `rows` agents are told: the deliverable ones, while
+    `section_tokens` is above 0, and the first `entries_max` of them in kind and name
+    order, the order the vocabulary compiles them in. `entries_max` None checks no cap,
+    for rows that do not hold every accepted entry of the namespace."""
+    ready = sorted(
+        (str(r["kind"]), str(r["name"]))
+        for r in rows
+        if deliverable(str(r["status"]), str(r.get("usage_notes") or ""), r.get("code_refs") or ())
+    )
+    kept = ready if entries_max is None else ready[:entries_max]
+    enabled = section_tokens > 0
+    return Delivery(
+        enabled, len(ready), len(ready) - len(kept), frozenset(kept) if enabled else frozenset()
+    )

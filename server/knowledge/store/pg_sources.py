@@ -158,6 +158,28 @@ async def coverage_rows(org: str, namespaces: Sequence[str], *, limit: int) -> l
     return [dict(r) for r in found]
 
 
+async def org_page(
+    org: str, scope: pg.Scope, after: tuple[str, str], *, limit: int
+) -> list[dict[str, Any]]:
+    """The org's active rows past `after` by (namespace, name), `limit` at most, in the
+    namespaces `scope` admits, but for a mirror's or an inactive namespace's
+    (`sources.org_sources_page`)."""
+    if not _held(org, *after):
+        return []
+    args = pg.Args(org, *after)
+    scoped = "".join(f" AND {term}" for term in scope.pg_terms(args))
+    limited = args(limit)
+    found = await pg.fetch(
+        f"SELECT {_SELECT} FROM {TABLE} k WHERE org = $1 AND active AND {NOT_RESERVED_PG}"
+        " AND NOT EXISTS (SELECT 1 FROM loom.namespaces n"
+        " WHERE n.org = k.org AND n.namespace = k.namespace AND NOT n.active)"
+        f" AND (namespace, name) > ($2, $3){scoped}"
+        f" ORDER BY namespace, name LIMIT {limited}",
+        *args.values,
+    )
+    return [_row(r) for r in found]
+
+
 async def configs(org: str, namespace: str) -> list[str]:
     """The `config_json` of every row of the namespace, active or removed."""
     if not _held(org, namespace):

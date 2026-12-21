@@ -218,6 +218,32 @@ class RepoSearch:
         return output
 
 
+def repo_input(input: KnowledgeSearchInput, repo_namespace: str) -> KnowledgeSearchInput:
+    """The search of `repo_namespace`'s documents that joins the search `input` asks for;
+    a parked page reads the repository's document refs under its filters."""
+    return KnowledgeSearchInput(
+        org=input.org,
+        namespace=repo_namespace,
+        query=input.query,
+        top_k=max(1, min(int(input.top_k), 20)),
+        namespace_scope="this",
+        # The repository's documents join a search whatever tags it asks for, but never
+        # one carrying a tag the caller left out, nor one dated outside its window or its
+        # literal filters.
+        exclude_tags=list(input.exclude_tags),
+        since=input.since,
+        until=input.until,
+        contains=input.contains,
+        contains_whole=input.contains_whole,
+        match=input.match,
+        uri_prefix=list(input.uri_prefix),
+        literal=input.literal,
+        # A model reranker would outlast this additive leg's deadline.
+        rerank="none",
+        lifecycle=input.lifecycle,
+    )
+
+
 async def resolve_repo_search(
     input: KnowledgeSearchInput, *, repo_namespace: str
 ) -> RepoSearchRequest:
@@ -230,29 +256,7 @@ async def resolve_repo_search(
     if repo_namespace and input.query.strip():
         try:
             async with asyncio.timeout_at(deadline):
-                extra = await resolve_search(
-                    KnowledgeSearchInput(
-                        org=input.org,
-                        namespace=repo_namespace,
-                        query=input.query,
-                        top_k=max(1, min(int(input.top_k), 20)),
-                        namespace_scope="this",
-                        # The repository's documents join a search whatever tags it asks
-                        # for, but never one carrying a tag the caller left out, nor one
-                        # dated outside its window or its literal filters.
-                        exclude_tags=list(input.exclude_tags),
-                        since=input.since,
-                        until=input.until,
-                        contains=input.contains,
-                        contains_whole=input.contains_whole,
-                        match=input.match,
-                        uri_prefix=list(input.uri_prefix),
-                        literal=input.literal,
-                        # A model reranker would outlast this additive leg's deadline.
-                        rerank="none",
-                        lifecycle=input.lifecycle,
-                    )
-                )
+                extra = await resolve_search(repo_input(input, repo_namespace))
         except Exception:  # noqa: BLE001 — an additive scope failure leaves the base search intact
             degradations.partial("knowledge", "repo_docs_dropped")
             log.info("repo docs search did not answer")

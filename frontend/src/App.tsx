@@ -3,7 +3,7 @@ import { flushView, installVitals, startView } from "./lib/vitals";
 import { ReloadBar } from "./components/ReloadBar";
 import { sharedMine, sharedHealth } from "./lib/sharedReads";
 import { SkeletonCard } from "./components/Skeleton";
-import { Loading, LoadingSkeleton } from "./components/ui";
+import { Loading, LoadingSkeleton } from "./components/ui/Loading";
 import {
   getSavedNamespace,
   authOffWhoami,
@@ -366,10 +366,9 @@ export default function App() {
         const initial = collectionLinkView(pathnameView());
         // An address no page answers says so, over the landing page, and stays as it came.
         useStore.setState({ pageMissing: missingPage(initial) });
-        // The chunk for the view the address names starts beside the first reads (whoami
-        // and list_mine, or list_mine alone with auth off). A bare root starts Memories',
-        // where it lands unless its namespace is a code or tracker one; that landing, or a
-        // token the server rejects, leaves one chunk fetched for nothing.
+        // The chunk for the view the address names (Memories' when it names none) starts
+        // beside the first reads; any other landing, or the sign-in gate, leaves it fetched
+        // for nothing.
         preloadView(initial ?? "memories");
 
         // Auth-disabled mode (LOOM_AUTH_REQUIRED=false): no TokenGate, and no whoami (it
@@ -410,9 +409,9 @@ export default function App() {
           return;
         }
 
-        // Everything that does not depend on whoami starts now — the membership read
-        // keyed by the token's own org claim. whoami still decides the gate below; on a
-        // token the server rejects the early read fails quietly.
+        // The membership read, keyed by the token's own org claim, starts before whoami
+        // answers; whoami still decides the gate below, and on a token the server rejects
+        // that read fails quietly.
         const early = claimsFromToken(storedToken());
         // The waiting list as the membership read starts: its answer may predate a join,
         // withdraw or leave made meanwhile, in this tab or another.

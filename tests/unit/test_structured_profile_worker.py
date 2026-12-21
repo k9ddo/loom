@@ -104,7 +104,6 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     w._namespace_backoff.clear()
     w._refused.clear()
     w._scans.clear()
-    pass_context.clear()
 
 
 def _cfg(only: tuple[str, str] | None = None) -> w.StructuredProfileConfig:

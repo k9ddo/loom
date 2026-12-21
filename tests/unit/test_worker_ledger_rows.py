@@ -60,6 +60,24 @@ def test_spending_pass_writes_a_row_with_model_and_cost(emitter: _Emitter) -> No
     assert acc.llm_calls == 0 and acc.cost_usd == 0.0
 
 
+def test_a_pass_row_has_no_traffic_class_though_the_pass_runs_as_background(
+    emitter: _Emitter,
+) -> None:
+    """The class a pass binds picks its ClickHouse settings; the ledger column holds a
+    request's class, so a worker row reads '', as cost-and-usage.md says."""
+    from server.observability.traffic_class import bind_background, reset_traffic_class
+
+    acc = sup._begin_pass_accounting()
+    _cost.report_llm("gpt-4.1-mini", 10, 1)
+    token = bind_background("worker:probe")
+    try:
+        sup._emit_pass_row("probe", acc, started=time.monotonic(), success=True)
+    finally:
+        reset_traffic_class(token)
+    (ev,) = emitter.events
+    assert ev.traffic_class == ""
+
+
 def test_idle_pass_is_silent(emitter: _Emitter) -> None:
     acc = sup._begin_pass_accounting()
     sup._emit_pass_row("namespace_gc", acc, started=time.monotonic(), success=True)

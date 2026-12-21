@@ -93,6 +93,30 @@ async def mark_step(conn: Any, org: str, erasure_id: str, step: str) -> None:
     )
 
 
+async def mark_keys_deleted(conn: Any, org: str, erasure_id: str) -> None:
+    """Record on `conn`, in the transaction that deleted them, that saga `erasure_id`
+    deleted content keys: its `content_keys.rewrite` then rewrites their partition."""
+    await conn.execute(
+        "UPDATE loom.erasure_ledger SET keys_deleted = true "
+        "WHERE org = $1 AND id = $2 AND NOT keys_deleted",
+        org,
+        UUID(erasure_id),
+    )
+
+
+async def keys_deleted(org: str, erasure_id: str) -> bool:
+    """Whether saga `erasure_id` deleted a content key (`mark_keys_deleted`). A saga with
+    no ledger row may have: it counts as one that did, so its rewrite runs."""
+    return bool(
+        await pg.fetchval(
+            "SELECT coalesce((SELECT keys_deleted FROM loom.erasure_ledger "
+            "WHERE org = $1 AND id = $2), true)",
+            org,
+            UUID(erasure_id),
+        )
+    )
+
+
 async def unmark_steps(org: str, erasure_id: str, steps: Sequence[str]) -> None:
     """Drop `steps` from the row's `pg_steps`: a census reopened them, so until they
     commit again a replay after a restore runs them."""

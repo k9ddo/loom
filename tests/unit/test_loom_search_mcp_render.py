@@ -460,12 +460,11 @@ def _make_harness(monkeypatch: pytest.MonkeyPatch) -> Any:
     for mod in (handler_mod, mcp_tools):
         monkeypatch.setattr(mod, "search_sections", _sections, raising=False)
 
-    # A page a scenario sends is still parked, so its search runs.
+    # A page a scenario sends is a memory leg's page still parked, so its search runs.
     async def _parked(*_a: Any) -> tuple[str, int, dict[str, Any]]:
-        return "page/x", 10, {}
+        return "page/x", 10, {"v": 2}
 
-    monkeypatch.setattr(handler_mod, "read_parked", _parked)
-    monkeypatch.setattr(handler_mod, "get_client", lambda: None)
+    monkeypatch.setattr("server.memory.app.loom_search.parked.read_page", _parked)
     for mod in (mcp_call, mcp_tools):
         monkeypatch.setattr(mod, "_caller_defaults", _defaults, raising=False)
     for mod in (mcp_call, mcp_outcome, mcp_tools):
@@ -1197,6 +1196,11 @@ def test_a_search_with_hits_is_unchanged() -> None:
 
     payload = _payload("no_block")
     plain = mcp_tools.search_answer(copy.deepcopy(payload), {"query": "q"}, "alice")
+    # The transport names the memory section's continuation as this connection calls it.
+    plain["structuredContent"]["memory"]["cut"]["next"] = {
+        "tool": "loom_search",
+        "arguments": payload["memory"]["cut"]["next"]["arguments"],
+    }
     served = _rendered(payload)
     assert json.dumps(served, default=str) == json.dumps(plain, default=str)
     assert "Request id" not in served["content"][0]["text"]

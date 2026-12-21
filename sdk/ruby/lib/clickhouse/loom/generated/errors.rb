@@ -195,6 +195,16 @@ module ClickHouse
       CODE = "BAD_TIME"
     end
 
+    # `BATCH_CONFLICT`: Server code
+    class BatchConflict < Error
+      CODE = "BATCH_CONFLICT"
+    end
+
+    # `BATCH_NOT_STARTED`: Server code
+    class BatchNotStarted < Error
+      CODE = "BATCH_NOT_STARTED"
+    end
+
     # `BLACKLISTED`: Server code
     class Blacklisted < Error
       CODE = "BLACKLISTED"
@@ -573,6 +583,16 @@ module ClickHouse
     # `INDEXED_ELSEWHERE`: Server code
     class IndexedElsewhere < Error
       CODE = "INDEXED_ELSEWHERE"
+    end
+
+    # `INDEXED_HERE`: Server code
+    class IndexedHere < Error
+      CODE = "INDEXED_HERE"
+    end
+
+    # `INDEXER_MISMATCH`: Server code
+    class IndexerMismatch < Error
+      CODE = "INDEXER_MISMATCH"
     end
 
     # `INTEGRATION_NOT_CONFIGURED`: Server code
@@ -1230,6 +1250,11 @@ module ClickHouse
       CODE = "SHARED_CONFLICT"
     end
 
+    # `SHIPMENTS_OFF`: Server code
+    class ShipmentsOff < Error
+      CODE = "SHIPMENTS_OFF"
+    end
+
     # `SIGNUP_IN_PROGRESS`: Server code
     class SignupInProgress < Error
       CODE = "SIGNUP_IN_PROGRESS"
@@ -1470,6 +1495,8 @@ module ClickHouse
       "BAD_REQUEST" => BadRequest,
       "BAD_SHA" => BadSha,
       "BAD_TIME" => BadTime,
+      "BATCH_CONFLICT" => BatchConflict,
+      "BATCH_NOT_STARTED" => BatchNotStarted,
       "BLACKLISTED" => Blacklisted,
       "BLACKLIST_PATTERN_INVALID" => BlacklistPatternInvalid,
       "BLOB_GONE" => BlobGone,
@@ -1546,6 +1573,8 @@ module ClickHouse
       "IDENTITY_INDEX_OFF" => IdentityIndexOff,
       "IMPORT_IN_PROGRESS" => ImportInProgress,
       "INDEXED_ELSEWHERE" => IndexedElsewhere,
+      "INDEXED_HERE" => IndexedHere,
+      "INDEXER_MISMATCH" => IndexerMismatch,
       "INTEGRATION_NOT_CONFIGURED" => IntegrationNotConfigured,
       "INTERNAL_ERROR" => InternalError,
       "INVALID_AGG" => InvalidAgg,
@@ -1677,6 +1706,7 @@ module ClickHouse
       "SERVER_BUSY" => ServerBusy,
       "SESSION_PROTECTION_REQUIRED" => SessionProtectionRequired,
       "SHARED_CONFLICT" => SharedConflict,
+      "SHIPMENTS_OFF" => ShipmentsOff,
       "SIGNUP_IN_PROGRESS" => SignupInProgress,
       "SIGNUP_ORG_FIXED" => SignupOrgFixed,
       "SIGNUP_UNAVAILABLE" => SignupUnavailable,

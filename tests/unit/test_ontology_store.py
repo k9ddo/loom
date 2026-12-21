@@ -140,3 +140,52 @@ async def test_a_row_without_every_column_is_refused(column: str) -> None:
         await store.insert_entry(
             {k: v for k, v in _row("relation_verb", "x").items() if k != column}
         )
+
+
+async def test_the_presence_read_answers_for_an_accepted_entry_with_notes_or_refs(
+    tmp_path: Path,
+) -> None:
+    ch = KeptCH(tmp_path, ddl("namespace_ontology"))
+    assert await store.any_vocabulary("acme", "eng", ch=ch) is False  # type: ignore[arg-type]
+    for row in (
+        _row("entity_type", "plain"),
+        _row("entity_type", "draft", status="pending", usage_notes="not yet"),
+        _row("entity_type", "gone", status="tombstoned", code_refs=["aaaaaaaaaa:a.py"]),
+    ):
+        await store.insert_entry(row, ch=ch)  # type: ignore[arg-type]
+    assert await store.any_vocabulary("acme", "eng", ch=ch) is False  # type: ignore[arg-type]
+    await store.insert_entry(_row("entity_type", "customer", code_refs=["aaaaaaaaaa:a.py"]), ch=ch)  # type: ignore[arg-type]
+    assert await store.any_vocabulary("acme", "eng", ch=ch) is True  # type: ignore[arg-type]
+    assert await store.any_vocabulary("acme", "other", ch=ch) is False  # type: ignore[arg-type]
+
+
+async def test_the_vocabulary_read_keeps_deliverable_entries_in_order_up_to_its_cap(
+    tmp_path: Path,
+) -> None:
+    ch = KeptCH(tmp_path, ddl("namespace_ontology"))
+    for row in (
+        _row("relation_verb", "depends_on", usage_notes="one way", transitive=1),
+        _row("entity_type", "invoice", usage_notes="net", description="d" * 50),
+        _row("entity_type", "customer", code_refs=["aaaaaaaaaa:a.py"], aliases=["patron"]),
+        _row("entity_type", "account", usage_notes="old notes"),
+        _row("entity_type", "plain"),
+        _row("entity_type", "draft", status="pending", usage_notes="x"),
+    ):
+        await store.insert_entry(row, ch=ch)  # type: ignore[arg-type]
+    # the newest version decides: notes cleared, the entry is no longer delivered
+    await store.insert_entry(  # type: ignore[arg-type]
+        _row("entity_type", "account", updated_at=T0.replace(second=1)), ch=ch
+    )
+    rows = await store.read_vocabulary("acme", "eng", chars=10, cap=10, ch=ch)  # type: ignore[arg-type]
+    assert [(r["kind"], r["name"]) for r in rows] == [
+        ("entity_type", "customer"),
+        ("entity_type", "invoice"),
+        ("relation_verb", "depends_on"),
+    ]
+    assert rows[0]["aliases"] == ["patron"] and rows[0]["code_refs"] == ["aaaaaaaaaa:a.py"]
+    assert rows[1]["description"] == "d" * 10 and rows[2]["transitive"] == 1
+    assert {r["total"] for r in rows} == {3}
+    capped = await store.read_vocabulary("acme", "eng", chars=10, cap=2, ch=ch)  # type: ignore[arg-type]
+    # the cap cuts the page; `total` still counts every deliverable entry
+    assert [r["name"] for r in capped] == ["customer", "invoice"]
+    assert {r["total"] for r in capped} == {3}

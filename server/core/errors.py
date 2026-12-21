@@ -118,7 +118,9 @@ class ValidationError(LoomServerError):
     for a revision that is not its item's current one.
     `live.query` answers it with `reason` `limit_exceeded`, `setting`
     `live_query_max_calls` and `limit` for a request with more calls than that setting
-    allows; nothing was run.
+    allows; nothing was run. A page read of a `live.query` handle answers it with `reason`
+    `handle_expired`, `expired_at` and, for the caller that stored the handle while its
+    rows are kept, `next`, the call that makes the result again.
     `live.source.add` and `live.source.rotate` answer it with `reason` `checklist` and
     `checks` (each check's number, verdict, sentence and the statement that fixes it) for
     a check the target failed, `check_timeout` for a checklist past its bound, and
@@ -1503,7 +1505,13 @@ class OverloadedError(LoomServerError):
     retry holds the text); a `namespace.confirm_ontology` while a check of one of the
     entry's repositories held its refs lease past the 10 s wait (`reason:
     "repository_busy"`, `retry_after_s` 10, `repo` when the caller reads the repository;
-    nothing was written).
+    nothing was written); a page read of a `live.query` handle while the caller's access
+    to a page's namespace or its operation's audience cannot be verified (`reason:
+    "reach_unverified"`, `retry_after_s` 5); a `code.paths_ingest` part 0 while its
+    namespace holds `WAITING_BATCHES_MAX` batches that wait to be applied, or that would
+    take the stored parts of its org's waiting batches past
+    `code_paths_org_waiting_max_bytes` (`retry_after_s` 60; nothing was stored), or a part
+    whose start or part lease another upload holds (`retry_after_s` 1).
     Safe to resend on an idempotent op, or when it came before the handler ran;
     `retry_after_s` is the wait."""
 
@@ -1645,6 +1653,9 @@ class BackendUnavailableError(LoomServerError):
     while its process has not read the approved live source hosts: nothing was checked.
     `knowledge.access.explain` answers it when a grant, an org admin row, an access list, a
     membership or a directory row that decides its answer could not be read: resend the call.
+    `namespace.try_ontology` answers it with `reason: "vocabulary_unread"` and a 10 s wait
+    when the namespace's team vocabulary could not be read, never an empty block: resend
+    the call.
     `knowledge.source.held` answers it with `reason: "sealing_unavailable"`, `retryable:
     false` and no retry hint when a held value cannot be opened, because the secret it
     was sealed under is not set on this server: an operator fixes the deployment's

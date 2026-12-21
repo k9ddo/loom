@@ -867,7 +867,7 @@ def test_an_operational_setting_leaves_the_shape_as_it_was() -> None:
     for name, value in (
         ("memory_search_rerank_timeout_s", 30.0),
         ("memory_search_hyde_timeout_s", 30.0),
-        ("memory_search_page_ttl_s", 60),
+        ("search_page_ttl_s", 60),
         ("memory_search_embed_bound_s", 9.0),
         ("memory_search_embed_bound_retries", 3),
         ("memory_search_fallback_max_wall_ms", 9000),

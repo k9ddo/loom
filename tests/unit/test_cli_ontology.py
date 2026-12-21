@@ -24,6 +24,7 @@ LIST = "namespace.list_ontology"
 REGISTER = "namespace.register_ontology"
 CONFIRM = "namespace.confirm_ontology"
 MINE = "namespace.list_mine"
+TRY = "namespace.try_ontology"
 BILLING = "aaaaaaaaaa"
 SHOWN = {BILLING: "acme/billing"}
 
@@ -60,7 +61,8 @@ def _shown(ref: str) -> str:
 class Server:
     """namespace.list_ontology over `terms` (the names filter folded as the server folds
     it), and a register that answers the term as sent; `refusal` answers the register
-    instead. Records each body sent."""
+    instead. namespace.try_ontology answers `tried`, or the 404 of a server without the
+    route. Records each body sent."""
 
     def __init__(self, *terms: dict[str, Any]) -> None:
         self.terms = list(terms)
@@ -72,6 +74,7 @@ class Server:
         self.roles: list[dict[str, Any]] = []
         # The answers of namespace.confirm_ontology, in order.
         self.confirms: list[httpx.Response] = []
+        self.tried: tuple[int, dict[str, Any]] = (404, {"detail": "Not Found"})
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         op = request.url.path.removeprefix("/v1/")
@@ -83,6 +86,8 @@ class Server:
             return httpx.Response(200, json={"rows": self.roles})
         if op == CONFIRM:
             return self.confirms.pop(0)
+        if op == TRY:
+            return httpx.Response(self.tried[0], json=self.tried[1])
         assert op == REGISTER
         if self.refusal is not None:
             return httpx.Response(self.refusal[0], json=self.refusal[1])
@@ -170,11 +175,11 @@ def test_list_prints_one_line_per_term_of_every_status(
     code, out, err = _run(capsys, "list")
     assert (code, err) == (0, "")
     assert out.splitlines() == [
-        "KIND           NAME       STATUS    REFS           STATE",
-        "entity_type    customer   accepted  2 (+1 hidden)  -",
-        "entity_type    customers  retired   -              -",
-        "entity_type    draft      rejected  -              -",
-        "relation_verb  closes     pending   -              -",
+        "KIND           NAME       STATUS    DELIVERED  REFS           STATE",
+        "entity_type    customer   accepted  -          2 (+1 hidden)  -",
+        "entity_type    customers  retired   -          -              -",
+        "entity_type    draft      rejected  -          -              -",
+        "relation_verb  closes     pending   -          -              -",
     ]
     assert _sent(server.bodies(LIST)[0]) == {"status": None}
     for flags in (["--status", "retired"], ["--retired"]):
@@ -533,7 +538,7 @@ def test_a_degraded_listing_refuses_a_code_ref_edit_and_says_why(
 
 
 def test_help_and_output_say_term_never_entry(capsys: pytest.CaptureFixture[str]) -> None:
-    for action in ("list", "show", "set", "stale", "confirm", "retire", "restore"):
+    for action in ("list", "show", "set", "stale", "confirm", "retire", "restore", "try"):
         with pytest.raises(SystemExit):
             cli.main(["ontology", action, "--help"])
         text = capsys.readouterr().out
@@ -784,11 +789,11 @@ def test_list_says_which_terms_are_possibly_stale_waiting_or_not_resolved(
     code, out, err = _run(capsys, "list")
     assert (code, err) == (0, "")
     assert out.splitlines() == [
-        "KIND         NAME       STATUS    REFS  STATE",
-        "entity_type  customer   accepted  3     possibly stale",
-        "entity_type  invoice    accepted  1     waiting",
-        "entity_type  plan       accepted  2     current, not resolved",
-        "entity_type  customers  retired   -     -",
+        "KIND         NAME       STATUS    DELIVERED  REFS  STATE",
+        "entity_type  customer   accepted  -          3     possibly stale",
+        "entity_type  invoice    accepted  -          1     waiting",
+        "entity_type  plan       accepted  -          2     current, not resolved",
+        "entity_type  customers  retired   -          -     -",
     ]
     code, out, err = _run(capsys, "list", "--stale")
     assert (code, err) == (0, "")
@@ -1095,3 +1100,286 @@ def test_set_apply_on_a_term_left_possibly_stale_says_so_and_how_to_confirm(
         f"with `{show}` and confirm it.",
         _confirm_command(),
     ]
+
+
+def test_list_says_which_terms_agents_are_told_and_what_keeps_them_back(
+    wired: Callable[..., Server], capsys: pytest.CaptureFixture[str], monkeypatch: Any
+) -> None:
+    told = _term("customer", delivered=True, usage_notes="x")
+    server = wired(told, _term("invoice", delivered=False))
+    delivery = {"enabled": True, "deliverable": 1, "capped": 0}
+    real = server._list
+    monkeypatch.setattr(server, "_list", lambda body: real(body) | {"delivery": delivery})
+    code, out, _ = _run(capsys, "list")
+    assert out.splitlines() == [
+        "KIND         NAME      STATUS    DELIVERED  REFS  STATE",
+        "entity_type  customer  accepted  yes        -     -",
+        "entity_type  invoice   accepted  no         -     -",
+    ]
+    delivery["capped"] = 2
+    assert _run(capsys, "list")[1].splitlines()[-1] == (
+        "2 deliverable terms are past vocabulary_entries_max and not delivered; retire some, "
+        "or ask an operator to raise the limit."
+    )
+    delivery["enabled"] = False
+    assert _run(capsys, "list")[1].splitlines()[-1] == (
+        "Delivery is off on this server (vocabulary_section_tokens is 0); an operator turns it on."
+    )
+
+
+def _preview(**fields: Any) -> tuple[int, dict[str, Any]]:
+    preview = {
+        "line": "customer — A paying account. Notes: Excludes test accounts.",
+        "tokens": 15,
+        "code": "none",
+        "file_line": "customer — A paying account. Notes: Excludes test accounts.",
+        "file_tokens": 15,
+        "delivered": True,
+        "why": "",
+        "code_only": False,
+        "code_refs": [],
+        "code_refs_declared": [],
+        **fields,
+    }
+    return 200, {"enabled": True, "budget_tokens": 250, "preview": preview}
+
+
+def test_set_prints_the_line_agents_would_read_for_the_term_as_edited(
+    wired: Callable[..., Server], capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = wired(_term("customer", description="A paying account.", aliases=["client"]))
+    server.tried = _preview()
+    code, out, _ = _run(
+        capsys, "set", "customer", "--usage-notes", "Excludes test accounts.", "--add-alias", "x"
+    )
+    assert code == 0
+    assert out.splitlines()[-2:] == [
+        "line (15 of the 250 tokens a prompt's block holds): customer — A paying account. "
+        "Notes: Excludes test accounts.",
+        APPLY_HINT,
+    ]
+    # the try is sent the fields the register would, aliases included, and saves nothing
+    assert _sent(server.bodies(TRY)[-1]) == {
+        "entry": {
+            "kind": "entity_type",
+            "name": "customer",
+            "description": "A paying account.",
+            "status": "accepted",
+            "usage_notes": "Excludes test accounts.",
+            "aliases": ["client", "x"],
+        }
+    }
+    assert server.bodies(REGISTER) == []
+    server.tried = _preview(delivered=False, why="no_notes_or_refs")
+    out = _run(capsys, "set", "customer", "--usage-notes", "")[1]
+    assert "not delivered: it has no usage notes or code refs" in out.splitlines()
+    server.tried = _preview(delivered=False, why="over_budget")
+    out = _run(capsys, "set", "customer", "--usage-notes", "Long notes.")[1]
+    assert "not delivered: its line is longer than a prompt's block holds" in out.splitlines()
+    code, out, _ = _run(capsys, "set", "customer", "--json")
+    assert json.loads(out)["preview"] == server.tried[1]
+
+
+def test_set_says_when_only_code_names_the_term(
+    wired: Callable[..., Server], capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = wired(_term("order", usage_notes="One per checkout."))
+    server.tried = _preview(code_only=True, code_refs=["acme/billing:models/order.py"])
+    out = _run(capsys, "set", "order", "--usage-notes", "Per checkout.")[1]
+    assert out.splitlines()[-2] == (
+        "order is a common word: agents get this line when a prompt writes it as code "
+        "(`order`, Order mid-sentence, order.id) or the agent opens one of its files. To "
+        "match it in plain prose, add an alias of two or more words (--add-alias)."
+    )
+    server.terms = [_term("region", "attribute", usage_notes="x")]
+    server.tried = _preview(code_only=True)
+    out = _run(capsys, "set", "region", "--usage-notes", "y")[1]
+    assert out.splitlines()[-2] == (
+        "region is a common word: agents get this line when a prompt writes it as code "
+        "(`region`, Region mid-sentence, region.id). To match it in plain prose, register "
+        "it as an attribute named in two or more words."
+    )
+
+
+def test_set_fails_on_a_ref_the_server_refuses_as_apply_would(
+    wired: Callable[..., Server], capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = wired(_term("customer"))
+    server.tried = (
+        422,
+        {
+            "detail": {
+                "code": "VALIDATION_FAILED",
+                "message": "Not registered: code ref 1 names no symbol Customr in models/a.py.",
+                "reason": "ref_symbol_missing",
+            }
+        },
+    )
+    code, out, err = _run(
+        capsys, "set", "customer", "--code-ref", "acme/billing:models/a.py#Customr"
+    )
+    assert code == 1 and APPLY_HINT not in out
+    assert "names no symbol Customr" in err
+    assert server.bodies(REGISTER) == []
+
+
+TRIED = {
+    "matched": [
+        {
+            "id": "entity_type/customer",
+            "name": "customer",
+            "why": "alias:client",
+            "line": "customer. Notes: Excludes test accounts.",
+            "tokens": 10,
+        }
+    ],
+    "skipped": [
+        {
+            "id": "entity_type/order",
+            "name": "order",
+            "reason": "common_word_guard",
+            "why": "name",
+            "code_only": True,
+        },
+        {"id": "entity_type/invoice", "name": "invoice", "reason": "over_budget"},
+    ],
+    "text": "Team vocabulary\nTerms defined.\n- customer. Notes: Excludes test accounts.",
+    "tokens": 30,
+    "file_matched": [],
+    "file_text": "",
+    "file_tokens": 0,
+    "enabled": True,
+    "entries": 3,
+    "capped": 0,
+    "budget_tokens": 250,
+    "preview": None,
+}
+
+
+def test_try_prints_what_agents_are_told_and_what_is_left_out(
+    wired: Callable[..., Server], capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = wired()
+    server.tried = (200, TRIED)
+    code, out, err = _run(capsys, "try", "a client order invoice", "--file", "models/a.py")
+    assert (code, err) == (0, "")
+    assert out.splitlines() == [
+        "1 term matches: customer (30 of 250 tokens); 2 left out: order (common word), "
+        "invoice (over the budget).",
+        "Opening models/a.py then adds no term.",
+        "As the first prompt of a session: nothing was delivered before it.",
+        "",
+        "After this prompt:",
+        "Team vocabulary",
+        "Terms defined.",
+        "- customer. Notes: Excludes test accounts.",
+        "  customer: its alias client, 10 tokens",
+        "",
+        "When the agent then opens models/a.py:",
+        "Agents get no vocabulary text for this file beyond what the prompt gave.",
+        "",
+        "Left out:",
+        "  order is a common word: it matches only written as code (`order`, Order "
+        "mid-sentence, order.id). To match order in plain prose, add an alias of two or more "
+        'words (`loom ontology set order --kind entity_type --add-alias "<two words>" '
+        "--namespace billing --org acme`).",
+        "  invoice: over the 250-token budget of a prompt",
+        "",
+        "Governed definitions can win for a term without code refs; this does not search memories.",
+    ]
+    assert _sent(server.bodies(TRY)[-1]) == {
+        "prompt": "a client order invoice",
+        "file_path": "models/a.py",
+    }
+    code, out, _ = _run(capsys, "try", "x", "--json")
+    assert json.loads(out) == TRIED
+
+
+@pytest.mark.parametrize(
+    ("answer", "argv", "first"),
+    [
+        ({"matched": [], "skipped": []}, ["nothing here"], "No term matches this prompt."),
+        (
+            {"matched": [], "skipped": [TRIED["skipped"][0] | {"code_only": False}]},
+            ["the order"],
+            "No term is delivered; 1 left out: order (common word).",
+        ),
+        (
+            {"file_matched": [TRIED["matched"][0] | {"why": "file"}], "matched": []},
+            ["--file", "models/customer.py"],
+            "1 term points at models/customer.py: customer.",
+        ),
+        ({"file_matched": []}, ["--file", "models/x.py"], "No term points at models/x.py."),
+        (
+            {"enabled": False},
+            ["x"],
+            "Delivery is off on this server (vocabulary_section_tokens is 0).",
+        ),
+        (
+            {"entries": 0},
+            ["x"],
+            "This namespace delivers no term yet: give an accepted term usage notes or code refs.",
+        ),
+    ],
+)
+def test_try_says_each_outcome_in_one_line_first(
+    wired: Callable[..., Server],
+    capsys: pytest.CaptureFixture[str],
+    answer: dict[str, Any],
+    argv: list[str],
+    first: str,
+) -> None:
+    server = wired()
+    server.tried = (200, TRIED | {"skipped": []} | answer)
+    code, out, _ = _run(capsys, "try", *argv)
+    assert code == 0 and out.splitlines()[0] == first
+    if "--file" in argv and answer.get("file_matched"):
+        assert "  customer: points at this file, 10 tokens" in out.splitlines()
+        assert "As the first file an agent opens in a session" in out
+    if answer.get("skipped") and not answer["skipped"][0]["code_only"]:
+        assert (
+            "  order is a common word: it matches only written as code (`order`, Order "
+            "mid-sentence, order.id); in plain prose, a prompt names order by another of its "
+            "names."
+        ) in out.splitlines()
+
+
+def test_try_prints_a_skip_reason_it_does_not_know_as_the_server_wrote_it(
+    wired: Callable[..., Server], capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = wired()
+    newer = {"id": "entity_type/order", "name": "order", "reason": "governed_definition"}
+    server.tried = (200, TRIED | {"skipped": [newer]})
+    code, out, err = _run(capsys, "try", "an order")
+    assert (code, err) == (0, "")
+    lines = out.splitlines()
+    assert lines[0].endswith("; 1 left out: order (governed_definition).")
+    assert lines[lines.index("Left out:") + 1] == "  order: governed_definition"
+
+
+def test_try_sends_the_repository_without_the_login_a_url_holds(
+    wired: Callable[..., Server], capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = wired()
+    server.tried = (200, TRIED)
+    url = "https://ci:made-up@git.example/acme/billing.git"
+    assert _run(capsys, "try", "--file", "models/a.py", "--repo", url)[0] == 0
+    assert _sent(server.bodies(TRY)[-1]) == {
+        "file_path": "models/a.py",
+        "repo": "git.example/acme/billing",
+    }
+
+
+def test_try_needs_a_prompt_or_a_file_and_a_server_that_can(
+    wired: Callable[..., Server], capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = wired()
+    assert _run(capsys, "try", " ")[0::2] == (
+        2,
+        "loom ontology try: give a PROMPT, --file PATH or both\n",
+    )
+    assert server.bodies(TRY) == []
+    assert _run(capsys, "try", "x")[0::2] == (
+        1,
+        "loom ontology try: this server cannot try a prompt yet\n",
+    )

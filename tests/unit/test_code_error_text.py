@@ -137,11 +137,11 @@ def test_stored_index_errors_scip_errors_and_details_are_cut_on_read() -> None:
     assert shown_index_error(busy) == busy
     skipped = "skipped: 9000000 bytes > code_ingest_max_file_bytes (2000000)"
     assert shown_index_error(skipped) == skipped  # Loom's own words, kept whole
-    assert ingest._shown_batch_error(f"RuntimeError: {_DRIVER_TEXT}") == "RuntimeError"
-    assert ingest._shown_batch_error("Code: 241. DB::Exception: x") == (
+    assert ingest.shown_batch_error(f"RuntimeError: {_DRIVER_TEXT}") == "RuntimeError"
+    assert ingest.shown_batch_error("Code: 241. DB::Exception: x") == (
         "the apply failed; the error is in the server log"
     )
-    assert ingest._shown_batch_error("") == ""
+    assert ingest.shown_batch_error("") == ""
     from server.code.domain.index.state import shown_detail as shown
 
     assert shown("scip_commit", "base unknown: harness exited 3 in /srv/x") == "base unknown"

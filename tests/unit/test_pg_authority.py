@@ -34,7 +34,7 @@ from server.memory.api.models_bulk import MemoryBulkSetOutput
 from server.memory.app import pg_admission
 from server.memory.domain.fact_scope import EVERYWHERE_KEY
 from server.memory.domain.redaction_lineage import REDACTED_VALUE
-from server.memory.store import pg_memory
+from server.memory.store import pg_content_keys, pg_memory
 from server.memory.store.pg_publish import ClaimExpired
 from server.memory.store.rows import MemoryRow, _hydrate, identity_key
 from tests.unit._pg_tables import migrated_sql
@@ -2945,7 +2945,7 @@ def test_a_parked_page_keeps_what_its_hits_are_checked_by(monkeypatch: pytest.Mo
     monkeypatch.setattr(settings, "storage_authority", "postgres")
     hit = _hit("long", version=7)
     hit._row_chunk, hit._chunk_typed = ("a", "u", 2, "sha"), True
-    back = search_pages.unparked(json.loads(json.dumps(search_pages._parked(hit))))
+    back = search_pages.unparked(json.loads(json.dumps(search_pages.parked_row(hit))))
     assert back is not None
     assert back.model_dump()["agent"] == "a"
     assert (back._row_identity, back._row_chunk, back._chunk_typed) == (
@@ -3075,11 +3075,11 @@ async def test_a_namespace_named_like_a_policy_scope_is_refused(namespace: str) 
 
 
 def test_a_page_parked_under_clickhouse_carries_revision_without_chunk_identity() -> None:
-    from server.memory.app.search_pages import _parked
+    from server.memory.app.search_pages import parked_row
 
     hit = _hit("k1")
     hit._row_version, hit._row_chunk = 42, ("a", "u", 3, "sha")
-    parked = _parked(hit)
+    parked = parked_row(hit)
     assert "row_chunk" not in parked
     assert parked["row_version"] == 42
     # The row's identity is kept: a later page tells a shared definition by it.
@@ -8439,6 +8439,11 @@ async def test_a_commit_owes_the_retirement_from_the_head_it_locks(
             return None
 
         async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            if sql == pg_content_keys._READ_KEYS:
+                return [
+                    {"org": o, "namespace": n, "key_id": k, "key": bytes(32)}
+                    for o, n, k in zip(*args, strict=True)
+                ]
             if "loom.memory_refusals" in sql:
                 return []
             if sql == pg_memory._JUDGE:
@@ -8500,6 +8505,11 @@ class _JudgedConn:
             return [{"written": next(self.written), "idempotency_held": True, "org": None}]
         if sql == pg_memory._GAP:
             return [_gap_row(args[3], f"m{args[3]}")]
+        if sql == pg_content_keys._READ_KEYS:
+            return [
+                {"org": o, "namespace": n, "key_id": k, "key": bytes(32)}
+                for o, n, k in zip(*args, strict=True)
+            ]
         return []
 
     def writes(self) -> list[pg_memory._WriteArgs]:

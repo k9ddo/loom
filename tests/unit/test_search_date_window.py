@@ -552,7 +552,7 @@ async def test_search_query_passes_the_window_to_the_scoped_repositorys_document
         return SimpleNamespace(namespaces=(inp.namespace,))
 
     monkeypatch.setattr("server.knowledge.app.knowledge_search.resolve_search", resolve_search)
-    know = loom_plan._knowledge_input(
+    know = loom_plan.knowledge_input(
         SearchInput(org="o", namespace=HOME, query="what changed", **window), "all_mine"
     )
     await repo_docs.resolve_repo_search(know, repo_namespace="repo-ns")

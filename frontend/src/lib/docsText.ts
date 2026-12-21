@@ -113,6 +113,7 @@ export const DOCS_TEXT = {
   // An anchor's or a part's state, and a part's change kind.
   "ui.state.fresh": "Current",
   "ui.state.moved": "Moved",
+  "ui.state.renamed": "Renamed",
   "ui.state.changed": "Changed",
   "ui.state.missing": "Missing",
   "ui.state.pending": "Waiting for a check",
@@ -123,6 +124,9 @@ export const DOCS_TEXT = {
   "ui.state.gone": "Source unavailable",
   "ui.change.signature": "signature change",
   "ui.change.body": "body change",
+  // A vocabulary code ref's change; a body edit is never one.
+  "ui.change.members": "member change",
+  "ui.change.columns": "column change",
   "ui.channel.frontmatter": "Frontmatter",
   "ui.channel.inline": "Inline",
   "ui.channel.automatic": "Automatic",
@@ -164,6 +168,9 @@ export const DOCS_TEXT = {
   // The worklist's kind of sections with an open mark, and Stewardship's count of them.
   "ui.worklist.stale_section": "Possibly stale sections",
   "ui.worklist.open_section": "Open {section} of {uri} in Documents",
+  // The worklist's kind of team vocabulary terms whose code changed.
+  "ui.worklist.stale_term": "Possibly stale terms",
+  "ui.worklist.open_term": "Open {term} in Structure",
   "ui.stewardship.open_marks": "Open marks: {n}",
   "ui.trend.title": "Open marks, last 30 days",
   "ui.trend.table": "As a table",
@@ -713,6 +720,41 @@ export const DOCS_TEXT = {
   "ui.structure.relation_follow_seed": "Follow the seed",
   "ui.structure.relation_follow_seed_confirm":
     "The inverse, direction, authority, endpoint types, attributes and aliases set for {name} here are cleared, and the seed relation's fields apply again.",
+  // A possibly stale term: its filter, row, "What changed" panel, confirmation and dialog notes.
+  "ui.structure.empty_stale": "No possibly stale term.",
+  "ui.structure.no_longer_stale": "{name} is no longer possibly stale.",
+  "ui.structure.not_listed": "{name} is not under {filter}.",
+  "ui.structure.last_confirmed": "Last confirmed by {who}, {when}",
+  "ui.structure.last_confirmed_note": "Last confirmed by {who}, {when}: {note}",
+  "ui.structure.ref_now": "now at",
+  "ui.structure.what_changed": "What changed",
+  "ui.structure.what_changed_named": "What changed in {name}",
+  "ui.structure.stale_refs": "Code refs to check",
+  "ui.structure.diff_before": "Before",
+  "ui.structure.diff_now": "Now",
+  "ui.structure.copy_commit": "Copy commit {c}",
+  "ui.structure.stale_hidden":
+    "A changed ref is in a repository you cannot read; an admin who can read it confirms it.",
+  "ui.structure.stale_missing": "Remove or replace code ref {n} first (Edit); its code was removed.",
+  "ui.structure.still_accurate_named": "Still accurate: {name}",
+  "ui.structure.confirm_note": "Why it still holds (optional)",
+  "ui.structure.confirm_named": "Confirm {name}",
+  "ui.structure.confirm_waiting": "Waiting for a check of {repo} to finish…",
+  "ui.structure.confirm_busy_retry": "A check of {repo} is running; trying again in {s} s.",
+  "ui.structure.confirm_busy": "A check of {repo} is running; try again in a few seconds.",
+  "ui.structure.confirm_busy_repo": "a repository this term refers to",
+  "ui.structure.confirm_unsupported": "This server does not support Still accurate yet; try again after its upgrade.",
+  "ui.structure.unseen": "{ref} changed at {commit}",
+  "ui.structure.confirmed": "Confirmed {name} ({n} refs).",
+  "ui.structure.confirmed_one": "Confirmed {name} (1 ref).",
+  "ui.structure.commits_read": "Commits read: {commits}",
+  "ui.structure.nothing_to_confirm": "{name} is not flagged any more; nothing to confirm.",
+  "ui.structure.saved_stale": "Saved {name}. Still possibly stale: confirm it with Still accurate.",
+  "ui.structure.ref_missing": "Remove or replace code ref {n}; its code was removed.",
+  "ui.structure.ref_renamed": "Renamed: its code is now {now}.",
+  "ui.structure.ref_changed": "{state}. Saving keeps this flag; after saving, use Still accurate to clear it.",
+  "ui.structure.ref_use_now": "Use new location",
+  "ui.structure.ref_use_now_named": "Use new location for code ref {n}",
 } as const;
 
 export type DocsTextKey = keyof typeof DOCS_TEXT;

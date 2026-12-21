@@ -912,7 +912,9 @@ def _until_exit(
 
 def _banner(settings: Any, url: str, health: dict[str, Any], *, ephemeral: bool = False) -> None:
     build_commit = str(health.get("build_commit") or "unknown")
-    if not settings.auth_actually_required():
+    # The server fills a call without a token only under this provider, whatever the
+    # auth setting.
+    if settings.effective_identity_provider() == "single-user":
         print_connect(
             base_url=url,
             mode="single-user",
@@ -922,8 +924,13 @@ def _banner(settings: Any, url: str, health: dict[str, Any], *, ephemeral: bool 
             build_commit=build_commit,
             filled=f"{settings.self_signup_org}/{settings.default_namespace}",
         )
-    else:
+    elif settings.auth_actually_required():
         print(f"\n✓ Loom is up at {url} (build {build_commit}); sign in or sign up at {url}/")
+    else:
+        print(
+            f"\n✓ Loom is up at {url} (build {build_commit}); the dashboard opens without "
+            "sign-in, and a call without a token must name its org and namespace"
+        )
     for problem in health.get("problems") or []:
         if isinstance(problem, dict) and problem.get("severity") == "error":
             print(f"\n! {problem.get('message')}: {problem.get('fix')}")

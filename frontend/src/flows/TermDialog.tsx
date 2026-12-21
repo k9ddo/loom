@@ -11,6 +11,7 @@ import {
   registerOntologyTerm,
   type OntologyEntry,
   type OntologyKind,
+  type OntologyRef,
   type OntologyStatus,
   type RelationAttribute,
   type RelationAttributeType,
@@ -32,7 +33,9 @@ import { Alert, SectionHeading, Unavailable } from "../components/ui";
 import { BusyButton } from "../components/ui/BusyButton";
 import { described, fieldError } from "../components/ui/fieldError";
 import { Modal, ModalFooter } from "../components/ui/Modal";
+import { refParts, refStateLine } from "../views/structure/CodeRefChip";
 import { CodeRefField, type RefRepo, refRepos } from "../views/structure/CodeRefField";
+import { NOTE_MAX, NoteCount } from "../views/structure/NoteCount";
 
 const t = docsText;
 
@@ -53,13 +56,10 @@ export const termKey = (e: Pick<OntologyEntry, "kind" | "name">) => `${e.kind}/$
 /** The register's limits (server/identity/domain/vocabulary.py, models_namespace_catalog.py). */
 const DESCRIPTION_MAX = 4000;
 const DESCRIPTION_READ = 160;
-const NOTES_MAX = 300;
 const ALIASES_MAX = 16;
 const CODE_REFS_MAX = 8;
 /** How long typing pauses before the name is checked against the folded names. */
 const NAME_WAIT_MS = 300;
-/** How long the notes counter waits before it speaks. */
-const ANNOUNCE_WAIT_MS = 500;
 
 const KINDS: OntologyKind[] = ["entity_type", "relation_verb", "attribute"];
 const AUTHORITY: [RelationAuthority, DocsTextKey][] = [
@@ -130,6 +130,12 @@ interface FormRef {
 }
 
 const sentRef = (r: FormRef) => (r.stored && r.text === r.stored.shown ? r.stored.declared : r.text.trim());
+
+/** A moved ref's new place in id form: its repository's id, and the path and symbol of `now`. */
+function idFormOf(declared: string, now: string): string {
+  const { path, symbol } = refParts(now);
+  return `${refParts(declared).repo}:${path}${symbol ? `#${symbol}` : ""}`;
+}
 
 /** The choices of a direction's end: the types its end allows, else any item or entity, and
  *  the value stored when it is none of those. */
@@ -202,6 +208,16 @@ function refWords(d: Record<string, unknown>): string | null {
   return key ? t(key, parts) : null;
 }
 
+/** What a stored ref's field says of its state; nothing while it is current, and a missing
+ *  ref's words are its field's error. */
+function refNote(r: OntologyRef): string | undefined {
+  if (r.state === "current" || r.state === "missing") return undefined;
+  if (r.state === "renamed" && r.now) return t("ui.structure.ref_renamed", { now: r.now });
+  // Editing other fields leaves a kept ref's row as it is: the dialog says so before a save.
+  if (r.state === "changed") return t("ui.structure.ref_changed", { state: refStateLine(r) });
+  return refStateLine(r);
+}
+
 /** "At most 8 code refs.", with the refs the caller cannot read when there are some. */
 const refsMax = (hidden: number) =>
   hidden > 0 ? t("ui.structure.refs_max_hidden", { h: fmtInt(hidden) }) : t("ui.structure.refs_max");
@@ -249,7 +265,8 @@ export function TermDialog({
   /** The page's list, every status: a new name is checked against it. */
   entries: readonly OntologyEntry[];
   onClose: () => void;
-  onSaved: () => void;
+  /** The list is read again; `saved` is the term as a save stored it, when it answered one. */
+  onSaved: (saved?: OntologyEntry | null) => void;
   /** Opens the term a new name already belongs to, in place of this dialog. */
   onOpenOther: (other: OntologyEntry) => void;
   onCloseAutoFocus?: (e: Event) => void;
@@ -277,6 +294,13 @@ export function TermDialog({
   const [refused, setRefused] = useState<Refused>({});
   const [busy, setBusy] = useState(false);
   const hidden = entry?.code_refs_hidden ?? 0;
+  // The stored refs as the last check followed them, by id form: a ref left as stored shows its own.
+  const [followedRefs] = useState(() => new Map((entry?.refs ?? []).map((r) => [r.declared, r])));
+  const followedOf = (r: FormRef) =>
+    r.stored && r.text === r.stored.shown ? followedRefs.get(r.stored.declared) : undefined;
+  // A ref whose code was removed is removed or replaced before a save, where the refs show.
+  const missing = entry?.code_refs_unread ? -1 : refs.findIndex((r) => followedOf(r)?.state === "missing");
+  const missingWords = (i: number) => t("ui.structure.ref_missing", { n: String(i + 1) });
   const kind = form.kind;
   const seed = entry?.origin === "seed";
   const followsSeed = entry?.origin === "namespace" && SEED_RELATIONS.includes(entry.name);
@@ -334,22 +358,6 @@ export function TermDialog({
           }),
         }
       : foldedOther && { other: foldedOther, words: takenWords(name, foldedOther) };
-
-  // The notes counter speaks near the limit only, once a pause shows the count settled.
-  const notesLeft = NOTES_MAX - form.usage_notes.length;
-  const notesMark: DocsTextKey | null =
-    notesLeft <= 0
-      ? "ui.structure.notes_limit"
-      : notesLeft <= 10
-        ? "ui.structure.notes_left_ten"
-        : notesLeft <= 50
-          ? "ui.structure.notes_left_fifty"
-          : null;
-  const [spoken, setSpoken] = useState<DocsTextKey | null>(null);
-  useEffect(() => {
-    const wait = window.setTimeout(() => setSpoken(notesMark), ANNOUNCE_WAIT_MS);
-    return () => window.clearTimeout(wait);
-  }, [notesMark]);
 
   // A stored description longer than the bound (written before it) is sent back unchanged.
   const descriptionLong = form.description.length > DESCRIPTION_MAX && form.description !== loaded.description;
@@ -451,10 +459,12 @@ export function TermDialog({
     setRefused({});
     const term = { ...loaded, kind, name: creating ? name : loaded.name };
     try {
-      await registerOntologyTerm(scope, term, sent);
+      const answer = await registerOntologyTerm(scope, term, sent);
       if (!mounted.current) return;
-      toast(t("ui.structure.saved", { name: term.name }), "ok");
-      onSaved();
+      // A save keeps a changed ref's flag: the toast says how to clear it.
+      const stale = answer.entry?.possibly_stale === true;
+      toast(t(stale ? "ui.structure.saved_stale" : "ui.structure.saved", { name: term.name }), "ok");
+      onSaved(answer.entry);
       onClose();
     } catch (e) {
       if (!mounted.current) return;
@@ -469,7 +479,7 @@ export function TermDialog({
     }
   };
   const submit = () => {
-    if (busy || blocked || descriptionLong) return;
+    if (busy || blocked || descriptionLong || missing >= 0) return;
     const sent = changes();
     const blank = refs.find((r) => !r.text.trim());
     if (blank) return refuse({ ref: { [blank.key]: t("ui.structure.ref.empty") } });
@@ -500,6 +510,17 @@ export function TermDialog({
     const next = refs[i + 1] ?? refs[i - 1];
     focusNext.current = next ? refId(next) : `${id}ref-add`;
     setRefs((all) => all.filter((_, j) => j !== i));
+  };
+  // A renamed ref takes the place its code is now, sent in id form as a kept ref is.
+  const moveRef = (r: FormRef, now: string) => {
+    focusNext.current = refId(r);
+    setRefs((all) =>
+      all.map((x) =>
+        x.key === r.key && x.stored
+          ? { ...x, text: now, stored: { shown: now, declared: idFormOf(x.stored.declared, now) } }
+          : x,
+      ),
+    );
   };
   const editRef = (key: number, text: string) => {
     setRefs((all) => all.map((r) => (r.key === key ? { ...r, text } : r)));
@@ -617,18 +638,13 @@ export function TermDialog({
                 value={form.usage_notes}
                 onChange={(usage_notes) => edit({ usage_notes })}
                 rows={3}
-                maxLength={NOTES_MAX}
+                maxLength={NOTE_MAX}
                 aria-describedby={`${id}notes-hint ${id}notes-count`}
               />
               <p id={`${id}notes-hint`} className="mt-1.5 text-xs text-text-muted">
                 {t("ui.structure.notes_hint")}
               </p>
-              <p id={`${id}notes-count`} className="m-0 text-xs text-text-muted tabular-nums">
-                {t("ui.structure.notes_count", { n: String(form.usage_notes.length) })}
-              </p>
-              <span className="sr-only" aria-live="polite">
-                {spoken && t(spoken)}
-              </span>
+              <NoteCount id={`${id}notes-count`} length={form.usage_notes.length} />
             </div>
             {kind !== "attribute" && (
               <div>
@@ -656,19 +672,36 @@ export function TermDialog({
                 <p className="m-0 text-xs text-text-muted">{t("ui.structure.refs_unread")}</p>
               ) : (
                 <>
-                  {refs.map((r, i) => (
-                    <CodeRefField
-                      key={r.key}
-                      id={refId(r)}
-                      n={i + 1}
-                      value={r.text}
-                      error={refused.ref?.[r.key]}
-                      org={scope.org}
-                      repos={repos}
-                      onChange={(text) => editRef(r.key, text)}
-                      onRemove={() => removeRef(i)}
-                    />
-                  ))}
+                  {refs.map((r, i) => {
+                    const followed = followedOf(r);
+                    return (
+                      <CodeRefField
+                        key={r.key}
+                        id={refId(r)}
+                        n={i + 1}
+                        value={r.text}
+                        error={refused.ref?.[r.key] ?? (followed?.state === "missing" ? missingWords(i) : undefined)}
+                        note={followed && refNote(followed)}
+                        action={
+                          followed?.state === "renamed" &&
+                          followed.now && (
+                            <Button
+                              type="secondary"
+                              htmlType="button"
+                              aria-label={t("ui.structure.ref_use_now_named", { n: String(i + 1) })}
+                              onClick={() => moveRef(r, followed.now)}
+                            >
+                              {t("ui.structure.ref_use_now")}
+                            </Button>
+                          )
+                        }
+                        org={scope.org}
+                        repos={repos}
+                        onChange={(text) => editRef(r.key, text)}
+                        onRemove={() => removeRef(i)}
+                      />
+                    );
+                  })}
                   {refused.refs && (
                     <p id={`${id}refs-error`} className="m-0 text-xs text-danger">
                       {refused.refs}
@@ -891,7 +924,9 @@ export function TermDialog({
           <Button type="secondary" htmlType="button" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Unavailable reason={blocked ?? (descriptionLong ? longWords : null)}>
+          <Unavailable
+            reason={blocked ?? (descriptionLong ? longWords : null) ?? (missing >= 0 ? missingWords(missing) : null)}
+          >
             <BusyButton type="primary" htmlType="submit" busy={busy}>
               {t("ui.structure.save")}
             </BusyButton>

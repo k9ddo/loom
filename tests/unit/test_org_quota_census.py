@@ -32,6 +32,9 @@ PG_SITES: dict[tuple[str, str], str] = {
     ("memory/store/pg_memory.py", "redact"): (
         "liveness-neutral: a redaction scrubs a head's text and keeps its tombstoned_at"
     ),
+    ("memory/store/pg_content_keys.py", "_write_sealed"): (
+        "liveness-neutral: the boot seal rewrites a head's row in place, sealed"
+    ),
     ("cli/authority_mover.py", "copy_scope"): (
         "covered by the recount: the pre-copy Postgres serves no write, and its "
         "org_usage_counts is empty by design"

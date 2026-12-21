@@ -13,8 +13,10 @@ import {
   optoutLine,
   participantsUnavailableLine,
   rateLimitLine,
+  rateWords,
   RECORDING_LINKS_LABEL,
   RETIREMENT_HELD,
+  rpsWords,
   SHOW_ITS_DOCUMENTS,
   sourceConfigText,
   sourceItemText,
@@ -25,6 +27,7 @@ import {
 import { fmtInt } from "../../lib/format";
 import { ARCHIVED_ON_LABEL, archivedText } from "../../lib/sourceArchive";
 import { NameBadge } from "../../components/AgentBadge";
+import { ColumnValue } from "../../components/ColumnValue";
 import { ListTime, MetaList, MetaRow, SectionHeading } from "../../components/ui";
 import { CutList } from "./CutList";
 import { UNVERIFIED, type DetailView } from "./view";
@@ -191,6 +194,22 @@ export function Overview({
           {!hidden && syncBadge(detail.sync, detail.credential_mode, detail.max_documents, withheld).text}
           {limit && <div>{limit}</div>}
         </MetaRow>
+        {/* The upstream budget, answered to a namespace admin alone. The declared rate
+            follows where the words show another figure, and a throttled source's words
+            already count its rate-limited calls. */}
+        {detail.rate && (
+          <MetaRow label="Rate">
+            <ColumnValue value={rateWords(detail.rate)} />
+            {detail.rate.declared_rps !== null &&
+              (detail.rate.learned_rps !== null ||
+                detail.rate.state === "paused" ||
+                detail.rate.state === "throttled") &&
+              ` · declared ${rpsWords(detail.rate.declared_rps)}`}
+            {detail.rate.state !== "throttled" &&
+              detail.rate.rate_limited_24h > 0 &&
+              ` · ${fmtInt(detail.rate.rate_limited_24h)} rate-limited in 24 h`}
+          </MetaRow>
+        )}
         {/* An assigned source's sync block is answered to every reader of the namespace,
             so the row does not follow `hidden`. */}
         {(detail.sync.absent_held ?? 0) > 0 && (

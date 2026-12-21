@@ -515,6 +515,13 @@ The code index's network git (clone, fetch, ls-remote, submodule update) through
 | `LOOM_CODE_COMPACT_AFTER_BULK_ROWS` | `int` | `10000` |  | A bulk `loom code` pass that wrote at least this many chunk rows ends by compacting the prefix/twin vector tables past code_compact_min_ratio. 0 = off; loom.code_chunks is compacted only by the CLI. |
 | `LOOM_CODE_COMPACT_MIN_RATIO` | `float` | `1.5` |  | Copies per key (active rows / distinct keys) at which a code vector table is OPTIMIZE ... FINAL'd. |
 
+### An index another Loom instance ships
+
+| Variable | Type | Default | Live | Meaning |
+| --- | --- | --- | --- | --- |
+| `LOOM_CODE_PATHS_APPLY_ENABLED` | `bool` | `False` |  | Take the index another Loom instance ships for an entry whose `indexer` is `external` (code.paths_ingest). Off: the operation refuses every part. |
+| `LOOM_CODE_PATHS_ORG_WAITING_MAX_BYTES` | `int` | `4294967296` | live | A new shipment of an org starts only while the stored parts of its shipments that wait to be applied, with the new one's first part, hold at most this many bytes; past it the start is refused with a retry. A started shipment takes all its parts whatever this is, up to 64 GiB. |
+
 ### Compiler-tier indexes (SCIP)
 
 | Variable | Type | Default | Live | Meaning |
@@ -935,6 +942,9 @@ context.pack, context offload, session briefs and the mentor's hints.
 | `LOOM_SESSION_BRIEF_MAX_WINDOWS` | `int` | `4` | live | Most windows (and model revision calls) per brief save; the last window takes the rest. |
 | `LOOM_MENTOR_TTL_SECONDS` | `int` | `3600` | live | Seconds a per-process (org, namespace, agent) mentor profile is cached; the profile as each token is told it is kept at most as long (a failed read ≤ 300 s). 0 disables the mentor everywhere (no pack section, no call hints, empty mentor.brief). |
 | `LOOM_MENTOR_MAX_HINTS_PER_SESSION` | `int` | `6` | live | At most this many hints per session, each code once, counted in each namespace the session calls and for each user it names there. |
+| `LOOM_VOCABULARY_SECTION_TOKENS` | `int` | `250` | live | Tokens of context.pack's "Team vocabulary" section and of what a plugin adds per prompt, read as at least 80 (the startup index takes at most 100); 0 turns delivery off. |
+| `LOOM_VOCABULARY_ENTRIES_MAX` | `int` | `5000` | live | Deliverable vocabulary terms a namespace compiles, in kind and name order; a term past it is not delivered, and the pack's meta and namespace.list_ontology count it. |
+| `LOOM_VOCABULARY_CACHE_BYTES` | `int` | `67108864` |  | Bytes of compiled vocabularies each server process keeps, least recently used dropped first; read when the cache is first used, so a change takes effect at the next restart. |
 
 ## Erasure
 
@@ -1324,6 +1334,8 @@ The live broker: legs read from upstreams at request time.
 | `LOOM_LIVE_QUERY_DEADLINE_MAX_S` | `float` | `120.0` | live | Most seconds a live.query request may wait; a longer deadline_ms is lowered to this and named in applied. At most 600, the shipped proxy's read timeout, which is also the wire bound of deadline_ms (600,000 ms). A deadline above 125 s needs the SDK timeout raised. |
 | `LOOM_LIVE_QUERY_MAX_CALLS` | `int` | `16` | live | Most calls one live.query request may hold; more is refused with 422 naming this setting. At most 256, the wire bound of calls. |
 | `LOOM_LIVE_RESULT_MAX_BYTES` | `int` | `67108864` | live | Most bytes of row JSON Loom reads for one live call; reading stops there and the call reads cut_off: bytes. A call also stops at its process's bound on the live rows it holds, a 32nd of the process's memory share. |
+| `LOOM_LIVE_HANDLE_TTL_S` | `int` | `900` | live | Seconds the stored rest of a live result cut to its reply budget can be paged; a request may ask for less with handle_ttl_s, whose wire bound is this maximum. |
+| `LOOM_LIVE_HANDLE_MAX_BYTES_PER_ORG` | `int` | `1073741824` | live | Most bytes of row JSON one organization's unexpired live handles hold; past it, a cut call stores no handle and answers its cut with no next. |
 | `LOOM_LIVE_SQL_ENABLED` | `bool` | `False` | live | Whether a live source may run ad hoc SQL at all; it also needs its own switch. Off, every ad hoc call reads refused: sql_disabled. |
 | `LOOM_LIVE_SQL_APPROVAL_ROLE` | `'admin' \| 'org_admin'` | `'admin'` | live | Who may turn on a live source's ad hoc SQL: admin (a namespace admin) or org_admin. Raised to org_admin, it turns off every switch a namespace admin turned on. |
 | `LOOM_LIVE_REGISTRATION_CHECK_ENABLED` | `bool` | `True` |  | Run the live_registration_check worker, which runs each live source's checklist again. Off, no source is checked again, so each stops serving at its check's maximum age. |
@@ -1338,6 +1350,7 @@ The MCP transport: tool listing, lean results, session runs.
 | Variable | Type | Default | Live | Meaning |
 | --- | --- | --- | --- | --- |
 | `LOOM_MCP_LOOM_SEARCH_KNOWLEDGE_MIN_SIMILARITY` | `float` | `0.3` |  | loom_search's default floor: a knowledge hit under this cosine similarity is left out when the request sets no `min_similarity`. A literal match (under `literal: "auto"`, a words or key match too) is kept at any similarity. |
+| `LOOM_MCP_LOOM_SEARCH_CATALOG_MIN_SIMILARITY` | `float` | `0.3` | live | Cosine similarity a catalogue card's line needs to be a loom_search hit; a card whose name the query names exactly is served whatever its similarity. |
 | `LOOM_MCP_LOOM_SEARCH_PROFILE_MIN_SIMILARITY` | `float` | `0.38` |  | loom_search's profile leg: sections the words missed pass by cosine against `label\nvalue` at this hard floor. 0 = lexical only. |
 | `LOOM_MCP_LOOM_SEARCH_PROFILE_SOFT_SIMILARITY` | `float` | `0.3` |  | Cosine floor of loom_search's profile leg for a question about the user only (the soft tier). |
 | `LOOM_MCP_LOOM_SEARCH_PROFILE_MARGIN` | `float` | `0.08` |  | Lead a profile section must have over the namespace's runner-up to pass loom_search's soft tier. |
@@ -1354,7 +1367,7 @@ The MCP transport: tool listing, lean results, session runs.
 | `LOOM_RUN_IDLE_CLOSE_SECONDS` | `int` | `14400` |  | Seconds without a request naming it after which the mcp_session_run_sweep worker closes a run a client opened with `run.begin` and never completed (outcome `none`, its memories kept); 0 never closes one. Longer than `mcp_session_run_idle_seconds`: a closed session run re-opens on its next call, a client's does not. |
 | `LOOM_MCP_RATELIMIT_RETRY_MAX_WAIT_S` | `float` | `2.0` |  | A rate-limited tool call waits out its Retry-After once and re-checks before returning RATE_LIMITED (MCP clients don't retry). This is the longest Retry-After, seconds, that one retry waits out; a longer hint is refused at once, and 0 refuses every limited call at once. |
 | `LOOM_MCP_CODE_TOOLS` | `bool` | `False` |  | List code.* tools on the MCP surface (core toolset union). Off = code ops are HTTP/SDK-only. |
-| `LOOM_MCP_CODE_UPLOAD_TOOLS` | `bool` | `False` |  | Serve the compiler-tier upload ops (code.scip_ingest, code.scip_status) over MCP, which hides both when off. On, an upload is accepted, on every transport, only for a namespace that has a repository entry. |
+| `LOOM_MCP_CODE_UPLOAD_TOOLS` | `bool` | `False` |  | Serve the upload ops (code.scip_ingest, code.scip_status, code.paths_ingest, code.paths_status) over MCP, which hides them when off. On, a compiler-tier upload is accepted, on every transport, only for a namespace that has a repository entry. |
 | `LOOM_MCP_SKILLS_ENABLED` | `bool` | `True` |  | Serve Loom's memory and code skills over MCP (the `io.modelcontextprotocol/skills` extension) to a client that declares it, each on a connection that lists the tool the skill routes to; never on the Claude Code plugin's connection. Off: the extension is not declared and `skills/list` and `skills/get` are unknown methods. |
 
 ## Memory
@@ -1875,7 +1888,7 @@ memory.search: legs, fusion, ranking and gates.
 | `LOOM_MEMORY_SEARCH_GRAPH_SEED_RECENT_MEMORIES` | `int` | `5` | live | Newest memories of the identity whose entities seed the graph under recent/both. |
 | `LOOM_MEMORY_SEARCH_GRAPH_SEED_RECENT_MAX` | `int` | `8` | live | Most recent-memory entities added to the graph seeds under recent/both. |
 | `LOOM_MEMORY_SEARCH_BM25_LIVE_TAIL` | `bool` | `True` | live | bm25_hybrid merges the once-a-minute BM25 roll-ups with a live aggregate over rows newer than their mark, so df and corpus size are exact. Off = roll-ups alone (up to ~70 s behind a write). |
-| `LOOM_MEMORY_SEARCH_PAGE_TTL_S` | `int` | `1800` | live | Seconds a parked page (a `paging=true` search's tail) stays fetchable before the TTL merge reclaims it. |
+| `LOOM_SEARCH_PAGE_TTL_S` | `int` | `1800` | live | Seconds a parked page stays readable: a `paging=true` memory search's ranked tail, or the hits a reply budget cut from a search. A page past it answers `page_expired`. |
 | `LOOM_MEMORY_SEARCH_ENTITY_BOOST_TOP_ENTITIES` | `int` | `20` | live | Entity-boost candidate shape (server/memory/app/search/ann_entity_boosts.py). loom.entity_vectors holds one row per (entity, memory_key) edge, so the lookup ranks distinct entities first, then expands to edges (a flat LIMIT surfaced as few as 1 distinct entity). Distinct entities the lookup keeps; `memory_search_entity_boost_max_pairs` bounds the edge expansion (a hub can carry hundreds), which bounds work rather than results. |
 | `LOOM_MEMORY_SEARCH_ENTITY_BOOST_MAX_PAIRS` | `int` | `400` | live | Most (entity, memory_key) edges the entity-boost lookup expands to. |
 | `LOOM_MEMORY_SEARCH_TRUST_WEIGHT` | `float` | `0.0` | live | Weight on the provenance term (source_class + verified); 0 = off, a strict no-op in every mode. |

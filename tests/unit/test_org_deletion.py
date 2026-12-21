@@ -216,6 +216,30 @@ async def test_the_registry_batch_marks_the_org_changed_when_it_deleted_rows() -
         assert len(conn.sent) == 1, batch.table
 
 
+async def test_the_content_keys_batch_counts_a_key_delete_when_it_deleted_keys() -> None:
+    """A decision purge's next call then rewrites the key partition (`key_rewrite`)."""
+    from server.core import key_rewrite
+
+    class Conn:
+        def __init__(self, n: int) -> None:
+            self.n = n
+            self.sent: list[tuple[str, tuple[Any, ...]]] = []
+
+        async def fetchrow(self, sql: str, *args: Any) -> dict[str, Any]:
+            self.sent.append((sql, args))
+            return {"n": self.n, "left_s": None, "last": None}
+
+        async def execute(self, sql: str, *args: Any) -> None:
+            self.sent.append((sql, args))
+
+    (keys,) = [b for b in org_scope.PG_ORG_BATCHES if b.table == "loom.content_keys"]
+    deleted, none = Conn(2), Conn(0)
+    await org_scope.delete_pg_batch(deleted, "acme", keys, None, 100)
+    await org_scope.delete_pg_batch(none, "acme", keys, None, 100)
+    assert deleted.sent[1:] == [(key_rewrite._COUNT_DELETE, ("acme",))]
+    assert len(none.sent) == 1
+
+
 def test_the_batch_moves_audit_rows_by_the_deliveries_audit_bit() -> None:
     from server.memory.store import pg_memory
 

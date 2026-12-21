@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "../test/rtl";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "../test/rtl";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../api/structure";
 import type { MyNamespaceEntry, WhoAmI } from "../api";
-import type { OntologyEntry } from "../api/structure";
-import { useStore } from "../lib/state";
+import type { OntologyEntry, OntologyRef } from "../api/structure";
+import { urlParam, useStore } from "../lib/state";
+import { arriveAt } from "../lib/place";
 import { resetNamespaceRoleCache } from "../lib/namespaceRole";
 import { NO_STATED_DATE, RECORDED } from "../lib/pastTimeWords";
 import { must } from "../test/must";
@@ -102,6 +103,7 @@ vi.mock("../api/structure", async (importOriginal) => {
     ]),
     listOntologyNames: vi.fn(async () => []),
     registerOntologyTerm: vi.fn(async () => ({ registered: true })),
+    confirmOntology: vi.fn(),
     listCategories: vi.fn(async () => [{ category_id: "c1", name: "Billing", description: "", item_count: 4 }]),
     registerCategory: vi.fn(async () => ({ category_id: "c2", embedded: true })),
   };
@@ -1113,5 +1115,327 @@ describe("StructureTab team vocabulary", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // The focus is back on the row it opened from.
     expect(screen.getByRole("button", { name: "Edit fixes" })).toHaveFocus();
+  });
+
+  describe("possibly stale terms", () => {
+    const SHA = "3f2a9c1e0b7d55aa11bb22cc33dd44ee55ff6677";
+    /** A ref as the list serves it: current, never confirmed, unless `extra` says otherwise. */
+    const ref = (path: string, extra: Partial<OntologyRef> = {}): OntologyRef => ({
+      ref: `acme/app:${path}`,
+      declared: `0a1b2c3d4e:${path}`,
+      state: "current",
+      now: "",
+      change: "",
+      commit: "",
+      signature_before: "",
+      signature_now: "",
+      members_before: [],
+      members_now: [],
+      confirmed_by: "",
+      confirmed_at: null,
+      confirmed_note: "",
+      ...extra,
+    });
+    const changedRef = ref("src/customer.py#Customer.charge", {
+      state: "changed",
+      change: "signature",
+      commit: SHA,
+      signature_before: "def charge(self, cents)",
+      signature_now: "def charge(self, cents, currency)",
+    });
+    const renamedRef = ref("src/invoice.py#Invoice", {
+      state: "renamed",
+      now: "acme/app:src/bill.py#Bill",
+      commit: SHA,
+    });
+    /** An accepted term flagged possibly stale by `refs`. */
+    const stale = (name: string, refs: OntologyRef[] = [changedRef], extra: Partial<OntologyEntry> = {}) =>
+      term("entity_type", name, {
+        code_refs: refs.map((r) => r.ref),
+        code_refs_declared: refs.map((r) => r.declared),
+        refs,
+        possibly_stale: true,
+        ...extra,
+      });
+    const whatChanged = (name: string) => screen.getByRole("button", { name: `What changed in ${name}` });
+    /** Whether a status line on the page says `text`. */
+    const says = (text: string) => screen.getAllByRole("status").some((s) => s.textContent?.includes(text));
+    const answer = (cleared: number) => ({
+      confirmed: true,
+      commits: [SHA],
+      cleared,
+      refs: [
+        ref("src/customer.py#Customer.charge", { confirmed_by: "ana@acme.com", confirmed_at: "2026-12-01T10:00:00Z" }),
+      ],
+    });
+
+    it("badges a possibly stale term and lists it under its own filter, which the address keeps without a history entry", async () => {
+      listed(stale("Customer"), term("entity_type", "Plan"), term("relation_verb", "works_at", { status: "pending" }));
+      signIn("admin");
+      render(<StructureTab />);
+      const row = await rowOf("Customer");
+      expect(within(row).getByText("Possibly stale")).toBeInTheDocument();
+      expect(within(await rowOf("Plan")).queryByText("Possibly stale")).toBeNull();
+      // Closed under the default filter: a reviewer opens what changed.
+      expect(whatChanged("Customer")).toHaveAttribute("aria-expanded", "false");
+      expect(within(row).queryByRole("button", { name: "Still accurate: Customer" })).toBeNull();
+      const length = window.history.length;
+      await pick("Possibly stale (1)");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Edit Plan" })).toBeNull());
+      expect(screen.queryByRole("button", { name: "Edit works_at" })).toBeNull();
+      expect(window.location.search).toBe("?filter=stale");
+      expect(window.history.length).toBe(length);
+      // Open under its filter.
+      expect(whatChanged("Customer")).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("button", { name: "Still accurate: Customer" })).toBeInTheDocument();
+      await userEvent.click(whatChanged("Customer"));
+      expect(whatChanged("Customer")).toHaveAttribute("aria-expanded", "false");
+      expect(whatChanged("Customer")).not.toHaveAttribute("aria-controls");
+    });
+
+    it("says the possibly stale filter is empty", async () => {
+      window.history.replaceState(null, "", "/?filter=stale");
+      signIn("admin");
+      render(<StructureTab />);
+      expect(await screen.findByText("No possibly stale term.")).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: "Possibly stale (0)" })).toBeChecked();
+    });
+
+    it("shows each chip's state and where its code is now, a current chip with neither, and the last confirmation", async () => {
+      const kept = ref("src/plan.py#Plan", {
+        confirmed_by: "bo@acme.com",
+        confirmed_at: "2026-01-02T10:00:00Z",
+        confirmed_note: "still the plan",
+      });
+      listed(stale("Customer", [changedRef, renamedRef, kept]));
+      signIn("viewer");
+      render(<StructureTab />);
+      const row = await rowOf("Customer");
+      const refs = within(within(row).getByRole("list", { name: "Code refs" })).getAllByRole("listitem");
+      expect(refs.map((r) => r.textContent)).toEqual([
+        "acme/app·src/customer.py·Customer.charge·Changed · signature change",
+        "acme/app·src/invoice.py·Invoice→now atsrc/bill.py·Bill·Renamed",
+        "acme/app·src/plan.py·Plan",
+      ]);
+      expect(within(row).getByText(/^Last confirmed by bo@acme\.com, .+: still the plan$/)).toBeInTheDocument();
+    });
+
+    it("leaves Still accurate unavailable to a viewer, with the role it needs", async () => {
+      window.history.replaceState(null, "", "/?filter=stale");
+      listed(stale("Customer"));
+      signIn("viewer");
+      render(<StructureTab />);
+      const still = await screen.findByRole("button", { name: "Still accurate: Customer" });
+      expect(still).toHaveAttribute("aria-disabled", "true");
+      expect(still).toHaveAccessibleDescription("Needs admin on team. An admin of it can grant that.");
+    });
+
+    // Fails if the confirmation reads the list again before its sentence is read, the status
+    // line spells out a sha, or the sentence goes before another status takes its place.
+    it("says a confirmation in the status line and the row, which keeps it until the next action reads the list", async () => {
+      window.history.replaceState(null, "", "/?filter=stale");
+      listed(stale("Customer"), stale("Order"));
+      vi.mocked(api.confirmOntology).mockResolvedValueOnce(answer(2));
+      signIn("admin");
+      render(<StructureTab />);
+      await userEvent.click(await screen.findByRole("button", { name: "Still accurate: Customer" }));
+      const reads = vi.mocked(api.listOntology).mock.calls.length;
+      await userEvent.click(screen.getByRole("button", { name: "Confirm Customer" }));
+      await waitFor(() => expect(says("Confirmed Customer (2 refs).")).toBe(true));
+      expect(says("3f2a9c1e0b7d")).toBe(false);
+      expect(vi.mocked(api.confirmOntology).mock.calls[0].slice(1)).toEqual([
+        expect.objectContaining({ name: "Customer" }),
+        [SHA],
+        "",
+        { onBusy: expect.any(Function), onRetry: expect.any(Function), signal: expect.any(AbortSignal) },
+      ]);
+      const row = await rowOf("Customer");
+      const sentence = within(row).getByText("Confirmed Customer (2 refs).");
+      expect(sentence).toHaveFocus();
+      expect(within(row).getByText("Commits read: 3f2a9c1e0b7d")).toBeInTheDocument();
+      // The count and the badge follow at once; the row stays until the list is read again.
+      expect(screen.getByRole("radio", { name: "Possibly stale (1)" })).toBeChecked();
+      expect(within(row).queryByText("Possibly stale")).toBeNull();
+      expect(within(row).queryByRole("button", { name: "What changed in Customer" })).toBeNull();
+      expect(api.listOntology).toHaveBeenCalledTimes(reads);
+      listed(term("entity_type", "Customer"), stale("Order"));
+      await userEvent.type(screen.getByLabelText("Find a term"), "o");
+      await waitFor(() => expect(api.listOntology).toHaveBeenCalledTimes(reads + 1));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Edit Customer" })).toBeNull());
+      // Still said after the re-read: no status of Find's own replaces it.
+      expect(says("Confirmed Customer (2 refs).")).toBe(true);
+      // Find that empties the list says so in its place.
+      await userEvent.type(screen.getByLabelText("Find a term"), "x");
+      await waitFor(() => expect(says("No term matches ox.")).toBe(true));
+      expect(says("Confirmed Customer")).toBe(false);
+    });
+
+    // Fails if a term with nothing left to confirm loses its panel, and the focus on Confirm,
+    // to a re-read before the outcome is said.
+    it("keeps the row of a term with nothing left to confirm, saying so with the focus on it", async () => {
+      listed(stale("Customer"), term("entity_type", "Plan"));
+      const nothing = { confirmed: false, commits: [], cleared: 0, refs: [ref("src/customer.py#Customer.charge")] };
+      vi.mocked(api.confirmOntology).mockResolvedValueOnce(nothing);
+      signIn("admin");
+      render(<StructureTab />);
+      await rowOf("Customer");
+      await userEvent.click(whatChanged("Customer"));
+      await userEvent.click(screen.getByRole("button", { name: "Still accurate: Customer" }));
+      const reads = vi.mocked(api.listOntology).mock.calls.length;
+      await userEvent.click(screen.getByRole("button", { name: "Confirm Customer" }));
+      const row = await rowOf("Customer");
+      const sentence = "Customer is not flagged any more; nothing to confirm.";
+      await waitFor(() => expect(within(row).getByText(sentence)).toHaveFocus());
+      expect(says(sentence)).toBe(true);
+      expect(within(row).queryByText("Possibly stale")).toBeNull();
+      expect(within(row).queryByText(/^Commits read/)).toBeNull();
+      expect(api.listOntology).toHaveBeenCalledTimes(reads);
+    });
+
+    // Fails if a refusal whose re-read finds the term settled by someone else drops the
+    // focus to the page with the panel it was in.
+    it("hands the focus to the row when a refusal's re-read no longer flags the term", async () => {
+      listed(stale("Customer"), term("entity_type", "Plan"));
+      vi.mocked(api.confirmOntology).mockRejectedValueOnce(
+        new ApiError({
+          status: 409,
+          code: "PRECONDITION_FAILED",
+          message: "Not confirmed: a ref changed at a commit you did not read.",
+          detail: { reason: "ontology_changed_since_seen", unseen: [] },
+        }),
+      );
+      signIn("admin");
+      render(<StructureTab />);
+      await rowOf("Customer");
+      await userEvent.click(whatChanged("Customer"));
+      await userEvent.click(screen.getByRole("button", { name: "Still accurate: Customer" }));
+      // Another admin confirmed the term before the re-read.
+      listed(term("entity_type", "Customer"), term("entity_type", "Plan"));
+      await userEvent.click(screen.getByRole("button", { name: "Confirm Customer" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "What changed in Customer" })).toBeNull());
+      expect(screen.getByRole("button", { name: "Edit Customer" })).toHaveFocus();
+    });
+
+    it("says one ref confirmed in the singular", async () => {
+      window.history.replaceState(null, "", "/?filter=stale");
+      listed(stale("Customer"));
+      vi.mocked(api.confirmOntology).mockResolvedValueOnce(answer(1));
+      signIn("admin");
+      render(<StructureTab />);
+      await userEvent.click(await screen.findByRole("button", { name: "Still accurate: Customer" }));
+      await userEvent.click(screen.getByRole("button", { name: "Confirm Customer" }));
+      await waitFor(() => expect(says("Confirmed Customer (1 ref).")).toBe(true));
+    });
+
+    it("under Possibly stale, moves the focus to the next row as rows leave, then to the filter", async () => {
+      window.history.replaceState(null, "", "/?filter=stale");
+      const [a, b] = [stale("Alpha"), stale("Beta")];
+      vi.mocked(api.listOntology).mockResolvedValueOnce([a, b]).mockResolvedValueOnce([b]).mockResolvedValueOnce([]);
+      signIn("admin");
+      render(<StructureTab />);
+      await userEvent.click(await screen.findByRole("button", { name: "Retire Alpha" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Edit Beta" })).toHaveFocus());
+      await userEvent.click(screen.getByRole("button", { name: "Retire Beta" }));
+      await waitFor(() => expect(screen.getByRole("radio", { name: "Possibly stale (0)" })).toHaveFocus());
+    });
+
+    // Fails if a worklist link lands on a term past Show more without drawing it, or a reload
+    // of the address it leaves moves the focus again.
+    it("opens a worklist link at its term past Show more, with what changed open and the focus on it, then drops the term", async () => {
+      // Refs with no diff to draw: 60 open panels stay quick to render.
+      const light = [ref("src/t.py", { state: "changed", change: "columns" })];
+      listed(...Array.from({ length: 60 }, (_, i) => stale(`T${String(i).padStart(2, "0")}`, light)));
+      window.history.replaceState(null, "", "/?tab=structure&filter=stale&term=entity_type%2FT55");
+      const length = window.history.length;
+      signIn("admin");
+      render(<StructureTab />);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Edit T55" })).toHaveFocus());
+      expect(screen.getByRole("button", { name: "Edit T55" })).toHaveAttribute("tabindex", "0");
+      expect(whatChanged("T55")).toHaveAttribute("aria-expanded", "true");
+      expect(window.location.search).toBe("?tab=structure&filter=stale");
+      expect(window.history.length).toBe(length);
+      cleanup();
+      render(<StructureTab />);
+      expect(await openButton("T00")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit T55" })).toBeNull();
+      expect(document.activeElement).toBe(document.body);
+      // Two renders of 50 open panels.
+    }, 15_000);
+
+    // Fails if a worklist link that arrives on an open tab decides on the list read before it,
+    // where a term flagged since reads as no longer stale, or if the arrival the shell runs on
+    // a navigation stops waiting for the row and focuses the page heading.
+    it("reads the list again for a worklist link that arrives on an open tab, and the arrival focuses the term's row", async () => {
+      window.history.replaceState(null, "", "/?tab=structure&filter=stale");
+      listed(term("entity_type", "Customer"), stale("Order"));
+      signIn("admin");
+      render(
+        <main id="main">
+          <h1>Settings</h1>
+          <StructureTab />
+        </main>,
+      );
+      expect(await openButton("Order")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit Customer" })).toBeNull();
+      const reads = vi.mocked(api.listOntology).mock.calls.length;
+      // Customer is flagged after the tab read the list; the worklist card links to it.
+      listed(stale("Customer"), stale("Order"));
+      act(() =>
+        useStore.getState().navigate("setup", {
+          query: { tab: "structure", term: "entity_type/Customer", filter: "stale" },
+          arriveFocus: "term:entity_type/Customer",
+        }),
+      );
+      // What the shell does on a navigation: the arrival waits for the row it names.
+      act(() => arriveAt(null, useStore.getState().arriveFocus));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Edit Customer" })).toHaveFocus());
+      expect(api.listOntology).toHaveBeenCalledTimes(reads + 1);
+      expect(whatChanged("Customer")).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("radio", { name: "Possibly stale (2)" })).toBeChecked();
+      expect(says("Customer is no longer possibly stale.")).toBe(false);
+      expect([urlParam("term"), urlParam("filter")]).toEqual([null, "stale"]);
+    });
+
+    it("says a linked term is no longer possibly stale, and keeps the filter", async () => {
+      listed(term("entity_type", "Customer"), stale("Order"));
+      window.history.replaceState(null, "", "/?tab=structure&filter=stale&term=entity_type%2FCustomer");
+      const length = window.history.length;
+      signIn("admin");
+      render(<StructureTab />);
+      await waitFor(() => expect(says("Customer is no longer possibly stale.")).toBe(true));
+      expect(window.location.search).toBe("?tab=structure&filter=stale");
+      expect(window.history.length).toBe(length);
+      expect(screen.getByRole("radio", { name: "Possibly stale (1)" })).toBeChecked();
+      expect(await openButton("Order")).toBeInTheDocument();
+    });
+
+    // Fails if a link is decided by one filter's rule under another: the term stays in the
+    // address, and the row a later filter draws takes the focus from the radio just pressed.
+    it("says a linked term its filter does not list, and leaves the focus where the next filter is picked", async () => {
+      listed(term("entity_type", "Customer"));
+      window.history.replaceState(null, "", "/?tab=structure&filter=retired&term=entity_type%2FCustomer");
+      signIn("admin");
+      render(<StructureTab />);
+      await waitFor(() => expect(says("Customer is not under Retired and rejected.")).toBe(true));
+      expect(window.location.search).toBe("?tab=structure&filter=retired");
+      await pick("Accepted and pending");
+      expect(await openButton("Customer")).toBeInTheDocument();
+      expect(screen.getByRole("radio", { name: "Accepted and pending" })).toHaveFocus();
+    });
+
+    it("opens what changed after a save that leaves the term possibly stale, with the focus on Still accurate", async () => {
+      const customer = stale("Customer", [changedRef], { description: "A paying account." });
+      listed(customer);
+      vi.mocked(api.registerOntologyTerm).mockResolvedValueOnce({ registered: true, entry: customer });
+      signIn("admin");
+      render(<StructureTab />);
+      await userEvent.click(await openButton("Customer"));
+      const dialog = await screen.findByRole("dialog", { name: "Entity type Customer" });
+      await userEvent.type(within(dialog).getByLabelText("Description"), " Monthly.");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(screen.getByRole("button", { name: "Still accurate: Customer" })).toHaveFocus());
+      expect(whatChanged("Customer")).toHaveAttribute("aria-expanded", "true");
+    });
   });
 });

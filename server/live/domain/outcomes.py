@@ -180,6 +180,19 @@ UNKNOWN_OPERATION: Final = "No operation {op} that you can read."
 CLOSE_MATCHES: Final = " Close matches: {ops}."
 # Suggestions come from the first registrations by namespace and name; the rest are counted.
 NOT_SEARCHED: Final = " {n} more live sources you can read were not searched for close matches."
+# The same for a handle that names nothing and one another caller stored.
+HANDLE_NOT_FOUND: Final = (
+    "This result handle is unknown or belongs to another caller; run the live.query call "
+    "that made it again."
+)
+HANDLE_EXPIRED: Final = (
+    "This result handle expired at {expired_at}; run the live.query call that made it again."
+)
+REPLY_BUDGET_TOO_SMALL: Final = (
+    "The first row of this call needs {min_reply_chars} characters, more than the reply "
+    "budget allows ({bound_by}). Ask for fewer fields, or a larger reply_chars when the "
+    "bound is the call's."
+)
 _JSON_VALUE: Final = " Send it as a JSON number or boolean, not as a string."
 # The longest parameter name and identifier a sentence repeats.
 _NAME_CHARS: Final = 64

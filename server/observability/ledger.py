@@ -126,7 +126,8 @@ def _attribution_fields(
     class is `class`. The transport's ContextVar carries the resolution it
     made; a caller outside one (a test, a worker) resolves here from the same
     three inputs. `traffic_class`: the class the transport resolved (claim →
-    namespace row → hint → interactive); '' outside a request."""
+    namespace row → hint → interactive), or `current_traffic_class()` outside a
+    request (`background` where a worker pass or a command bound it)."""
     consumer_source = ""
     if consumer is None:
         from server.auth.context import current_auth as _current_auth

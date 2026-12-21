@@ -426,6 +426,8 @@ NARROW_SAFE_OPS: dict[str, str] = {
     "code.outcome": _CODE_INDEX,
     "code.outline": _CODE_LESSONS,
     "code.path_guards": _CODE_INDEX,
+    "code.paths_ingest": _CODE_INDEX,
+    "code.paths_status": _CODE_INDEX,
     "code.pr_check": _CODE_INDEX,
     "code.read": _CODE_INDEX,
     "code.recent_commits": _CODE_INDEX,
@@ -519,6 +521,7 @@ NARROW_SAFE_OPS: dict[str, str] = {
     "namespace.list_categories": "registered category names",
     "namespace.register_category": "registers a category",
     "namespace.list_ontology": "the registered ontology",
+    "namespace.try_ontology": "the registered vocabulary's lines; no memory",
     "namespace.register_ontology": "registers an ontology",
     "namespace.confirm_ontology": "confirms an ontology entry against its code",
     # Writes that answer with what they wrote (ids, versions, counts). Each looks its target

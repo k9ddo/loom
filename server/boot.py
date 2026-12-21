@@ -1,7 +1,8 @@
-"""The lifespan's boot and shutdown steps: the fenced boot migration, the leader's tracker
-namespace rows, the one-shot boot tasks, the revocation snapshot and signing keyring, the
-embedder build and the startup heap freeze, the supervisor lease loop, the provider report,
-the vector capability probes, the similarity-gate calibration and the write drain before the
+"""The lifespan's boot and shutdown steps: the fenced boot migration, the seal of the
+memory rows stored plain and the pg_repack check, the leader's tracker namespace rows,
+the one-shot boot tasks, the revocation snapshot and signing keyring, the embedder build
+and the startup heap freeze, the supervisor lease loop, the provider report, the vector
+capability probes, the similarity-gate calibration and the write drain before the
 ClickHouse client closes. `server.main.lifespan` runs them in order."""
 
 from __future__ import annotations
@@ -431,11 +432,13 @@ async def start_postgres(ch: Any) -> None:
     ClickHouse records (`pg_profile.check_recorded_deployment`), then open it, apply its
     migrations and check its commit durability (`pg_profile.start`), then ready the memory
     journal (`pg_journal.start`) before this process's first commit and before its workers
-    start, and drop the scratch table of a reconcile cut off
-    (`restore_backlog.drop_leftover`) before an erasure can run. Before the ClickHouse
+    start, drop the scratch table of a reconcile cut off (`restore_backlog.drop_leftover`)
+    before an erasure can run, and check that its erasures can rewrite a content key
+    partition (`key_rewrite.check_pg_repack`): a problem `/v1/health` names, not a refused
+    boot, since only an erasure that deleted keys needs it. Before the ClickHouse
     migrations: their fence, the provider configuration lock, is a `loom.leases` row, and
     Postgres's own migrations take no lease."""
-    from server.core import pg, pg_profile
+    from server.core import key_rewrite, pg, pg_profile
 
     global SKIPPED_PG_MIGRATIONS
     if pg.enabled():
@@ -447,6 +450,7 @@ async def start_postgres(ch: Any) -> None:
         # exist before this process's first commit, whether a worker keeps them or not.
         await pg_journal.start(migrating=settings.boot_migrate)
         await restore_backlog.drop_leftover(ch)
+        await key_rewrite.check_pg_repack()
 
 
 def operator_orgs() -> set[str]:
@@ -497,9 +501,11 @@ async def carry_clickhouse_only_rows(ch: Any) -> None:
     and instance transfers a ClickHouse-only deployment left, the conversation threads,
     saved messages and context offloads every earlier build kept in ClickHouse alone, the
     document sources' sync rows, which 1.4 kept in ClickHouse under the Postgres authority
-    too, the KeeperMap mirror latch an earlier build left, then each one-time step's copy.
-    Under ClickHouse-only each returns before any statement. Runs before
-    `require_session_protection`, whose `ensure` reads the Postgres latch alone."""
+    too, the KeeperMap mirror latch an earlier build left, then each one-time step's copy;
+    last, the memory rows stored plain sealed under their content keys (`content_seal`),
+    these copies' among them. Under ClickHouse-only each returns before any statement.
+    Runs before `require_session_protection`, whose `ensure` reads the Postgres latch
+    alone."""
     from server.identity.app import transfers_boot
     from server.knowledge.app import (
         latch_boot,
@@ -508,7 +514,7 @@ async def carry_clickhouse_only_rows(ch: Any) -> None:
         suites_boot,
         threads_boot,
     )
-    from server.memory.app import offloads_boot
+    from server.memory.app import content_seal, offloads_boot
 
     await suites_boot.copy_at_boot(ch)
     await transfers_boot.carry_at_boot(ch)
@@ -518,6 +524,7 @@ async def carry_clickhouse_only_rows(ch: Any) -> None:
     await source_states_boot.copy_at_boot(ch)
     await latch_boot.copy_at_boot(ch)
     await carry_moved_queues(ch)
+    await content_seal.seal_at_boot()
 
 
 def _carry_delete_version_checks(ch: Any, unfinished: Unfinished) -> Step:

@@ -30,8 +30,12 @@ from server.core.hashing import served_content_sha256
 from server.core.naming import SENTINEL as _WM_SENTINEL
 from server.core.naming import named
 from server.core.read_envelope import SERVED_STATES, Coverage, LegCoverage, present_coverage
+from server.identity.app import vocabulary
 from server.identity.app.request_scope import request_scope
+from server.identity.app.vocabulary import VocabularyPlan, VocabularyUnread
+from server.identity.domain import vocabulary_render
 from server.identity.domain.read_scope import effective_read_scope
+from server.identity.domain.vocabulary_fold import key_text
 from server.knowledge.app import coverage_tally
 from server.knowledge.app.coverage_sources import Sources, SourcesUnread, beside
 from server.knowledge.domain.session_refs import (
@@ -83,6 +87,7 @@ from server.memory.domain.context_layout import (
     _BLOCK_LABELS,
     _DEFAULT_SECTION_TOKENS,
     ADDED_SECTIONS,
+    DATA_NOTE,
     RECALLED_SECTIONS,
     STACK_ROW_LAYERS,
     _ordered_section_names,
@@ -107,6 +112,7 @@ from server.memory.domain.context_layout import (
 )
 from server.memory.domain.cut_mark import rest_call
 from server.memory.domain.decision_statement import memory_value, states_reason
+from server.memory.domain.definitions import written_names
 from server.memory.domain.entity_identity import hidden_name_line
 from server.memory.domain.evidence_pack import (
     EvidenceItem,
@@ -411,6 +417,21 @@ class _PackState:
     # The copies the knowledge section's reads left out for their state, and its
     # recheck's: no other section's read counts into the pack's coverage.
     tally: coverage_tally.Tally = field(default_factory=coverage_tally.Tally)
+    # The vocabulary section's plan, running beside the sections (`_start_vocabulary`);
+    # None when the pack does not serve the section.
+    vocabulary_task: asyncio.Task[VocabularyPlan | None] | None = None
+    # The plan as it resolved once the sections were gathered, which the renders read.
+    vocabulary: VocabularyPlan | None = None
+    # The presence read answered yes: only then is a dropped plan noted as a degradation.
+    vocabulary_present: bool = False
+    # The plan failed or was cut: whether vocabulary is delivered here was not decided.
+    vocabulary_failed: bool = False
+    # Decided: nothing is delivered here (no deliverable entry, or delivery is off).
+    vocabulary_none: bool = False
+    # key_text of each name of a governed definition the memories section printed -> its
+    # citation; and that citation -> its item's place among the section's items.
+    governed_served: dict[str, str] = field(default_factory=dict)
+    governed_at: dict[str, int] = field(default_factory=dict)
 
     def sections_left(self) -> float:
         """Seconds left before the sections stop; `math.inf` without a deadline."""
@@ -429,6 +450,25 @@ class _PackState:
         except Exception as e:  # noqa: BLE001 — the slot is additive: a failed read keeps the pack's memories
             degradations.partial("context.pack", "out_of_date_unread", e)
             return None
+
+    async def vocabulary_plan(self, *, wait_s: float | None = None) -> VocabularyPlan | None:
+        """The vocabulary plan; None when the pack plans none or it failed. Every caller
+        waits for the one task, shielded, so a section the deadline cancels does not cancel
+        the plan for the others; with `wait_s`, a plan not ready by then answers None to
+        this caller only, and runs on for the render. A dropped plan is noted only for a
+        namespace whose presence read answered yes, so a pack of a namespace without
+        vocabulary stays the same when the read is slow."""
+        if self.vocabulary_task is None:
+            return None
+        try:
+            return await asyncio.wait_for(asyncio.shield(self.vocabulary_task), wait_s)
+        except TimeoutError as e:
+            if wait_s is not None and not self.vocabulary_task.done():
+                return None  # only this caller stopped waiting
+            _vocabulary_dropped(self, e)
+        except Exception as e:  # noqa: BLE001 — the section is additive: a dropped plan leaves the pack whole
+            _vocabulary_dropped(self, e)
+        return None
 
     async def taken_up_others(self) -> list[str]:
         """The other memory namespaces of the caller's fan-out that the caller took up
@@ -522,6 +562,21 @@ class _PackState:
         return not self.input.only_sections or name in self.input.only_sections
 
 
+def _vocabulary_dropped(st: _PackState, error: Exception) -> None:
+    """Note a vocabulary plan that failed or was cut: a degradation for a namespace whose
+    presence read answered yes, else a log line and a count only."""
+    if st.vocabulary_present and "vocabulary" not in st.failed:
+        degradations.partial("context.pack", "vocabulary_dropped", error)
+        st.failed["vocabulary"] = (
+            "vocabulary_unread" if isinstance(error, VocabularyUnread) else error_code(error)
+        )
+    elif not st.vocabulary_present and not st.vocabulary_failed:
+        log.info("context.pack: vocabulary plan dropped before its presence read: %s", error)
+        if not isinstance(error, VocabularyUnread):  # a failed presence read counted itself
+            metrics.record_vocabulary_read("presence", "failed")
+    st.vocabulary_failed = True
+
+
 # How long the startup slot's read may take, when the request's deadline leaves more.
 _SLOT_TIMEOUT_S = 1.5  # not a setting: bounds what the slot adds to a session start
 
@@ -540,6 +595,73 @@ def _start_out_of_date(st: _PackState) -> None:
     seconds = max(0.0, min(_SLOT_TIMEOUT_S, st.sections_left()))
     read = out_of_date_slot(input.org, input.namespace, repo_tag=f"repo:{tag}")
     st.out_of_date = asyncio.create_task(asyncio.wait_for(read, seconds))
+
+
+# not a setting: how long the vocabulary plan may take (a cache hit takes microseconds, a
+# cold build of the largest vocabulary about a second), bounding a pack with no deadline
+_VOCABULARY_PLAN_S = 2.0
+# not a setting: what waiting for the plan may add to the memories section
+_VOCABULARY_WAIT_S = 0.5
+
+
+def _start_vocabulary(st: _PackState) -> None:
+    """Start the vocabulary section's plan beside the sections, when the pack serves the
+    section: asked for (`include_vocabulary`), or wanted by the mode and `only_sections`.
+    `vocabulary_section_tokens` at 0 turns it off whatever a caller's override says. The
+    plan renders within what `put` trims the section to: the caller's
+    `section_token_budgets["vocabulary"]` when sent, never under 80 tokens, and the
+    startup index within its own 100."""
+    input = st.input
+    if input.include_vocabulary is False or not (
+        input.include_vocabulary or st.wanted("vocabulary")
+    ):
+        return
+    default = vocabulary.section_tokens("task")  # the budget try and the manifest report
+    if not default:
+        st.vocabulary_none = True
+        return
+    st.default_section_tokens["vocabulary"] = default
+    tokens = _section_budget(input, "vocabulary", default) // 4
+    if input.mode == "startup":
+        tokens = min(vocabulary_render.INDEX_TOKENS, tokens)
+    seconds = min(_VOCABULARY_PLAN_S, max(0.0, st.sections_left()))
+    st.vocabulary_task = asyncio.create_task(
+        asyncio.wait_for(_vocabulary_plan(st, tokens), seconds)
+    )
+
+
+async def _vocabulary_plan(st: _PackState, tokens: int) -> VocabularyPlan | None:
+    input = st.input
+    present = await vocabulary.has_vocabulary(input.org, input.namespace)
+    if present is None:
+        raise VocabularyUnread("the presence read failed")
+    if not present:
+        st.vocabulary_none = True
+        return None
+    st.vocabulary_present = True
+    # the build alone: the presence answer above is the plan's, read and counted once
+    v = await vocabulary.compiled_vocabulary(input.org, input.namespace)
+    if v is None:
+        st.vocabulary_none = True
+        return None
+    return await vocabulary.plan(
+        input.org,
+        input.namespace,
+        v,
+        mode=input.mode,
+        text=input.vocabulary_query if input.vocabulary_query is not None else input.query,
+        seen=input.vocabulary_seen,
+        tokens=tokens,
+        manifest=input.vocabulary_manifest,
+    )
+
+
+def _governed_names(hit: Any) -> frozenset[str]:
+    """The names of a governed definition hit in the vocabulary's space (`key_text`): its
+    term and aliases as written, or the name its key holds when its excerpt is cut short
+    of its value."""
+    names = written_names(_stored_value(hit)) or [str(hit.memory_key).removeprefix("definition/")]
+    return frozenset(key_text(n) for n in names)
 
 
 @dataclass(frozen=True)
@@ -1311,15 +1433,21 @@ def _line_text(hit: Any) -> str:
     return text.removesuffix(f" (#{key})") if label_part(key) == key else text
 
 
-def _stored_text(hit: Any) -> str | None:
-    """The text of a hit's stored value when its excerpt (`build_excerpt`) holds all of
-    it: the excerpt without the key it ends with, read as the JSON string it is. None for
-    an excerpt cut short of its value, and for a value that is no string."""
+def _stored_value(hit: Any) -> Any:
+    """A hit's stored value decoded when its excerpt (`build_excerpt`) holds all of it:
+    the excerpt without the key it ends with, read as JSON. None for an excerpt cut short
+    of its value."""
     text = str(hit.content_excerpt or "").removesuffix(f" (#{hit.memory_key})")
     try:
-        decoded = json.loads(text)
+        return json.loads(text)
     except ValueError:
         return None
+
+
+def _stored_text(hit: Any) -> str | None:
+    """The text of a hit's stored value when its excerpt holds all of it (`_stored_value`);
+    None for a value that is no string."""
+    decoded = _stored_value(hit)
     return decoded if isinstance(decoded, str) else None
 
 
@@ -1822,6 +1950,16 @@ async def _pack_memories(st: _PackState) -> None:
         or not printed.holds(getattr(h, "_memory_id", ""), h.memory_key)
     ]
     actors = await _hit_actors(input, hits) if hits else {}
+    if any(getattr(h, "governed", None) for h in hits):
+        # A governed definition of a term the vocabulary section serves with its code refs
+        # is left out (R3.8); a plan not ready in time shadows nothing here.
+        plan = await st.vocabulary_plan(wait_s=_VOCABULARY_WAIT_S)
+        if plan is not None and plan.shadow:
+            hits = [
+                h
+                for h in hits
+                if not (getattr(h, "governed", None) and _governed_names(h) & plan.shadow)
+            ]
     if input.include_decisions and st.wanted("decisions"):
         decision_hits = [h for h in hits if str(getattr(h, "memory_type", "") or "") == "decision"]
         if decision_hits:
@@ -1892,6 +2030,13 @@ def _put_memories(
     # The citations of the hits printed: another definition's line is no hit.
     hit_of = section.hit_of
     cited = [c for c in packed.citations if c in hit_of]
+    if st.vocabulary_task is not None:
+        for at, item in enumerate(packed.kept):
+            hit = hit_of.get(item.citation)
+            if hit is not None and getattr(hit, "governed", None):
+                st.governed_at.setdefault(item.citation, at)
+                for name in _governed_names(hit):
+                    st.governed_served.setdefault(name, item.citation)
     st.put(
         "memories",
         "\n".join(part for part in (hidden, packed.rendered) if part),
@@ -2470,6 +2615,13 @@ def _clone_pack(prefix: _PackState) -> _PackState:
         failed=dict(prefix.failed),
         sources=prefix.sources,
         tally=prefix.tally,
+        # the resolved plan only: no render waits for it
+        vocabulary=prefix.vocabulary,
+        vocabulary_present=prefix.vocabulary_present,
+        vocabulary_failed=prefix.vocabulary_failed,
+        vocabulary_none=prefix.vocabulary_none,
+        governed_served=dict(prefix.governed_served),
+        governed_at=dict(prefix.governed_at),
     )
 
 
@@ -2492,6 +2644,109 @@ def _put_optional(
     return staged
 
 
+def _put_vocabulary(st: _PackState) -> None:
+    """The vocabulary section: at startup the index, else the lines of the entries the
+    prompt names, less those a printed governed definition of the same term replaces
+    (an entry whose line shows the reader no code refs, R3.8). The meta is written
+    whenever the plan ran, the body empty or not; without a plan, only a request that
+    asked for vocabulary gets one (`dropped` when it could not be decided, `none` when
+    nothing is delivered here), so the pack of a namespace without vocabulary is
+    unchanged."""
+    plan = st.vocabulary
+    input = st.input
+    if plan is None:
+        explicit = input.include_vocabulary is True
+        if st.vocabulary_failed and (
+            st.vocabulary_present or explicit or input.vocabulary_manifest
+        ):
+            st.section_meta["vocabulary"] = {"dropped": True}
+        elif explicit and st.vocabulary_none:
+            st.section_meta["vocabulary"] = {
+                "served_ids": [],
+                "shadowed": [],
+                "matched": 0,
+                "complete": True,
+                "none": True,
+            }
+        return
+    shadowed: list[dict[str, str]] = []
+    if plan.block is None:
+        body, complete = vocabulary_render.index_body(plan.compiled, tokens=plan.tokens)
+        served: tuple[str, ...] = ()
+    else:
+        line_of = dict(zip(plan.block.served, plan.block.lines, strict=True))
+        for entry_id in plan.block.served:
+            e = plan.compiled.by_id[entry_id]
+            by = next(
+                (st.governed_served[k] for k in sorted(e.keys_text) if k in st.governed_served), ""
+            )
+            if by and not vocabulary_render.readable_refs(e, plan.view):
+                shadowed.append({"id": e.id, "by": by, "line": escape_data(line_of[e.id])})
+        gone = {s["id"] for s in shadowed}
+        served = tuple(i for i in plan.block.served if i not in gone)
+        # the block's own lines: no later match moves up into a shadowed line's room
+        body = vocabulary_render.joined([line_of[i] for i in served])
+        complete = not plan.block.left_out
+    meta: dict[str, Any] = {
+        "served_ids": list(served),
+        "shadowed": shadowed,
+        "matched": len(plan.matches),
+        "complete": complete,
+    }
+    if plan.compiled.capped:
+        meta["capped"] = plan.compiled.capped
+    if plan.stale_count:
+        meta["stale_count"] = plan.stale_count
+    st.put(
+        "vocabulary",
+        body,
+        citations=[f"vocabulary:{i}" for i in served],
+        source_count=len(served),
+        extra_meta=meta,
+    )
+    if not body:
+        st.section_meta["vocabulary"] = meta  # put writes nothing for an empty body
+
+
+def _give_back_shadowed(
+    st: _PackState, present: list[tuple[str, str]], parts: list[str], rendered: str
+) -> bool:
+    """Put back in the vocabulary section each line a governed definition shadowed when
+    the pack's cut dropped that definition, so the agent reads one of the two; whether
+    the section changed. Only when the cut left everything up to the section's place
+    whole: the section then grows, and the budget with it, ahead of every part the cut
+    reaches. The section is put again without the cut definitions, so its lines keep the
+    block's order and its meta is the one `put` writes."""
+    meta = st.section_meta.get("vocabulary")
+    if not meta or not meta.get("shadowed"):
+        return False
+    names = [name for name, _ in present]
+    kept = served_item_counts(rendered, names, require_citation=True).get("memories", 0)
+    if all(st.governed_at[s["by"]] < kept for s in meta["shadowed"]):
+        return False
+    order = _ordered_section_names(st.input.block_order)
+    place = order.index("vocabulary")
+    head = [part for name, part in zip(names, parts, strict=True) if order.index(name) <= place]
+    if not rendered.startswith("\n\n".join([DATA_NOTE, *head])):
+        return False
+    st.governed_served = {
+        k: by for k, by in st.governed_served.items() if st.governed_at[by] < kept
+    }
+    _put_vocabulary(st)
+    return True
+
+
+def _added_budget(
+    st: _PackState, ordered: list[tuple[str, str]], section_meta: dict[str, dict[str, Any]]
+) -> tuple[dict[str, int], int]:
+    """What each section served on top of `token_budget` adds (`added_chars`), noted in
+    its meta, and the pack's character budget with them."""
+    added = added_chars(ordered, ADDED_SECTIONS, st.default_section_tokens, st.extra_chars)
+    for name, chars in added.items():
+        section_meta[name]["added_chars"] = chars
+    return added, int(st.input.token_budget) * 4 + sum(added.values())
+
+
 def _render_checked_pack(
     prefix: _PackState,
     stack: MemoryStackOutput | None,
@@ -2508,20 +2763,28 @@ def _render_checked_pack(
         st = _put_optional(
             st, "knowledge", lambda target: _put_knowledge(target, hits), contributions
         )
+    st = _put_optional(st, "vocabulary", _put_vocabulary)
     input = st.input
     sections, section_meta, ordered = _in_block_order(st)
     blocks = _context_blocks(ordered, section_meta)
     # The sections served on top of `token_budget` lengthen the pack by what they hold,
     # so the home sections are cut where they are cut without them.
-    added = added_chars(ordered, ADDED_SECTIONS, st.default_section_tokens, st.extra_chars)
-    for name, chars in added.items():
-        section_meta[name]["added_chars"] = chars
-    char_budget = int(input.token_budget) * 4 + sum(added.values())
+    added, char_budget = _added_budget(st, ordered, section_meta)
     # The line that names the sections left out is reserved inside the budget before the
     # sections are fitted, so the cut never falls in it.
     left_out = _left_out_line(section_meta)
     reserved = len(left_out) + 2 if left_out else 0
     present, rendered_parts, rendered, was_truncated = _render_pack(ordered, char_budget - reserved)
+    if _give_back_shadowed(st, present, rendered_parts, rendered):
+        # The vocabulary section grew by the lines a cut governed definition shadowed, and
+        # the budget by what the section now adds, as for a section served so from the
+        # start.
+        sections, section_meta, ordered = _in_block_order(st)
+        blocks = _context_blocks(ordered, section_meta)
+        added, char_budget = _added_budget(st, ordered, section_meta)
+        present, rendered_parts, rendered, was_truncated = _render_pack(
+            ordered, char_budget - reserved
+        )
     truncated = st.truncated or was_truncated
     stable_sections, prefix_len, stable_hash = _stable_prefix(
         input, present, rendered_parts, rendered
@@ -2570,6 +2833,7 @@ def _render_checked_pack(
         scoped_ended=st.scoped_ended,
         out_of_date=st.out_of_date_slot,
         coverage=_pack_coverage(st, empty=section_count == 0),
+        vocabulary_manifest=st.vocabulary.manifest if st.vocabulary is not None else None,
     )
     out._served_rows = served_rows(rendered, shown, st.item_rows)
     # A listed guidance that holds a dispute mark serves the other definitions' text, so
@@ -2788,6 +3052,7 @@ async def run_checked_pack(input: ContextPackInput) -> CheckedPack:
     )
     with private_work() if plan.marked else nullcontext():
         _start_out_of_date(st)
+        _start_vocabulary(st)
         # Under the Postgres authority the search sections' ClickHouse reads, and those of a
         # search a listing runs, count on one scan slot claim of the org for the whole pack,
         # not one a section (`_SEARCHES`).
@@ -2796,6 +3061,7 @@ async def run_checked_pack(input: ContextPackInput) -> CheckedPack:
         # Resolved once, before any render: the renders run on clones and never wait. The
         # read ran beside the sections, so it is done here in the normal case.
         st.out_of_date_slot = await st.slot_result()
+        st.vocabulary = await st.vocabulary_plan()
         return CheckedPack(st, stack, direct, plan.marked)
 
 

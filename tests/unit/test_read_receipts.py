@@ -1983,7 +1983,7 @@ def test_a_later_pages_hit_is_receipted_at_the_version_the_page_kept(
     from server.memory.api.models_search import MemorySearchInput, MemorySearchOutput
     from server.memory.app import search_pages
 
-    back = search_pages.unparked(search_pages._parked(_own("fact", version=7)))
+    back = search_pages.unparked(search_pages.parked_row(_own("fact", version=7)))
     assert back is not None
     out = MemorySearchOutput(results=[back], embedding_model="e")
     _run(

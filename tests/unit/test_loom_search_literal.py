@@ -179,7 +179,7 @@ async def test_the_repository_documents_take_every_literal_field(
         literal="auto",
     )
     await repo_docs.resolve_repo_search(
-        loom_plan._knowledge_input(request, "this"), repo_namespace="code-kj"
+        loom_plan.knowledge_input(request, "this"), repo_namespace="code-kj"
     )
 
     def literal_fields(inp: KnowledgeSearchInput) -> tuple[Any, ...]:

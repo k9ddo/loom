@@ -11,16 +11,17 @@ test.beforeAll(({ browser }, testInfo) => warmUp(browser, testInfo));
 
 const LCP_BUDGET_MS = 2000;
 const LONG_TASK_BUDGET_MS = 1500;
-// Every route makes 11 reads besides its own: the shell's health, whoami, the caller's
+// Every route makes 12 reads besides its own: the shell's health, whoami, the caller's
 // namespaces and, for an org or platform admin, the org's namespaces (`namespace.list`),
-// the header's grants and task counts, and the sidebar's badges (the review counts, the
-// budget, the new clients, whether the namespace holds a watched edge, and the Runs badge).
-// The most a route reads is 15 times, four of them its own: Usage reads that many. The
-// budget is that ceiling, so one more read on it fails here.
-const CALL_BUDGET = 15;
-// An empty Documents page reads 16 times: it also reads the kinds of file the server takes
+// the header's grants and task counts, and the sidebar's badges (the review counts, two
+// calls since one names at most 20 kinds, the budget, the new clients, whether the namespace
+// holds a watched edge, and the Runs badge). The most a route reads is 16 times, four of
+// them its own: Usage reads that many. The budget is that ceiling, so one more read on it
+// fails here.
+const CALL_BUDGET = 16;
+// An empty Documents page reads 17 times: it also reads the kinds of file the server takes
 // (`knowledge.formats`), which its text names.
-const ROUTE_CALL_BUDGET: Record<string, number> = { "/documents": 16 };
+const ROUTE_CALL_BUDGET: Record<string, number> = { "/documents": 17 };
 
 // A read a route makes exactly once on load: none means the page did not read what it
 // shows, and a second is a duplicate read.

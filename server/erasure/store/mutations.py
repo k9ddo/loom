@@ -454,6 +454,7 @@ LIGHTWEIGHT_PURGE_TABLES: frozenset[str] = frozenset(
         "loom.chunk_terms",  # narrow but the plane's largest: one row a term of a chunk
         "loom.code_chunks",
         "loom.code_summaries",
+        "loom.code_paths_parts",  # rows of up to 4 MiB of a shipped index's body
         "loom.session_summaries",
         "loom.entity_summaries",
         "loom.memory_evidence",
@@ -508,6 +509,7 @@ LIGHTWEIGHT_PURGE_TABLES: frozenset[str] = frozenset(
         "loom.document_facet_items",
         "loom.item_derivations",
         "loom.link_audit_labels",
+        "loom.live_handles",  # wide rows of upstream rows, no projection
     }
 )
 

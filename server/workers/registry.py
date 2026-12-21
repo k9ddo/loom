@@ -422,8 +422,8 @@ _WORKERS: tuple[_Worker, ...] = (
         idle_interval="pg_delivery_idle_interval_seconds",
         runs_under="postgres",
     ),
-    # The compiler-tier upload jobs 30 days after their enqueue, whether or not
-    # code_scip_apply runs.
+    # The compiler-tier upload and shipped-index jobs 30 days after their enqueue, whether
+    # or not their apply worker runs.
     _Worker(
         "code_pg_retention_sweep",
         "server.code.workers.pg_retention_sweep",
@@ -1681,8 +1681,13 @@ LEADER_WRITES: dict[str, tuple[str, ...]] = {
         "server.memory.workers.webhook_deliver",
     ),
     "server.memory.app.extraction_queue.sweep_jobs": ("server.memory.workers.extraction_queue",),
-    "server.core.jobs.delete_quiet": ("server.code.store.index.pg_scip_jobs",),
+    "server.core.jobs.delete_quiet": ("server.code.store.index.upload_jobs",),
+    "server.code.store.index.upload_jobs.sweep": (
+        "server.code.store.index.pg_scip_jobs",
+        "server.code.store.index.pg_paths_jobs",
+    ),
     "server.code.store.index.pg_scip_jobs.sweep": ("server.code.workers.pg_retention_sweep",),
+    "server.code.store.index.pg_paths_jobs.sweep": ("server.code.workers.pg_retention_sweep",),
     "server.memory.app.projection_failures.sweep_repairs": (
         "server.memory.workers.projection_repair",
     ),

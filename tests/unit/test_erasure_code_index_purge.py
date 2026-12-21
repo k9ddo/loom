@@ -1,7 +1,7 @@
 """A namespace-scope erasure of a code namespace purges the
 repository index. The step reads the code tables from the live schema and
 runs them through the saga's count-then-mutate (DELETE in every mode,
-lightweight on the two content tables, awaited by tag); every table it purges
+lightweight on the three content tables, awaited by tag); every table it purges
 is a census row the step owns, bar the one a refreshable view rebuilds, and the
 static tuple is held to the schema. CH-free."""
 
@@ -152,6 +152,7 @@ def test_the_static_table_set_matches_the_schema() -> None:
     assert censused & erasure_mutations.LIGHTWEIGHT_PURGE_TABLES == {
         "loom.code_chunks",
         "loom.code_summaries",
+        "loom.code_paths_parts",
     }
     assert (
         not set(erasure_census.STEP_ONLY_TABLES["code_index.purge"])

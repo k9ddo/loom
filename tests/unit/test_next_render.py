@@ -84,17 +84,20 @@ def test_an_unknown_op_renders_nothing() -> None:
 
 def test_continuations_sit_where_the_output_models_declare_them() -> None:
     """Fails when an op whose output model types a field as a `NextCall` (a document hit's
-    `next`, a cut's `next` and `next_live`, a document page's cut) is not rendered there,
-    when `loom_search`'s knowledge section, whose answer is a `knowledge.search` answer, is
-    not, when its memory hits' typed dict is not walked to a decision quote's `next`, or
-    when an answer that declares none (a task's, a write's) is walked at all."""
+    `next`, a cut's `next` and `next_live`, a document page's cut, the memory section's cut,
+    a live call's cut) is not rendered there, when `loom_search`'s knowledge section, whose
+    answer is a `knowledge.search` answer, is not, when its memory hits' typed dict is not
+    walked to a decision quote's `next`, when a catalogue hit's `next` is not, or when an
+    answer that declares none (a task's, a write's) is walked at all."""
     hit = {"results": {"next": {}}}
     cut = {"cut": {"next": {}, "next_live": {}}}
     assert continuation_places("knowledge.search") == hit
     assert continuation_places("knowledge.catalog") == continuation_places("knowledge.get") == cut
+    assert continuation_places("live.query") == {**cut, "calls": cut}
     assert continuation_places("search.query") == {
-        "memory": {"results": {"quote": {"next": {}}}},
+        "memory": {"results": {"quote": {"next": {}}}, "cut": {"next": {}, "next_live": {}}},
         "knowledge": hit,
+        "catalog": hit,
     }
     assert continuation_places("task.pull") == continuation_places("memory.set") == {}
 
@@ -105,7 +108,13 @@ def test_every_ops_output_is_walked_and_only_these_hold_continuations() -> None:
     op other than these gains or loses a continuation place."""
     places = {name: continuation_places(name) for name in OPERATIONS_BY_NAME}
     held = {name for name, at in places.items() if at}
-    assert held == {"knowledge.catalog", "knowledge.get", "knowledge.search", "search.query"}
+    assert held == {
+        "knowledge.catalog",
+        "knowledge.get",
+        "knowledge.search",
+        "live.query",
+        "search.query",
+    }
 
 
 def test_a_section_whose_op_declares_no_continuation_is_no_place(

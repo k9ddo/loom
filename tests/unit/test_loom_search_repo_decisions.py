@@ -789,11 +789,10 @@ async def test_a_later_page_keeps_the_repository_docs_and_skips_the_decisions(
     monkeypatch.setattr(fanout, "memory_with_repo_decisions", memory_leg)
     install_repo_search(monkeypatch, knowledge_leg)
 
-    async def parked(ch: Any, org: str, namespace: str, handle: str) -> Any:
-        return "page/p2", 10, {"hits": []}  # the page is still parked
+    async def parked(op: str, org: str, namespace: str, handle: str) -> Any:
+        return "page/p2", 10, {"v": 2, "hits": []}  # the page is still parked
 
-    monkeypatch.setattr(handler, "get_client", lambda: None)
-    monkeypatch.setattr(handler, "read_parked", parked)
+    monkeypatch.setattr("server.memory.app.loom_search.parked.read_page", parked)
     out = await handler.handle_search(
         SearchInput(org=ORG, namespace="me", agent="a", query="why", page="p2")
     )
@@ -1089,9 +1088,10 @@ async def test_a_decision_pushes_no_home_match_out(monkeypatch) -> None:
     )
     assert [h.memory_key for h in out.results] == ["note-a", "decision:evict", "note-b"]
     assert out.candidates_total == 3 and out.next_page == ""
-    section = out.model_dump()
+    section = fanout.memory_section(out.model_dump(), BASE.query, BASE.namespace)
+    assert "cut" not in section and "next_page" not in section
     text = "\n".join(mcp_tools._memory_section_lines(section, section["results"], top_k=2))
-    assert "next_page serves the rest" not in text
+    assert "reads the rest" not in text
 
 
 def test_a_decision_goes_after_the_last_home_hit_that_matched_better() -> None:

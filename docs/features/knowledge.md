@@ -387,6 +387,10 @@ operation.
   `loom call knowledge.source.list`; over MCP through `loom_op`. An assigned source's entry
   carries the options its reader reported as `reader_options`
   ([the reader's report](#the-readers-report)).
+- `knowledge.source.list_org` ([reference](../reference/operations/knowledge.md#knowledgesourcelist_org)):
+  in the dashboard, Health → Sources; `loom call knowledge.source.list_org`. Not served over
+  MCP: an agent reads one namespace's sources with `knowledge.source.list`
+  ([every source's health](#every-sources-health)).
 - `knowledge.source.inspect` ([reference](../reference/operations/knowledge.md#knowledgesourceinspect)):
   in the dashboard, a source's row opens its details, and **Edit assignment** reads an
   assigned source; `loom call knowledge.source.inspect`; over MCP through `loom_op`.
@@ -2224,6 +2228,67 @@ not be read and the cards answer without a description or tags, and `hits` when 
 catalogue rows passed the bound one read returns and the sources it may have cut answer no
 item and no count.
 
+#### Catalogue hits
+
+`search.query` (over MCP, `loom_search`) answers a `catalog` section beside its other
+sections: the cards a question names or means, best first, at most `top_k`. Each source's
+card has an index line of at most 300 characters: its name, kind, mode, quality tier and
+the first sentence of its description. Up to 200 items of each source shown to every
+reader of its namespace have one too, the described items first and then by name: the
+source's and the item's names, the kind and the first sentence of the item's description.
+A namespace indexes at most 2,000 lines, every card's own line before any item's. An item
+of a mirrored source has no line, since its name comes from the mirror, so no search finds
+one by name: the source's card lists the items its reader is shown. A line holds no count,
+so a sync leaves it as it is.
+
+- A card is a hit when the question names it exactly (the question, or one of its words,
+  is the card's name or key, `<source>/<item key>` for an item) or when its line's cosine
+  similarity to the question reaches `mcp_loom_search_catalog_min_similarity` (0.30 by
+  default, changeable at runtime). The words a line shares with the question only order
+  the hits: exact names first, then the reciprocal rank fusion of the similarity and the
+  shared words.
+- A hit holds `type`, `name`, `namespace`, `kind`, `description`, `mode`, `state`,
+  `evidence` and `next`. `type` is `source` or `item`; `repository_set`, `registration`,
+  `operation` and `composite` are kept for the cards of other types. `description` is the
+  first sentence of the card's or the item's; an item a namespace admin sees by name alone
+  carries no description and no mode. A card or an item the reader is not shown is no
+  hit, and is counted nowhere. `evidence` is `discovery`: a hit says where to look, not
+  what is true.
+- `next` reads the whole card: `knowledge.get` (`loom call knowledge.get`; over MCP,
+  `loom_fetch`) with `source_uri` `catalog://<namespace>/<card>`, each part
+  percent-encoded, and `namespace`. An item's hit reads its source's card. The card comes
+  back as Markdown: its description, kind, engine, mode with its ceilings, tier, clocks,
+  facets, items, data sets, examples and last probe, as `knowledge.catalog` shows it to
+  that reader, and a long card pages by `chars` as a document does. An address in another
+  namespace than `namespace`, of a card the reader is not shown or of none answers
+  `found: false`. `include_superseded`, `known_as_of`, `revision`, `draft`, `draft_id`,
+  `include_turns`, `turns_cursor` and `include_hidden` are refused with 422
+  `VALIDATION_FAILED`. A `catalog://` address names a card alone: `knowledge.add`,
+  `.upsert`, `.bulk_add` and `.ingest` refuse a `source_uri` that starts with it (422
+  `VALIDATION_FAILED`). A document an earlier release stored at such an address is still
+  listed and searched, but `knowledge.get` of the address reads the card: `knowledge.list`
+  with `uri_prefix` `catalog://` finds such documents, and once one is written again at
+  another address, `knowledge.delete` removes the old one.
+- The section runs on the first page of a search that names no `sections`, and not at
+  another time (`known_as_of`, `as_of`). A question with no words, `reviewed_only`, a
+  literal filter (`contains`, `match: "all"`, `uri_prefix`), `tags`, `exclude_tags`,
+  `since` and `until` skip it (`no_query`, `filtered_out`). When the question cannot be
+  embedded, the section serves the cards it names exactly and its leg is `partial`, with
+  the error's code and the namespaces the fan-out left unread.
+- The lines and their vectors are refreshed when a card's text changes, when a source is
+  added or removed, and once per namespace in each pass of the governance worker (its
+  [index lane](../architecture/source-governance.md#card-tags)). A line is embedded again
+  only when its text, the embedding model or the width the model emits changed, and a
+  refresh that fails keeps the lines it had. A removed card's line is hidden at once and
+  deleted 30 days later. Nothing is indexed until every replica runs the release that adds
+  the index, and a namespace erasure deletes the namespace's lines; the lines a deleted
+  namespace still holds, as after an erasure by an earlier release, go as a removed
+  card's do at the governance worker's next pass.
+- No tool listing reads the catalogue: adding a source changes no `tools/list` answer,
+  and no source's name reaches a tool description.
+- During a rolling upgrade a replica of the previous release answers no `catalog`
+  section, and its `knowledge.get` of a `catalog://` address answers `found: false`.
+
 ### Archived sources
 
 A namespace admin marks a source archived from a date when another source replaces it, and
@@ -3326,6 +3391,59 @@ The sooner retry of a pass with a failed leg (`LOOM_WORKER_PARTIAL_RETRY_S`) fol
 same count: where the sync interval is longer than that setting, a pass that counted no
 failure waits the whole interval, so the worker tries a failing source that is not part
 of an outage again at its next pass on the interval.
+
+### Every source's health
+
+An org or platform admin reads the state of every source of the org in one place:
+`knowledge.source.list_org` answers a page of the document sources (`rows: "synced"`) or
+of the live registrations (`rows: "live"`), by namespace and name. It reads the namespaces
+the caller's org-wide reach admits: a restricted namespace only with a grant on it, no
+mirror, and no namespace that is retired or being erased. A token of org `*` or of another
+org, a token with per-namespace roles and a delegated token are refused with
+`AUTH_INSUFFICIENT`, as is a namespace admin, who reads their own namespaces' sources with
+`knowledge.source.list`.
+
+A document source's row holds:
+
+- `kind`, `mcp` for a source worker's registration.
+- `state`: `current`, `behind`, `not_syncing`, `paused` or `unknown`, judged by the rule a
+  read's coverage and the source's card use, with `last_synced_at`, when its last sync turn
+  ended, and `lag_bound_s`, the age its copies may reach before the source reads as behind.
+  A row that shows its `rate` also reads `paused` while that budget is paused, which only
+  this list shows as a state: coverage never reads the budget, and the card shows the
+  pause only in its `rate`.
+- `detail`: its last turn's error as the namespace's readers are shown it, empty for a
+  source whose details they are not shown.
+- `rate`: its upstream budget, as [a source's upstream rate](#a-sources-upstream-rate)
+  describes it, shown only where the caller administers the namespace: elsewhere it is
+  null, as `knowledge.source.list` shows a namespace's readers no rate. A connected
+  source's budget belongs to its owner's account, so its `rate` is null too.
+- `can_retry`: whether the caller administers the row's namespace.
+
+A live row holds the registration's `engine`, its breaker (`closed`, `open` or
+`half_open`) and `opened_at`, its legs of the last 24 hours by outcome (`<state>` or
+`<state>:<reason>`) and `org_cap`, the live legs the org may run at once across the
+deployment (`live_legs_in_flight_per_org`), of which each process takes a share. A
+registration is listed when it ran a leg in the last 24 hours or its breaker changed in the
+last 7 days; `live.source.list` lists every registration of a namespace. A registration
+removed and added again under its name is one row, with the outcomes of both and the worse
+breaker. No row counts the legs in flight, since each process holds its own count.
+
+A page holds `page_size` rows, at most 200, and `next` is the call that reads the next one.
+Its cursor reads back only for the same org and `rows`: another org's or the other table's
+answers `VALIDATION_ERROR`. The scope is applied again on every page. When the budgets
+cannot be read, every `rate` is null, and `degraded` names `rate_unread` when a row of the
+page would have shown one; when the live rows cannot be read, the page holds none and
+`degraded` names `live_unread`. A failed read of the sync states fails the call.
+
+In the dashboard, Health → Sources (`/admin/health?tab=sources`) shows both tables, a
+page at a time, and reads the page shown again every 30 seconds. Each row shows its last
+error under its state, the first 120 characters with the rest behind **Show all**, and an
+open breaker shows the failing outcome it most likely opened on. A namespace admin's tab
+reads the namespaces they administer five at a time with `knowledge.source.list` and
+`live.source.list`, and refreshes the first five. Those lists carry each source's kind,
+last sync, last error and rate and the engine of each live source, up to 1,000 a
+namespace, but no state, bound, breaker or outcomes, so those cells read "—".
 
 ### A recording source
 

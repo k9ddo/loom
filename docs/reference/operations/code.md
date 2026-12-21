@@ -1443,6 +1443,65 @@ The conditions that stand on the call path from `from_symbol` to `to_symbol`: th
 | `visited_symbols` | `int` | Symbols the bounded call walk visited. |
 | `trace_run_id` | `str` | Id of this call's trace row; pass it to `code.outcome`. |
 
+## `code.paths_ingest`
+
+Accept one part of an index that another Loom instance built and ships for an entry.
+
+`POST /v1/code.paths_ingest` · MCP `loom_code_paths_ingest` where `LOOM_MCP_CODE_UPLOAD_TOOLS` is set · role `writer` · idempotent · audited · experimental
+
+| Input field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `org` | `str` | `''` | The tenant (first element of the identity tuple). |
+| `namespace` | `str` | `''` | The namespace the op reads or writes. |
+| `agent` | `str` | `'-'` | The writing or reading agent; `'-'` or `'*'` means any agent where the op allows it. |
+| `user_id` | `str` | `'-'` | The end user the row belongs to; `'-'` for none. |
+| `consumer` | `str` | `''` | trace attribution: which integration is calling (clickgap\|claude-code\|…) |
+| `batch_id` | `str` | required | The UUID every part of one shipment is uploaded under, dashed or as 32 hex digits. |
+| `seq` | `int` | required | This part's position in the batch, 0-based (`0 <= seq < header.total_parts`). |
+| `header` | `PathsHeader \| None` | `None` | What the shipment is: required on part 0, which starts the batch, and refused on every other part. |
+| `payload` | `str` | required | Base64 of one gzip member: a slice of the batch's JSON Lines body, at most 4,194,304 characters. |
+
+| Output field | Type | Meaning |
+| --- | --- | --- |
+| `batch_id` | `str` | The batch this part was stored under, as sent. |
+| `parts_received` | `int` | Distinct parts of the batch stored so far. |
+| `total_parts` | `int` | The batch's part count, from its header. |
+| `complete` | `bool` | True once every part is stored. |
+
+## `code.paths_status`
+
+Report a shipped index: a batch's parts and how far it is applied, and, asked with no batch id, the entry it ships to and its newest batch.
+
+`POST /v1/code.paths_status` · MCP `loom_code_paths_status` where `LOOM_MCP_CODE_UPLOAD_TOOLS` is set · role `viewer` · read · experimental
+
+| Input field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `org` | `str` | `''` | The tenant (first element of the identity tuple). |
+| `namespace` | `str` | `''` | The namespace the op reads or writes. |
+| `agent` | `str` | `'-'` | The writing or reading agent; `'-'` or `'*'` means any agent where the op allows it. |
+| `user_id` | `str` | `'-'` | The end user the row belongs to; `'-'` for none. |
+| `consumer` | `str` | `''` | trace attribution: which integration is calling (clickgap\|claude-code\|…) |
+| `batch_id` | `str` | `''` | The UUID the parts were uploaded under; '' asks for the entry and its newest batch. |
+
+| Output field | Type | Meaning |
+| --- | --- | --- |
+| `batch_id` | `str` | The batch asked about, or the entry's newest batch; '' when it holds none. |
+| `status` | `str` | pending \| applied \| failed; '' with no batch |
+| `parts_received` | `int` | Distinct parts of the batch stored so far. |
+| `total_parts` | `int` | The batch's part count, from its header. |
+| `missing_parts` | `list[int]` | The first 1000 part numbers not stored yet, ascending: what an uploader sends next. |
+| `paths` | `int` | Path records the batch holds, from its header. |
+| `paths_applied` | `int` | Path records applied so far. |
+| `error` | `str` | Why the batch failed: the apply's error, as Loom's own sentence or the failure's kind, or the newer batch that ended it; '' unless `status` is failed. |
+| `commit_sha` | `str` | The commit the batch's rows are at. |
+| `applied_at` | `str` | When the batch was applied; '' until then. |
+| `git_head` | `str` | The namespace's indexed commit now; '' before its first applied shipment. |
+| `format_version` | `int` | The shipment format version this deployment reads. |
+| `shape` | `dict[str, str]` | The entry a shipment must be built for (a header's `shape`), each value as canonical JSON; {} when the namespace has no entry indexed elsewhere. |
+| `extractor_stamp` | `str` | The extractor stamp the entry's rows were recorded at; '' when none is. |
+| `stage_stamps` | `dict[str, str]` | The stamp recorded per ingest stage (chunk, symbol, edge, guard); '' where none is. |
+| `language_stamps` | `dict[str, str]` | The stamp recorded per language family; '' where none is. |
+
 ## `code.pr_check`
 
 A PR draft asks whether a PR like it already exists.

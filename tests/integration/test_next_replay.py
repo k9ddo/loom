@@ -5,7 +5,10 @@ and `namespace` still make, whichever namespace a read that names none lands in;
 `next` HTTP serves for the same hit, rendered for the connection's listing and called as
 given until none is left, reads the whole document; and a `next` an MCP reply keeps
 names a tool the connection lists, `loom_op` among them, and reads the whole document
-when called as given, as the pages of a read cut by its reply budget do on every listing."""
+when called as given, as the pages of a read cut by its reply budget do on every listing.
+A `loom_search` or `knowledge.search` reply cut to the connection's budget names a page
+that a listed tool reads, and its pages, called as given until none is left, serve the
+rest of the uncut answer."""
 
 from __future__ import annotations
 
@@ -38,6 +41,10 @@ TOOLSETS = tuple(t for t in MCP_TOOLSETS if SEARCH_TOOL in listed_tool_names(t))
 MAX_STEPS = 20
 # A reply budget that cuts the document's read into a few pages.
 PAGE_CHARS = 4_000
+# A connection's reply budget that cuts a search of the tenant's documents.
+CUT_BUDGET = 4_000
+# How long a parked page may take to be readable: a cut parks it by an unwaited insert.
+PAGE_WAIT_S = 30.0
 
 
 @dataclass
@@ -58,25 +65,33 @@ class Tenant:
         assert r.status_code == 200, f"{op}: {r.status_code} {r.text[:400]}"
         return dict(r.json())
 
-    def mcp(self, toolset: str, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def mcp(
+        self, toolset: str, method: str, params: dict[str, Any], budget: int | None = None
+    ) -> dict[str, Any]:
+        """The result of `method` on a connection of `toolset`, with `budget` as its reply
+        budget when given."""
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Mcp-Session-Id": uuid.uuid4().hex,
             "Accept": "application/json, text/event-stream",
         }
         body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        query = {"toolset": toolset} | ({"reply_chars": str(budget)} if budget else {})
         r = past_rate_limit_sync(
             lambda: httpx.post(
-                f"{self.base}/mcp?toolset={toolset}", json=body, headers=headers, timeout=60
+                f"{self.base}/mcp", params=query, json=body, headers=headers, timeout=60
             )
         )
         assert r.status_code == 200, r.text[:400]
         assert "error" not in r.json(), r.text[:400]
         return dict(r.json()["result"])
 
-    def call(self, toolset: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def call(
+        self, toolset: str, tool: str, arguments: dict[str, Any], budget: int | None = None
+    ) -> dict[str, Any]:
         """The structured answer of `tool` called with `arguments` on `toolset`."""
-        result = self.mcp(toolset, "tools/call", {"name": tool, "arguments": arguments})
+        params = {"name": tool, "arguments": arguments}
+        result = self.mcp(toolset, "tools/call", params, budget)
         assert result.get("isError") is not True, result
         return dict(result["structuredContent"])
 
@@ -297,3 +312,66 @@ def test_a_kept_next_names_a_listed_tool_and_reads_whole(tenant: Tenant, toolset
     then = tenant.post("knowledge.get", source_uri=tenant.uri, known_as_of=at.isoformat())
     assert then["found"] is True, then
     assert _followed(tenant, toolset, call, listing) == then["content"] == _whole(tenant)
+
+
+def _page(t: Tenant, toolset: str, call: dict[str, Any]) -> dict[str, Any]:
+    """The structured answer of the page `call` names, once its list is readable: until
+    then the page answers as an expired one, an error."""
+    deadline = time.monotonic() + PAGE_WAIT_S
+    params = {"name": call["tool"], "arguments": call["arguments"]}
+    while True:
+        result = t.mcp(toolset, "tools/call", params, CUT_BUDGET)
+        if result.get("isError") is not True:
+            return dict(result["structuredContent"])
+        assert time.monotonic() < deadline, result
+        time.sleep(0.2)
+
+
+@pytest.mark.parametrize("toolset", ["core", "coding", "atomic"])
+@pytest.mark.parametrize("op", ["search.query", "knowledge.search"])
+def test_a_cut_reply_names_a_listed_page_that_serves_the_rest(
+    tenant: Tenant, toolset: str, op: str
+) -> None:
+    """Fails when a search reply cut to the connection's budget names a `next` the
+    listing does not show, or when that `next`, called as given and then each page's own
+    until none is left, does not serve every hit of the uncut answer once, in its order."""
+    for n in range(10):
+        content = f"The {tenant.word} rota for log {n} starts at the north gate. " * 12
+        tenant.post("knowledge.add", source_uri=f"doc://log-{n}", content=content)
+    listing = tenant.listing(toolset)
+    sent = {"query": f"{tenant.word} rota north gate", "top_k": 20}
+    if op == "search.query":
+        search: dict[str, Any] | None = {
+            "tool": SEARCH_TOOL,
+            "arguments": sent | {"sections": ["knowledge"]},
+        }
+
+        def hits(answer: dict[str, Any]) -> list[str]:
+            return [h["ref"] for h in answer["knowledge"].get("results") or []]
+    else:
+        arguments = {"org": tenant.org, "namespace": tenant.ns, "namespace_scope": "this", **sent}
+        search = render_next(NextCall(op=op, arguments=arguments), listing)
+
+        def hits(answer: dict[str, Any]) -> list[str]:
+            return [h["ref"] for h in answer.get("results") or []]
+
+    assert search is not None and search["tool"] in listing.tools, search
+    deadline = time.monotonic() + PAGE_WAIT_S
+    # The uncut answer once every log is searchable: a write is once its insert lands.
+    while len(whole := hits(tenant.call(toolset, search["tool"], search["arguments"]))) < 10:
+        assert time.monotonic() < deadline, whole
+        time.sleep(0.2)
+    cut = tenant.call(toolset, search["tool"], search["arguments"], CUT_BUDGET)
+    served = hits(cut)
+    call = _continuation(cut)
+    assert call is not None and len(served) < len(whole), cut.get("cut")
+    for _ in range(MAX_STEPS):
+        assert call["tool"] in listing.tools, (call, sorted(listing.tools))
+        page = _page(tenant, toolset, call)
+        served += hits(page)
+        call = _continuation(page)
+        if call is None:
+            break
+    else:
+        pytest.fail(f"{MAX_STEPS} pages and still not done: {call}")
+    assert served == whole

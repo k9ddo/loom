@@ -1,0 +1,11 @@
+{
+  "op": "knowledge.source.list_org",
+  "request": {
+    "org": "acme"
+  },
+  "refusal": {
+    "status": 403,
+    "code": "AUTH_INSUFFICIENT",
+    "why": "Listing every source of an org needs an org admin, and every leg of the test reads with a viewer token of the namespace."
+  }
+}

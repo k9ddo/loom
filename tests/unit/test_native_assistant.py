@@ -714,6 +714,62 @@ def test_the_model_reads_a_long_document_on_by_its_cut_next(
     assert pages[1] == {**follow, "reply_chars": bound, "org": "org"}
 
 
+def test_the_model_reads_the_rest_of_a_cut_document_search_by_its_cut_next(
+    offline: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when the page a cut `knowledge.search` reply names in `cut.next`, sent as the
+    result gives it, is refused as an input outside the tool's schema or as a repeat of
+    the search it continues, or when the `reply_chars` it names raises the result bound."""
+    bound = settings.assistant_max_tool_result_chars
+    follow = {
+        "page": "page/0123456789abcdef@3",
+        "org": "org",
+        "namespace": "ns",
+        "query": "deploy runbook",
+        "reply_chars": bound * 10,
+    }
+    first = {
+        "results": [{"source_uri": "doc/runbook", "content": "first"}],
+        "cut": {
+            "reason": "reply_budget",
+            "dropped": 2,
+            "next": {"tool": "loom_knowledge_search", "arguments": follow},
+        },
+    }
+    rest = {"results": [{"source_uri": "doc/deploy", "content": "rest"}]}
+    searches: list[dict[str, Any]] = []
+
+    async def request(self: tools.Tools, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name != "loom_knowledge_search" or args["query"] != "deploy runbook":
+            return {"results": []}
+        searches.append(args)
+        return rest if args.get("page") else first
+
+    class Replay:
+        async def stream(self, messages: list, descriptors: list, maximum: int, turn: model.Turn):
+            turn.sent = turn.usage_complete = True
+            turn.usage, turn.stop = model.Usage(100, 10), "tool_calls"
+            # The page is read from `cut.next` alone: the model is never offered it.
+            offered = {t["function"]["name"]: t["function"] for t in descriptors}
+            assert "page" not in offered["loom_knowledge_search"]["parameters"]["properties"]
+            if not searches:
+                call = '{"query":"deploy runbook"}'
+                turn.calls = [model.ToolCall("a", "loom_knowledge_search", call)]
+            elif len(searches) == 1:
+                nxt = json.loads(messages[-1]["content"])["cut"]["next"]
+                turn.calls = [model.ToolCall("b", nxt["tool"], json.dumps(nxt["arguments"]))]
+            else:
+                turn.stop, turn.text = "stop", "The runbook, then the deploy guide."
+                yield turn.text
+
+    monkeypatch.setattr(tools.Tools, "_request", request)
+    monkeypatch.setattr(model, "model_for", lambda *_: Replay())
+    state, _ = run()
+    assert state.turns == 3 and len(searches) == 2
+    assert searches[1] == {**follow, "reply_chars": bound}
+    assert [r.result for r in state.receipts if r.op == "knowledge.search"][-2:] == [first, rest]
+
+
 @pytest.mark.parametrize("name", ["loom_assistant_ask", "loom_memory_set", "loom_token_mint"])
 def test_model_cannot_expand_the_tool_roster(
     offline: list, monkeypatch: pytest.MonkeyPatch, name: str

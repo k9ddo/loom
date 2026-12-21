@@ -1856,6 +1856,18 @@ settings:
   # OPTIMIZE ... FINAL'd. [restart]
   # code_compact_min_ratio: 1.5
 
+  # --- an index another Loom instance ships ---
+
+  # Take the index another Loom instance ships for an entry whose `indexer` is
+  # `external` (code.paths_ingest). Off: the operation refuses every part. [restart]
+  # code_paths_apply_enabled: false
+
+  # A new shipment of an org starts only while the stored parts of its shipments that
+  # wait to be applied, with the new one's first part, hold at most this many bytes;
+  # past it the start is refused with a retry. A started shipment takes all its parts
+  # whatever this is, up to 64 GiB. [live]
+  # code_paths_org_waiting_max_bytes: 4294967296
+
   # --- compiler-tier indexes (SCIP) ---
 
   # SCIP delta apply (compiler-grade tier uploaded via code.scip_ingest). [restart]
@@ -3165,6 +3177,21 @@ settings:
   # session calls and for each user it names there. [live]
   # mentor_max_hints_per_session: 6
 
+  # Tokens of context.pack's "Team vocabulary" section and of what a plugin adds per
+  # prompt, read as at least 80 (the startup index takes at most 100); 0 turns delivery
+  # off. [live]
+  # vocabulary_section_tokens: 250
+
+  # Deliverable vocabulary terms a namespace compiles, in kind and name order; a term
+  # past it is not delivered, and the pack's meta and namespace.list_ontology count it.
+  # [live]
+  # vocabulary_entries_max: 5000
+
+  # Bytes of compiled vocabularies each server process keeps, least recently used
+  # dropped first; read when the cache is first used, so a change takes effect at the
+  # next restart. [restart]
+  # vocabulary_cache_bytes: 67108864
+
   # ===== Erasure: saga recovery, reclaim, purge and the external backends it cascades to =====
 
   # --- saga recovery and reclaim ---
@@ -4341,6 +4368,14 @@ settings:
   # it holds, a 32nd of the process's memory share. [live]
   # live_result_max_bytes: 67108864
 
+  # Seconds the stored rest of a live result cut to its reply budget can be paged; a
+  # request may ask for less with handle_ttl_s, whose wire bound is this maximum. [live]
+  # live_handle_ttl_s: 900
+
+  # Most bytes of row JSON one organization's unexpired live handles hold; past it, a
+  # cut call stores no handle and answers its cut with no next. [live]
+  # live_handle_max_bytes_per_org: 1073741824
+
   # Whether a live source may run ad hoc SQL at all; it also needs its own switch. Off,
   # every ad hoc call reads refused: sql_disabled. [live]
   # live_sql_enabled: false
@@ -4373,6 +4408,10 @@ settings:
   # out when the request sets no `min_similarity`. A literal match (under `literal:
   # "auto"`, a words or key match too) is kept at any similarity. [restart]
   # mcp_loom_search_knowledge_min_similarity: 0.3
+
+  # Cosine similarity a catalogue card's line needs to be a loom_search hit; a card
+  # whose name the query names exactly is served whatever its similarity. [live]
+  # mcp_loom_search_catalog_min_similarity: 0.3
 
   # loom_search's profile leg: sections the words missed pass by cosine against
   # `label\nvalue` at this hard floor. 0 = lexical only. [restart]
@@ -4470,9 +4509,10 @@ settings:
   # HTTP/SDK-only. [restart]
   # mcp_code_tools: false
 
-  # Serve the compiler-tier upload ops (code.scip_ingest, code.scip_status) over MCP,
-  # which hides both when off. On, an upload is accepted, on every transport, only for a
-  # namespace that has a repository entry. [restart]
+  # Serve the upload ops (code.scip_ingest, code.scip_status, code.paths_ingest,
+  # code.paths_status) over MCP, which hides them when off. On, a compiler-tier upload
+  # is accepted, on every transport, only for a namespace that has a repository entry.
+  # [restart]
   # mcp_code_upload_tools: false
 
   # Serve Loom's memory and code skills over MCP (the `io.modelcontextprotocol/skills`
@@ -6138,9 +6178,10 @@ settings:
   # ~70 s behind a write). [live]
   # memory_search_bm25_live_tail: true
 
-  # Seconds a parked page (a `paging=true` search's tail) stays fetchable before the TTL
-  # merge reclaims it. [live]
-  # memory_search_page_ttl_s: 1800
+  # Seconds a parked page stays readable: a `paging=true` memory search's ranked tail,
+  # or the hits a reply budget cut from a search. A page past it answers `page_expired`.
+  # [live]
+  # search_page_ttl_s: 1800
 
   # Entity-boost candidate shape (server/memory/app/search/ann_entity_boosts.py).
   # loom.entity_vectors holds one row per (entity, memory_key) edge, so the lookup ranks

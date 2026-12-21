@@ -21,7 +21,13 @@ search = Operation(
     maturity="experimental",
     reply_shape=ReplyShape(
         kind="items",
-        paths=("memory.results", "knowledge.results", "conversations.results", "tracker.results"),
+        paths=(
+            "memory.results",
+            "knowledge.results",
+            "conversations.results",
+            "tracker.results",
+            "catalog.results",
+        ),
         narrow=("top_k", "sections", "bodies"),
         # The memory section's reader block repeats its hits' excerpts.
         derived=(("memory.results", ("memory.reader_block", "memory.reader_instructions")),),

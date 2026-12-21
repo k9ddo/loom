@@ -11,19 +11,28 @@ why in `reason` and how to fix it in `rewrite`, in fixed words that never hold u
 text; a refused statement's lists the operations to use instead and an excerpt of the
 tables' schema. The address `<namespace>/composite/<name>` in a namespace the caller
 reads goes to the router registered for it, beside the legs.
+
+The calls share the reply budget fairly (`_plan`): a call within its share answers
+whole, and a larger one answers the whole rows that fit, with the rest stored as a
+handle its `cut.next` pages (`handles`). A `handle` request reads such a page from Loom's
+store, never upstream, under the same rules. Each call carries a receipt over every row
+it read, whatever its format and however many rows the reply carries.
 """
 
 from __future__ import annotations
 
 import asyncio
+import bisect
 import difflib
 import heapq
+import itertools
 import logging
 import re
 import time
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Final, Protocol, cast
 
 from server.auth.context import current_auth
@@ -34,29 +43,53 @@ from server.core.datetimes import utc_now
 from server.core.errors import ValidationError
 from server.core.logging_config import request_id_var
 from server.core.naming import validate_namespace_name
-from server.core.read_envelope import LEG_CHARS, Applied, LegCoverage
+from server.core.read_envelope import (
+    LEG_CHARS,
+    Applied,
+    Cut,
+    CutReason,
+    LegCoverage,
+    NextCall,
+    ReplyBudget,
+)
 from server.live.api.models import (
+    PAGE_LIMIT_DEFAULT,
     LiveCallEstimate,
     LiveCallIn,
     LiveCallResult,
     LiveCallSource,
     LiveCallStats,
+    LiveHandleRef,
     LiveQueryInput,
     LiveQueryOutput,
+    LiveReceipt,
 )
 from server.live.api.models_sources import RESERVED_NAMES
-from server.live.app import broker, engines, registrations
+from server.live.app import broker, engines, handles, registrations
 from server.live.app import sources as source_handlers
+from server.live.app.handles import HandleOrigin, HandleOwner, HandleRef, HandleRows
 from server.live.app.reach import LiveReach
-from server.live.domain import digests, outcomes, schema_text, sqltext, suggest
+from server.live.domain import (
+    digests,
+    fairshare,
+    formats,
+    outcomes,
+    receipts,
+    schema_text,
+    sqltext,
+    suggest,
+)
+from server.live.domain.formats import Format
 from server.live.domain.guard import GuardRefusal
 from server.live.domain.model import (
     NAME_PATTERN,
     OPERATION_PATTERN,
+    JsonValue,
     Leg,
     LegResult,
     Operation,
     Registration,
+    ResultTable,
     SourceRow,
 )
 from server.live.domain.spec import (
@@ -69,6 +102,7 @@ from server.live.domain.spec import (
 )
 from server.live.store import sources
 from server.live.store import specs as spec_store
+from server.observability import degradations
 from server.operations.base import Role
 from server.settings import settings
 
@@ -97,6 +131,13 @@ _REACH_READS: Final = 32
 _OP_CHARS: Final = 256
 _OPERATION: Final = re.compile(OPERATION_PATTERN)
 _NAME: Final = re.compile(NAME_PATTERN)
+# not a setting: the trims of the previews after the first fit, each by what the reply is
+# over; past them every preview is emptied
+_TRIMS: Final = 3
+# A handle id and expiry at least as long as any a store names, for the measure of the
+# reply before its handles are stored (`_plan`).
+_PLACEHOLDER_ID: Final = "lh_" + "z" * 10 + "_" + "0" * 32
+_PLACEHOLDER_EXPIRY: Final = datetime(9999, 12, 31, 23, 59, 59, 999_999, tzinfo=UTC)
 
 
 class CompositeRouter(Protocol):
@@ -138,12 +179,15 @@ class _Routed:
 
 @dataclass(frozen=True, slots=True)
 class _Planned:
-    """A call that runs: its leg, the source the caller reads and the address it sent,
-    and for an ad hoc statement the source's row its refusal's rewrite reads."""
+    """A call that runs: its leg, the source the caller reads, the address it sent, its
+    parameters as bound, the call itself, and for an ad hoc statement the source's row
+    its refusal's rewrite reads."""
 
     leg: Leg
     source: LiveCallSource
     op: str
+    bound: Bound
+    call: LiveCallIn
     row: SourceRow | None = None
 
 
@@ -299,12 +343,13 @@ async def resolve(
         runner=adapter.runner,
         operation=op,
         params=bound.values,
+        max_rows=call.max_rows,
         fields=fields,
         named=True,
         max_age_s=max_age_s,
         estimate_only=call.estimate_only,
     )
-    return _Planned(leg, source, call.op)
+    return _Planned(leg, source, call.op, bound, call)
 
 
 # ---- ad hoc SQL
@@ -347,7 +392,8 @@ async def _resolve_sql(org: str, call: LiveCallIn, call_id: str, reach: LiveReac
         return not_found(call_id, address)
     reg = row.registration()
     source = _source(reg)
-    adhoc = {"generated": True, "statement_digest": digests.statement_digest(sql)}
+    statement = digests.statement_digest(sql)
+    adhoc = {"generated": True, "statement_digest": statement}
     if registrations.serving_state(reg, utc_now())[0] != "ready":
         return _registration_refused(call_id, address, source, **adhoc)
     adapter = engines.adapter(reg.engine)
@@ -368,10 +414,14 @@ async def _resolve_sql(org: str, call: LiveCallIn, call_id: str, reach: LiveReac
         runner=adapter.sql_runner,
         statement=sql,
         lexed=checked,
+        max_rows=call.max_rows,
         named=True,
         estimate_only=call.estimate_only,
     )
-    return _Planned(leg, source, address, row)
+    # A statement binds no parameters: its receipt and handle name the statement's digest
+    # where an operation's name its parameters'.
+    bound = Bound(values={}, resolved={}, digest=statement)
+    return _Planned(leg, source, address, bound, call, row)
 
 
 # Each reads the statement once, in Python, so a call runs it off the event loop: a
@@ -483,6 +533,25 @@ def _deadline_s(deadline_ms: int | None, applied: list[Applied]) -> float:
     return deadline_ms / 1000
 
 
+def _handle_ttl_s(requested: int | None, applied: list[Applied]) -> float:
+    """How long a handle this request stores lives: `handle_ttl_s`, at most
+    `live_handle_ttl_s` (a longer one named in `applied`), or that setting when unset."""
+    ceiling = settings.live_handle_ttl_s
+    if requested is None:
+        return ceiling
+    if requested > ceiling:
+        applied.append(
+            Applied(
+                field="handle_ttl_s",
+                requested=requested,
+                served=ceiling,
+                setting="live_handle_ttl_s",
+            )
+        )
+        return ceiling
+    return requested
+
+
 def _envelope_chars(
     request_id: str, ids: Sequence[str], calls: Sequence[LiveCallIn], applied: list[Applied]
 ) -> int:
@@ -500,27 +569,34 @@ def _envelope_chars(
 
 
 async def handle_live_query(input: LiveQueryInput) -> LiveQueryOutput:
+    request_id = request_id_var.get() or uuid.uuid4().hex
+    if input.handle is not None:
+        # The page's rows are held under this request's lease until the handler returns.
+        with broker.result_lease():
+            return await _handle_page(input, input.handle, request_id)
+    requested = input.calls or []
     cap = settings.live_query_max_calls
-    if len(input.calls) > cap:
+    if len(requested) > cap:
         raise ValidationError(
             f"a live.query request holds at most {cap} calls",
             reason="limit_exceeded",
             setting="live_query_max_calls",
             limit=cap,
         )
-    request_id = request_id_var.get() or uuid.uuid4().hex
     applied: list[Applied] = []
     deadline = time.monotonic() + _deadline_s(input.deadline_ms, applied) - PUBLICATION_RESERVE_S
+    ttl_s = _handle_ttl_s(input.handle_ttl_s, applied)
     reach = broker.request_reach(current_auth())
-    ids = [c.id or f"c{i}" for i, c in enumerate(input.calls)]
-    chars = read_envelope.current_budget().chars
+    ids = [c.id or f"c{i}" for i, c in enumerate(requested)]
+    budget = read_envelope.current_budget()
+    chars = budget.chars
     # The rows every call reads are held under this request's lease until the handler
     # returns.
     with broker.result_lease():
         plans = await asyncio.gather(
             *(
                 resolve(input.org, c, ids[i], reach, input.max_age_s)
-                for i, c in enumerate(input.calls)
+                for i, c in enumerate(requested)
             )
         )
         legs = [p.leg for p in plans if isinstance(p, _Planned)]
@@ -528,31 +604,68 @@ async def handle_live_query(input: LiveQueryInput) -> LiveQueryOutput:
         share = (
             None
             if chars is None or not routed
-            else max(0, chars - _envelope_chars(request_id, ids, input.calls, applied))
-            // len(input.calls)
+            else max(0, chars - _envelope_chars(request_id, ids, requested, applied))
+            // len(requested)
         )
         # The first error cancels the legs and the other routers, and escapes once they
         # stopped, inside the lease.
         got = await gather_or_cancel(
             broker.run(legs, deadline, reach),
-            *(_route(input.org, p, input.calls[i], reach, deadline, share) for i, p in routed),
+            *(_route(input.org, p, requested[i], reach, deadline, share) for i, p in routed),
         )
         leg_results = cast(list[LegResult], got[0])
         routed_results = dict(
             zip((i for i, _ in routed), cast(list[LiveCallResult], got[1:]), strict=True)
         )
-        calls = await _assemble(plans, ids, iter(leg_results), routed_results, reach)
+        calls, done = await _assemble(plans, ids, iter(leg_results), routed_results, reach)
         calls = await _render_not_found(input.org, calls, reach)
-    return LiveQueryOutput(
-        request_id=request_id,
-        calls=calls,
-        applied=applied,
-        coverage=_coverage(calls),
-        truncated=any(c.truncated for c in calls),
-    )
+        out = LiveQueryOutput(request_id=request_id, calls=calls, applied=applied)
+        owner = handles.owner_of(reach)
+        return await _plan(
+            out, done, budget, store=lambda cut: _store_handles(input.org, cut, owner, ttl_s)
+        )
 
 
 # ---- answers
+
+
+@dataclass(slots=True, eq=False)
+class _Done:
+    """A call that read rows, as the planner shares the reply budget by them."""
+
+    # The call's position in the answer, and its answer without rows.
+    at: int
+    base: LiveCallResult
+    table: ResultTable
+    fmt: Format
+    receipt: LiveReceipt | None = None
+    # The namespace its rows were read in, and what a cut stores beside them; None for a
+    # page read, which stores nothing.
+    namespace: str = ""
+    origin: HandleOrigin | None = None
+    tried: bool = False
+    # The handle `next` pages (a page read's own, or the one stored for a cut) and the
+    # rows it holds, when known.
+    handle_id: str = ""
+    handle: LiveHandleRef | None = None
+    held: int | None = None
+    # The first row's position in the handle, whether rows past `table` are stored, what
+    # a cut before them names, and the rows a `next` asks for at most.
+    offset: int = 0
+    more: bool = False
+    more_reason: CutReason = "limit"
+    page_limit: int = PAGE_LIMIT_DEFAULT
+    # The call's max_rows stopped the read: a cut with no next.
+    capped: bool = False
+    constants: dict[str, JsonValue] = field(default_factory=dict)
+    # prefix[k]: the characters the first k rows add to the reply.
+    prefix: list[int] = field(default_factory=lambda: [0])
+    inline: int = 0
+    refusal: dict[str, Any] | None = None
+
+
+# Stores the rows of cut calls, a ref for each; None for rows not stored.
+_Store = Callable[[Sequence[_Done]], Awaitable[Sequence[HandleRef | None]]]
 
 
 async def _assemble(
@@ -561,17 +674,22 @@ async def _assemble(
     leg_results: Iterator[LegResult],
     routed: Mapping[int, LiveCallResult],
     reach: LiveReach,
-) -> list[LiveCallResult]:
-    """Every call's answer in request order: a routed call's under the call's own id."""
+) -> tuple[list[LiveCallResult], list[_Done]]:
+    """Every call's answer in request order, a routed call's under the call's own id, and
+    the calls that read rows, which the planner fills in."""
     out: list[LiveCallResult] = []
+    done: list[_Done] = []
     for i, plan in enumerate(plans):
         if isinstance(plan, LiveCallResult):
             out.append(plan)
         elif isinstance(plan, _Routed):
             out.append(routed[i].model_copy(update={"id": ids[i]}))
         else:
-            out.append(await _answer(plan, next(leg_results), reach))
-    return out
+            r = next(leg_results)
+            out.append(await _answer(plan, r, reach))
+            if r.table is not None:
+                done.append(_read(i, plan, r, r.table, out[-1]))
+    return out, done
 
 
 def _stats(r: LegResult) -> LiveCallStats | None:
@@ -601,11 +719,11 @@ def _estimate(r: LegResult) -> LiveCallEstimate | None:
 
 
 async def _answer(plan: _Planned, r: LegResult, reach: LiveReach) -> LiveCallResult:
-    """A leg's result as its call's answer. An answered window that ends inside the
-    operation's ingestion lag is provisional, as of the leg's own read (a cached result's
-    read included), and one that read no rows carries the empty-window hint. An ad hoc
-    answer is marked `generated` with its statement's digest, and a statement the guard
-    refused carries its rewrite."""
+    """A leg's result as its call's answer, without its rows. An answered window that
+    ends inside the operation's ingestion lag is provisional, as of the leg's own read (a
+    cached result's read included), and one that read no rows carries the empty-window
+    hint. An ad hoc answer is marked `generated` with its statement's digest, and a
+    statement the guard refused carries its rewrite."""
     leg = plan.leg
     if r.state == "not_found":
         return not_found(leg.id, plan.op)
@@ -627,34 +745,350 @@ async def _answer(plan: _Planned, r: LegResult, reach: LiveReach) -> LiveCallRes
         status="ok" if r.state == "searched" else r.state,
         reason=r.reason,
         retry_after_s=r.retry_after_s,
+        as_of=r.as_of if r.table is not None else None,
         stats=_stats(r),
         estimate=_estimate(r),
+        operation_digest=r.digest if r.table is not None and not adhoc else None,
         rewrite=rewrite,
         generated=adhoc,
         statement_digest=r.digest if adhoc else None,
     )
-    table = r.table
-    if table is None:
-        return answer
-    names = [c for c, _ in table.columns]
-    rows = [dict(zip(names, row, strict=True)) for row in table.rows]
-    exact = table.total_exact
-    update: dict[str, Any] = {
-        "columns": [(c, t) for c, t in table.columns],
-        "rows": rows,
-        "row_count": len(rows),
-        "rows_total": table.total if exact else None,
-        "rows_total_at_least": None if exact else table.total,
-        "truncated": not exact,
-        "as_of": r.as_of,
-        "operation_digest": None if adhoc else r.digest,
-    }
     op = leg.operation
-    if op is not None and r.as_of is not None and r.state in ("searched", "partial"):
+    if r.table is None or op is None:
+        return answer
+    update: dict[str, Any] = {}
+    if r.as_of is not None and r.state in ("searched", "partial"):
         update["complete_through"], update["provisional"] = completeness(op, leg.params, r.as_of)
-    if op is not None and not rows and r.state == "searched" and window_of(op) is not None:
+    if not r.table.rows and r.state == "searched" and window_of(op) is not None:
         update["hint"] = outcomes.EMPTY_WINDOW
     return answer.model_copy(update=update)
+
+
+def _read(at: int, plan: _Planned, r: LegResult, table: ResultTable, base: LiveCallResult) -> _Done:
+    """A call that read rows: its receipt over every row read, and what a cut stores."""
+    leg, bound, call = plan.leg, plan.bound, plan.call
+    reg = leg.registration
+    digest = receipts.result_digest_of(plan.op, bound.digest, table.columns, table.rows_sha256)
+    return _Done(
+        at=at,
+        base=base,
+        table=table,
+        fmt=call.format,
+        receipt=LiveReceipt(
+            digest=digest,
+            op=plan.op,
+            params=bound.resolved,
+            params_digest=bound.digest,
+            rows=len(table.rows),
+        ),
+        namespace=reg.namespace,
+        origin=HandleOrigin(
+            source_id=reg.source_id,
+            source_name=reg.source_name,
+            op_address=plan.op,
+            digest=r.digest,
+            params_digest=bound.digest,
+            audience=leg.operation.audience if leg.operation is not None else (),
+            call=call.model_dump(mode="json", exclude={"id"}, exclude_defaults=True),
+        ),
+        held=len(table.rows),
+        capped=r.state == "searched" and leg.max_rows is not None and not table.total_exact,
+    )
+
+
+async def _store_handles(
+    org: str, cut: Sequence[_Done], owner: HandleOwner, ttl_s: float
+) -> Sequence[HandleRef | None]:
+    """Store every row each cut call read, its preview's too, so its handle pages the
+    whole result in order. A store that fails drops the calls' `next`, never the reply."""
+    results = []
+    for d in cut:
+        assert d.origin is not None
+        results.append(
+            HandleRows(
+                rows_by_namespace={d.namespace: d.table.rows},
+                columns=d.table.columns,
+                origin=d.origin,
+                rows_total=d.table.total,
+                total_exact=d.table.total_exact,
+                sizes=d.table.sizes,
+            )
+        )
+    try:
+        return await handles.store(org, results, owner=owner, ttl_s=ttl_s)
+    except Exception as e:  # noqa: BLE001 — an unstored handle drops the continuation, never the reply
+        log.warning("live.query handle unstored: %s", type(e).__name__)
+        degradations.partial("live.query", "live_handle_unstored", e)
+        return [None] * len(cut)
+
+
+async def _store_cuts(done: Sequence[_Done], store: _Store | None) -> None:
+    """Store the rows of every cut call not stored yet, all at once; a call is tried
+    once."""
+    if store is None:
+        return
+    cut = [
+        d
+        for d in done
+        if d.origin is not None
+        and not d.tried
+        and d.refusal is None
+        and d.inline < len(d.table.rows)
+    ]
+    if not cut:
+        return
+    for d in cut:
+        d.tried = True
+    for d, ref in zip(cut, await store(cut), strict=True):
+        if ref is not None:
+            d.handle_id, d.handle = ref.handle_id, _handle_ref(ref)
+
+
+def _handle_ref(ref: HandleRef) -> LiveHandleRef:
+    return LiveHandleRef(
+        id=ref.handle_id,
+        expires_at=ref.expires_at,
+        bytes=ref.bytes,
+        rows_total=ref.rows_total if ref.total_exact else None,
+        rows_total_at_least=None if ref.total_exact else ref.rows_total,
+    )
+
+
+def _placeholder_ref(table: ResultTable) -> LiveHandleRef:
+    """The handle a store of `table` answers, with the longest id and expiry."""
+    stored = handles.stored_bytes(table.sizes)
+    ref = HandleRef(_PLACEHOLDER_ID, _PLACEHOLDER_EXPIRY, table.total, table.total_exact, stored)
+    return _handle_ref(ref)
+
+
+async def _plan(
+    out: LiveQueryOutput, done: Sequence[_Done], budget: ReplyBudget, *, store: _Store | None
+) -> LiveQueryOutput:
+    """`out` with each call that read rows filled in, fitted to the reply budget.
+
+    A call's need is what its rows add to the reply, from the sizes measured as they were
+    read. The reply with no rows at all (the skeleton) is measured once, with each call
+    that can store its rows answered as a cut whose handle and `next` are as long as any
+    it is given, so the cuts never take the reply past the budget; a call that answers
+    whole leaves that room unused. What the skeleton leaves is shared by
+    `fairshare.allocate`. A call within its share answers whole; another answers the
+    whole rows that fit its share, found by bisection, and `store` keeps all its rows for
+    its `next`. A call whose first row needs more than all that is left answers
+    `reply_budget_too_small`, and its share goes to the others. The filled reply is
+    measured again, and what it is over taken from the largest previews; a routed call
+    arrives fitted to its own share and is never cut."""
+    reason = budget.cut_reason
+    for d in done:
+        if d.fmt == "table":
+            d.constants = await asyncio.to_thread(formats.constants_of, d.table)
+    if budget.chars is None:
+        # No budget, as over HTTP with no reply_chars: whole, as live_result_max_bytes read it.
+        for d in done:
+            d.inline = len(d.table.rows)
+        return await asyncio.to_thread(_fill, out, done, reason)
+    for d in done:
+        if d.fmt == "csv":
+            sizes = await asyncio.to_thread(formats.row_sizes, d.table, d.fmt, d.constants)
+        else:
+            sizes = formats.row_sizes(d.table, d.fmt, d.constants)
+        d.prefix = list(itertools.accumulate(sizes, initial=0))
+    # The transport names what set every budget it binds; one that names nothing is the
+    # call's, never a planner that raises.
+    bound_by = budget.bound_by or "call"
+    skeleton = _measure(_fill(out, done, reason, placeholder=store is not None), budget)
+    available = max(0, budget.chars - skeleton)
+    for d in done:
+        first = d.prefix[1] if len(d.prefix) > 1 else 0
+        if first > available:
+            least = skeleton + first
+            d.refusal = {
+                "min_reply_chars": least,
+                "bound_by": bound_by,
+                "text": outcomes.REPLY_BUDGET_TOO_SMALL.format(
+                    min_reply_chars=least, bound_by=bound_by
+                ),
+            }
+    shares = fairshare.allocate([0 if d.refusal else d.prefix[-1] for d in done], available)
+    for d, share in zip(done, shares, strict=True):
+        if d.refusal is None:
+            d.inline = bisect.bisect_right(d.prefix, share) - 1
+    await _store_cuts(done, store)
+    fitted = _fill(out, done, reason)
+    over = _measure(fitted, budget) - budget.chars
+    for _ in range(_TRIMS):
+        if over <= 0:
+            return fitted
+        if not _trim(done, over):
+            return fitted  # only routed calls or refusals hold what is over
+        await _store_cuts(done, store)
+        fitted = _fill(out, done, reason)
+        over = _measure(fitted, budget) - budget.chars
+    if over > 0:
+        for d in done:
+            d.inline = 0
+        await _store_cuts(done, store)
+        fitted = _fill(out, done, reason)
+    return fitted
+
+
+def _trim(done: Sequence[_Done], over: int) -> bool:
+    """Take `over` characters of rows from the previews, the largest first, a whole row
+    at a time; False when no call holds a row."""
+    previews = sorted((d for d in done if d.inline), key=lambda d: -d.prefix[d.inline])
+    for d in previews:
+        if over <= 0:
+            break
+        held = d.prefix[d.inline]
+        d.inline = max(0, bisect.bisect_right(d.prefix, held - over) - 1)
+        over -= held - d.prefix[d.inline]
+    return bool(previews)
+
+
+def _measure(out: LiveQueryOutput, budget: ReplyBudget) -> int:
+    """The reply by `units.reply_chars`, which is MCP's measure and bounds HTTP's, with
+    what the transport adds after the handler: the clamp of the call's `reply_chars` in
+    `applied` and the request's `degraded` notes."""
+    payload = out.model_dump(mode="json")
+    if budget.clamped_from is not None:
+        payload = read_envelope.with_clamp(payload, budget)
+    if notes := degradations.current():
+        payload["degraded"] = notes
+    return units.reply_chars(payload)
+
+
+def _fill(
+    out: LiveQueryOutput, done: Sequence[_Done], reason: CutReason, *, placeholder: bool = False
+) -> LiveQueryOutput:
+    """`out` with each call of `done` holding its first `inline` rows; with `placeholder`,
+    each cut that can store its rows names a handle as long as a stored one."""
+    calls = list(out.calls)
+    for d in done:
+        calls[d.at] = _entry(d, reason, placeholder=placeholder)
+    return out.model_copy(
+        update={
+            "calls": calls,
+            "coverage": _coverage(calls),
+            "truncated": any(c.truncated for c in calls),
+        }
+    )
+
+
+def _entry(d: _Done, reason: CutReason, *, placeholder: bool = False) -> LiveCallResult:
+    """A call's answer with its first `inline` rows: a cut short of its rows names the
+    rest (`next`, when they are stored), and one its max_rows stopped says so. With
+    `placeholder`, a cut that can store its rows names a handle and a `next` at least as
+    long as any fill of the call stores and names."""
+    if d.refusal is not None:
+        return d.base.model_copy(
+            update={"status": "refused", "reason": "reply_budget_too_small", "rewrite": d.refusal}
+        )
+    table, n = d.table, d.inline
+    rendered = formats.render(table, d.fmt, n, d.constants)
+    cut: Cut | None = None
+    handle_id, handle = d.handle_id, d.handle
+    if n < len(table.rows) or d.more:
+        served = d.offset + n
+        remaining = None if d.held is None else d.held - served
+        if placeholder and d.origin is not None:
+            # The longest id and expiry, and the furthest offset beside the most rows left.
+            handle_id, handle = _PLACEHOLDER_ID, _placeholder_ref(table)
+            served = d.offset + len(table.rows)
+        nxt = None
+        if handle_id:
+            limit = d.page_limit if remaining is None else max(1, min(d.page_limit, remaining))
+            arguments: dict[str, Any] = {"handle": handle_id, "offset": served, "limit": limit}
+            if d.fmt != "objects":
+                arguments["format"] = d.fmt
+            nxt = NextCall(op="live.query", arguments=arguments)
+        cut = Cut(
+            reason=reason if n < len(table.rows) else d.more_reason, remaining=remaining, next=nxt
+        )
+    elif d.capped:
+        cut = Cut(reason="limit")
+    exact = table.total_exact
+    return d.base.model_copy(
+        update={
+            "columns": list(table.columns),
+            "rows": rendered.rows,
+            "constants": rendered.constants,
+            "row_count": n,
+            "rows_total": table.total if exact else None,
+            "rows_total_at_least": None if exact else table.total,
+            "truncated": cut is not None or not exact,
+            "cut": cut,
+            "handle": handle if cut is not None else None,
+            "receipt": d.receipt,
+        }
+    )
+
+
+async def _handle_page(input: LiveQueryInput, handle_id: str, request_id: str) -> LiveQueryOutput:
+    """A page of a stored handle, read from Loom's store alone and fitted to the reply
+    budget as a call is, with no new handle: a page cut short names the next offset of the
+    same handle. An unknown handle and another caller's answer alike; an expired one is a
+    tool error that names the call that made it, for the caller that did. Its rows count
+    against the process's bound on live rows under the request's result lease, as a
+    call's do: a window the bound cuts short names the next offset with `cut.reason: cap`,
+    and one it grants no row of answers `skipped: budget`."""
+    reach = broker.request_reach(current_auth())
+    got = await handles.read(
+        input.org,
+        handle_id,
+        reach,
+        offset=input.offset,
+        limit=input.limit,
+        reserve=broker.reserve_result_bytes,
+    )
+    if isinstance(got, handles.HandleMissing):
+        missing = LiveCallResult(
+            id="handle",
+            op="",
+            status="not_found",
+            reason="handle_not_found",
+            rewrite={"text": outcomes.HANDLE_NOT_FOUND},
+        )
+        return LiveQueryOutput(
+            request_id=request_id, calls=[missing], coverage=_coverage([missing])
+        )
+    if isinstance(got, handles.HandleExpired):
+        at = got.expired_at.isoformat()
+        again = {} if got.call is None else {"next": _again(got.call)}
+        raise ValidationError(
+            outcomes.HANDLE_EXPIRED.format(expired_at=at),
+            reason="handle_expired",
+            expired_at=at,
+            **again,
+        )
+    if got.held_back and not got.rows:
+        skipped = LiveCallResult(id="handle", op=got.op_address, status="skipped", reason="budget")
+        return LiveQueryOutput(
+            request_id=request_id, calls=[skipped], coverage=_coverage([skipped])
+        )
+    page = _Done(
+        at=0,
+        base=LiveCallResult(id="handle", op=got.op_address, status="ok"),
+        table=ResultTable(
+            columns=got.columns,
+            rows=got.rows,
+            total=got.rows_total,
+            total_exact=got.total_exact,
+            sizes=got.sizes,
+        ),
+        fmt=input.format,
+        handle_id=handle_id,
+        held=got.rows_total if got.total_exact else None,
+        offset=got.offset,
+        more=got.more,
+        more_reason="cap" if got.held_back else "limit",
+        page_limit=input.limit,
+    )
+    out = LiveQueryOutput(request_id=request_id, calls=[page.base])
+    return await _plan(out, [page], read_envelope.current_budget(), store=None)
+
+
+def _again(call: Mapping[str, Any]) -> dict[str, Any]:
+    """The call that makes an expired handle's result again, as a `next` names it."""
+    return NextCall(op="live.query", arguments={"calls": [dict(call)]}).model_dump()
 
 
 def _rewrite(name: str, r: LegResult) -> dict[str, Any] | None:

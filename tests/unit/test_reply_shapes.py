@@ -32,8 +32,6 @@ _NARROW = "the hits a cut leaves out are not parked: narrow the call to read the
 _FITS_ITSELF = "it fits itself to the budget and names what it left out in its own answer"
 _NEVER_CUT = "never cut: a reply past its budget is refused"
 NO_RESUME = {
-    "search.query": _NARROW,
-    "knowledge.search": _NARROW,
     "memory.search": _NARROW,
     "insights.query": "rows are not paged: narrow `limit` or `sql`",
     "code.read": _FITS_ITSELF,
@@ -47,19 +45,30 @@ NO_RESUME = {
         "the measured default cut names no continuation",
     ),
 }
-# The ops that fit themselves and name the call that reads on in their own `cut.next`, each
-# with the reads they serve with none.
+# The ops that fit themselves and name the call that reads on in a `cut.next` of their
+# answer, each with the reads they serve with none.
 PAGES_ITSELF = {
     "knowledge.get": (
         "a read at a past time (`known_as_of`, `revision`) is not paged: past its budget the "
         "transport cuts its `content`, or its `passages` from the end, with no continuation"
+    ),
+    "live.query": (
+        "each call's cut pages its stored rows by handle; a call cut only by its `max_rows`, "
+        "or whose rows were not stored, names no `next`, and an answer still past its budget "
+        "loses calls from the end with no continuation"
     ),
 }
 # The shapes declared on the ops a client reads most, as the transport cuts them.
 DECLARED = {
     "search.query": (
         "items",
-        ("memory.results", "knowledge.results", "conversations.results", "tracker.results"),
+        (
+            "memory.results",
+            "knowledge.results",
+            "conversations.results",
+            "tracker.results",
+            "catalog.results",
+        ),
         ("top_k", "sections", "bodies"),
     ),
     "knowledge.search": ("items", ("results",), ("top_k",)),
@@ -144,11 +153,11 @@ def test_a_derived_field_follows_a_part_the_shape_cuts():
 
 
 def test_a_span_field_is_one_a_cut_of_the_paged_text_leaves_out():
-    """A shape's `span` names a field of its op's answer, declared on an op that pages
-    itself and rendered from the text it pages, so a page the transport cuts in its text
-    holds no span and reads as an answer its op did not page."""
+    """A shape's `span` names a field of its op's answer, declared on each op that pages a
+    text itself and on no other, and rendered from the text it pages, so a page the
+    transport cuts in its text holds no span and reads as an answer its op did not page."""
     spans = {op.name: op for op in ALL_OPERATIONS if op.reply_shape and op.reply_shape.span}
-    assert set(spans) == set(PAGES_ITSELF)
+    assert set(spans) == {n for n in PAGES_ITSELF if BY_NAME[n].reply_shape.paths}
     for name, op in spans.items():
         shape = op.reply_shape
         assert shape is not None and shape.span is not None and shape.paths, name

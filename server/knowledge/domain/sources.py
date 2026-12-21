@@ -864,6 +864,12 @@ def is_worker_source(src: KnowledgeSource) -> bool:
     )
 
 
+def wire_kind(src: KnowledgeSource) -> str:
+    """The kind a source's listings answer: any worker marker reads as `mcp`, so a client
+    can tell every worker row apart."""
+    return "mcp" if is_worker_source(src) else src.kind
+
+
 # The migration that adds `worker_subject`: an assigned source is written only once
 # every live process runs it.
 ASSIGNED_SOURCE_MIGRATION = 124
@@ -1457,6 +1463,7 @@ __all__ = [
     "unknown_keys",
     "unread_file_note",
     "valid_name",
+    "wire_kind",
     "worker_source_marker",
     "write_home",
 ]

@@ -20,7 +20,7 @@ from uuid import UUID
 import pytest
 
 from server.code.domain.index.scip_jobs import KIND, job_id
-from server.code.store.index import pg_scip_jobs
+from server.code.store.index import pg_scip_jobs, upload_jobs
 from server.core import object_store, pg
 from server.core.errors import OverloadedError, ValidationError
 from server.erasure.app import saga_steps
@@ -107,7 +107,7 @@ def _short_lease(monkeypatch: pytest.MonkeyPatch, bound_s: float) -> None:
     """An upload lease ending a second after the job takes the part, and an insert bound
     of `bound_s` after it."""
     monkeypatch.setattr(settings, "pg_lease_margin_seconds", 0.0)
-    monkeypatch.setattr(pg_scip_jobs, "UPLOAD_LEASE_S", 1.0)
+    monkeypatch.setattr(upload_jobs, "UPLOAD_LEASE_S", 1.0)
     monkeypatch.setattr(pg, "insert_bound_s", lambda: bound_s)
 
 
@@ -151,7 +151,7 @@ async def test_a_part_is_an_object_of_its_jobs_prefix_and_the_apply_reads_it(
 async def test_a_put_the_lease_no_longer_covers_is_not_sent(
     bucket: _Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pg_scip_jobs, "UPLOAD_LEASE_S", 0.0)
+    monkeypatch.setattr(upload_jobs, "UPLOAD_LEASE_S", 0.0)
     with pytest.raises(OverloadedError):
         await _upload(_batch(), 0)
     assert bucket.puts == []

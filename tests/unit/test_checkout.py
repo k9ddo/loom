@@ -547,6 +547,7 @@ def test_every_option_that_takes_a_repository_reference_reads_it_by_the_one_rule
         "holds place",
         "holds show",
         "holds update",
+        "ontology try",
         "pr decisions",
         "runs",
         "skill save",

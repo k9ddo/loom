@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 from clickhouse_connect.driver.binding import format_bind_value
 
+from server.auth.context import OrgScopeFilter
 from server.cli import instance_export, secrets
 from server.core import pg
 from server.core.ch_params import FIELD_BYTES
@@ -51,6 +52,13 @@ SOURCE = KnowledgeSource(
     created_at=AT,
 )
 PUSH = PushRegistration(ORG, NS, "docs", SOURCE.source_id, "gdrive", "g1", "fp")
+# A member's org scope, as `resolve_org_scope` returns it.
+MEMBER = OrgScopeFilter(
+    accessible=True,
+    where=" AND namespace IN {ns_list:Array(String)}",
+    params={"ns_list": [NS]},
+    names=(NS,),
+)
 
 Call = Callable[[RecordingCH], Awaitable[Any]]
 
@@ -112,6 +120,7 @@ CALLS: dict[str, Call] = {
     "failing_sources": lambda ch: sources.failing_sources(
         ORG, sample=3, scope="", scope_params={}, ch=ch
     ),
+    "org_sources_page": lambda ch: sources.org_sources_page(ORG, MEMBER, ("", ""), limit=5, ch=ch),
     "notice_waiting_sources": lambda ch: sources.notice_waiting_sources(
         ORG, sample=3, cutoff="2026-01-02T03:04:05+00:00", scope="", scope_params={}, ch=ch
     ),

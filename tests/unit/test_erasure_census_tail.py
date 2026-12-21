@@ -656,6 +656,16 @@ def test_code_hook_events_are_counted_in_both_scopes_and_deleted_lightweight() -
     )
 
 
+def test_live_handles_are_counted_in_both_scopes_by_caller_and_deleted_lightweight() -> None:
+    from server.erasure.store.predicates import HANDLE_CALLER_UP_TO
+
+    rows = [s for s in erasure_census._CENSUS if s.table == "loom.live_handles"]
+    assert [s.user_pred for s in rows] == [HANDLE_CALLER_UP_TO]
+    assert "loom.live_handles" in erasure_census.census_tables("namespace")
+    assert "loom.live_handles" in erasure_census.census_tables("user_id")
+    assert "loom.live_handles" in erasure_mutations.LIGHTWEIGHT_PURGE_TABLES
+
+
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
 async def test_the_census_counts_a_draft_of_an_erased_report(tmp_path) -> None:
     """Fails when a draft stored by a pass that raced the erasure is not residue: the

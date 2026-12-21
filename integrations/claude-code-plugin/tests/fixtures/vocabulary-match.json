@@ -1,0 +1,1736 @@
+{
+  "fold_version": 1,
+  "common_words_version": 1,
+  "vocabularies": {
+    "billing": {
+      "entries": [
+        {
+          "id": "entity_type/HTTPRoute",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/account",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/billing_account",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/customer",
+          "aliases": ["patron"]
+        },
+        {
+          "id": "entity_type/invoice",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/order",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/policy",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/sales_order",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/user",
+          "aliases": []
+        },
+        {
+          "id": "relation_verb/depends_on",
+          "aliases": []
+        }
+      ],
+      "first": {
+        "http": [
+          {
+            "rest": ["route"],
+            "code_only": false,
+            "entry": 0,
+            "alias": ""
+          }
+        ],
+        "account": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 1,
+            "alias": ""
+          }
+        ],
+        "billing": [
+          {
+            "rest": ["account"],
+            "code_only": false,
+            "entry": 2,
+            "alias": ""
+          }
+        ],
+        "customer": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 3,
+            "alias": ""
+          }
+        ],
+        "patron": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 3,
+            "alias": "patron"
+          }
+        ],
+        "invoice": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 4,
+            "alias": ""
+          }
+        ],
+        "order": [
+          {
+            "rest": [],
+            "code_only": true,
+            "entry": 5,
+            "alias": ""
+          }
+        ],
+        "policy": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 6,
+            "alias": ""
+          }
+        ],
+        "sale": [
+          {
+            "rest": ["order"],
+            "code_only": false,
+            "entry": 7,
+            "alias": ""
+          }
+        ],
+        "user": [
+          {
+            "rest": [],
+            "code_only": true,
+            "entry": 8,
+            "alias": ""
+          }
+        ],
+        "depend": [
+          {
+            "rest": ["on"],
+            "code_only": false,
+            "entry": 9,
+            "alias": ""
+          }
+        ]
+      }
+    },
+    "aliased": {
+      "entries": [
+        {
+          "id": "entity_type/order",
+          "aliases": ["purchase order"]
+        },
+        {
+          "id": "entity_type/status",
+          "aliases": ["state"]
+        },
+        {
+          "id": "entity_type/user",
+          "aliases": ["account holder", "member"]
+        }
+      ],
+      "first": {
+        "order": [
+          {
+            "rest": [],
+            "code_only": true,
+            "entry": 0,
+            "alias": ""
+          }
+        ],
+        "purchase": [
+          {
+            "rest": ["order"],
+            "code_only": false,
+            "entry": 0,
+            "alias": "purchase order"
+          }
+        ],
+        "status": [
+          {
+            "rest": [],
+            "code_only": true,
+            "entry": 1,
+            "alias": ""
+          }
+        ],
+        "state": [
+          {
+            "rest": [],
+            "code_only": true,
+            "entry": 1,
+            "alias": "state"
+          }
+        ],
+        "user": [
+          {
+            "rest": [],
+            "code_only": true,
+            "entry": 2,
+            "alias": ""
+          }
+        ],
+        "account": [
+          {
+            "rest": ["holder"],
+            "code_only": false,
+            "entry": 2,
+            "alias": "account holder"
+          }
+        ],
+        "member": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 2,
+            "alias": "member"
+          }
+        ]
+      }
+    },
+    "overlap": {
+      "entries": [
+        {
+          "id": "entity_type/line_item",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/order",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/order_line",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/sales_order",
+          "aliases": ["order book"]
+        }
+      ],
+      "first": {
+        "line": [
+          {
+            "rest": ["item"],
+            "code_only": false,
+            "entry": 0,
+            "alias": ""
+          }
+        ],
+        "order": [
+          {
+            "rest": ["line"],
+            "code_only": false,
+            "entry": 2,
+            "alias": ""
+          },
+          {
+            "rest": ["book"],
+            "code_only": false,
+            "entry": 3,
+            "alias": "order book"
+          },
+          {
+            "rest": [],
+            "code_only": true,
+            "entry": 1,
+            "alias": ""
+          }
+        ],
+        "sale": [
+          {
+            "rest": ["order"],
+            "code_only": false,
+            "entry": 3,
+            "alias": ""
+          }
+        ]
+      }
+    },
+    "scripts": {
+      "entries": [
+        {
+          "id": "entity_type/café",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/λογαριασμός",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/ЗаказКлиента",
+          "aliases": []
+        },
+        {
+          "id": "entity_type/顧客",
+          "aliases": []
+        }
+      ],
+      "first": {
+        "café": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 0,
+            "alias": ""
+          }
+        ],
+        "λογαριασμός": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 1,
+            "alias": ""
+          }
+        ],
+        "заказ": [
+          {
+            "rest": ["клиента"],
+            "code_only": false,
+            "entry": 2,
+            "alias": ""
+          }
+        ],
+        "顧客": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 3,
+            "alias": ""
+          }
+        ]
+      }
+    },
+    "inner": {
+      "entries": [
+        {
+          "id": "entity_type/account",
+          "aliases": []
+        }
+      ],
+      "first": {
+        "account": [
+          {
+            "rest": [],
+            "code_only": false,
+            "entry": 0,
+            "alias": ""
+          }
+        ]
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "prd example",
+      "vocabulary": "billing",
+      "text": "why is the customer count off?",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "plural",
+      "vocabulary": "billing",
+      "text": "list the customers who paid",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "sentence start",
+      "vocabulary": "billing",
+      "text": "Customers churned last week.",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias",
+      "vocabulary": "billing",
+      "text": "how many patrons are active",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": "patron"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "name then alias",
+      "vocabulary": "billing",
+      "text": "the customer is a patron",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "repeated",
+      "vocabulary": "billing",
+      "text": "customer, customer and customer",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "possessive",
+      "vocabulary": "billing",
+      "text": "the customer's invoices",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        },
+        {
+          "id": "entity_type/invoice",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "ies plural",
+      "vocabulary": "billing",
+      "text": "which policies apply",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/policy",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "snake",
+      "vocabulary": "billing",
+      "text": "read sales_orders first",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "prose plural",
+      "vocabulary": "billing",
+      "text": "the sales orders table",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "camel",
+      "vocabulary": "billing",
+      "text": "the SalesOrder class",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "camel plural",
+      "vocabulary": "billing",
+      "text": "load SalesOrders",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "kebab",
+      "vocabulary": "billing",
+      "text": "the sales-order page",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "upper snake",
+      "vocabulary": "billing",
+      "text": "SALES_ORDERS is the table",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "billing account prose",
+      "vocabulary": "billing",
+      "text": "a billing account",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/billing_account",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "billing account camel",
+      "vocabulary": "billing",
+      "text": "BillingAccount.close()",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/billing_account",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "billing account kebab plural",
+      "vocabulary": "billing",
+      "text": "billing-accounts",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/billing_account",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "no match inside a longer word",
+      "vocabulary": "billing",
+      "text": "BillingAccountService",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "a name inside a snake_case word",
+      "vocabulary": "inner",
+      "text": "the billing_account table",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "a name inside a CamelCase word",
+      "vocabulary": "inner",
+      "text": "BillingAccount.close()",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "a name as its own word",
+      "vocabulary": "inner",
+      "text": "the billing account balance",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/account",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "account alone",
+      "vocabulary": "billing",
+      "text": "the account balance",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/account",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "longest key owns its span",
+      "vocabulary": "billing",
+      "text": "the billing account balance",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/billing_account",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "a longer word is no match",
+      "vocabulary": "billing",
+      "text": "accounting rules",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "acronym",
+      "vocabulary": "billing",
+      "text": "add HTTPRoutes",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/HTTPRoute",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "acronym in prose",
+      "vocabulary": "billing",
+      "text": "two http routes",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/HTTPRoute",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "relation",
+      "vocabulary": "billing",
+      "text": "service a depends on b",
+      "limit": 5,
+      "found": [
+        {
+          "id": "relation_verb/depends_on",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "relation singular",
+      "vocabulary": "billing",
+      "text": "they depend on it",
+      "limit": 5,
+      "found": [
+        {
+          "id": "relation_verb/depends_on",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "relation snake",
+      "vocabulary": "billing",
+      "text": "depends_on edges",
+      "limit": 5,
+      "found": [
+        {
+          "id": "relation_verb/depends_on",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard prose",
+      "vocabulary": "billing",
+      "text": "the order is late",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard prose plural",
+      "vocabulary": "billing",
+      "text": "all orders are late",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard sentence start",
+      "vocabulary": "billing",
+      "text": "Order is late.",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard after a full stop",
+      "vocabulary": "billing",
+      "text": "It broke. Order is late.",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard after a bullet",
+      "vocabulary": "billing",
+      "text": "- Order is late",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard backticks",
+      "vocabulary": "billing",
+      "text": "why is `order` null",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard fenced",
+      "vocabulary": "billing",
+      "text": "```\norder = load()\n```",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard unclosed backtick",
+      "vocabulary": "billing",
+      "text": "why is `order null",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard capital mid sentence",
+      "vocabulary": "billing",
+      "text": "the Order model",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard capital before a full stop",
+      "vocabulary": "billing",
+      "text": "I need the Order.",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard dotted",
+      "vocabulary": "billing",
+      "text": "read order.id first",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard dotted tail",
+      "vocabulary": "billing",
+      "text": "self.order is set",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard call",
+      "vocabulary": "billing",
+      "text": "call orders() now",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard index",
+      "vocabulary": "billing",
+      "text": "orders[0] is empty",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard scope",
+      "vocabulary": "billing",
+      "text": "the order::Status enum",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard path",
+      "vocabulary": "billing",
+      "text": "open models/order",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard hash",
+      "vocabulary": "billing",
+      "text": "see #order",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard at",
+      "vocabulary": "billing",
+      "text": "ask @order",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard snake compound",
+      "vocabulary": "billing",
+      "text": "the order_id column",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "guard user prose",
+      "vocabulary": "billing",
+      "text": "the user signed in",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/user",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard user code",
+      "vocabulary": "billing",
+      "text": "the `user` row",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/user",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard user capital",
+      "vocabulary": "billing",
+      "text": "the User table",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/user",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard held then found",
+      "vocabulary": "billing",
+      "text": "the order and the `order`",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard and business noun",
+      "vocabulary": "billing",
+      "text": "a customer order",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "full-width",
+      "vocabulary": "billing",
+      "text": "ｃｕｓｔｏｍｅｒ count",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "text order and limit",
+      "vocabulary": "billing",
+      "text": "invoice, policy, customer, account, HTTPRoute, sales order and billing account",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/invoice",
+          "alias": ""
+        },
+        {
+          "id": "entity_type/policy",
+          "alias": ""
+        },
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        },
+        {
+          "id": "entity_type/account",
+          "alias": ""
+        },
+        {
+          "id": "entity_type/HTTPRoute",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "limit counts entries, not mentions",
+      "vocabulary": "billing",
+      "text": "customer customer invoice policy",
+      "limit": 2,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        },
+        {
+          "id": "entity_type/invoice",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "nothing named",
+      "vocabulary": "billing",
+      "text": "fix the flaky test in CI",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "empty text",
+      "vocabulary": "billing",
+      "text": "",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "alias of two words",
+      "vocabulary": "aliased",
+      "text": "the purchase order total",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": "purchase order"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias plural",
+      "vocabulary": "aliased",
+      "text": "purchase orders",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": "purchase order"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guarded name with an alias",
+      "vocabulary": "aliased",
+      "text": "the order is late",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guarded name in code with an alias",
+      "vocabulary": "aliased",
+      "text": "the `order` row",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias of two words for user",
+      "vocabulary": "aliased",
+      "text": "every account holder",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/user",
+          "alias": "account holder"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "one-word alias not common",
+      "vocabulary": "aliased",
+      "text": "a new member joined",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/user",
+          "alias": "member"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "common alias held",
+      "vocabulary": "aliased",
+      "text": "the state is wrong",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/status",
+          "alias": "state"
+        }
+      ]
+    },
+    {
+      "name": "common name held",
+      "vocabulary": "aliased",
+      "text": "the status is wrong",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/status",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "common alias in code",
+      "vocabulary": "aliased",
+      "text": "the `state` field",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/status",
+          "alias": "state"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "longer key wins its first token",
+      "vocabulary": "overlap",
+      "text": "the order line total",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order_line",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "longer key plural",
+      "vocabulary": "overlap",
+      "text": "all order lines",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order_line",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "short key alone",
+      "vocabulary": "overlap",
+      "text": "the `order` row",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "no key starts inside a span",
+      "vocabulary": "overlap",
+      "text": "the sales order line",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "a matched entry still consumes its span",
+      "vocabulary": "overlap",
+      "text": "sales order, then sales order line",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "an alias of a matched entry gives its words to no other entry",
+      "vocabulary": "overlap",
+      "text": "sales order and order book lines",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias first",
+      "vocabulary": "overlap",
+      "text": "the order book",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/sales_order",
+          "alias": "order book"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "a guard skip consumes one token",
+      "vocabulary": "overlap",
+      "text": "the order then line items",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/line_item",
+          "alias": ""
+        }
+      ],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "trailing hyphen trimmed",
+      "vocabulary": "billing",
+      "text": "customer- and more",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "end of text",
+      "vocabulary": "billing",
+      "text": "count every customer.",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "a digit closes no key",
+      "vocabulary": "billing",
+      "text": "customer2 is a test row",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "prefix word is no match",
+      "vocabulary": "billing",
+      "text": "re-order the list",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "dotted business noun",
+      "vocabulary": "billing",
+      "text": "Customer.close()",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/customer",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard after a newline",
+      "vocabulary": "billing",
+      "text": "ok\nOrder is late",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard after a question",
+      "vocabulary": "billing",
+      "text": "Why? Order is late",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard quoted at the start",
+      "vocabulary": "billing",
+      "text": "\"Order\" is late",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard quoted mid sentence",
+      "vocabulary": "billing",
+      "text": "the \"Order\" table",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard emphasis at the start",
+      "vocabulary": "billing",
+      "text": "**Order** totals",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard capital after a colon",
+      "vocabulary": "billing",
+      "text": "note: Order totals",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "guard heading",
+      "vocabulary": "billing",
+      "text": "# Order",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "guard camel compound",
+      "vocabulary": "billing",
+      "text": "the orderId field",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "guard many mentions",
+      "vocabulary": "billing",
+      "text": "order, orders and `orders`",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "two guarded terms held",
+      "vocabulary": "billing",
+      "text": "the user placed an order",
+      "limit": 5,
+      "found": [],
+      "held": [
+        {
+          "id": "entity_type/user",
+          "alias": ""
+        },
+        {
+          "id": "entity_type/order",
+          "alias": ""
+        }
+      ]
+    },
+    {
+      "name": "limit one",
+      "vocabulary": "billing",
+      "text": "invoice and customer",
+      "limit": 1,
+      "found": [
+        {
+          "id": "entity_type/invoice",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "relation in a sentence",
+      "vocabulary": "billing",
+      "text": "Which services depend on billing?",
+      "limit": 5,
+      "found": [
+        {
+          "id": "relation_verb/depends_on",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias capitalised at the start",
+      "vocabulary": "aliased",
+      "text": "Purchase orders are late",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": "purchase order"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias kebab",
+      "vocabulary": "aliased",
+      "text": "purchase-order totals",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": "purchase order"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias camel",
+      "vocabulary": "aliased",
+      "text": "PurchaseOrder rows",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": "purchase order"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias and name",
+      "vocabulary": "aliased",
+      "text": "purchase order and `order`",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/order",
+          "alias": "purchase order"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "alias under a longer text",
+      "vocabulary": "aliased",
+      "text": "a purchase ordering bug",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "guarded alias capital",
+      "vocabulary": "aliased",
+      "text": "the State machine",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/status",
+          "alias": "state"
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "line item plural",
+      "vocabulary": "overlap",
+      "text": "three line items",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/line_item",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "line item camel",
+      "vocabulary": "overlap",
+      "text": "LineItem rows",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/line_item",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "cyrillic plural is not singularised",
+      "vocabulary": "scripts",
+      "text": "заказы клиента",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "greek lower",
+      "vocabulary": "scripts",
+      "text": "κάθε λογαριασμός",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/λογαριασμός",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "cyrillic camel name in prose",
+      "vocabulary": "scripts",
+      "text": "сколько заказ клиента",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/ЗаказКлиента",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "cyrillic camel",
+      "vocabulary": "scripts",
+      "text": "класс ЗаказКлиента",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/ЗаказКлиента",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "greek",
+      "vocabulary": "scripts",
+      "text": "ο Λογαριασμός λείπει",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/λογαριασμός",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "cjk alone",
+      "vocabulary": "scripts",
+      "text": "顧客 の 数",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/顧客",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "cjk inside a run",
+      "vocabulary": "scripts",
+      "text": "顧客の数",
+      "limit": 5,
+      "found": [],
+      "held": []
+    },
+    {
+      "name": "composed accent",
+      "vocabulary": "scripts",
+      "text": "the café menu",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/café",
+          "alias": ""
+        }
+      ],
+      "held": []
+    },
+    {
+      "name": "decomposed accent",
+      "vocabulary": "scripts",
+      "text": "the café menu",
+      "limit": 5,
+      "found": [
+        {
+          "id": "entity_type/café",
+          "alias": ""
+        }
+      ],
+      "held": []
+    }
+  ]
+}

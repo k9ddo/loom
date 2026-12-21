@@ -23,6 +23,8 @@ from server.observability import degradations
 LINKS_PER_ISSUE = 2
 BACKPORTS_SHOWN = 4
 RELATED_PRS_MAX = 3
+# The characters of a pull request's title a lean row shows: a linked fix or a related PR.
+PR_TITLE_CHARS = 120
 _TRUNK = {"master", "main", ""}
 _ISSUE_URL = re.compile(r"github\.com/([^/]+/[^/]+)/(?:issues|pull)/\d+")
 
@@ -101,7 +103,7 @@ def pick_links(prs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for p in sorted(prs, key=rank)[:LINKS_PER_ISSUE]:
         row: dict[str, Any] = {
             "number": int(p.get("pr_number") or 0),
-            "title": str(p.get("title") or "")[:120],
+            "title": str(p.get("title") or "")[:PR_TITLE_CHARS],
             "state": _state(p),
         }
         day = _day(p.get("merged_at")) if p.get("is_merged") else None
@@ -237,7 +239,7 @@ def related_prs(pr_check_out: Any, exclude: set[int]) -> list[dict[str, Any]]:
             continue
         row: dict[str, Any] = {
             "number": n,
-            "title": str(it.get("title") or "")[:120],
+            "title": str(it.get("title") or "")[:PR_TITLE_CHARS],
             "state": str(it.get("state") or ""),
             "relation": str(it.get("relation") or ""),
             "score": it.get("score"),

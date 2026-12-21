@@ -30,10 +30,17 @@ A call can also send:
 - `id`, a label echoed on its answer (`c<position>` when unset);
 - `fields`, the columns to return in this order (every declared column when unset);
 - `estimate_only`, to answer only the call's [estimate](#estimates-and-ceilings) and
-  read no rows.
+  read no rows;
+- `max_rows`, the most rows to return. Loom reads one row more to tell whether more
+  exist; a call stopped there answers `truncated`, `rows_total_at_least` and a `cut` with
+  `reason: limit`. Unset, every row up to `live_result_max_bytes` is read;
+- `format`, how the rows are written: `objects` (the default), `table` or `csv`
+  ([formats](#formats)).
 
-The request can send `deadline_ms`, the longest it waits for its calls, and `max_age_s`,
-the oldest cached result a call may be answered from (0 reads the source).
+With `calls`, the request can send `deadline_ms`, the longest it waits for them,
+`max_age_s`, the oldest cached result a call may be answered from (0 reads the source),
+and `handle_ttl_s`, how long a result it stores stays readable
+([reply budget and handles](#reply-budget-and-handles)).
 
 Parameters keep their JSON types: the string `"10"` is not an int, and is refused. A time
 is `now`, `now-1h` or `now+2d` (units `s`, `m`, `h`, `d`, `w`), or an ISO 8601 time with
@@ -44,15 +51,18 @@ statement's text, so a value that looks like SQL matches only itself.
 
 An answered call reads `status: ok` with:
 
-- `columns`, the (name, type) of each column, and `rows`, one object per row;
-- `row_count`, and `rows_total` when every row was read, or `rows_total_at_least` and
-  `truncated` when reading stopped at a bound;
+- `columns`, the (name, type) of each column, and `rows`, in the call's format;
+- `row_count`, the rows the reply carries, and `rows_total` when every row was read, or
+  `rows_total_at_least` when reading stopped at a bound;
+- `truncated` when the reply carries fewer rows than the operation answered, with a
+  `cut` that says why and, when the rest is stored, a `handle` and `cut.next`;
 - `as_of`, when the source read the rows, and `operation_digest`, the digest of the
   operation and its bound parameters;
 - `complete_through` and `provisional`, for an operation that declares an ingestion lag
   ([provisional windows](#provisional-windows));
 - `estimate`, what the call would read ([estimates](#estimates-and-ceilings));
 - `hint`, a sentence for a call over a time window that read no rows;
+- `receipt`, which identifies the full result ([receipts](#receipts));
 - `stats`: `elapsed_ms`, `upstream_calls` (the estimate counts as one), and
   `cancel_confirmed` for a call cut at its deadline ([deadlines](#deadlines-and-cancel)).
   `rows_read` and `bytes_read` stay null for a ClickHouse source; its own
@@ -84,6 +94,8 @@ in every answer.
 | `rate_limited` |                           |                                                                                                          | Retry after `retry_after_s`.                                                                                                                                                                                                                                 |
 | `cut_off`      | `deadline` or `bytes`     |                                                                                                          | Ask for a longer `deadline_ms`, fewer `fields` or a narrower call. A call cut at `bytes` keeps the rows read.                                                                                                                                                |
 | `skipped`      | `budget`                  |                                                                                                          | Retry, or send fewer calls at once: the call waited until its deadline for a slot among the calls in flight, or the server held as many live rows as it may ([limits](#limits)).                                                                             |
+| `refused`      | `reply_budget_too_small`  | `min_reply_chars`, `bound_by`                                                                            | The call's first row does not fit the reply. Ask for fewer `fields`, or a larger `reply_chars` when `bound_by` is `call`.                                                                                                                                    |
+| `not_found`    | `handle_not_found`        |                                                                                                          | Run the call that made the handle again: the handle is unknown, or another caller's.                                                                                                                                                                         |
 
 An address in a namespace you cannot read answers exactly as one that names nothing:
 `not_found`, with close matches drawn only from the namespaces you read. Close matches are
@@ -252,6 +264,78 @@ leaves out its second table.
 | `unknown_identifier`  | names a column, table or function the source does not know.             |
 | `access_denied`       | reads what the source's database user may not read.                     |
 
+## Reply budget and handles
+
+The calls of a request share the reply budget, the `reply_chars` the request sends or
+the transport's ceiling. Each call needs what its rows add to the reply, measured as they
+were read. The budget left after the reply's other fields is shared in equal parts, and a
+part a call does not need goes back to the others: a call within its share answers whole
+beside a large one, which answers the rest. A call larger than its share answers the
+whole rows that fit, a preview, never a row cut in two, with:
+
+- `truncated` and `cut`: `reason` is `reply_budget`, or `transport_ceiling` when the
+  transport's own ceiling (over MCP, `mcp_reply_max_chars`) is the bound, and
+  `remaining` the rows left;
+- `handle`: `id`, `expires_at`, the `bytes` stored and the rows it holds;
+- `cut.next`, the call that reads the next page. Call it as given.
+
+A call whose first row alone needs more than the budget leaves answers `refused` with
+`reason: reply_budget_too_small`, and `rewrite` gives `min_reply_chars` and `bound_by`
+(`call`, `connection` or `transport_ceiling`); its share goes to the other calls. A
+request over HTTP with no `reply_chars` has no budget, and every call answers whole.
+
+A page read sends `handle`, `offset` and `limit` (1000 rows by default, at most 10,000),
+and may send `format`. It sends no `calls`, and none of `deadline_ms`, `max_age_s` and
+`handle_ttl_s`, which apply to calls alone; a request with any of them is refused. It
+reads Loom's copy, never the source, so following `next` until a page has none returns
+the rows of the first call, in order. A page is fitted to the budget as a call is, and
+one cut short names the next offset of the same handle. A page's rows count against the
+live rows the server holds at once, as a call's do: at that bound a page answers the rows
+that fit with `cut.reason: cap` and a `next`, or `skipped: budget` when none fit. When
+`live_result_max_bytes` stopped the call's read, the call and its handle give
+`rows_total_at_least`, and the last page stays `truncated` with no `cut`.
+
+A handle stores every row its call read and lives `handle_ttl_s` seconds,
+`live_handle_ttl_s` at most, a longer one named in `applied`. Only the caller that ran
+the call reads it, while that caller can still read the namespace and call the
+operation. An unknown handle and another caller's answer alike, `not_found` with
+`reason: handle_not_found`. An expired handle answers 422 with `reason: handle_expired`
+and `expired_at`; for the caller that made it, `next` is the call that makes the result
+again. An organization holds at most `live_handle_max_bytes_per_org` bytes of unexpired
+handles: past it, and while the fleet is still upgrading, a cut call answers its preview
+and `cut` with no `next`.
+
+## Formats
+
+`format` writes the same rows three ways; `columns` names their columns in each:
+
+- `objects`, one object per row, keyed by column;
+- `table`, one array per row in the order of `columns`, without the columns whose value
+  every row shares. Those are in `constants`, by name; put back at their places in
+  `columns`, they rebuild each row. A table of one row has no `constants`;
+- `csv`, one text: a header line of the column names, then one line per row. A string
+  is written as is, `null` as an empty field, and any other value as its JSON. A field
+  holding a comma, a quote or a line break is quoted, its quotes doubled.
+
+A preview, a page and a handle are the same rows in any format, and `table` usually
+needs fewer characters than `objects`, so more rows fit a reply.
+
+## Receipts
+
+`receipt` identifies a call's full result, however many of its rows the reply carries:
+`op`, the operation address, `params`, the parameters as bound (relative times resolved),
+`params_digest`, their digest, `rows`, the rows read, and `digest`. `digest` is the sha256
+hex of the JSON array `[op, params_digest, columns, rows_sha256]`, where `columns` is the
+list of `[name, type]` pairs and `rows_sha256` the sha256 hex of each row, as the JSON
+array of its values in column order followed by a newline, in order. JSON here is
+Python's `json.dumps` with its defaults: the separators `", "` and `": "`, and every
+non-ASCII character escaped as `\uXXXX`. Anyone holding every row of an `objects` or
+`table` reply and the pages of its handle, a table's constants put back, recomputes it,
+so a chart or a citation that names the digest shows rows that were not altered. A
+`csv` reply carries the same digest, but its rows cannot recompute it: csv writes `null`
+and `""` alike, and a number as its text. To check a digest from a `csv` call, page its
+handle as `objects`.
+
 ## What the source sees
 
 Every statement Loom sends to a source carries, in the source's `system.query_log`:
@@ -269,14 +353,16 @@ Every statement Loom sends to a source carries, in the source's `system.query_lo
 
 ## Limits
 
-| Setting                     | Default | Bounds                                                                      |
-| --------------------------- | ------- | --------------------------------------------------------------------------- |
-| `live_query_max_calls`      | 16      | Calls in one request; more answers 422 with `reason` `limit_exceeded`.      |
-| `live_query_deadline_s`     | 30      | The wait of a request that sends no `deadline_ms`.                          |
-| `live_query_deadline_max_s` | 120     | The longest wait; a longer `deadline_ms` is lowered and named in `applied`. |
-| `live_result_max_bytes`     | 64 MiB  | Row JSON one call reads; reading stops there with `cut_off: bytes`.         |
-| `live_sql_enabled`          | off     | Whether any live source may run ad hoc SQL.                                 |
-| `live_sql_approval_role`    | `admin` | Who may turn on a live source's ad hoc SQL: `admin` or `org_admin`.         |
+| Setting                         | Default | Bounds                                                                           |
+| ------------------------------- | ------- | -------------------------------------------------------------------------------- |
+| `live_query_max_calls`          | 16      | Calls in one request; more answers 422 with `reason` `limit_exceeded`.           |
+| `live_query_deadline_s`         | 30      | The wait of a request that sends no `deadline_ms`.                               |
+| `live_query_deadline_max_s`     | 120     | The longest wait; a longer `deadline_ms` is lowered and named in `applied`.      |
+| `live_result_max_bytes`         | 64 MiB  | Row JSON one call reads; reading stops there with `cut_off: bytes`.              |
+| `live_handle_ttl_s`             | 900     | The life of a handle; a longer `handle_ttl_s` is lowered and named in `applied`. |
+| `live_handle_max_bytes_per_org` | 1 GiB   | Unexpired handle bytes of one organization; past it a cut call gets no `next`.   |
+| `live_sql_enabled`              | off     | Whether any live source may run ad hoc SQL.                                      |
+| `live_sql_approval_role`        | `admin` | Who may turn on a live source's ad hoc SQL: `admin` or `org_admin`.              |
 
 The Python and TypeScript SDKs wait 130 s for this op; a deadline above 125 s needs a
 longer client timeout.

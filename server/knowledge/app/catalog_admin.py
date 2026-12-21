@@ -143,6 +143,14 @@ def _start_probe(src: KnowledgeSource) -> None:
     catalog_probe.start(src)
 
 
+def start_index(src: KnowledgeSource) -> None:
+    """The catalogue index of the source's namespace refreshed, beside the caller."""
+    # catalog_section reads the catalogue, which imports this module
+    from server.knowledge.app import catalog_section
+
+    catalog_section.start_refresh(src.org, src.namespace)
+
+
 def _preferred_entry(namespace: str, entry: str) -> str:
     """A replacement of a source of `namespace` as stored, the name lower-cased: `name`
     for a source of `namespace`, however it was written, `namespace/name` for one
@@ -193,7 +201,7 @@ def _lifecycle_changes(ctx: CardContext, sent: Mapping[str, Any]) -> dict[str, A
 # Every card field of knowledge.source.update. A change that adds one appends its entry,
 # and `update_card` writes every sent card field of every entry in one row.
 CARD_UPDATES: tuple[CardUpdate, ...] = (
-    CardUpdate(_TEXT_FIELDS, _text_changes),
+    CardUpdate(_TEXT_FIELDS, _text_changes, after=start_index),
     CardUpdate(
         ("archived_on", "preferred_sources"),
         _lifecycle_changes,
@@ -438,6 +446,12 @@ def summary_for(
     if admin:
         summary.card_lint = _wire([*caught, *advice])
     return summary
+
+
+def shown_card(row: Mapping[str, Any] | None) -> SourceCardSummary:
+    """A stored card as every reader is shown it, its item texts included: what its
+    catalogue index lines say."""
+    return summary_for(_fields(row), admin=False, items=True, item_maps_for_all=True)
 
 
 def shown_examples(raw: str) -> list[card.CardExample]:

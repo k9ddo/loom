@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@clickhouse/click-ui/Button";
 import { TextField } from "@clickhouse/click-ui/TextField";
 import type { CodeRepoSummary } from "../../api/code";
 import { refFiles, refSymbols } from "../../api/structure";
 import { docsText } from "../../lib/docsText";
 import { repoLabel } from "../../lib/trunkRepository";
-import { fieldError } from "../../components/ui/fieldError";
+import { described, fieldError } from "../../components/ui/fieldError";
 
 /** A repository a ref can name: what a pick writes before the `:`, and its trunk code
  *  namespace, which the path and symbol steps read. */
@@ -73,13 +73,16 @@ async function suggestions(
  * suggestions are suggestions only: a lookup never marks the ref valid or invalid, since
  * the server's rules (the namespace's one repository, owner/name ambiguity, a kept ref
  * whose code moved) are the register's to apply at save. Escape closes the list until the
- * next keystroke; a stored ref reads nothing until it is typed in.
+ * next keystroke; a stored ref reads nothing until it is typed in. A stored ref's state is
+ * its `note`, which describes the field, with an `action` beside it.
  */
 export function CodeRefField({
   id,
   n,
   value,
   error,
+  note,
+  action,
   org,
   repos,
   onChange,
@@ -90,6 +93,8 @@ export function CodeRefField({
   n: number;
   value: string;
   error?: string;
+  note?: string;
+  action?: ReactNode;
   org: string;
   repos: readonly RefRepo[];
   onChange: (text: string) => void;
@@ -159,7 +164,7 @@ export function CodeRefField({
             onBlur={() => setClosed(true)}
             autoComplete="off"
             spellCheck={false}
-            {...fieldError(`${id}-error`, error)}
+            {...(note ? described(`${id}-note`, fieldError(`${id}-error`, error)) : fieldError(`${id}-error`, error))}
           />
         </div>
         <Button
@@ -171,6 +176,16 @@ export function CodeRefField({
           {docsText("ui.structure.ref_remove_short")}
         </Button>
       </div>
+      {(note || action) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {note && (
+            <p id={`${id}-note`} className="m-0 text-xs text-text-muted">
+              {note}
+            </p>
+          )}
+          {action}
+        </div>
+      )}
       <ul
         id={listId}
         // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: APG combobox with a listbox popup — focus stays on the input, aria-activedescendant names the option

@@ -486,6 +486,22 @@
    }
   ]
  ],
+ "org_sources_page": [
+  [
+   "query_all",
+   "\nSELECT org, namespace, name, source_id, kind, source_kind, config_json, items_json, credential_enc, secret_enc, access, credential_mode, owner_subject, connection_id, options_json, registrant_subject, approval_enc, crawl_generation, crawl_customer_id, crawl_credential_hash, worker_subject, created_by, active, pending_delete, created_at, updated_at, version\nFROM loom.knowledge_sources FINAL\nWHERE org = {org:String} AND active\n  AND NOT match(namespace, '^(acl|crs)-[0-9a-f]{24}$') AND namespace IN {ns_list:Array(String)}\n  AND namespace NOT IN (\n      SELECT namespace FROM loom.namespaces FINAL\n      WHERE org = {org:String} AND active = false\n  )\n  AND (namespace, name) > ({after_ns:String}, {after_name:String})\nORDER BY namespace, name\nLIMIT {limit:UInt32}\n",
+   "",
+   {
+    "after_name": "",
+    "after_ns": "",
+    "limit": 5,
+    "ns_list": [
+     "team"
+    ],
+    "org": "acme"
+   }
+  ]
+ ],
  "notice_waiting_sources": [
   [
    "query_all",

@@ -37,8 +37,10 @@ _ROLE10_WRITERS = {
     "namespace.validate",
     "knowledge.synthesize",
 }
-# Ops pinned to the answer each must give here. A 409 on the code op
-# is the deployment's kill switch (code intelligence off), not a defect.
+# Ops pinned to the answer each must give here. A 409 on a code op is the deployment's kill
+# switch (code intelligence off), not a defect. With it on, code.scip_status refuses the
+# batch id the probe sends (422), and code.paths_status, asked with none, finds no
+# repository entry in the purged namespace (404).
 _FIXED = {
     "namespace.list_ontology": {200},
     "namespace.summary": {200},
@@ -46,6 +48,7 @@ _FIXED = {
     "conversation.threads": {200},
     "procedure.locate": {404},
     "code.scip_status": {422, 409},
+    "code.paths_status": {404, 409},
 }
 # Under the Lite harness, the ops that answer a documented 5xx there by design, with
 # the status and code each must answer: SQL access runs as the analyst ClickHouse

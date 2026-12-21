@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useStore } from "../../lib/state";
 import { axeViolations } from "../../test/axe";
 import { EMPTY_NAMESPACE_HEALTH } from "../../test/namespaceHealth";
+import { renderAsRoles } from "../../test/renderAsRoles";
 import { Health, OpMixPanel, WorkersPanel, colourOf, parseOpMix } from "./Health";
 
 // Health's workers section shows the freshest report per worker from either this
@@ -870,6 +871,16 @@ describe("Health tabs", () => {
   const heading = (name: string) => screen.queryByRole("heading", { name, level: 2 });
   const settle = () => new Promise((r) => setTimeout(r, 20));
   const EMPTY = { rows: [], workers: {}, ...EMPTY_NAMESPACE_HEALTH };
+  // Every read answers empty, the org-wide source list as its own shape.
+  const respondSources = () =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown) => ({
+        ok: true,
+        json: async () =>
+          String(url).endsWith("/knowledge.source.list_org") ? { sources: [], live: [], next: null } : EMPTY,
+      })),
+    );
   beforeEach(() => respond(EMPTY));
   afterEach(() => {
     cleanup(); // unmount before identity goes null under it
@@ -879,10 +890,50 @@ describe("Health tabs", () => {
     useStore.setState({ whoami: null, identity: null, myNamespaces: null });
   });
 
-  it("has two tabs, one per question", () => {
+  it("has a tab per question, and Sources for whoever administers a source", () => {
     as(["PLATFORM_ADMIN"]);
     render(<Health />);
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Is it working", "Is it good"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Is it working", "Is it good", "Sources"]);
+  });
+
+  // Fails when the Sources tab shows to a role that reads no source's health, or hides from
+  // one that administers a namespace.
+  it("shows Sources to a namespace, org or platform admin, never to a viewer or writer", async () => {
+    useStore.setState({ identity: { org: "dev", namespace: "team", agent: "loom-ui" } });
+    await renderAsRoles(
+      () => <Health />,
+      ["viewer", "writer", "admin", "org_admin", "platform_admin"],
+      (role, view) => {
+        const shown = view.queryByRole("tab", { name: "Sources" }) !== null;
+        expect([role, shown]).toEqual([role, role !== "viewer" && role !== "writer"]);
+      },
+    );
+  });
+
+  it("?tab=sources opens Sources for an org admin, and a tab picked after it rides the address", async () => {
+    as(["ORG_ADMIN"]);
+    respondSources();
+    window.history.replaceState(null, "", "/admin/health?tab=sources");
+    render(<Health />);
+    expect(tab("Sources")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("No document sources in this org.")).toBeInTheDocument();
+    expect(paths()).toContain("/v1/knowledge.source.list_org");
+    fireEvent.mouseDown(tab("Is it good"));
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("good");
+    fireEvent.mouseDown(tab("Sources"));
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("sources");
+  });
+
+  it("?tab=sources opens the home tab for a role that does not see Sources, and reads no source", async () => {
+    as(["VIEWER"]);
+    useStore.setState({ myNamespaces: [] });
+    respondSources();
+    window.history.replaceState(null, "", "/admin/health?tab=sources");
+    render(<Health />);
+    expect(tab("Is it good")).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("tab", { name: "Sources" })).toBeNull();
+    await settle();
+    expect(paths().some((u) => u.includes("knowledge.source"))).toBe(false);
   });
 
   it("shows the namespace's section to a role that cannot read it, with why, and reads nothing for it", async () => {

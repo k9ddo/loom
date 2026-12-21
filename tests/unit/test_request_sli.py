@@ -1347,7 +1347,10 @@ def test_only_answers_whole_without_the_namespace_leave_an_unverified_refusal_un
         # unless the caller named the tracker's item or the namespace, which marks.
         ("server/tracker/app/binding.py", "_gated", cond),
         ("server/tracker/app/dupcheck_fanout.py", "_may_read_tracker", cond),
-        ("server/tracker/app/dupcheck_fanout.py", "readable_tracker_namespaces", never),
+        # (the gate of each tracker Loom adds, the listing's and a parked page's records,
+        # which the page withholds and counts: `_added_gate` and the gate it returns)
+        ("server/tracker/app/dupcheck_fanout.py", "_added_gate", never),
+        ("server/tracker/app/dupcheck_fanout.py", "may_read", never),
         ("server/tracker/app/common.py", "linked_trackers", never),
         ("server/code/app/bisect_scan.py", "_linked_scan", never),
         ("server/code/app/blame.py", "_tracker_side", never),
@@ -1411,6 +1414,9 @@ def test_only_answers_whole_without_the_namespace_leave_an_unverified_refusal_un
         # A repository group is listed either way; this picks whether its maintainer
         # flag is set.
         ("server/code/app/repo_groups.py", "handle_code_repo_group_list", never),
+        # A source is listed in the org's health either way; this picks whether its
+        # retry flag is set.
+        ("server/knowledge/app/source_health.py", "_synced_page", never),
         # The code namespaces of an org a caller reads, each checked for admin without
         # the caller naming it: an unread check counts as not admin and is named in
         # `degraded` (`identity: code_reach_unverified`, no namespace).

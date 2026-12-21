@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from cryptography.exceptions import InvalidTag
 
+from server.core import key_rewrite
 from server.erasure.store import consent, steps_pg
 from server.memory.domain import content_keys
 from server.memory.domain.content_keys import SEALED, VALUE_LEN, open_row, seal_row
@@ -111,10 +112,12 @@ async def test_a_locked_read_selects_a_missing_key_again() -> None:
 
 
 class _Conn:
-    """Records the page's statements and its transaction's begin and commit."""
+    """Records the page's statements and its transaction's begin and commit; its key
+    delete deletes `keys` rows."""
 
-    def __init__(self) -> None:
+    def __init__(self, keys: int = 1) -> None:
         self.log: list[str] = []
+        self.keys = keys
 
     @contextlib.asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
@@ -122,10 +125,12 @@ class _Conn:
         yield
         self.log.append("COMMIT")
 
-    async def execute(self, sql: str, *args: Any) -> None:
+    async def execute(self, sql: str, *args: Any) -> str:
         self.log.append(sql)
         if sql == steps_pg.DELETE_CONTENT_KEYS_SQL:
             assert args == ("o", ["n"], [MEMORY_ID])
+            return f"DELETE {self.keys}"
+        return ""
 
     async def fetchval(self, sql: str, *args: Any) -> int:
         self.log.append(sql)
@@ -160,7 +165,11 @@ async def test_an_erasure_page_deletes_the_keys_in_its_transaction_after_the_row
     monkeypatch.setattr(steps_pg, "_candidates", candidates)
     monkeypatch.setattr(steps_pg, "_earlier_run", nothing)
     monkeypatch.setattr(steps_pg, "_capture_history", nothing)
-    monkeypatch.setattr(steps_pg.usage_counts, "apply", nothing)
+
+    async def usage(conn: _Conn, *_a: Any, **_k: Any) -> None:
+        conn.log.append("usage_counts.apply")
+
+    monkeypatch.setattr(steps_pg.usage_counts, "apply", usage)
     conn = _Conn()
     await steps_pg._erase_page(conn, "o", ["n"], None, 100)
     log = conn.log
@@ -170,6 +179,12 @@ async def test_an_erasure_page_deletes_the_keys_in_its_transaction_after_the_row
     shared = next(i for i, s in enumerate(log) if "DELETE FROM loom.shared_current" in s)
     assert log[0] == "BEGIN" and log[-1] == "COMMIT"
     assert max(heads, journal, shared) < keys < len(log) - 1
+    # The key delete is counted on the partition last, after the org's counter row, as a
+    # decision purge counts its own, so the purge's next call rewrites the partition.
+    assert log[-3:] == ["usage_counts.apply", key_rewrite._COUNT_DELETE, "COMMIT"]
+    none = _Conn(keys=0)
+    await steps_pg._erase_page(none, "o", ["n"], None, 100)
+    assert key_rewrite._COUNT_DELETE not in none.log
     # Only a key no head, shared head or revision of the memory in the journal still holds.
     assert "NOT EXISTS (SELECT 1 FROM loom.memory_current" in steps_pg.DELETE_CONTENT_KEYS_SQL
     assert "NOT EXISTS (SELECT 1 FROM loom.memory_journal" in steps_pg.DELETE_CONTENT_KEYS_SQL

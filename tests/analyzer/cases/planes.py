@@ -609,8 +609,8 @@ async def _session_search(ch: RecordingCH, reach: Any, scope: Any, f: bool) -> N
     # conversation.get {ref}: where the session is, then its window from either source.
     await L.session_source(ORG, [NS, "team"], "s1", ch=ch)
     writers = ["human:me@x"] if f else None
-    await L.conversation_window(ORG, NS, "t1", 1, 7, writers=writers, ch=ch)
-    await L.evidence_window(ORG, NS, "s1", 1, 7, writers=writers, ch=ch)
+    await L.conversation_window(ORG, NS, "t1", range(1, 8), writers=writers, ch=ch)
+    await L.evidence_window(ORG, NS, "s1", range(1, 8), writers=writers, ch=ch)
 
 
 async def _conversations(ch: RecordingCH, c: dict[str, Any]) -> None:
@@ -2009,6 +2009,16 @@ async def _ontology_code_refs(ch: RecordingCH, c: dict[str, Any]) -> None:
     from server.identity.store import ontology
 
     await ontology.read_live_code_refs(ORG, NS, ch=ch)
+
+
+async def _ontology_vocabulary(ch: RecordingCH, c: dict[str, Any]) -> None:
+    """The vocabulary cache's reads: whether a namespace may hold a deliverable entry, the
+    deliverable entries a build compiles, and the state of each of their code refs."""
+    from server.identity.store import ontology, ontology_refs
+
+    await ontology.any_vocabulary(ORG, NS, ch=ch)
+    await ontology.read_vocabulary(ORG, NS, chars=640, cap=5_000, ch=ch)
+    await ontology_refs.delivery_states(ORG, NS, ch=ch)
 
 
 async def _skill_fetches(ch: RecordingCH, c: dict[str, Any]) -> None:
@@ -3837,6 +3847,9 @@ def cases() -> list[Case]:
     out.append(Case("skill_fetches", "server.identity.store.skill_fetches", _skill_fetches, {}))
     out.append(
         Case("ontology_code_refs", "server.identity.store.ontology", _ontology_code_refs, {})
+    )
+    out.append(
+        Case("ontology_vocabulary", "server.identity.store.ontology", _ontology_vocabulary, {})
     )
     out.append(Case("curator_status", "server.memory.store.curator", _curator_reads, {}))
     out.append(

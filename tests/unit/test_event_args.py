@@ -454,12 +454,12 @@ def test_a_pack_result_projects_its_tokens_and_sections() -> None:
 
 def test_sections_are_packed_largest_first_and_bounded() -> None:
     """Fails when the sections are not ordered by size and then by name, or the packed
-    text of fifteen sections of five digits each passes 400 characters."""
+    text of sixteen sections of five digits each passes 400 characters."""
     from server.memory.domain.context_layout import _DEFAULT_SECTION_ORDER
     from server.observability.event_args import project_result
 
     sizes = {name: 10_000 + (n % 3) for n, name in enumerate(_DEFAULT_SECTION_ORDER)}
-    assert len(sizes) == 15
+    assert len(sizes) == 16
     packed = project_result(_pack(99_999, sizes), op_name="context.pack")["out_pack_sections"]
     assert len(packed) <= 400
     ordered = sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))

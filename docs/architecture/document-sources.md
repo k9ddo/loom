@@ -1543,6 +1543,34 @@ state no number here: `LOOM_LOAD_LEG=saturation` (50 sources of 200 documents ag
 org write bucket a hundredth of the default, beside five sources that start once the
 bucket is empty) and `LOOM_LOAD_SOURCES=5000 LOOM_LOAD_DOCUMENTS=2` on the first test.
 
+### The org-wide list
+
+`knowledge.source.list_org` answers an org or platform admin every source of the org, a
+page at a time ([every source's health](../features/knowledge.md#every-sources-health)).
+It skips the per-namespace gate, so its one guard is `authz.org_wide_admin`: a token of org
+`*` or of another org, a token with per-namespace roles and a delegated token are refused
+whatever their flat roles. The rows it may show are those of the caller's org-wide scope
+(`context.resolve_org_scope`): a restricted namespace only with a grant on it, and never a
+mirror. A synced page adds that scope's terms to the registry read, which keeps the org's
+active rows outside the reserved and inactive namespaces, after the last page's
+`(namespace, name)`, in that order. A live page keeps the org's leg states
+(`broker.leg_states`) whose namespace the scope admits and is active, one row per name: a
+registration removed and added again under its name has a leg state per source id, and its
+row sums their outcomes and shows the worse breaker. Both apply the scope on every page, so
+a cursor carries a position and no grant.
+
+The cursor is the last row's `(namespace, name)` under the server's MAC, bound to the op,
+the org and `rows` (`encode_bound_key`): one minted for another org or the other table
+answers `VALIDATION_ERROR`. A synced page reads the sync states and the budgets of its own
+rows once each, with its admin checks, and judges each row's state and bound by the rule a
+read's coverage and the catalogue card use (`sync_health.health_rows`). A row of a
+namespace the caller administers also shows its budget, as `knowledge.source.list` shows
+it to that admin: its rate (`sync_health.rate_view`, so every surface names the same pause
+instant), and a `paused` state while that pause runs, which coverage and the card do not
+read. A failed budget read answers null rates, with a `degraded` note when a row of the
+page would have shown one; a failed live read answers no live rows, with a note. A failed
+state read fails the call.
+
 ## Items and links
 
 A source's items are its things to read, of mixed types:

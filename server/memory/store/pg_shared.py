@@ -45,13 +45,14 @@ from server.core.error_summary import error_summary
 from server.core.errors import ValidationError
 from server.core.repo_base import _CHClient
 from server.core.schema import table_rebuild
-from server.memory.domain.content_keys import SEALED, VALUE_LEN, key_sql, open_row
+from server.memory.domain.content_keys import SEALED, VALUE_LEN, key_sql, open_row, seal_row
 from server.memory.domain.definitions import DEFINITION_KEY_PREFIX
 from server.memory.domain.excerpt import build_excerpt
 from server.memory.domain.memory_types import DEFINITION, is_searchable_type
 from server.memory.domain.promotion_source import parse_promotion_source
 from server.memory.domain.redaction_lineage import REDACTED_VALUE
 from server.memory.domain.search_types import SHARED_AGENT
+from server.memory.store import pg_content_keys
 from server.memory.store.pg_memory import bfloat16_floats
 from server.memory.store.rows import (
     EMBEDDING_PERSISTED_COLS,
@@ -473,8 +474,10 @@ async def commit(
     become `row`'s `promoted_from` entries with their memory ids from `sources`, a demote's
     governance record is written (`governance_journal.commit_pending`), and the version's
     `shared.publish` job is enqueued, held by the caller for `lease_s`
-    (`jobs.enqueue_held`), which sends it after the commit."""
+    (`jobs.enqueue_held`), which sends it after the commit. The head's row is stored sealed
+    under the content key of its memory id, which Postgres makes once the head is locked."""
     org, namespace, key = str(row["org"]), str(row["namespace"]), str(row["memory_key"])
+    content_key = await pg_content_keys.keys_for(conn, [(org, namespace, head.memory_id)])
     await conn.execute(
         _SET_HEAD,
         org,
@@ -482,7 +485,7 @@ async def commit(
         key,
         int(row["version"]),
         content_sha256,
-        encode_row(row),
+        seal_row(encode_row(row), content_key[(org, namespace, head.memory_id)]),
         actor,
         source_class,
     )

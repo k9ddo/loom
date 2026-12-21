@@ -131,6 +131,14 @@ describe("navigationHref keeps only the query keys the target view owns", () => 
     expect(navigationHref("memories")).toBe("/memories");
   });
 
+  // Fails when a worklist link to a possibly stale term loses its filter or term as the
+  // page boots, or the term rides into another page's address.
+  it("Settings keeps the vocabulary's filter and the term a link opens at", () => {
+    setLocation("/settings?tab=structure&filter=stale&term=entity_type%2FCustomer&seed=alpha");
+    expect(navigationHref("setup")).toBe("/settings?tab=structure&filter=stale&term=entity_type%2FCustomer");
+    expect(navigationHref("memories")).toBe("/memories");
+  });
+
   // Fails when a reload of the Schema checks tab loses the states it is filtered to (boot
   // rebuilds the address from the view's own keys), a link to the filtered tab drops them,
   // or they ride into another page's address.

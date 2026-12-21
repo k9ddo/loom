@@ -518,8 +518,7 @@ async def _page(q: SessionQuery, reach: Reach, ranked: list[SessionHit]) -> list
     numbered = await _numbered(
         q.org, ranked[:size] if q.thread_id else cap_per_session(ranked, size)
     )
-    words = bm25.query_tokens(q.query, min_len=bm25.MIN_TERM_LEN)[: bm25_app.MAX_STAT_TOKENS]
-    needles = [q.phrase or "", *words]
+    needles = excerpt_needles(q.query, q.phrase)
     chars = settings.conversation_search_excerpt_chars
     # Both read whole turns, which can be long: off the event loop.
     kept = await asyncio.to_thread(_finish, numbered, needles, q.top_k, chars)
@@ -585,6 +584,13 @@ async def _numbered(org: str, hits: list[SessionHit]) -> list[SessionHit]:
             replace(h, turn=int(row["n"]), content=str(row["turn_text"]), content_hash=content_hash)
         )
     return out
+
+
+def excerpt_needles(query: str, phrase: str | None) -> list[str]:
+    """What a hit's excerpt is centred on (`excerpt`): `phrase`, then the words of
+    `query` in query order."""
+    words = bm25.query_tokens(query, min_len=bm25.MIN_TERM_LEN)[: bm25_app.MAX_STAT_TOKENS]
+    return [phrase or "", *words]
 
 
 def _finish(hits: list[SessionHit], needles: list[str], top_k: int, chars: int) -> list[SessionHit]:

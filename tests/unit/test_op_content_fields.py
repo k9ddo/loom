@@ -89,6 +89,8 @@ CODE_NO_CONTENT: Mapping[str, str] = {
     "code.coverage.unwatch": "answers the commit and the inbox no longer watched",
     "code.hook_events": "answers how many hook events were recorded or dropped",
     "code.outcome": "answers whether the outcome was recorded",
+    "code.paths_ingest": "answers the shipment batch's progress",
+    "code.paths_status": "answers the shipment batch's state, the entry's shape and its stamps",
     "code.refresh": "answers the head commit before and after",
     "code.reindex": "answers the head commit before and after",
     "code.repo.add": "answers the repository's names, remote and index stage",

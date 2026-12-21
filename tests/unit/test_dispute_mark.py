@@ -546,7 +546,7 @@ async def test_a_later_page_marks_a_disputed_definition_and_parks_no_detail(
     _put(namespace, (A, THIRTY), (B, NINETY))
     [tail] = await _attach(_hit(A), snapshot_only=True)
     assert namespace["order"] == [], "the tail of a page is parked unmarked"
-    stored = search_pages._parked(tail)
+    stored = search_pages.parked_row(tail)
     assert "use_guidance" not in stored and "definition_dispute" not in json.dumps(stored)
     page = search_pages.unparked(stored)
     assert page is not None

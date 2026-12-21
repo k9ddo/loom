@@ -8,9 +8,10 @@ keeps its place. A pass takes the steps in order:
    at its end the deletion's governance record is written (`governance_journal`).
 3. Postgres, a cell only: each worker account's token deleted at its source worker, the
    batch tables in key order, then the org's audit outbox.
-4. ClickHouse: what no `org` column reaches, then one delete a table for every org due.
-   While a `loom authority migrate` pre-copy exists, the org's rows are then deleted from
-   its Postgres too.
+4. Under the Postgres authority the rewrite of the org's content key partition; ClickHouse:
+   what no `org` column reaches, then one delete a table for every org due. While a
+   `loom authority migrate` pre-copy exists, the org's rows are then deleted from its
+   Postgres too.
 5. Count what is left, in the pre-copy too; rows found, or a failed step, send the org round
    again, ROUNDS times.
 6. Close: the router, or the deployment's directory, moves the org to `deleted`.
@@ -29,6 +30,7 @@ from server.core import (
     authority_copy,
     election_fence,
     governance_journal,
+    key_rewrite,
     object_store,
     org_admins,
     org_registry,
@@ -281,6 +283,10 @@ async def _erase_one(record: Deletion) -> bool:
         return False
     if record.final_sums is None:
         record.final_sums = await store.meter_totals(org)
+    if pg.enabled():
+        # The org's content keys went in its batches: a rewrite of their partition that
+        # starts now holds none of them.
+        await key_rewrite.rewrite(org)
     await drop_instance_transfers(org, org)
     await org_scope.delete_objects(org)
     names = await store.org_namespaces(org)

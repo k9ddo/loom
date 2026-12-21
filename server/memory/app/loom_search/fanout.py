@@ -35,6 +35,7 @@ from server.core.read_envelope import (
     Applied,
     Coverage,
     CoverageNotes,
+    Cut,
     LegCoverage,
     LegState,
     NextCall,
@@ -47,6 +48,7 @@ from server.core.read_envelope import (
 from server.identity.app.request_scope import request_scope
 from server.knowledge.api.models_docset import LiteralOutcome, LiteralPass
 from server.knowledge.app import (
+    catalog_section,
     coverage_sources,
     coverage_tally,
     live_search,
@@ -63,6 +65,7 @@ from server.memory.api.models_loom_search import (
     DecisionQuoteHit,
     LiveSearchHit,
     LiveSearchResults,
+    SearchInput,
 )
 from server.memory.api.models_search import MemorySearchInput, _MemorySearchHit
 from server.memory.app.agent_rules import request_rule_agent, served_hits
@@ -553,18 +556,25 @@ def _memory_input(plan: SearchPlan) -> MemorySearchInput:
     return asked
 
 
+def conversation_words(input: SearchInput) -> tuple[str, str | None]:
+    """The query and the phrase the conversation section of `input` searches with: the
+    literal alone when it names one, since with the question's words session search would
+    also want one of them in each turn, and a turn holding only the literal would be
+    lost."""
+    literal = input.contains
+    return ("" if literal is not None else input.query), literal
+
+
 def _conversation_input(plan: SearchPlan) -> ConversationSearchInput:
     from server.knowledge.api.models_conversations import ConversationSearchInput
 
-    literal = plan.input.contains
+    query, phrase = conversation_words(plan.input)
     return ConversationSearchInput(
         org=plan.org,
         namespace=plan.namespace,
         agent="*",
-        # The literal alone: with the question's words, session search would also want one
-        # of them in each turn, and a turn holding only the literal would be lost.
-        query="" if literal is not None else plan.query,
-        phrase=literal,
+        query=query,
+        phrase=phrase,
         search_mode="lexical" if _exact_text(plan) else "hybrid",
         top_k=plan.top_k,
         namespace_scope=plan.namespace_scope,
@@ -842,6 +852,7 @@ for _section in (
     _ProfileSection(),
     _ConversationsSection(),
     _TrackerSection(),
+    catalog_section.CatalogSection(),
     _LiveSection(),
 ):
     register_section(_section)
@@ -982,7 +993,25 @@ def _served_memory(
         if (quote := decision_quote(m._quote)) is not None:
             d["quote"] = quote.model_dump()
     moved = frozenset(i for i, (_, m) in models.items() if code_change.moved_for_stale_code(m))
-    return drop_flagged_hits(dumped), models, found._settled_input, moved
+    section = memory_section(dumped, plan.query, plan.namespace)
+    return drop_flagged_hits(section), models, found._settled_input, moved
+
+
+def memory_section(dumped: dict[str, Any], query: str, namespace: str) -> dict[str, Any]:
+    """A dumped `memory.search` answer as the memory section of a `search.query` answer
+    to `query` in `namespace`: its `next_page` handle as the section's `cut`, whose `next`
+    reads the memory leg's next page; no `cut` when it has none."""
+    out = dict(dumped)
+    if next_page := out.pop("next_page", ""):
+        arguments = {
+            "page": next_page,
+            "query": query,
+            "namespace": namespace,
+            "sections": ["memory"],
+        }
+        cut = Cut(reason="limit", next=NextCall(op="search.query", arguments=arguments))
+        out["cut"] = cut.model_dump(exclude_none=True)
+    return out
 
 
 def decision_quote(t: TrustFields | None) -> DecisionQuoteHit | None:
@@ -1009,13 +1038,18 @@ def decision_quote(t: TrustFields | None) -> DecisionQuoteHit | None:
 def _serve_the_others(
     plan: SearchPlan, results: dict[str, SectionResult], payload: dict[str, Any]
 ) -> None:
-    """The knowledge, profile, conversations and live sections of `payload`."""
+    """The knowledge, profile, conversations, catalog and live sections of `payload`. The
+    catalog section is absent when the plan left it out."""
     for name in ("knowledge", "profile", "conversations"):
         section = results.get(name)
         if section is not None and section.leg.state in SERVED_STATES:
             payload[name] = section.value
         else:
             payload[name] = _unserved(plan, section)
+    catalog = results.get(catalog_section.SECTION)
+    if catalog is not None:
+        served = catalog.leg.state in SERVED_STATES
+        payload[catalog_section.SECTION] = catalog.value if served else _unserved(plan, catalog)
     live = results.get("live")
     if live is not None and live.leg.state in SERVED_STATES:
         payload[SERVED_LIVE_LEGS] = live.live_legs

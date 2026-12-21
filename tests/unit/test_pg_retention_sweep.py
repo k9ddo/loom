@@ -12,7 +12,7 @@ import asyncio
 import functools
 import json
 import pathlib
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -76,12 +76,6 @@ def wall(monkeypatch: pytest.MonkeyPatch) -> ManualClock:
     for store in ("_sweep_backlogs", "_sweep_rescans", "_tables", "_database", "_stats_reads"):
         monkeypatch.setattr(pg_pipeline, store, {})
     return wall
-
-
-@pytest.fixture(autouse=True)
-def _no_pass() -> Iterator[None]:
-    yield
-    pass_context.clear()
 
 
 def _pass(cursor: str = "") -> pass_context.PassContext:

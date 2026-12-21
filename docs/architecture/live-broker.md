@@ -181,7 +181,57 @@ handler returns; the reply the transport then serializes from them is not counte
 it ends, and each leg that answers with its rows then counts their bytes under its own
 lease, past the bound, since the rows exist. A call that finds the bound held reads
 `skipped: budget` when it kept no row, and `cut_off: bytes` with the rows it kept
-otherwise.
+otherwise. A page read of a [handle](#reply-shares-and-handles) lists the window's
+pages without their rows, reserves each page's bytes under its request's lease, and then
+reads the rows of only the pages granted: a window the bound cuts short answers the rows
+granted with `cut.reason: cap` and the next offset, and one it grants no page of answers
+`skipped: budget`.
+
+## Reply shares and handles
+
+`live.query` fits its calls to the reply budget once every call has answered
+(`server/live/app/query.py`). The builder measures each row as it decodes it, so a
+call's need is a prefix sum over its rows in its format. The reply with no rows is
+measured once, with each call that can store its rows answered as a cut whose handle and
+`next` are at least as long as any it is given, so the cuts never take the budget past
+its end; a call that answers whole leaves that room unused. `fairshare.allocate` shares
+what the measure leaves by water-filling: from the smallest need up, each call takes the
+lower of its need and an equal part of what is left. A call over its share keeps the
+whole rows its share covers, found by bisection on the prefix sums. The filled reply is
+then measured with `units.reply_chars`, which equals MCP's measure and bounds HTTP's,
+with the clamp entry and `degraded` notes the transport adds; what it is over is taken
+from the largest previews, a whole row at a time, at most three times before every
+preview is emptied. A routed call arrives fitted to its own share and is never cut.
+
+A cut call's rows go to `loom.live_handles` (`server/live/app/handles.py`), all of them,
+the preview's too, so a handle pages the whole result in order. The rows are split into
+pages of at most 1 MiB, one ClickHouse row per page, numbered across the handle, with
+the call that made it on page 0 only. Every row carries the identity tuple, the writer's
+`actor`, `source_class` and the caller's principal; a read answers only for the same
+principal, and re-checks on every read that the caller still reads the namespace and,
+for an operation with an audience, still holds it, so a caller who lost a grant stops
+paging before the handle expires. An unknown id and another caller's answer alike. A
+reach check that cannot be made answers `OVERLOADED` with a 5 s wait.
+
+The id is `lh_<expiry in base 36>_<32 random hex>`, so an expired id is recognised
+without a read and answers alike whether or not its rows exist; only the caller that made
+it, still admitted, gets the call that makes the result again, from page 0, read up to
+900 s past the expiry, the margin the table's TTL keeps. Every page read filters
+`expires_at > now64(3)`, lists page 0 for its header beside the window's pages, and reads
+rows only of the window's pages, with sequential consistency: a `next` often reaches
+another replica than the one that took the insert of its pages. TTL drops a part whole
+once every row in it is 900 s past its expiry; a partition holds one hour of expiries and
+takes such a drop at most every 900 s (the table's `merge_with_ttl_timeout`, 4 hours by
+default), so a row is gone within 75 minutes of that.
+
+A read the byte bound stopped stores a handle with `rows_total_at_least`, and the last
+page of it answers `truncated` with no `cut`. The rows of each organization's unexpired
+handles are bounded by `live_handle_max_bytes_per_org`. The cut calls of a request are
+stored in one insert, after one read of the org's bytes that then counts each call stored
+before the next, and a call that a later trim cuts is stored in one more; a call past
+the bound, and every call before every replica runs the table's migration, is not
+stored and answers no `next`. A failed store drops the `next` and records a
+degradation, never the reply.
 
 ## Shared calls
 
@@ -684,6 +734,8 @@ and sets the gauge `loom.live.registrations_unsafe` on the workers-lease holder,
 `LoomRemoteRegistrationUnsafe` reads
 ([alerts](../operations/alerts.md#loomremoteregistrationunsafe)); a process that loses the
 lease sets it to 0, since a gauge keeps exporting its last value.
+`loom.live.handle_refusals` {`reason`: `org_bytes`, `fleet`} counts the cut calls whose
+rows were not stored as a handle.
 
 ## Rolling upgrades
 
@@ -718,3 +770,15 @@ more audit subject field. Ad hoc SQL adds no column: an earlier build refuses a 
 `source` and `sql` with 422, names `live.source.add`'s `ad_hoc_sql` in `ignored_args` and
 keeps the stored switch on its re-add, so turn a source's switch on once every replica
 runs this build.
+
+`loom.live_handles` is written only once every replica runs its migration
+(`machines.fleet_at_cached`), so until then a cut call answers its preview and `cut`
+with no `next`, and an earlier build's namespace or user erasure, which does not know
+the table, meets no row during a roll forward. A build before the request fields serves a
+request's `handle_ttl_s` as an unknown field, named in `ignored_args`, and refuses a page
+read for the `calls` it does not send; a call's `max_rows` or `format` it refuses as an
+unknown key. After a rollback the pages this build stored stay until their TTL drops
+them, within 75 minutes of `live_handle_ttl_s` and the 900 s margin passing, and an
+erasure the earlier build completes meanwhile leaves them: request it again once this
+build serves alone ([rolling upgrades](rolling-upgrades.md#the-rules), rule 591, and the
+[rollback note](../operations/upgrades.md#rollback)).

@@ -577,9 +577,10 @@ ranked list: when `top_k` ends before it, the first page serves the key's better
 rows and the newest is on a later page. Only rows in the search's pool are dated, so a
 newer row that no leg retrieved takes no place, and a row the entity and date anchor
 pool added carries no `created_at`: without the other two dates it counts as undated.
-The key's other rows are on later pages. With `paging=true` (the
-`loom_search` tool always asks), a larger pool is parked and `next_page` returns a
-handle to pass as `page=`. A page serves its rows in their parked rank order and applies
+The key's other rows are on later pages. With `paging=true`, a larger pool is parked and
+`next_page` returns a handle to pass as `page=`. The `loom_search` tool always asks, and
+names the memory leg's next page in `memory.cut.next`, the call to send as it is. A page
+serves its rows in their parked rank order and applies
 the `full`, `excerpt` or `none` bodies and the `short_summaries` of the call that reads
 it; under `unit` and `source` it expands only governed definitions. Every page of a
 search made with `reviewed_only` checks its rows again, whether or not the page call

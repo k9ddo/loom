@@ -49,13 +49,17 @@ class _TrackerIdentity(BaseModel):
     namespace: str
 
 
+# The numbers one `tracker.item` call reads.
+ITEM_NUMBERS_MAX = 10  # not a setting: the wire contract's bound
+
+
 class TrackerItemInput(_TrackerIdentity, ReplyChars):
     """The tracker record of up to ten issue / PR numbers: component, severity,
     bisect verdict and branches still affected, test presence, CI result,
     reviewers, backport lineage, and the fixes / backports / caused_by graph."""
 
     # Issue or PR numbers to read (1–10); duplicates fold and numbers <= 0 are dropped.
-    numbers: list[int] = Field(min_length=1, max_length=10)
+    numbers: list[int] = Field(min_length=1, max_length=ITEM_NUMBERS_MAX)
 
 
 class TrackerItemOutput(BaseModel):

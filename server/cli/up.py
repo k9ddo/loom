@@ -167,10 +167,14 @@ def stack_mode(env: dict[str, str]) -> str:
     explicit = env.get("LOOM_IDENTITY_PROVIDER", "").strip()
     if explicit in ("single-user", "trust-network", "gateway"):
         return explicit
-    auth_required = env.get("LOOM_AUTH_REQUIRED", "false").strip().lower()
-    if auth_required in ("", "0", "false", "no", "off"):
-        return "single-user"
-    return "trust-network"
+    return "single-user" if _auth_off(env) else "trust-network"
+
+
+def _auth_off(env: dict[str, str]) -> bool:
+    """Whether this `.env` turns auth off: the dashboard then shows no sign-in, under
+    any identity provider. Unset or empty is on, as the dev compose file's
+    `${LOOM_AUTH_REQUIRED:-true}` and the setting's default read it."""
+    return env.get("LOOM_AUTH_REQUIRED", "").strip().lower() in ("0", "false", "no", "off")
 
 
 # ---- 2. docker compose -------------------------------------------------------
@@ -496,21 +500,28 @@ def print_connect(
     token: str,
     build_commit: str,
     filled: str,
+    auth_off: bool = False,
 ) -> None:
     """The "how to connect" block: dashboard, first write (curl + SDK), and
     the Claude Code MCP line. Single-user prints tokenless snippets; auth-on
     prints the minted token first and threads it through every snippet.
-    `filled`: the org/namespace a single-user server gives a call that names none."""
+    `filled`: the org/namespace a single-user server gives a call that names none.
+    `auth_off`: another provider with auth off, whose dashboard has no sign-in."""
     dashboard = f"{base_url}/"
     print(f"\n✓ Loom is up at {base_url} (build {build_commit}, {mode} mode)")
     if mode == "single-user":
         print(
-            "  No login and no token: a memory or search call that names no namespace "
-            f"uses {filled}."
+            "  No login and no token: a call such as memory.set or memory.search that names "
+            f"no namespace uses {filled}."
         )
         print("  Never expose single-user mode to a network — it is a laptop mode.")
     else:
-        print(f"  Minted a writer token for {org}/{namespace}; sign-up also works at {dashboard}.")
+        also = (
+            "the dashboard opens without sign-in"
+            if auth_off
+            else f"sign-up also works at {dashboard}"
+        )
+        print(f"  Minted a writer token for {org}/{namespace}; {also}.")
     print(f"\n  Dashboard:  {dashboard}")
     print(f"  Health:     {base_url}/v1/health")
     if token:
@@ -635,7 +646,8 @@ def _resolve_identity(args: argparse.Namespace, env: dict[str, str]) -> tuple[st
 
 def _server_scope(env: dict[str, str]) -> tuple[str, str]:
     """The org and namespace the server gives a call without a token that names none,
-    from the .env it starts with: --org and --namespace change only the snippets."""
+    from the .env it starts with: --org and --namespace change what `loom up` prints
+    and mints, never this."""
     org = env.get("LOOM_SELF_SIGNUP_ORG", "").strip() or "dev"
     return org, env.get("LOOM_DEFAULT_NAMESPACE", "").strip() or "local"
 
@@ -721,6 +733,7 @@ def _cmd_up(args: argparse.Namespace) -> int:
         token=token,
         build_commit=build_commit,
         filled="/".join(_server_scope(env)),
+        auth_off=_auth_off(env),
     )
     if args.open:
         import webbrowser

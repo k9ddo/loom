@@ -404,7 +404,9 @@ result limit is refused as `too_complex`.
   remove a source with `loom call live.source.remove`. Not served over MCP: a person
   removes a live source.
 - `live.source.list` ([reference](../reference/operations/live.md#livesourcelist)): list
-  the namespace's sources with `loom call live.source.list`, or over MCP through `loom_op`.
+  the namespace's sources with `loom call live.source.list`, or over MCP through `loom_op`;
+  in the dashboard, Health → Sources reads it for each namespace a namespace admin
+  administers.
   A namespace admin also sees each source's connection details and checks.
 - `live.source.check` ([reference](../reference/operations/live.md#livesourcecheck)): run a
   source's checklist again now with `loom call live.source.check`, or over MCP through

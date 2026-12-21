@@ -389,6 +389,7 @@ List namespaces the current token can read and its highest role in each.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 
 | Output field | Type | Meaning |
@@ -452,6 +453,7 @@ List the ontology terms (entity and relation kinds) registered for a namespace, 
 | `entries` | `list[_OntologyEntry]` | The matching entries, ordered by kind, then name. |
 | `org` | `str` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | The namespace the op reads or writes. |
+| `delivery` | `VocabularyDelivery \| None` | Whether agents are told this namespace's entries, once per answer; null under a `kind`, a `status` other than accepted, or `origin` seed, which read only some of them. |
 
 ## `namespace.mark_seen`
 
@@ -571,8 +573,8 @@ Register an entity type or relation verb for a namespace.
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `kind` | `Literal['entity_type', 'relation_verb', 'attribute']` | required | `entity_type`, `relation_verb` or `attribute` (a memory-key attribute). |
 | `name` | `str` | required | The name the extractor should prefer; registering it again replaces the entry. |
-| `description` | `str` | `''` | Free text on what the name means, at most 4000 characters (a stored description is accepted back unchanged whatever its length); the extraction prompt shows an accepted entity type's first 160 characters. |
-| `usage_notes` | `str \| None` | `None` | Operational facts about the term: units, canonical filters, the other sense of the word. |
+| `description` | `str` | `''` | Free text on what the name means, at most 4000 characters (a stored description is accepted back unchanged whatever its length); the extraction prompt shows an accepted entity type's first 160 characters, and agents its first 160 when the… |
+| `usage_notes` | `str \| None` | `None` | Operational facts agents are told in full with the entry: units, canonical filters, the other sense of the word. |
 | `code_refs` | `list[str] \| None` | `None` | Up to 8 refs to the code that implements the term, each '<repo>:<path>#<Symbol>' (repo optional when the namespace has one repository; symbol optional). |
 | `transitive` | `bool \| None` | `None` | relation_verb only: A r B and B r C imply A r C. |
 | `status` | `Literal['accepted', 'pending', 'tombstoned']` | `'accepted'` | `accepted` names are read by the extractor; `pending` ones are on file only; `tombstoned` retires a name. |
@@ -744,6 +746,38 @@ The de-facto taxonomy of a namespace — tags + entities across its memories.
 | `memory_types` | `list[_TaxonomyEntry]` | memory_types present in the namespace, with counts. |
 | `communities` | `list[_TaxonomyCommunity]` | Topic clusters from the entity graph, largest first; [] until the entity_communities worker has run. |
 | `communities_computed_at` | `str` | When the returned communities were computed; empty when none were returned. |
+
+## `namespace.try_ontology`
+
+Show which team vocabulary terms a prompt, or a read of a file, would give an agent, with the exact text, as the coding-agent plugins and context.pack deliver them.
+
+`POST /v1/namespace.try_ontology` · MCP `loom_namespace_try_ontology` · role `viewer` · read · not listed under the MCP `all` toolset · experimental
+
+| Input field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
+| `org` | `str` | required | The tenant (first element of the identity tuple). |
+| `namespace` | `str` | required | The namespace the op reads or writes. |
+| `prompt` | `str` | `''` | The prompt to try, at most 2000 characters. |
+| `file_path` | `str` | `''` | A repository-relative path an agent reads; empty for none. |
+| `repo` | `str` | `''` | The repository of file_path, any form --repo takes; empty: the namespace's one repository you can read. |
+| `seen` | `list[str]` | *(computed)* | Entry ids ('<kind>/<name>') already delivered in this session, left out of both blocks, at most 200. |
+| `entry` | `TryEntry \| None` | `None` | An entry as an edit would leave it, rendered without saving anything: its line, its per-file line and their tokens. |
+
+| Output field | Type | Meaning |
+| --- | --- | --- |
+| `matched` | `list[_TriedEntry]` | The prompt's delivery: the terms the prompt hook gives the agent, within budget_tokens. |
+| `skipped` | `list[_SkippedEntry]` | Terms the prompt names that are not delivered, with the reason. |
+| `text` | `str` | The exact block an agent would read after the prompt, "" for none. |
+| `tokens` | `int` |  |
+| `file_matched` | `list[_TriedEntry]` | With file_path: what the agent then gets when it opens that file, apart from the prompt's block: the terms whose code refs point at it (at most 3), less the ones the prompt's block delivered, each line without its Code part; the exact… |
+| `file_text` | `str` |  |
+| `file_tokens` | `int` |  |
+| `enabled` | `bool` | False when delivery is off on this server (vocabulary_section_tokens is 0). |
+| `entries` | `int` | How many entries this namespace delivers (accepted, with notes or refs, up to vocabulary_entries_max); 0 when none. |
+| `capped` | `int` | Deliverable entries past vocabulary_entries_max, which agents are not told. |
+| `budget_tokens` | `int` | The tokens a prompt's block may use, label and lead included. |
+| `preview` | `TryPreview \| None` | With `entry`: what an agent would read for it; null otherwise. |
 
 ## `namespace.tune`
 

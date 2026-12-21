@@ -594,7 +594,7 @@ async def test_a_parked_governed_hit_stays_governed_and_reads_no_tags(
     _, tail = term_leg.merge(
         [_hit("a", 0.5)], [_governed("definition/x"), _governed("definition/y")], [], "n", 1
     )
-    page = [search_pages.unparked(search_pages._parked(h)) for h in tail]
+    page = [search_pages.unparked(search_pages.parked_row(h)) for h in tail]
     assert [(h.memory_key, h.governed) for h in page if h] == [
         ("definition/y", True),
         ("a", None),

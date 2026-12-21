@@ -1,7 +1,8 @@
-"""A later page that is unknown or expired answers no hits with `page_expired` and runs no
-search: `search.query` reads the page before any section, and its memory section serves
-the page so read without reading it again; `knowledge.search` parks no page, so it answers
-so to every handle."""
+"""A later page that is unknown, expired or of a version no reader serves answers no hits
+with `page_expired` and runs no search: `search.query` reads the page before any section
+and dispatches on its version. A memory leg's page runs the search, whose memory section
+serves the page so read without reading it again; a page of the hits a reply budget cut
+runs no section. `knowledge.search` serves only the latter."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from server.knowledge.app import knowledge_search
 from server.memory.api.models_loom_search import SearchInput
 from server.memory.api.models_search import MemorySearchInput
 from server.memory.app import search_pages
-from server.memory.app.loom_search import fanout, handler
+from server.memory.app.loom_search import fanout, handler, parked
 from server.memory.app.search import output
 from server.memory.app.search.output import page_expired_output
 
@@ -38,42 +39,47 @@ def legs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
         raise _Ran
 
     monkeypatch.setattr(handler, "build_plan", plan)
-    monkeypatch.setattr(handler, "get_client", lambda: "ch")
     return ran
 
 
 def _parked(found: Any):
-    async def read(ch: Any, org: str, namespace: str, handle: str) -> Any:
+    async def read(op: str, org: str, namespace: str, handle: str) -> Any:
+        assert op in ("search.query", "knowledge.search")
         assert (org, namespace, handle) == ("acme", "team", HANDLE)
         return found
 
     return read
 
 
+@pytest.mark.parametrize("found", [None, ("page/x", 10, {"v": 9, "hits": []})])
 async def test_an_expired_page_runs_no_section(
-    monkeypatch: pytest.MonkeyPatch, legs: list[tuple[str, Any]]
+    monkeypatch: pytest.MonkeyPatch, legs: list[tuple[str, Any]], found: Any
 ) -> None:
-    monkeypatch.setattr(handler, "read_parked", _parked(None))
+    """No page, or one of a version no reader of this build serves."""
+    monkeypatch.setattr(parked, "read_page", _parked(found))
     out = await handler.handle_search(
         SearchInput(org="acme", namespace="team", query="policy", page=HANDLE)
     )
     assert legs == []
     body = out.model_dump(mode="json")
+    assert body["abstain_code"] == "page_expired"
     # The memory section is the memory leg's own answer to an expired page.
-    assert body["memory"] == page_expired_output().model_dump(mode="json")
+    expired = page_expired_output().model_dump(mode="json")
+    assert expired.pop("next_page") == ""
+    assert body["memory"] == expired
     assert body["memory"]["results"] == [] and body["memory"]["abstain"] is True
     assert body["memory"]["abstain_code"] == "page_expired"
     assert body["memory"]["abstain_reason"] == search_pages.PAGE_EXPIRED_REASON
     assert body["knowledge"] == {} and body["conversations"] == {} and body["profile"] == {}
-    assert out.coverage is not None
-    assert [(leg.leg, leg.state) for leg in out.coverage.legs] == [("memory", "searched")]
+    assert out.coverage is not None and out.coverage.complete is False
+    assert [(leg.leg, leg.state) for leg in out.coverage.legs] == [("memory", "not_found")]
 
 
 async def test_a_live_page_runs_the_search_with_the_page_it_read(
     monkeypatch: pytest.MonkeyPatch, legs: list[tuple[str, Any]]
 ) -> None:
-    page = ("page/x", 10, {"hits": []})
-    monkeypatch.setattr(handler, "read_parked", _parked(page))
+    page = ("page/x", 10, {"v": search_pages.PAGE_VERSION, "hits": []})
+    monkeypatch.setattr(parked, "read_page", _parked(page))
     with pytest.raises(_Ran):
         await handler.handle_search(
             SearchInput(org="acme", namespace="team", query="policy", page=HANDLE)
@@ -117,26 +123,56 @@ async def test_a_first_page_reads_no_parked_page(
     async def unread(*_: Any) -> Any:
         raise AssertionError("a first page reads no parked page")
 
-    monkeypatch.setattr(handler, "read_parked", unread)
+    monkeypatch.setattr(parked, "read_page", unread)
     with pytest.raises(_Ran):
         await handler.handle_search(SearchInput(org="acme", namespace="team", query="policy"))
     assert legs == [("", None)]
 
 
-@pytest.mark.parametrize("handle", ["page/x@1", HANDLE, "anything"])
-async def test_knowledge_search_answers_every_page_expired(
-    monkeypatch: pytest.MonkeyPatch, handle: str
+async def test_a_page_of_cut_hits_runs_no_section(
+    monkeypatch: pytest.MonkeyPatch, legs: list[tuple[str, Any]]
+) -> None:
+    page = ("page/x", 3, {"v": parked.PAGE_VERSION_REFS, "refs": []})
+    served: list[Any] = []
+
+    async def serve(input: SearchInput, found: Any) -> Any:
+        served.append(found)
+        return None  # parked for another principal
+
+    monkeypatch.setattr(parked, "read_page", _parked(page))
+    monkeypatch.setattr(parked, "search_query_page", serve)
+    out = await handler.handle_search(
+        SearchInput(org="acme", namespace="team", query="policy", page=HANDLE)
+    )
+    assert legs == [] and served == [page]
+    assert out.abstain_code == "page_expired"
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        None,
+        # A memory leg's page, which no knowledge search serves.
+        ("page/x", 1, {"v": search_pages.PAGE_VERSION, "hits": []}),
+        # A page of another op's cut.
+        ("page/x", 1, {"v": parked.PAGE_VERSION_REFS, "op": "search.query", "refs": []}),
+    ],
+)
+async def test_knowledge_search_answers_a_page_it_does_not_serve_expired(
+    monkeypatch: pytest.MonkeyPatch, found: Any
 ) -> None:
     async def searched(*_: Any) -> Any:
         raise AssertionError("a page runs no search")
 
     monkeypatch.setattr(knowledge_search, "_knowledge_search", searched)
+    monkeypatch.setattr(parked, "read_page", _parked(found))
     out = await knowledge_search.handle_knowledge_search(
-        KnowledgeSearchInput(org="acme", namespace="team", query="policy", page=handle)
+        KnowledgeSearchInput(org="acme", namespace="team", query="policy", page=HANDLE)
     )
     assert out.results == [] and out.abstain_code == "page_expired"
     assert out.model_dump(mode="json")["abstain_code"] == "page_expired"
-    assert out.coverage is not None and out.coverage.legs[0].hits == 0
+    assert out.coverage is not None and out.coverage.complete is False
+    assert out.coverage.legs[0].hits == 0
 
 
 def test_an_answer_with_no_page_carries_no_abstain_code() -> None:

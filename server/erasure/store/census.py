@@ -41,6 +41,7 @@ from server.erasure.store.predicates import (
     DOCUMENT_PERSON,
     DRAFT_PERSON,
     EDGE_NS_EQ,
+    HANDLE_CALLER_UP_TO,
     HOOK_CALLER_UP_TO,
     JOB_PERSON,
     LABEL_ACTOR,
@@ -213,6 +214,8 @@ CODE_INDEX_TABLES: tuple[str, ...] = (
     "loom.code_files",
     "loom.code_gh_items",
     "loom.code_index_state",
+    "loom.code_paths_batches",
+    "loom.code_paths_parts",
     "loom.code_pr_decision_reads",
     "loom.code_pr_history",
     "loom.code_pr_reviews",
@@ -610,6 +613,10 @@ _CENSUS: tuple[Substrate, ...] = (
     # under its mirror's name with the access lists its copies carry: derived, rebuilt by
     # the next refresh from the copies a person erasure rewrote, and gone after 7 days.
     Substrate("loom.knowledge_source_stats", None, "knowledge_source_stats.delete", None),
+    # The catalogue index: each card's line (its configured name and admin text, an item's
+    # name of a source shown to the whole namespace) and its vector, and tombstones.
+    # Derived and rebuilt by the next refresh; no user's content, so no user step.
+    Substrate("loom.knowledge_catalog_index", None, "knowledge_catalog_index.delete", None),
     # Source-scoped ACL evidence, under the mirror: retain none after its erasure.
     Substrate("loom.knowledge_group_members", None, "knowledge_group_members.delete", None),
     # A replayed response body quotes whatever the op returned. The rows name the
@@ -659,6 +666,16 @@ _CENSUS: tuple[Substrate, ...] = (
         HOOK_CALLER_UP_TO,
         "code_search_trace.delete",
         "code_search_trace.delete",
+    ),
+    # The stored pages of live results cut to their reply budget: upstream rows and the
+    # call that made them. In the user scope those filed under the user id or stored with
+    # the user's token, up to the second the erasure was recorded in; the TTL drops the
+    # rest, a whole part at a time, within 90 minutes of their expiry.
+    Substrate(
+        "loom.live_handles",
+        HANDLE_CALLER_UP_TO,
+        "live_handles.delete",
+        "live_handles.delete",
     ),
     Substrate("loom.events", UID, "events.delete", "events.delete"),
     Substrate("loom.memory_drops", None, "memory_drops.delete", None),

@@ -13,8 +13,9 @@ live_query = Operation(
     handler=handle_live_query,
     idempotent=True,
     required_role=Role.VIEWER,
-    # Each call names its namespace, which the handler authorizes; one the caller cannot
-    # read answers as a missing one.
+    # Each call names its namespace, which the handler authorizes, and a page read by its
+    # handle is checked again on each stored page's namespace; one the caller cannot read
+    # answers as a missing one.
     row_scoped=True,
     mcp_tool="loom_query",
     retains_no_payload=True,

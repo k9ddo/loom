@@ -7,7 +7,7 @@ import type { PickerDialogOpen } from "./NamespacePickerList";
 import { invalidateShared } from "../lib/sharedReads";
 import { savePick, useStore } from "../lib/state";
 import { WILDCARD_NAMESPACE } from "../lib/namespace";
-import { Loading } from "./ui";
+import { Loading } from "./ui/Loading";
 import { PopoverTrigger } from "./ui/Menu";
 import { useClamped } from "./ui/useClamped";
 import { Tip } from "./ui/Tooltip";

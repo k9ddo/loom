@@ -21,7 +21,7 @@ from server.core.errors import (
     ValidationError,
 )
 from server.identity.api.models_ontology_confirm import NamespaceConfirmOntologyInput
-from server.identity.app import code_refs
+from server.identity.app import code_refs, vocabulary
 from server.identity.app import namespace_ontology as onto
 from server.identity.app import namespace_ontology_confirm as confirm
 from server.identity.app.ontology_refs import lease_name
@@ -175,9 +175,21 @@ async def test_a_confirmation_re_baselines_each_stale_ref_at_its_checked_prints(
     assert (leases.taken, leases.released, leases.expired) == ([LEASE], [LEASE], [])
     assert leases.waits == [confirm.LEASE_WAIT_S]
     # A repeat finds nothing stale: no lease, no write.
+    moved = vocabulary.generation(ORG, NS)
     again = await _confirm()
     assert (again.confirmed, again.commits, again.cleared) == (False, [], 0)
-    assert leases.taken == [LEASE]
+    assert leases.taken == [LEASE] and vocabulary.generation(ORG, NS) == moved
+
+
+async def test_a_confirmation_that_writes_moves_the_namespaces_vocabulary_generation(
+    table: RefsTable, entries: Entries, leases: Leases, erased: set[str]
+) -> None:
+    """Fails when this process keeps serving the stale marker of a ref an admin just
+    confirmed, until the cache's TTL."""
+    table.put(_changed(), row(B))
+    before = vocabulary.generation(ORG, NS)
+    await _confirm()
+    assert vocabulary.generation(ORG, NS) != before
 
 
 async def test_a_confirmed_member_rename_stays_confirmed(

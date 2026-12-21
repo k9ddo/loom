@@ -561,7 +561,7 @@
           },
           "page": {
             "type": "string",
-            "description": "`memory.next_page` of a previous response."
+            "description": "The `page` of a previous response's `next`."
           },
           "explain": {
             "type": "boolean",

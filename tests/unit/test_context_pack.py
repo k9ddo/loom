@@ -23,6 +23,7 @@ def test_ordered_section_names_honors_valid_custom_order_and_appends_rest() -> N
         "namespace_health",
         "namespace_guide",
         "mentor",
+        "vocabulary",
         "memory_stack",
         "taken_up_memories",
         "procedures",
@@ -97,7 +98,8 @@ def test_context_pack_section_order_is_independent_of_completion_order(
     # `namespace_health` renders only for an unhealthy namespace, `namespace_guide`
     # only for one with a guide, `other_namespaces` only for a caller who took up
     # another namespace, `skills` only where a skill is published, `taken_up_memories`
-    # only for a pack that asks with `namespace_scope`.
+    # only for a pack that asks with `namespace_scope`, `vocabulary` only for a namespace
+    # with team vocabulary.
     skipped = (
         "runs",
         "namespace_health",
@@ -106,6 +108,7 @@ def test_context_pack_section_order_is_independent_of_completion_order(
         "other_namespaces",
         "skills",
         "taken_up_memories",
+        "vocabulary",
     )
     order = [n for n in _DEFAULT_SECTION_ORDER if n not in skipped]
     delay = {name: (len(order) - i) * 0.01 for i, name in enumerate(order)}

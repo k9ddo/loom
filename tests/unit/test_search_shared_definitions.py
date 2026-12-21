@@ -61,7 +61,7 @@ def _parked(key: str, agent: str) -> dict[str, Any]:
         version=1,
     )
     hit._row_identity = (agent, "-", "-")
-    return search_pages._parked(hit)
+    return search_pages.parked_row(hit)
 
 
 @pytest.fixture

@@ -3,7 +3,8 @@ authority, against Postgres on a database of the test's own (LOOM_PG_DSN) and th
 ClickHouse the run names: a source written reads back field for field from Postgres and
 lands nothing in ClickHouse; an add over an active source answers SOURCE_EXISTS from its
 upsert, also when two race; text Postgres cannot store is refused; every store function
-runs its Postgres statement; the first boot's steps copy each key's newest row in pages,
+runs its Postgres statement; the org-wide page reads in key order within a caller's scope;
+the first boot's steps copy each key's newest row in pages,
 leaving what Postgres cannot store and every ClickHouse row in place; and the erasure's
 Postgres steps retire, delete and forget the rows while its ClickHouse leg retires the
 frozen ones (server/knowledge/store/pg_sources.py, server/knowledge/app/sources_boot.py)."""
@@ -19,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from server.auth.context import OrgScopeFilter, every_namespace_scope
 from server.core import boot_copies, mode_steps, pg, pg_code_repos
 from server.core.errors import ValidationError
 from server.erasure.store import org_deletions, steps_pg
@@ -481,6 +483,56 @@ async def test_the_failing_sources_leave_out_an_inactive_namespace(ch: Any) -> N
     )
     assert count == 3
     assert [r["namespace"] for r in found] == ["col-board", "unheaded", "team"]
+
+
+async def test_the_org_page_reads_in_order_within_the_scope(
+    ch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`knowledge.source.list_org`'s page: the org's active sources past a (namespace, name)
+    key, in that order, never a mirror's, an inactive namespace's or one the caller's scope
+    leaves out, whether the scope hides it by name or lists the namespaces it admits."""
+    org = unique_org("sources-pg")
+    mirror = "acl-" + "6" * 24
+    keys = [
+        ("team-a", "beta"),
+        ("team-a", "alpha"),
+        ("team-b", "gamma"),
+        ("priv", "secret"),
+        ("gone", "old"),
+        (mirror, "mirrored"),
+    ]
+    for n, (ns, name) in enumerate(keys, start=1):
+        await sources.insert_source(_source(org, namespace=ns, name=name, source_id=_id(n)), ch=ch)
+    removed = _source(org, namespace="team-b", name="removed", source_id=_id(9), active=False)
+    await sources.insert_source(dataclasses.replace(removed, credential_enc=""), ch=ch)
+    await pg.execute(
+        "INSERT INTO loom.namespaces (org, namespace, active) "
+        "VALUES ($1, 'team-a', true), ($1, 'gone', false)",
+        org,
+    )
+
+    async def hides(org: str) -> list[str]:
+        return ["priv"]
+
+    monkeypatch.setattr("server.auth.context.restricted_namespaces_hidden_from", hides)
+    every = await every_namespace_scope(org)
+    # As `resolve_org_scope` builds a member's: a mirror never reaches its list.
+    named = OrgScopeFilter(
+        accessible=True,
+        where=" AND namespace IN {ns_list:Array(String)}",
+        params={"ns_list": ["priv", "team-b"]},
+    )
+
+    async def page(scope: Any, after: tuple[str, str] = ("", ""), limit: int = 10) -> Any:
+        found = await sources.org_sources_page(org, scope, after, limit=limit, ch=ch)
+        return [(s.namespace, s.name) for s in found]
+
+    assert await page(every) == [("team-a", "alpha"), ("team-a", "beta"), ("team-b", "gamma")]
+    assert await page(every, limit=2) == [("team-a", "alpha"), ("team-a", "beta")]
+    assert await page(every, ("team-a", "beta")) == [("team-b", "gamma")]
+    assert await page(named) == [("priv", "secret"), ("team-b", "gamma")]
+    assert await page(named, ("priv", "secret")) == [("team-b", "gamma")]
+    assert await _ch_count(ch, "loom.knowledge_sources", org) == 0
 
 
 async def test_the_waiting_read_takes_each_served_source_s_oldest_wait_past_the_cutoff(

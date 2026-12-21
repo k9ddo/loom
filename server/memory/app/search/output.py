@@ -95,6 +95,12 @@ def _embedder_name() -> str:
         return ""
 
 
+def parked_rows_output(hits: list[_MemorySearchHit]) -> MemorySearchOutput:
+    """The memory section of a page that serves the parked rows `hits`
+    (`serve_parked_rows`)."""
+    return MemorySearchOutput(results=hits, embedding_model=_embedder_name())
+
+
 def page_expired_output() -> MemorySearchOutput:
     """The answer to a `page` that is unknown, not yet flushed or expired: empty,
     abstaining with `page_expired`, so the caller runs the search again."""
@@ -159,16 +165,7 @@ async def _serve_parked_page(input: MemorySearchInput) -> MemorySearchOutput:
     # Rows the authority no longer serves stay in it, counted per page in `stale_dropped`;
     # a shared definition withheld since the first page stays in it too, counted nowhere.
     total = len(parked_rows) - withheld if withheld else int(payload.get("candidates_total") or 0)
-    # A parked page was serialised without tags unless the first call asked; fill on this
-    # call's own switch.
-    await _fill_hit_tags(hits, input)
-    governed = [h for h in hits if h.governed]
-    unit_counts = await _expand_unit_bodies(governed, input)
-    # A parked row holds its stored clip: `bodies` shapes it here, as the first page did.
-    # A fact or anchor row parked without its tags (by the previous build) cannot be told
-    # from a decision or a constraint, so only `none` reaches it.
-    _apply_bodies([h for h in hits if _shaped_on_a_page(h, input)], input)
-    apply_explain_default(hits, input)
+    unit_counts = await _shape_page_hits(hits, input)
     verdict = _page_verdict(hits, nxt, offset)
     out = MemorySearchOutput(
         results=hits,
@@ -192,6 +189,52 @@ async def _serve_parked_page(input: MemorySearchInput) -> MemorySearchOutput:
         score_explanation=verdict.score_explanation,
     )
     return out
+
+
+async def serve_parked_rows(
+    input: MemorySearchInput, rows: Sequence[dict[str, Any]], *, read_scope: Any
+) -> tuple[list[tuple[int, _MemorySearchHit]], int]:
+    """The parked rows `rows` (each as `search_pages.parked_row` stores a hit) that a
+    `memory.search` page serves now, each with its index in `rows`, in their order and
+    shaped as that page shapes its rows; and how many it does not serve: a row of a
+    namespace the caller no longer reads, one outside the caller's read scope, and one the
+    store no longer serves at its parked version. `read_scope` is the scope the rows were
+    parked under: a row with no identity to check other than a fact or anchor row (an
+    entity summary, say) passes only a caller who reads under the same scope, and a fact
+    or anchor row with no identity never passes. No retrieval runs."""
+    if not rows:
+        return [], 0
+    payload = {
+        "query": input.query,
+        "hits": list(rows),
+        "reviewed_only": input.reviewed_only,
+        READ_SCOPE_KEY: read_scope,
+    }
+    readable = await _readable_namespaces(input.org, input.namespace, payload)
+    every = input.model_copy(update={"top_k": len(rows)})
+    served_at: list[int] = []
+    hits, _, _ = await _parked_slice(every, payload, 0, readable, served_at=served_at)
+    await _shape_page_hits(hits, input)
+    return list(zip(served_at, hits, strict=True)), len(rows) - len(hits)
+
+
+async def _shape_page_hits(
+    hits: list[_MemorySearchHit], input: MemorySearchInput
+) -> tuple[int, int, int]:
+    """Shape a page's served rows as the first page shaped its own: their tags on the
+    call's own switch, a governed definition's body as a unit, `bodies` and the
+    explanation default. The unit counts (`_expand_unit_bodies`)."""
+    # A parked page was serialised without tags unless the first call asked; fill on this
+    # call's own switch.
+    await _fill_hit_tags(hits, input)
+    governed = [h for h in hits if h.governed]
+    unit_counts = await _expand_unit_bodies(governed, input)
+    # A parked row holds its stored clip: `bodies` shapes it here, as the first page did.
+    # A fact or anchor row parked without its tags (by the previous build) cannot be told
+    # from a decision or a constraint, so only `none` reaches it.
+    _apply_bodies([h for h in hits if _shaped_on_a_page(h, input)], input)
+    apply_explain_default(hits, input)
+    return unit_counts
 
 
 def _shaped_on_a_page(hit: _MemorySearchHit, input: MemorySearchInput) -> bool:
@@ -234,8 +277,9 @@ def _page_verdict(hits: list[_MemorySearchHit], nxt: int, offset: int) -> _PageV
 
 
 # Fixed, not tuned: a short page's second window checks four rows per missing hit, so
-# one parked page is checked in at most two bounded windows.
-_REFILL_PER_MISSING_HIT = 4
+# one parked page is checked in at most two bounded windows; a page of a reply budget's
+# parked list refills by it too (`parked.serve_page`).
+REFILL_PER_MISSING_HIT = 4
 
 
 async def _parked_shared_flags(
@@ -255,12 +299,18 @@ def _same_parked_scope(payload: dict[str, Any]) -> bool:
 
 
 async def _parked_slice(
-    input: MemorySearchInput, payload: dict[str, Any], offset: int, readable: set[str]
+    input: MemorySearchInput,
+    payload: dict[str, Any],
+    offset: int,
+    readable: set[str],
+    *,
+    served_at: list[int] | None = None,
 ) -> tuple[list[_MemorySearchHit], int, int]:
     """Up to `top_k` readable, still-served hits from `offset`; the next offset (-1 at the
     end) and how many were stale. Checked in two windows at most: `top_k` readable rows,
-    then, when the page is still short, `_REFILL_PER_MISSING_HIT` for each hit missing.
-    On every page the current checks can withhold inaccessible content."""
+    then, when the page is still short, `REFILL_PER_MISSING_HIT` for each hit missing.
+    On every page the current checks can withhold inaccessible content. `served_at`, when
+    given, gets the index of each served hit's row."""
     from server.memory.app import search_pages as _pages
 
     rows = list(payload.get("hits") or [])
@@ -274,7 +324,7 @@ async def _parked_slice(
     for refill in (False, True):
         if len(hits) == top_k or j >= len(rows):
             break
-        size = _REFILL_PER_MISSING_HIT * (top_k - len(hits)) if refill else top_k
+        size = REFILL_PER_MISSING_HIT * (top_k - len(hits)) if refill else top_k
         window: list[tuple[int, _MemorySearchHit]] = []
         while j < len(rows) and len(window) < size:
             hit = _pages.unparked(rows[j]) if rows[j].get("namespace", "") in readable else None
@@ -330,6 +380,8 @@ async def _parked_slice(
                 dropped += 1
             elif not is_withheld and hit is not None:
                 hits.append(hit)
+                if served_at is not None:
+                    served_at.append(at)
     return hits, (j if j < len(rows) else -1), dropped
 
 
@@ -703,7 +755,6 @@ async def _finish_search_output(
     if getattr(input, "paging", False) and ctx.page_tail:
         try:
             from server.memory.app import search_pages as _pages
-            from server.settings import settings as _pg_settings
 
             # A head read that fails here changes nothing on this page: the tail is parked
             # without the head each hit was served on, so its pages name the note.
@@ -732,7 +783,6 @@ async def _finish_search_output(
                 session_id=str(getattr(input, "session_id", "-") or "-"),
                 run_id=str(getattr(input, "run_id", "-") or "-"),
                 content=_content,
-                ttl_s=int(_pg_settings.memory_search_page_ttl_s),
             )
             _output.next_page = _pages.make_handle(_blob_key, 0)
             ctx.actual_work["page_tail_rows"] = len(ctx.page_tail)

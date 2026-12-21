@@ -1509,10 +1509,12 @@ _FINDS_IT_FOR = {
     },
 }
 # The other ops marked `row_scoped`: the handler authorizes the namespaces the call names
-# or lists, and notes the namespace of no row.
+# or lists, and notes the namespace of no row. `live.query` reading a stored page by its
+# handle checks the caller again on each page's namespace, and notes none either.
 _NOTES_NO_ROW = {
     "erasure.list",
     "knowledge.source.worker.claim",
+    "live.query",
     "memory.instructions_plan",
     "memory.instructions_sync",
 }

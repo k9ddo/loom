@@ -452,10 +452,18 @@ def test_loom_search_output_schema_declares_all_returned_sections() -> None:
     loom_search = next(d for d in descriptors if d["name"] == "loom_search")
     schema = loom_search["outputSchema"]
     sections = {"memory", "knowledge", "profile", "conversations"}
-    # Strict clients must also accept the optional connected-source section, and
-    # `applied`, sent only when a request option was served other than as asked.
-    assert set(schema["properties"]) == sections | {"live", "tracker", "coverage", "applied"}
+    # Strict clients must also accept the optional connected-source section, `applied`,
+    # sent only when a request option was served other than as asked, and `abstain_code`,
+    # sent only when a page is no longer served.
+    assert set(schema["properties"]) == sections | {
+        "live",
+        "tracker",
+        "coverage",
+        "applied",
+        "abstain_code",
+    }
     assert "applied" not in schema.get("required", [])
+    assert "abstain_code" not in schema.get("required", [])
     assert schema["properties"]["live"]["type"] == "object"
     assert "live" not in schema.get("required", [])
     # Every answer of this build carries its coverage, but a strict client must still

@@ -12,7 +12,7 @@ per-namespace checks.
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any
 
 from server.tracker.api.models import TrackerDuplicateCheckOutput
@@ -74,7 +74,7 @@ async def readable_tracker_namespaces(
     then every configured tracker namespace the principal may read joins up to `cap`.
     Past `bound`, a soft-deleted tracker joins only when `requested` names it. A
     namespace that fails the gate is left out in silence."""
-    from server.identity.app.namespace_kinds import deleted, kind_map
+    from server.identity.app.namespace_kinds import deleted
     from server.tracker.app.binding import (
         authorized_tracker_namespace,
         operator_repositories,
@@ -106,18 +106,47 @@ async def readable_tracker_namespaces(
             if await _may_read_tracker(org, ns, {}, hides_answer=True, operator=operator):
                 out.append(ns)
         return out[: max(cap, 1)]
-    kinds = await kind_map(org)
-    gone = await deleted(org)
-    operator = operator_repositories()  # once for every tracker below
+    may_read = await _added_gate(org)
     for ns in sorted(org_namespaces(org)):
-        if ns in out or ns in gone:
+        if ns in out:
             continue
-        # hides_answer=False: Loom adds this tracker, the caller did not name it
-        if await _may_read_tracker(org, ns, kinds, hides_answer=False, operator=operator):
+        if await may_read(ns):
             out.append(ns)
         if len(out) >= cap:
             break
     return out[:cap]
+
+
+async def readable_of(org: str, namespaces: Collection[str]) -> set[str]:
+    """Those of the tracker namespaces `namespaces` the caller may read now, each gated as
+    `readable_tracker_namespaces` gates a tracker it adds (`_added_gate`)."""
+    from server.tracker.app.binding import refresh_overrides
+
+    if not namespaces:
+        return set()
+    await refresh_overrides()
+    may_read = await _added_gate(org)
+    return {ns for ns in namespaces if await may_read(ns)}
+
+
+async def _added_gate(org: str) -> Callable[[str], Awaitable[bool]]:
+    """The read gate of a tracker namespace of `org` that Loom adds to a read, the caller
+    not having named it: a soft-deleted one fails, any other is gated by
+    `_may_read_tracker`, with the org's kinds and the operator's repositories read once
+    for every tracker it gates. The caller refreshed the binding overrides."""
+    from server.identity.app.namespace_kinds import deleted, kind_map
+    from server.tracker.app.binding import operator_repositories
+
+    kinds, gone = await kind_map(org), await deleted(org)
+    operator = operator_repositories()
+
+    async def may_read(ns: str) -> bool:
+        # hides_answer=False: Loom adds this tracker, the caller did not name it
+        return ns not in gone and await _may_read_tracker(
+            org, ns, kinds, hides_answer=False, operator=operator
+        )
+
+    return may_read
 
 
 def _item_key(it: dict[str, Any]) -> tuple[int, float]:

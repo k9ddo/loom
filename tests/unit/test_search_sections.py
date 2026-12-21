@@ -29,6 +29,7 @@ from server.core.read_envelope import (
     fanout_coverage,
     finish_coverage,
 )
+from server.knowledge.app import catalog_section
 from server.memory.api.models_loom_search import SearchInput
 from server.memory.app.loom_search import fanout, sections
 from server.memory.app.loom_search.answer_first import HELD_BACK, Lead
@@ -382,7 +383,11 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> _Reads:
     async def tracker(*_args: Any, **_kwargs: Any) -> None:
         got.asked.append("tracker")
 
+    async def catalog(*_args: Any, **_kwargs: Any) -> tuple[list[Any], None]:
+        return [], None
+
     monkeypatch.setattr(auth_fanout, "namespaces_to_search", namespaces)
+    monkeypatch.setattr(catalog_section, "search", catalog)
     monkeypatch.setattr(fanout, "memory_with_repo_decisions", memory)
     monkeypatch.setattr(fanout, "drop_off_line_search_hits", nothing)
     monkeypatch.setattr("server.memory.app.loom_search.plan._prepare_knowledge", knowledge_scope)
@@ -597,6 +602,7 @@ async def test_reviewed_only_skips_every_corpus_that_records_no_review(
         "profile": ("skipped", "filtered_out"),
         "conversations": ("skipped", "filtered_out"),
         "tracker": ("skipped", "filtered_out"),
+        "catalog": ("skipped", "filtered_out"),
     }
     assert payload["knowledge"] == fanout.NOT_SEARCHED
     this = await search_plan(
@@ -648,6 +654,7 @@ async def test_a_failed_leg_leaves_the_answer_incomplete_and_the_others_served(
         "knowledge": ("searched", None),
         "profile": ("searched", None),
         "conversations": ("searched", None),
+        "catalog": ("searched", None),
     }
     assert not finish_coverage(cov, empty=True, view="summary").complete
 
@@ -667,6 +674,7 @@ async def test_the_fanout_names_unread_namespaces_on_each_leg(reads: _Reads) -> 
         "knowledge": ("partial", "fanout_limit", ["docs-z"]),
         "profile": fanned,
         "conversations": ("partial", "fanout_limit", ["team-y"]),
+        "catalog": fanned,
     }
     assert not finish_coverage(cov, empty=True, view="summary").complete
 
@@ -1012,7 +1020,7 @@ async def test_the_answer_carries_coverage_and_no_top_level_lists(
     dumped = out.model_dump(mode="json")
     assert "withheld" not in dumped and "namespaces_skipped" not in dumped
     legs = {leg["leg"]: leg for leg in dumped["coverage"]["legs"]}
-    assert list(legs) == ["memory", "knowledge", "profile", "conversations"]
+    assert list(legs) == ["memory", "knowledge", "profile", "conversations", "catalog"]
     assert legs["memory"]["namespaces"] == ["team-x", "team-y"]
     assert dumped["coverage"]["summary"].startswith("Searched")
 

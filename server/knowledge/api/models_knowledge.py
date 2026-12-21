@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -83,6 +84,7 @@ from server.knowledge.api.models_query import (
 )
 from server.knowledge.domain.anchor_grammar import ScopeVia
 from server.knowledge.domain.answer_plan import CALCULATION_SOURCE
+from server.knowledge.domain.catalog_card import CARD_URI_SCHEME
 from server.knowledge.domain.datasets import DatasetType
 from server.knowledge.domain.decision_links import DECISIONS_MAX, ChangeKind
 from server.knowledge.domain.deleted_reasons import DeletedReason
@@ -143,11 +145,23 @@ ReplacesEntry = Annotated[str, Field(min_length=1, max_length=2048)]
 DecisionEntry = Annotated[str, Field(min_length=1, max_length=300)]
 
 
+def _document_address(uri: str) -> str:
+    if uri.startswith(CARD_URI_SCHEME):
+        raise ValueError(f"a {CARD_URI_SCHEME} address names a catalogue card, not a document")
+    return uri
+
+
+# The address a write stores a document at: any but a catalogue card's, which
+# `knowledge.get` reads as the card.
+DocumentAddress = Annotated[str, AfterValidator(_document_address)]
+
+
 class KnowledgeAddInput(BaseModel):
     org: str
     namespace: str
-    # The document's stable identifier in the namespace; `get`, `upsert` and `delete` name it.
-    source_uri: str
+    # The document's stable identifier in the namespace, any but a `catalog://` address
+    # (a catalogue card's); `get`, `upsert` and `delete` name it.
+    source_uri: DocumentAddress
     # The document's extracted text; it is split into chunks, and each chunk is embedded.
     content: str
     # Document title, stored on the document and in each chunk's context, which heads
@@ -606,9 +620,13 @@ class KnowledgeSearchInput(ReplyChars):
     # `order: "recent"`; send it with the same query and filters (`top_k` may change).
     # Unset reads the first page.
     cursor: str | None = None
-    # The handle a cut reply's continuation names for the rest of its hits. One that is
-    # unknown or expired answers no hits with `abstain_code: "page_expired"`: run the
-    # search again. Empty (the default) runs the search.
+    # The handle a reply cut by its budget names in `cut.next` for the hits it left out.
+    # A page runs no search: each hit is read again under the caller's current access, in
+    # its first place, and one that changed or that the caller may no longer read is
+    # counted in `coverage.withheld.changed_since_page`. One unknown, expired (after
+    # `search_page_ttl_s`) or parked for another caller answers no hits with
+    # `abstain_code: "page_expired"`: run the search again. Empty (the default) runs the
+    # search.
     page: str = Field(default="", max_length=120)
     # all: keep only chunks whose text or context holds every word of the query (a run
     # of letters or digits of three bytes or more), in every mode; a query of more than
@@ -872,6 +890,10 @@ class KnowledgeSearchOutput(BaseModel):
     # Not on the wire: the hits `lifecycle: exclude_archived` left out of the ranking,
     # which the op's handler counts in `coverage.trimmed`.
     _archived_trimmed: int = PrivateAttr(default=0)
+    # Not on the wire: on a parked page, the blob it was read from, the index in it of each
+    # served hit's ref and of the first ref the page did not read (None at the list's
+    # end): where a further cut continues (`parked.park`).
+    _parked_page: tuple[str, list[int], int | None] | None = PrivateAttr(default=None)
 
     @property
     def query_vec(self) -> list[float]:
@@ -904,7 +926,8 @@ class KnowledgeSearchOutput(BaseModel):
 
 class _KnowledgeBulkEntry(BaseModel):
     content: str
-    source_uri: str
+    # As `knowledge.add`'s: the document's address, never a `catalog://` one.
+    source_uri: DocumentAddress
     title: str = ""
     description: str = ""
     tags: list[str] = Field(default_factory=list, fail_fast=True)
@@ -2297,9 +2320,10 @@ class KnowledgeIngestInput(BaseModel):
     # The `upload_id` POST /v1/knowledge.upload returned for the file; '' with
     # `recheck_hidden`.
     upload_id: str = ""
-    # The document's stable identifier in the namespace; a later ingest of the same
-    # source_uri publishes its next revision.
-    source_uri: str
+    # The document's stable identifier in the namespace, any but a `catalog://` address
+    # (a catalogue card's); a later ingest of the same source_uri publishes its next
+    # revision.
+    source_uri: DocumentAddress
     # Document title; empty takes the upload's file name, or for a `.transcript.json`
     # upload the file's own `title` when it has one.
     title: str = ""

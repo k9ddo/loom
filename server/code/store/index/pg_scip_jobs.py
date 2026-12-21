@@ -23,12 +23,9 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 from server.code.domain.index.scip_jobs import KIND, RETENTION_DAYS, job_id
-from server.code.store.index import scip_objects
+from server.code.store.index import upload_jobs
 from server.core import jobs, pg
 
-# A part's upload lease: the part's write starts by its end, and an erasure that fences the
-# job waits it out with the insert bound before it purges, so a part in flight lands first.
-UPLOAD_LEASE_S = 60.0  # not a setting: what an erasure waits for a part in flight
 _KEEP_S = RETENTION_DAYS * 86400.0
 
 # The job created if missing, not due, or the upload lease set on it in whatever state, and
@@ -191,15 +188,16 @@ def _id(batch_id: str, namespace: str) -> UUID:
 async def begin_part(
     org: str, namespace: str, batch: Batch, *, parts_at: str | None
 ) -> dict[str, Any] | None:
-    """Take a part for the batch's job under an upload lease of `UPLOAD_LEASE_S` from now,
-    and return the job's payload; None when an erasure has cancelled it (or another kind
-    holds its id). A job created here keeps its parts under the bucket prefix `parts_at`,
-    or in ClickHouse for None, and every later part of it goes there."""
+    """Take a part for the batch's job under an upload lease of `UPLOAD_LEASE_S` from now
+    (`upload_jobs`), and return the job's payload; None when an erasure has cancelled it
+    (or another kind holds its id). A job created here keeps its parts under the bucket
+    prefix `parts_at`, or in ClickHouse for None, and every later part of it goes there."""
     placed = (
         {"parts_in": "bucket", "parts_at": parts_at} if parts_at else {"parts_in": "clickhouse"}
     )
     new = batch.fields() | placed | {"received": 0, "bytes": 0, "handed_back": 0}
-    args = (org, _id(batch.batch_id, namespace), KIND, namespace, new, float(UPLOAD_LEASE_S))
+    lease_s = float(upload_jobs.UPLOAD_LEASE_S)
+    args = (org, _id(batch.batch_id, namespace), KIND, namespace, new, lease_s)
     payload = await pg.fetchval(_BEGIN, *args)
     return None if payload is None else dict(payload)
 
@@ -312,28 +310,9 @@ async def hand_back(job: jobs.Job, reason: str, *, spared: bool) -> None:
 
 async def sweep(limit: int, after: datetime | None) -> tuple[int, datetime | None]:
     """Delete the jobs enqueued more than the retention ago, oldest first from `after`,
-    with their hash rows by the cascade. Reads the candidates first, takes jobs until their
-    rows reach `limit` (a job counts itself and its hash rows), then deletes those still
-    quiet. Then each deleted job placed in the bucket has its recorded prefix deleted: a
-    job made again under the same id has a prefix of its own. A bucket that fails raises
-    with the rows gone, and leaves those objects to its lifecycle rule. Returns the rows
-    deleted, which reach `limit` while candidates are left, and the latest enqueue
-    deleted."""
-    found = await jobs.enqueued_candidates(KIND, _KEEP_S, after=after, limit=limit)
-    chosen: list[jobs.Candidate] = []
-    rows = 0
-    for candidate in found:
-        if rows >= limit:
-            break
-        chosen.append(candidate)
-        rows += 1 + candidate.received
-    deleted = await jobs.delete_quiet(KIND, _KEEP_S, chosen)
-    # Listed, not taken from the hash rows: a refused part's object and a re-upload's go too.
-    await scip_objects.delete_job_parts(
-        d.payload["parts_at"] for d in deleted if d.payload.get("parts_in") == "bucket"
-    )
-    last = max((d.created_at for d in deleted), default=None)
-    return sum(1 + d.received for d in deleted), last
+    with their hash rows by the cascade (`upload_jobs.sweep`): a job counts itself and its
+    hash rows."""
+    return await upload_jobs.sweep(KIND, _KEEP_S, limit, after, own_rows=1)  # the job
 
 
 async def due_age(after: datetime | None) -> float:

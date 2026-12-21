@@ -73,6 +73,7 @@ _memory_extraction_yield: Any = None
 _extract_cost_per_row: Any = None
 _memory_drops: Any = None
 _links_refused: Any = None
+_vocabulary_reads: Any = None
 _instruction_plans: Any = None
 _suggestion_events: dict[str, Any] = {}
 _anchoring: Any = None
@@ -147,6 +148,7 @@ _live_leg_duration: Any = None
 _live_breaker_transitions: Any = None
 _live_cache: Any = None
 _live_check_failures: Any = None
+_live_handle_refusals: Any = None
 _live_registrations_unsafe: Any = None
 _live_owner_notices: Any = None
 _live_verifies: Any = None
@@ -368,7 +370,7 @@ def _init_memory_instruments(meter: Any) -> None:
     """The memory lifecycle instruments."""
     global _paid_errors, _memory_writes, _policy_decisions, _memory_drops
     global _enumeration_shaped, _attribute_tagged, _graph_support_rereads, _instruction_plans
-    global _suggestion_events, _links_refused
+    global _suggestion_events, _links_refused, _vocabulary_reads
     # --- Memory lifecycle --------------------------------------------
     # Belief revision outcomes. `outcome` is a closed enum, so this stays
     # low-cardinality while answering "are writes being merged, flagged as
@@ -415,6 +417,16 @@ def _init_memory_instruments(meter: Any) -> None:
     _links_refused = meter.create_counter(
         name="loom.links.refused",
         description="Links refused at write, by reason",
+        unit="1",
+    )
+
+    # Team vocabulary reads by `read` (the presence read or the build) and `result`: hit
+    # (answered from this process's cache), miss (read now), failed (serves no vocabulary
+    # for 10 s and is noted on no pack of a namespace without it) or stale (a build not
+    # kept because a register of its namespace moved its generation meanwhile).
+    _vocabulary_reads = meter.create_counter(
+        name="loom.vocabulary.reads",
+        description="Team vocabulary presence reads and builds, by read and result",
         unit="1",
     )
 
@@ -1099,7 +1111,7 @@ def _init_live_instruments(meter: Any) -> None:
     work, such as a connected source's search, is not counted (`public_only`)."""
     global _live_legs, _live_leg_duration, _live_breaker_transitions, _live_cache
     global _live_check_failures, _live_registrations_unsafe, _live_owner_notices
-    global _live_verifies, _live_cancels
+    global _live_verifies, _live_cancels, _live_handle_refusals
     _live_legs = meter.create_counter(
         name="loom.live.legs",
         description="Live legs the broker ran, by kind, final state and reason",
@@ -1168,6 +1180,17 @@ def _init_live_instruments(meter: Any) -> None:
         description=(
             "Live statements Loom killed at their deadline, by whether the source confirmed"
             " the kill"
+        ),
+        unit="1",
+    )
+    # A rising count of `org_bytes` says an org pages large results more than
+    # live_handle_max_bytes_per_org holds; `fleet` counts only during a rolling upgrade.
+    _live_handle_refusals = meter.create_counter(
+        name="loom.live.handle_refusals",
+        description=(
+            "Live results cut to a reply budget whose rest was not stored, by reason: the org"
+            " holds live_handle_max_bytes_per_org (org_bytes), or not every server runs this"
+            " version yet (fleet)"
         ),
         unit="1",
     )
@@ -1994,6 +2017,16 @@ def record_live_verify(*, kind: str, outcome: str) -> None:
         pass
 
 
+def record_live_handle_refusal(*, reason: str) -> None:
+    """One tick of `loom.live.handle_refusals`: `org_bytes` or `fleet`. Never raises."""
+    if _live_handle_refusals is None:
+        return
+    try:
+        _live_handle_refusals.add(1, attributes={"reason": reason})
+    except Exception:  # noqa: BLE001 — telemetry must never fail the caller
+        pass
+
+
 @public_only
 def record_live_cancel(*, confirmed: bool) -> None:
     """One tick of `loom.live.cancel_total`: a live statement killed at its deadline,
@@ -2028,6 +2061,18 @@ def record_links_refused(refused: Mapping[str, int]) -> None:
     try:
         for reason, n in refused.items():
             _links_refused.add(int(n), attributes={"reason": str(reason)[:32]})
+    except Exception:  # noqa: BLE001 — telemetry must never fail the caller
+        pass
+
+
+@public_only
+def record_vocabulary_read(read: str, result: str) -> None:
+    """Count one team vocabulary read: `read` "presence" or "build", `result` "hit",
+    "miss", "failed" or "stale". Never raises."""
+    if _vocabulary_reads is None:
+        return
+    try:
+        _vocabulary_reads.add(1, attributes={"read": read[:32], "result": result[:32]})
     except Exception:  # noqa: BLE001 — telemetry must never fail the caller
         pass
 

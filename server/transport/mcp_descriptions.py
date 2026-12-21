@@ -2618,8 +2618,12 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "window, grouped by model or another dimension."
     ),
     "namespace.register_ontology": (
-        "Register an entity type or relation verb for a namespace's graph, with usage notes, "
-        "code refs (<repo>:<path>#<Symbol>), aliases and transitive (admin)."
+        "Register an entity type or relation verb for a namespace's graph, with usage notes "
+        "agents are told, code refs (<repo>:<path>#<Symbol>), aliases and transitive (admin)."
+    ),
+    "namespace.try_ontology": (
+        "Show which team vocabulary terms a prompt, or a read of a file, would give an agent, "
+        "with the exact text; reads no memory."
     ),
     "namespace.confirm_ontology": (
         "Confirm that a possibly stale team vocabulary term still matches its code, at the "
@@ -3156,7 +3160,10 @@ TOOL_DESCRIPTIONS["live.query"] = (
     "`unknown_operation` lists close matches you can read, `param_invalid` names the "
     "parameter, its schema and the value sent, and a refused `sql` names the rule, "
     "operations to use instead and the tables' columns. Rows are live upstream data, "
-    "read at `as_of`: cite the operation and `as_of` with any figure you report."
+    "read at `as_of`: cite the operation and `as_of` with any figure you report. A "
+    "large result returns a preview of whole rows, a `handle` and a `next` that pages "
+    "it. Call `next` as given. `format: table` returns one header with constant "
+    "columns in `constants`. `receipt.digest` identifies the full result for a chart."
 )
 TOOL_DESCRIPTIONS["insights.sql_access"] = (
     "List the SQL users whose `loom sql-access` grant covers this namespace: "

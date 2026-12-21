@@ -121,6 +121,25 @@ async def test_requested_namespaces_are_resolved_and_gated_in_order(monkeypatch)
     )
 
 
+@pytest.mark.asyncio
+async def test_a_record_read_again_is_gated_as_a_tracker_the_sweep_adds(monkeypatch) -> None:
+    """`readable_of` gates each tracker as the sweep gates one it adds: a restricted one
+    only with its own grant, a standard one also through a repository bound to it, and a
+    soft-deleted one not at all."""
+    _wire_namespaces(
+        monkeypatch, readable=set(), code_readable={"code-clickhouse", "code-example-private"}
+    )
+    assert await fo.readable_of(ORG, {PRIV, PUB}) == {PUB}
+    _wire_namespaces(monkeypatch, readable={PRIV, PUB})
+
+    async def _deleted(org):
+        return frozenset({PRIV})
+
+    monkeypatch.setattr("server.identity.app.namespace_kinds.deleted", _deleted)
+    assert await fo.readable_of(ORG, {PRIV, PUB}) == {PUB}
+    assert await fo.readable_of(ORG, set()) == set()
+
+
 def _out(verdict: str, items: list[dict[str, Any]], **kw: Any) -> TrackerDuplicateCheckOutput:
     return TrackerDuplicateCheckOutput(
         verdict=verdict, items=items, legs={"vector": "served"}, **kw

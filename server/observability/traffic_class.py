@@ -159,8 +159,9 @@ def bind_claimed_class(auth: Any) -> None:
 
 
 def current_traffic_class() -> str:
-    """The request's class, or '' outside a request (a worker pass, a
-    process-lifetime task). Callers that need a class treat '' as
+    """The request's class; `background` in a worker pass or an operator command
+    (`bind_background`); '' in any other task outside a request, such as a
+    process-lifetime one. Callers that need a class treat '' as
     unclassified — the base bucket, no per-class settings, no tier policy."""
     return _current.get()[0]
 

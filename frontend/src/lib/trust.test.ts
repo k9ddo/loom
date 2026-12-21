@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CheckStateOut, MarkOut, TrustClass } from "../api/knowledge";
-import { backCount, markTone, mergeChecks, trustLabel, trustText, trustWord } from "./trust";
+import { backCount, markTone, mergeChecks, stateWord, trustLabel, trustText, trustWord } from "./trust";
 
 // The trust word of a Library row: marks counted by class, worst first, a `back` mark
 // counted nowhere; then what was not checked; else the stewardship state.
@@ -89,5 +89,20 @@ describe("mergeChecks", () => {
       ["r-2", "checked"],
       ["r-3", "not_checked"],
     ]);
+  });
+});
+
+describe("stateWord", () => {
+  // A vocabulary code ref's states read as an anchor's: `current` as fresh.
+  it("words a code ref's states as an anchor's, and a state it does not know as served", () => {
+    expect(["current", "renamed", "changed", "missing", "pending", "unresolved"].map(stateWord)).toEqual([
+      "Current",
+      "Renamed",
+      "Changed",
+      "Missing",
+      "Waiting for a check",
+      "Not resolved",
+    ]);
+    expect(stateWord("split")).toBe("split");
   });
 });

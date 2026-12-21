@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from typing import Any
 
-from server.core.errors import ValidationError
+from server.core.errors import BackendUnavailableError, ValidationError
 from server.observability import degradations
 from server.tracker.api.models import (
+    ITEM_NUMBERS_MAX,
     TrackerAnswerInput,
     TrackerAnswerOutput,
     TrackerBindingInput,
@@ -33,19 +35,23 @@ from server.tracker.api.models import (
 )
 from server.tracker.app import common
 from server.tracker.app import source as tsource
-from server.tracker.app.facts import fact_of, tracker_fact_line
+from server.tracker.app.facts import fact_of, kind_of, tracker_fact_line
 from server.tracker.app.test_signal import test_signal_for
 from server.tracker.domain.errors import TrackerUnavailable
 from server.tracker.store.links import LinkCandidate, LinkStats
 
 logger = logging.getLogger(__name__)
 
+# The characters of a record's title and url a general tracker search lists.
+SEARCH_TITLE_CHARS = 300
+SEARCH_URL_CHARS = 2048
+
 
 async def handle_tracker_item(input: TrackerItemInput) -> TrackerItemOutput:
     input = await common._bound_input(input)
 
     src = tsource.tracker_source(input.org, input.namespace)
-    nums = sorted({int(n) for n in input.numbers if int(n) > 0})[:10]
+    nums = _item_numbers(input)
     try:
         rows = await src.items_by_number(input.org, input.namespace, nums) if nums else {}
         refs = [f"{r.get('repo') or ''}#{n}" for n, r in rows.items()]
@@ -79,6 +85,52 @@ async def handle_tracker_item(input: TrackerItemInput) -> TrackerItemOutput:
         )
     await _attach_fixed_by_files(src, input.org, input.namespace, items)
     return TrackerItemOutput(items=items, unknown=[n for n in nums if n not in rows])
+
+
+async def tracker_records(input: TrackerItemInput) -> list[dict[str, Any]]:
+    """The records `input.numbers` name, each by its number, kind, state, title and url
+    alone: `tracker.item`'s read of the rows without the graph, the facts and the fixes'
+    files, for a reader that lists records as a search does. A tracker that cannot
+    answer raises `BackendUnavailableError`, as a search's tracker leg does."""
+    input = await common._bound_input(input)
+    nums = _item_numbers(input)
+    if not nums:
+        return []
+    src = tsource.tracker_source(input.org, input.namespace)
+    try:
+        rows = await src.items_by_number(input.org, input.namespace, nums)
+    except TrackerUnavailable as e:
+        common._unavailable("tracker.item", input.namespace, e)
+        raise BackendUnavailableError("the tracker record is unavailable") from e
+    return [
+        {
+            "number": n,
+            "kind": kind_of(r),
+            "state": common._s(r.get("state")),
+            "title": common._s(r.get("title")),
+            "url": common._s(r.get("url")),
+        }
+        for n in nums
+        if (r := rows.get(n))
+    ]
+
+
+def _item_numbers(input: TrackerItemInput) -> list[int]:
+    """The numbers of `input` a read takes: each positive one once, ascending, the first
+    `ITEM_NUMBERS_MAX`."""
+    return sorted({int(n) for n in input.numbers if int(n) > 0})[:ITEM_NUMBERS_MAX]
+
+
+def search_record(namespace: str, row: Mapping[str, Any]) -> dict[str, Any]:
+    """A tracker row of `namespace` as a general tracker search lists it: its kind,
+    number, state and score when it has them, and its title and url cut to
+    `SEARCH_TITLE_CHARS` and `SEARCH_URL_CHARS`."""
+    return {
+        "namespace": namespace,
+        **{field: row[field] for field in ("kind", "number", "state", "score") if field in row},
+        "title": str(row.get("title") or "")[:SEARCH_TITLE_CHARS],
+        "url": str(row.get("url") or "")[:SEARCH_URL_CHARS],
+    }
 
 
 async def _attach_fixed_by_files(src: Any, org: str, ns: str, items: list[dict[str, Any]]) -> None:

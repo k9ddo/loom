@@ -78,9 +78,12 @@ export function trustLabel(mark: Pick<MarkOut, "trust" | "cause">): string {
 export const markTone = (mark: Pick<MarkOut, "trust">): TrustTone =>
   trustOf(mark) === "possibly_stale" ? "warning" : "neutral";
 
+// An anchor's states, and a vocabulary code ref's (`current`, `renamed`) in the same words.
 const STATE_WORD: Record<string, DocsTextKey> = {
   fresh: "ui.state.fresh",
+  current: "ui.state.fresh",
   moved: "ui.state.moved",
+  renamed: "ui.state.renamed",
   changed: "ui.state.changed",
   missing: "ui.state.missing",
   pending: "ui.state.pending",

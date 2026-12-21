@@ -53,10 +53,10 @@ def test_the_memory_and_knowledge_legs_carry_the_tag_filter() -> None:
         parked=None,
     )
     assert _filter(fanout._memory_input(plan)) == ASKED
-    assert _filter(loom_plan._knowledge_input(asked, "all_mine")) == ASKED
+    assert _filter(loom_plan.knowledge_input(asked, "all_mine")) == ASKED
     # A search that names neither field asks for any one of its tags and leaves none out.
     bare = _input(tags=["kind:decision"])
-    assert _filter(loom_plan._knowledge_input(bare, "all_mine")) == (["kind:decision"], False, [])
+    assert _filter(loom_plan.knowledge_input(bare, "all_mine")) == (["kind:decision"], False, [])
 
 
 async def test_the_scoped_repositorys_decisions_carry_the_tag_filter(
@@ -98,7 +98,7 @@ async def test_the_scoped_repositorys_documents_leave_out_the_excluded_tags(
         return SimpleNamespace(namespaces=(inp.namespace,))
 
     monkeypatch.setattr("server.knowledge.app.knowledge_search.resolve_search", resolve_search)
-    know = loom_plan._knowledge_input(_input(**FILTER), "all_mine")
+    know = loom_plan.knowledge_input(_input(**FILTER), "all_mine")
     await repo_docs.resolve_repo_search(know, repo_namespace="code-kj")
     assert [(i.namespace, _filter(i)) for i in asked] == [
         (HOME, ASKED),
@@ -133,7 +133,7 @@ def test_the_every_tag_switch_is_taken_without_tags() -> None:
     """Fails when `tags_every` without `tags`, which a client may send from a default,
     is refused: it narrows nothing, so the search answers as without it."""
     assert _input(tags_every=True).tags_every
-    assert _filter(loom_plan._knowledge_input(_input(tags_every=True), "all_mine")) == (
+    assert _filter(loom_plan.knowledge_input(_input(tags_every=True), "all_mine")) == (
         [],
         True,
         [],

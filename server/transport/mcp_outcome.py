@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from server.code.domain.units import reply_chars
 from server.core import llm_free, request_work
@@ -29,7 +29,13 @@ from server.transport.mcp_config import TOOL_EXEC_FAILED, _err, _ok
 from server.transport.mcp_identity import default_namespace_note
 from server.transport.mcp_runs import caller_session
 from server.transport.mcp_tools import _emit_mcp_event
-from server.transport.next_render import continuation_places, render_next, render_nexts
+from server.transport.next_render import (
+    Listing,
+    Places,
+    continuation_places,
+    render_next,
+    render_nexts,
+)
 from server.transport.reply_budget import CLIP_MARKER, Measure, fit_answer
 
 if TYPE_CHECKING:
@@ -38,6 +44,10 @@ if TYPE_CHECKING:
     from server.transport.mcp_call import _AdmittedCall
 
 log = logging.getLogger("server.transport.mcp")
+
+# Where a refusal holds a continuation: its `next`, when that is a call rather than a
+# sentence (`render_nexts` serves text as it is).
+_REFUSAL_NEXT: Places = {"next": {}}
 
 
 def _record_success_telemetry(call: _AdmittedCall, result: Any) -> None:
@@ -126,6 +136,26 @@ def found_nothing_usable(answer: Any) -> bool:
     if memory.get("retrieval_risk") == "high" or (isinstance(degraded, list) and degraded):
         return True
     return (not memory_hits or memory.get("abstain") is True) and not knowledge_hits
+
+
+# The code a search answers a page handle with that is unknown, expired, of a version
+# this build does not read or parked for another caller.
+PAGE_EXPIRED: Final = "page_expired"
+# What a client reads of an expired page: what happened and the one call that helps.
+PAGE_EXPIRED_TEXT: Final = (
+    "This page is no longer available: it expired or belongs to another search. Run the "
+    "search again without page to get fresh results."
+)
+
+
+def page_expired_result() -> dict[str, Any]:
+    """The tool result of an expired page: an error a client shows its model, which names
+    the fresh search to run, with the code in its structured block."""
+    return {
+        "content": [{"type": "text", "text": PAGE_EXPIRED_TEXT}],
+        "isError": True,
+        "structuredContent": {"abstain_code": PAGE_EXPIRED, "message": PAGE_EXPIRED_TEXT},
+    }
 
 
 class _SentText:
@@ -339,6 +369,8 @@ async def _success_response(
         replay_headers={"X-Loom-Transport": "mcp"},
     )
 
+    if isinstance(result_dict, dict) and result_dict.get("abstain_code") == PAGE_EXPIRED:
+        return request_work.flag_response(_ok(req_id, page_expired_result()))
     if op.name == "search.query":
         return request_work.flag_response(_ok(req_id, await _search_answer(call, result)))
 
@@ -411,10 +443,12 @@ def _handler_failed(
     rl_ns: str | None,
     rl_org: str = "",
     elapsed_ms: int,
+    listing: Callable[[], Listing] | None = None,
 ) -> dict[str, Any]:
     """The handler raised. A 4xx refusal (LOCKED, PINNED,
     a task state, BLACKLISTED, NOT_FOUND, 429 — not 401) is an `isError`
-    result carrying its structured body, recorded under its own code. A 401 or a 5xx
+    result carrying its structured body, recorded under its own code; a call its `next`
+    names is rendered for the connection's `listing`, as a reply's is. A 401 or a 5xx
     the server named (a LoomServerError such as OVERLOADED or BACKEND_TIMEOUT, or an
     HTTPException whose detail has a code) stays a JSON-RPC error that carries
     HTTP's body and is recorded under its code. An unexpected exception is
@@ -429,6 +463,8 @@ def _handler_failed(
         status = failure["status"]
         failure = classified(handler_failure_detail(failure, status, op.idempotent), status)
     if refused is not None:
+        if listing is not None:
+            refused = render_nexts(refused, _REFUSAL_NEXT, listing)
         refused = flag_response(refused)
         log.info("mcp.refused %s request_id=%s: %s", op.name, request_id, refused.get("code"))
     elif failure is not None:  # the raiser logged its cause; no traceback for a named failure

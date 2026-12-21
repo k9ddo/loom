@@ -50,6 +50,7 @@ const KIND_WORD: Record<string, string> = {
   jvm_partly_built: "some sources not built",
   jvm_build: "JVM build failed",
   jvm_dependency: "JVM dependency unavailable",
+  shipment: "shipped index refused",
   unknown: "unclassified error",
 };
 

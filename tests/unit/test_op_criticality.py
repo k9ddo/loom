@@ -8,6 +8,7 @@ from server.operations import registry
 from server.operations.base import Operation
 
 BATCH = {
+    "code.paths_ingest",
     "code.scip_ingest",
     "conversation.import",
     "knowledge.bulk_add",

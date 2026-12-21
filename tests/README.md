@@ -40,6 +40,7 @@ A unit file whose cases run this tree's code as real processes stays in `tests/u
 - **State goes back as it was found.** `tests/unit/conftest.py` holds autouse guards. Each one resets its state and fails the test that leaked it:
   - settings fields: use the `settings_override` fixture or `monkeypatch.setattr(settings, ...)`;
   - the auth principal; the query tag, the cost accumulator and the saved provider keys (reset, not failed);
+  - a worker pass that a sync test or fixture bound with `pass_context.begin`: clear it with `pass_context.clear()` in a `finally` or the fixture's teardown;
   - environment variables, the working directory, `logging.disable` and non-daemon threads left running: use `monkeypatch`, and join what you start. The root logger (handlers, level and the CLI's logging latch) is reset after every test without failing it. `sys.path` is not checked, because bench modules insert their directory on first import;
   - pending tasks on the session loop;
   - the LLM and embedder singletons. A test double left in either cache fails the test, and the embedding cache is emptied after every test;

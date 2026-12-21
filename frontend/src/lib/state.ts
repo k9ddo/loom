@@ -143,9 +143,10 @@ const VIEW_QUERY_KEYS: Partial<Record<View, readonly string[]>> = {
   // event type. Boot rewrites the address to the keys its view owns, so a reload or a
   // copied link keeps the filters only while they are listed here.
   "admin:activity": ["period", "actor", "event"],
-  // Settings carries its open tab (`?tab=memory|system`) and the team vocabulary's filter
-  // (`?filter=retired`).
-  setup: ["tab", "filter"],
+  // Settings carries its open tab (`?tab=memory|system`), the team vocabulary's filter
+  // (`?filter=retired|stale`) and the term a worklist link opens at (`?term=<kind>/<name>`),
+  // which Structure drops once the term's row has the focus.
+  setup: ["tab", "filter", "term"],
   // Health carries its open tab, or a section, which opens on its tab scrolled to it
   // (`?tab=good`, `?tab=projections`).
   "admin:health": ["tab"],

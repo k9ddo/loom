@@ -148,6 +148,41 @@ async def read_snapshot(
     return rows
 
 
+# The rows agents may be told: accepted, with usage notes or code refs.
+_DELIVERABLE = "status = 'accepted' AND (usage_notes != '' OR notEmpty(code_refs))"
+
+
+async def any_vocabulary(org: str, namespace: str, *, ch: _CHClient | None = None) -> bool:
+    """Whether the namespace may hold an entry agents are told. No FINAL, so an older
+    version of an entry counts too: a yes may compile nothing, a no is always right, since
+    the newest version of every entry is in some part."""
+    ch = ch or _default_client()
+    row = await ch.query_one(
+        f"SELECT 1 AS found FROM {TABLE} "
+        "WHERE org = {org:String} AND namespace = {ns:String} "
+        f"AND {_DELIVERABLE} LIMIT 1",
+        params={"org": org, "ns": namespace},
+    )
+    return row is not None
+
+
+async def read_vocabulary(
+    org: str, namespace: str, *, chars: int, cap: int, ch: _CHClient | None = None
+) -> list[dict[str, Any]]:
+    """The entries agents may be told, by kind and then name, at most `cap` of them, each
+    description cut to `chars`; `total` on every row counts them all, past the cap too."""
+    ch = ch or _default_client()
+    rows: list[dict[str, Any]] = await ch.query_all(
+        "SELECT kind, name, status, aliases, transitive, usage_notes, code_refs, "
+        "leftUTF8(description, {chars:UInt32}) AS description, count() OVER () AS total "
+        f"FROM {TABLE} FINAL "
+        "WHERE org = {org:String} AND namespace = {ns:String} "
+        f"AND {_DELIVERABLE} ORDER BY kind, name LIMIT {{cap:UInt32}}",
+        params={"org": org, "ns": namespace, "chars": chars, "cap": cap},
+    )
+    return rows
+
+
 async def insert_entry(row: Mapping[str, Any], *, ch: _CHClient | None = None) -> None:
     """Write one version of an entry; `row` holds exactly `ROW_COLUMNS`."""
     if set(row) != set(ROW_COLUMNS):

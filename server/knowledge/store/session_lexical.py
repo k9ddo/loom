@@ -14,7 +14,7 @@ stored column `content_lc`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -626,14 +626,17 @@ async def session_source(
 
 
 def _window_params(
-    org: str, namespace: str, session_id: str, first: int, last: int, writers: Sequence[str] | None
+    org: str,
+    namespace: str,
+    session_id: str,
+    numbers: Collection[int],
+    writers: Sequence[str] | None,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {
         "org": org,
         "ns": namespace,
         "sid": session_id,
-        "first": int(first),
-        "last": int(last),
+        "turns": sorted({int(n) for n in numbers}),
     }
     if writers is not None:
         # A turn with no writer ('') is nobody's, whatever the list holds.
@@ -645,18 +648,17 @@ async def conversation_window(
     org: str,
     namespace: str,
     session_id: str,
-    first: int,
-    last: int,
+    numbers: Collection[int],
     *,
     writers: Sequence[str] | None = None,
     ch: _CHClient | None = None,
 ) -> list[dict[str, Any]]:
-    """S9: the live recorded turns numbered `first` to `last` of one session, in order, as
+    """S9: the live recorded turns of one session numbered as `numbers` names, in order, as
     `_conversation_turns` numbers them for search: each with who said it (`said`), when
     (`ts`), its live writers (`writers`) and its text (`turn_text`). `total` is the
     session's highest number. With `writers`, only the turns one of them logged; None reads
     every turn. Every turn of the session is read once to number it, so each carries its
-    text: the window is cut by number after the numbering."""
+    text: the turns are picked by number after the numbering, and only those are sent."""
     ch = ch or _default_client()
     turns = _conversation_turns("namespace = {ns:String} AND thread_id = {sid:String}", "true")
     mine = "" if writers is None else "AND hasAny(writers, {writer_list:Array(String)})"
@@ -664,10 +666,10 @@ async def conversation_window(
         f"""
         SELECT n, said, first_ts AS ts, writers, turn_text, total
         FROM (SELECT *, max(n) OVER () AS total FROM ({turns}))
-        WHERE n BETWEEN {{first:UInt32}} AND {{last:UInt32}} AND live {mine}
+        WHERE n IN {{turns:Array(UInt32)}} AND live {mine}
         ORDER BY n
         """,
-        params=_window_params(org, namespace, session_id, first, last, writers),
+        params=_window_params(org, namespace, session_id, numbers, writers),
     )
 
 
@@ -675,13 +677,12 @@ async def evidence_window(
     org: str,
     namespace: str,
     session_id: str,
-    first: int,
-    last: int,
+    numbers: Collection[int],
     *,
     writers: Sequence[str] | None = None,
     ch: _CHClient | None = None,
 ) -> list[dict[str, Any]]:
-    """S10: the kept turns numbered `first` to `last` of one session, in order, as
+    """S10: the kept turns of one session numbered as `numbers` names, in order, as
     `_evidence_turns` numbers them for search, in the row shape of `conversation_window`
     (`writers` holds the first copy's writer). With `writers`, only the turns one of them
     wrote; None reads every turn."""
@@ -692,10 +693,10 @@ async def evidence_window(
         f"""
         SELECT n, said, ts, [writer] AS writers, turn_text, total
         FROM (SELECT *, max(n) OVER () AS total FROM ({turns}))
-        WHERE n BETWEEN {{first:UInt32}} AND {{last:UInt32}} {mine}
+        WHERE n IN {{turns:Array(UInt32)}} {mine}
         ORDER BY n
         """,
-        params=_window_params(org, namespace, session_id, first, last, writers),
+        params=_window_params(org, namespace, session_id, numbers, writers),
     )
 
 

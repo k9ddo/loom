@@ -915,3 +915,21 @@ def budget_share(chars: int | None) -> Iterator[None]:
         return
     with bind_budget(dataclasses.replace(held, chars=max(chars, 0))):
         yield
+
+
+def with_clamp(payload: dict[str, Any], budget: ReplyBudget) -> dict[str, Any]:
+    """`payload` with the call's clamped `reply_chars` named in `applied`, with the
+    setting that clamped it when the transport ceiling did: what the transport adds to a
+    reply whose budget a lower bound set, and what a handler that fits itself measures."""
+    if budget.bound_by == "transport_ceiling":
+        applied = Applied(
+            field="reply_chars",
+            requested=budget.clamped_from,
+            served=budget.chars,
+            setting="mcp_reply_max_chars",
+        )
+    else:
+        applied = Applied(field="reply_chars", requested=budget.clamped_from, served=budget.chars)
+    held = payload.get("applied")
+    entries = held if isinstance(held, list) else []
+    return {**payload, "applied": [*entries, applied.model_dump(exclude_none=True)]}

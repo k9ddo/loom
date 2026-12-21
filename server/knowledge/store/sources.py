@@ -41,7 +41,7 @@ import os
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Protocol
 
 from clickhouse_connect.driver.external import ExternalData
 
@@ -1843,6 +1843,64 @@ def _pg_readable(scope: str, scope_params: dict[str, Any]) -> dict[str, Any] | N
     if scope_params.keys() != {"col_prefix", "col_readable"}:
         raise ValueError("a served-source read takes collection_clause's scope alone")
     return scope_params
+
+
+class OrgScope(pg.Scope, Protocol):
+    """A caller's org scope over `namespace` (`server.auth.context.OrgScopeFilter`): its
+    ClickHouse filter and parameters, beside the same filter as Postgres terms."""
+
+    @property
+    def where(self) -> str: ...
+
+    @property
+    def params(self) -> Mapping[str, Any]: ...
+
+
+# An org's active sources past a (namespace, name) key, in that order, in the namespaces
+# `scope` admits, but for an inactive namespace's: the sorting key's prefix
+# `(org, namespace, name)`, so a page costs one range read whatever the org's size.
+def _org_page_sql(scope: str) -> str:
+    return f"""
+SELECT {_COLUMNS}
+FROM {TABLE} FINAL
+WHERE org = {{org:String}} AND active
+  AND {not_reserved_sql()}{scope}
+  AND namespace NOT IN (
+      SELECT namespace FROM loom.namespaces FINAL
+      WHERE org = {{org:String}} AND active = false
+  )
+  AND (namespace, name) > ({{after_ns:String}}, {{after_name:String}})
+ORDER BY namespace, name
+LIMIT {{limit:UInt32}}
+"""
+
+
+async def org_sources_page(
+    org: str,
+    scope: OrgScope,
+    after: tuple[str, str],
+    *,
+    limit: int,
+    ch: _CHClient | None = None,
+) -> list[KnowledgeSource]:
+    """A page of the org's active sources in the namespaces `scope` admits (a
+    `resolve_org_scope` filter on `namespace`), `limit` at most, ordered by (namespace,
+    name) after `after`; ("", "") starts at the first. Every mirror is out of every scope;
+    an inactive namespace's sources are left out."""
+    if pg.enabled():
+        rows = await pg_sources.org_page(org, scope, after, limit=limit)
+        return [_source(r) for r in rows]
+    found = await (ch or _default_client()).query_all(
+        _org_page_sql(scope.where),
+        params={
+            **scope.params,
+            "org": org,
+            "after_ns": after[0],
+            "after_name": after[1],
+            "limit": limit,
+        },
+    )
+    return [_source(r) for r in found]
 
 
 async def notice_waiting_sources(

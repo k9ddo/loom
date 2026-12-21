@@ -7,7 +7,8 @@
 #
 # A second pair beside a running one (one per worktree) takes its own names
 # and host port: LOOM_PG_CONTAINER (the standby is "<name>-standby"),
-# LOOM_PG_HOST_PORT. LOOM_PG_IMAGE picks the image (default postgres:16).
+# LOOM_PG_HOST_PORT. LOOM_PG_IMAGE picks the image (default postgres:16), which installs
+# the pg_repack extension from the PGDG repository the official images carry.
 # LOOM_PG_STANDBY=0 starts the primary alone, with no synchronous standby.
 set -euo pipefail
 
@@ -40,6 +41,22 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 docker exec "$NAME" pg_isready -U loom -d loom -h 127.0.0.1 >/dev/null
+
+# pg_repack, which an erasure under the Postgres authority runs to rewrite a content key
+# partition: its extension in `loom` and in template1, which every database a test
+# creates copies. The client the server runs must be the same version: the build of
+# PG_REPACK_VERSION (the Dockerfile's), from the PGDG archive, which keeps every build.
+docker exec -e PG_REPACK_VERSION="${PG_REPACK_VERSION:-1.5.3-3}" "$NAME" bash -c '
+  set -euo pipefail
+  . /etc/os-release
+  echo "deb [signed-by=/usr/local/share/keyrings/postgres.gpg.asc] https://apt-archive.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg-archive main" \
+    >/etc/apt/sources.list.d/pgdg-archive.list
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends \
+    "postgresql-$PG_MAJOR-repack=$PG_REPACK_VERSION.pgdg$VERSION_ID+1"' >/dev/null
+for db in template1 loom; do
+  docker exec "$NAME" psql -U loom -d "$db" -qc "CREATE EXTENSION IF NOT EXISTS pg_repack"
+done
 
 if [ "$STANDBY" = 1 ]; then
   docker exec "$NAME" psql -U loom -d loom -qc \

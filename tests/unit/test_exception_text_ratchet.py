@@ -101,6 +101,9 @@ BASELINE = {
     "server/identity/app/collections.py": 1,
     "server/identity/app/history_policy.py": 1,
     "server/identity/app/history_policy_ops.py": 2,
+    # ParseFailed.path, a file path in the repository the pass reads and none of the
+    # parser's text: kept in the pass's errors, a list that is only logged.
+    "server/identity/app/ontology_refs_follow.py": 1,
     "server/insights/app/admin_routes.py": 2,
     # check_authorized's refusal: Loom-written, quoting the caller's own org and namespace.
     "server/insights/app/ops.py": 1,

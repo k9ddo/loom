@@ -95,7 +95,18 @@ PAYLOAD = {
         "tokens_returned": 0,
         "namespaces_searched": ["alice"],
         "candidates_total": 38,
-        "next_page": "page/e533e035bf78456a6d5d@0",
+        "cut": {
+            "reason": "limit",
+            "next": {
+                "op": "search.query",
+                "arguments": {
+                    "page": "page/e533e035bf78456a6d5d@0",
+                    "query": "where do I go",
+                    "namespace": "alice",
+                    "sections": ["memory"],
+                },
+            },
+        },
         "page_offset": 0,
         "chunk_share": 0.6,
         "embedding_model": "text-embedding-3-large",
@@ -188,7 +199,7 @@ def test_lean_keeps_the_answer_and_drops_the_ranking() -> None:
     assert out["knowledge"]["results"] == [] and out["profile"]["results"] == []
     # what a reader still needs to trust the answer
     assert out["memory"]["retrieval_confidence"] == 0.597
-    assert out["memory"]["next_page"].startswith("page/")
+    assert out["memory"]["cut"]["next"]["arguments"]["page"].startswith("page/")
     assert out["memory"]["abstain"] is False
     assert out["conversations"]["results"][0]["content_excerpt"] == "which location u r on?"
 
@@ -1042,3 +1053,22 @@ def test_an_assistant_worklist_replay_is_cut_as_the_served_answer_was(
     assert len(json.dumps(cut, ensure_ascii=False)) <= settings.assistant_max_tool_result_chars
     assert 0 < len(cut["entries"]) < 5
     assert len(contextvars.copy_context().run(replayed, False)["entries"]) == 5
+
+
+@pytest.mark.parametrize("op_name", ["memory.search", "knowledge.search"])
+def test_an_expired_page_is_a_tool_error_that_names_the_search_again(
+    monkeypatch: pytest.MonkeyPatch, op_name: str
+) -> None:
+    """Fails when a page that answers `page_expired` reaches an MCP client as an empty
+    answer: a `memory.search` page and a `knowledge.search` page alike are an error whose
+    text says to run the search again without `page`, with the code in its block."""
+    from server.transport.mcp_outcome import PAGE_EXPIRED_TEXT
+
+    page = "page/" + "a" * 20 + "@0"
+    arguments = {"org": "acme", "namespace": "team", "query": "freeze", "page": page}
+    answer = _served(
+        monkeypatch, op_name, arguments, {"results": [], "abstain_code": "page_expired"}
+    )
+    assert answer["isError"] is True
+    assert answer["content"] == [{"type": "text", "text": PAGE_EXPIRED_TEXT}]
+    assert answer["structuredContent"]["abstain_code"] == "page_expired"

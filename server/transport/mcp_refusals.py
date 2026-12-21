@@ -15,6 +15,7 @@ raised with a code (`server_failure`) keeps its code and retry hint there.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -70,11 +71,14 @@ def server_failure(e: BaseException) -> dict[str, Any] | None:
 
 
 def refusal_text(body: dict[str, Any]) -> str:
-    """One line for the text block: code, message, and the next step."""
+    """One line for the text block: code, message, and the next step, a sentence or the
+    tool call a rendered `next` names."""
     line = f"{body.get('code')}: {body.get('message') or ''}".strip()
     nxt = body.get("next") or body.get("instead")
     if isinstance(nxt, str) and nxt and nxt not in line:
         line += f" Next: {nxt}"
+    elif isinstance(nxt, dict) and isinstance(tool := nxt.get("tool"), str):
+        line += f" Next: call {tool} with {json.dumps(nxt.get('arguments') or {})}"
     return line
 
 

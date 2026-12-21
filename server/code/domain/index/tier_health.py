@@ -769,6 +769,12 @@ def fix_for(kind: str, text: str, *, name_where: bool = True) -> str:
         )
     if kind == "harness":
         return "The indexer failed: the error holds the tail of its output."
+    if kind == "shipment":
+        return (
+            "A shipped index was refused (the error names the first difference): ship from "
+            "an indexer whose format version this deployment reads and whose entry matches "
+            "this one; code.paths_status shows this entry's shape."
+        )
     return (
         "The error matches no known cause: read it in code.index_status or on the "
         "repository page and fix what it names. The tier retries every pass."
@@ -795,6 +801,7 @@ REASONS: dict[str, str] = {
     "jvm_partly_built": "some sources not built",
     "jvm_build": "JVM build failed",
     "jvm_dependency": "JVM dependency unavailable",
+    "shipment": "shipped index refused",
     "unknown": "unclassified error",
 }
 # Whose fix each kind is, for the fleet gauges: `tenant` for the tenant's own
@@ -814,6 +821,8 @@ OWNER_BY_KIND: dict[str, str] = {
     "jvm_not_built": "tenant",
     "jvm_partly_built": "tenant",
     "jvm_build": "tenant",
+    # the indexer instance that ships the entry's index is the tenant's
+    "shipment": "tenant",
     "disk": "operator",
     "egress": "operator",
     "git_lock": "operator",

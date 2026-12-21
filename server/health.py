@@ -108,6 +108,7 @@ def _health_provider_fields(
     from server.code.app.index import ingest_trigger, tier_health
     from server.code.app.index.sandbox import LAYOUT_REFUSED, layout_refusal, sandbox_state
     from server.code.domain.index.repos import known_repo_count
+    from server.core import key_rewrite
     from server.core.ch import reader_user_error, reader_user_state
     from server.core.vectors import codes_state
     from server.embedding.embedder import effective_embedding_dim, embedder_is_fake
@@ -182,6 +183,7 @@ def _health_provider_fields(
             document_anchors_behind=anchor_lag.behind(),
             audit_dropped=audit.stats()["by_event_type"],
             extractor_hidden_text_missing=extractors.hidden_text_missing(),
+            pg_repack_unusable=key_rewrite.unusable(),
             out_of_date_gaps=event_coverage_gaps.gaps(),
             model_endpoints_seen=endpoint_posture.observed(),
             # A host is deployment detail: only a platform admin's answer names it.

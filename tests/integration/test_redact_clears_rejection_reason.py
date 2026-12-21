@@ -12,6 +12,7 @@ import pytest
 
 from server.memory.domain.redaction_lineage import REDACTED_VALUE
 from tests.integration._resources import unique_org
+from tests.integration._stored_memory import stored_rows
 from tests.integration.past_time_scenarios._harness import AGENT, Place, Store, insert_version
 from tests.integration.test_pg_authority import pg_authority as pg_authority
 from tests.integration.test_pg_authority import pg_conn as pg_conn
@@ -61,15 +62,11 @@ async def _authority_reasons(pg_conn: Any, org: str) -> dict[str, list[str]]:
     """The rejection reasons the org's heads and revision journal hold, in version order."""
     return {
         table: [
-            row["reason"]
-            for row in await pg_conn.fetch(
-                f"SELECT {stored}->>'rejection_reason' AS reason FROM loom.{table} "
-                f"WHERE org = $1 AND coalesce({stored}->>'rejection_reason', '') <> '' "
-                "ORDER BY version",
-                org,
-            )
+            stored["row"]["rejection_reason"]
+            for stored in await stored_rows(pg_conn, table, "org = $1", org, order="version")
+            if stored["row"] and stored["row"].get("rejection_reason")
         ]
-        for table, stored in (("memory_current", "row"), ("memory_journal", "payload->'row'"))
+        for table in ("memory_current", "memory_journal")
     }
 
 

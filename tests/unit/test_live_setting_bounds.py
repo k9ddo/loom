@@ -65,6 +65,11 @@ def test_the_live_query_wire_bounds_are_their_settings_bounds() -> None:
     )
     calls = next(m.max_length for m in wire["calls"].metadata if hasattr(m, "max_length"))
     assert calls == _le(Settings.model_fields, "live_query_max_calls")
+    assert _le(wire, "handle_ttl_s") == _le(Settings.model_fields, "live_handle_ttl_s")
+    ge = next(m.ge for m in wire["handle_ttl_s"].metadata if hasattr(m, "ge"))
+    assert ge == next(
+        m.ge for m in Settings.model_fields["live_handle_ttl_s"].metadata if hasattr(m, "ge")
+    )
 
 
 def test_a_live_query_default_past_its_ceiling_is_refused_naming_both() -> None:

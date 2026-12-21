@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from contextvars import ContextVar
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,8 +18,6 @@ from tests.unit.test_private_diagnostics import spans as spans  # real recording
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pass_context, "_current", ContextVar("test_pass", default=None))
-    monkeypatch.setattr(cost_accumulator, "_current", ContextVar("test_cost", default=None))
     monkeypatch.setattr(status, "_registry", status.WorkerStatusRegistry())
 
 

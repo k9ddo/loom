@@ -12,14 +12,17 @@ refs and, for a relation, whether it is transitive.
   loom ontology stale --namespace billing
   loom ontology confirm customer --seen 3f2a9c1e0b7d --note "still the paying account" \\
       --namespace billing
+  loom ontology try "Why is the invoice total off?" --file models/invoice.py
 
 `list` prints one line per term: KIND (the value --kind takes), NAME, STATUS (accepted,
-pending, retired, or rejected for a retired term that was never accepted), REFS, the
-code refs you can read with the others counted as hidden, and STATE: possibly stale when
-code a ref points at was renamed, changed or removed since the term was accepted or last
-confirmed, waiting while a new ref waits for its first check, else current (not resolved
-is added, for an admin, while a ref's code could not be found). Without --status it lists
-every status; --stale lists the possibly stale terms only.
+pending, retired, or rejected for a retired term that was never accepted), DELIVERED
+(whether agents are told the term when its name or code comes up: accepted, with usage
+notes or code refs), REFS, the code refs you can read with the others counted as hidden,
+and STATE: possibly stale when code a ref points at was renamed, changed or removed since
+the term was accepted or last confirmed, waiting while a new ref waits for its first
+check, else current (not resolved is added, for an admin, while a ref's code could not be
+found). Without --status it lists every status; --stale lists the possibly stale terms
+only.
 
 `stale` prints each possibly stale term with what changed and the `confirm` command that
 records it still holds, with a --seen for each commit you read the change at. `confirm`
@@ -38,11 +41,18 @@ remote, an id or a code namespace; left out when the namespace has one repositor
 path from the repository root, and the symbol, left out for a whole file. The server
 checks each new ref against the code index of a repository you can read.
 
+`try` prints what agents would be told for a prompt, and with --file then for opening
+that file: the exact text, the terms in it and the terms the prompt names but does not
+deliver, with why. It reads no memory, so a governed definition that wins over a term
+without code refs is not shown.
+
 `set`, `retire` and `restore` print what they would change and send nothing without
---apply. `set` re-sends the stored description, cardinality and status, so editing a
-pending term's notes keeps it pending; --code-ref and --alias replace a list, --add-...
-and --remove-... change the stored one, and --no-code-refs and --no-aliases clear it
-(refs in repositories you cannot read are kept). `retire` of a pending term rejects it,
+--apply; `set` also prints the line agents would read for the term as edited, and fails
+as --apply would on a code ref the server refuses. `set` re-sends the stored description,
+cardinality and status, so editing a pending term's notes keeps it pending; --code-ref
+and --alias replace a list, --add-... and --remove-... change the stored one, and
+--no-code-refs and --no-aliases clear it (refs in repositories you cannot read are
+kept). `retire` of a pending term rejects it,
 and `restore` brings a rejected term back as pending and any other retired term back as
 accepted.
 
@@ -51,15 +61,16 @@ direction, through the facts recorded in memories, and prints each entity reache
 the chain of facts behind it.
 
 `--json` prints the operation's answer: the term as listed for `show`, for a run without
---apply `{"register_ontology": <the body --apply sends>}`, with `preview` and `new` for
-`set`, and for `stale` `{"namespace": ..., "terms": [...]}`, each term as listed with its
+--apply `{"register_ontology": <the body --apply sends>}`, with `preview` (the try answer
+for the term, null from a server that cannot try one) and `new` for `set`, and for
+`stale` `{"namespace": ..., "terms": [...]}`, each term as listed with its
 `confirm_command`, or null and the `confirm_refusal` that says why the server would refuse
 it.
 
-Exit 0 when the command did what it printed, a run without --apply included; 1 when the
-server refused or did not apply the call, no term has the name, or the listing could not
-read every code ref a code ref change sends back, a run without --apply included; 2 for a
-usage error.
+Exit 0 when the command did what it printed, a run without --apply and a prompt that
+delivers nothing included; 1 when the server refused or did not apply the call, no term
+has the name, or the listing could not read every code ref a code ref change sends back,
+a run without --apply included; 2 for a usage error.
 """
 
 from __future__ import annotations
@@ -73,7 +84,7 @@ import sys
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Any
 
-from loom import cli_output
+from loom import _checkout, cli_output
 from loom.cli_apply import APPLY_HINT, add_apply_flags
 from loom.cli_curator import _line, _session, _session_options
 from loom.cli_docs_marks import known_roles
@@ -83,6 +94,7 @@ LIST_OP = "namespace.list_ontology"
 REGISTER_OP = "namespace.register_ontology"
 CONFIRM_OP = "namespace.confirm_ontology"
 TRAVERSE_OP = "facts.traverse"
+TRY_OP = "namespace.try_ontology"
 KINDS = ("entity_type", "relation_verb", "attribute")
 # A kind as a person reads it, with its article.
 KIND_WORD = {"entity_type": "entity type", "relation_verb": "relation", "attribute": "attribute"}
@@ -91,7 +103,7 @@ _ARTICLE = {"entity_type": "an", "relation_verb": "a", "attribute": "an"}
 _WIRE_STATUS = {"accepted": "accepted", "pending": "pending", "retired": "tombstoned"}
 # The characters of a description the extraction prompt shows.
 _DESCRIPTION_SHOWN = 160
-_HEADER = ("KIND", "NAME", "STATUS", "REFS", "STATE")
+_HEADER = ("KIND", "NAME", "STATUS", "DELIVERED", "REFS", "STATE")
 _REFS_UNREAD = (
     "the server could not read every code ref the term stores, so a code ref change "
     "could drop the ones it hid; try again when it can"
@@ -127,6 +139,34 @@ ONTOLOGY_TEXT = {
 }
 # Seconds a confirm waits before its one retry when the server names none.
 _BUSY_WAIT_S = 10.0
+# The fields of a register body that make the line a try of the term renders.
+_TRY_FIELDS = (
+    "kind",
+    "name",
+    "status",
+    "description",
+    "usage_notes",
+    "code_refs",
+    "transitive",
+    "aliases",
+)
+# Why agents would not be told a term, as the try answer's `why` says it.
+_NOT_DELIVERED = {
+    "pending": "it is pending; accept it",
+    "retired": "it is retired",
+    "no_notes_or_refs": "it has no usage notes or code refs",
+    "delivery_off": "delivery is off on this server",
+    "over_cap": "it is past the delivery limit (vocabulary_entries_max)",
+    "over_budget": "its line is longer than a prompt's block holds",
+}
+# A term a prompt names but does not deliver, in a few words.
+_LEFT_OUT = {
+    "common_word_guard": "common word",
+    "over_budget": "over the budget",
+    "entry_cap": "past the 5-term limit",
+}
+_DELIVERY_OFF = "Delivery is off on this server (vocabulary_section_tokens is 0)"
+_NO_TRY = "this server cannot try a prompt yet"
 _OLDER_SERVER_ALIASES = (
     "this server cannot store an entity type's aliases yet; try again after the upgrade"
 )
@@ -205,6 +245,18 @@ def add_parser(sub: Any) -> None:
             "what one transitive relation reaches from an entity, with the facts behind each",
             description=f"{_CLOSURE_HELP}\n\n{__doc__}",
         )
+    )
+    trying = _action(actions, "try", "what agents are told for a prompt, then a file read")
+    trying.add_argument("prompt", nargs="?", default="", metavar="PROMPT", help="the prompt")
+    trying.add_argument(
+        "--file", default="", metavar="PATH", help="a repository-relative path an agent opens"
+    )
+    trying.add_argument(
+        "--repo",
+        default="",
+        metavar="R",
+        type=_checkout.without_user_info,
+        help="the repository of --file (default: the namespace's one repository you can read)",
     )
 
 
@@ -347,7 +399,16 @@ def _state_cell(entry: Mapping[str, Any]) -> str:
     return ", ".join(words) or "-"
 
 
+def _delivered_cell(entry: Mapping[str, Any]) -> str:
+    """yes or no; '-' from a server that does not say."""
+    if "delivered" not in entry:
+        return "-"
+    return "yes" if entry["delivered"] else "no"
+
+
 def render_list(answer: Mapping[str, Any], *, stale: bool = False) -> str:
+    """The table, then what keeps the namespace's terms from agents, when the answer's
+    `delivery` says so."""
     entries = [e for e in answer.get("entries") or () if isinstance(e, Mapping)]
     if stale:
         entries = [e for e in entries if e.get("possibly_stale")]
@@ -359,16 +420,27 @@ def render_list(answer: Mapping[str, Any], *, stale: bool = False) -> str:
             _line(e.get("kind")),
             _line(e.get("name")),
             status_word(e),
+            _delivered_cell(e),
             _refs_cell(e),
             _state_cell(e),
         )
         for e in entries
     ]
     widths = [max(len(row[i]) for row in cells) for i in range(len(_HEADER))]
-    return "\n".join(
+    lines = [
         "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
         for row in cells
-    )
+    ]
+    delivery = answer.get("delivery") or {}
+    if delivery.get("enabled") is False:
+        lines.append(f"{_DELIVERY_OFF}; an operator turns it on.")
+    elif capped := int(delivery.get("capped") or 0):
+        lines.append(
+            f"{capped} deliverable {'term is' if capped == 1 else 'terms are'} past "
+            "vocabulary_entries_max and not delivered; retire some, or ask an operator to "
+            "raise the limit."
+        )
+    return "\n".join(lines)
 
 
 def render_show(entry: Mapping[str, Any], confirm: str = "") -> str:
@@ -831,6 +903,50 @@ async def _registered(agent: Any, body: Mapping[str, Any]) -> dict[str, Any]:
     return answer
 
 
+async def _tried(agent: Any, body: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The try answer for the term as `body` would leave it, with its refs checked as a
+    register checks them (a refusal raises, as --apply would); None from a server without
+    the op, which answers its route's 404 with no code."""
+    entry = {key: body[key] for key in _TRY_FIELDS if key in body}
+    try:
+        answer: dict[str, Any] = await agent.call(TRY_OP, {"entry": entry})
+    except NotFound as e:
+        if (e.detail or {}).get("code"):
+            raise
+        return None
+    return answer
+
+
+def _code_forms(word: str) -> str:
+    """How a prompt writes `word` as code, which the common-word guard lets match."""
+    return f"(`{word}`, {word[:1].upper()}{word[1:]} mid-sentence, {word}.id)"
+
+
+def _preview_lines(name: str, kind: str, answer: Mapping[str, Any]) -> list[str]:
+    """The line agents would read for the term, its tokens, why they would not be told it,
+    and the common-word sentence when only code names it."""
+    preview = answer.get("preview") or {}
+    budget = int(answer.get("budget_tokens") or 0)
+    tokens = int(preview.get("tokens") or 0)
+    held = (
+        f"{tokens} of the {budget} tokens a prompt's block holds" if budget else f"{tokens} tokens"
+    )
+    lines = [f"line ({held}): {_line(preview.get('line'))}"]
+    if not preview.get("delivered", True):
+        why = str(preview.get("why") or "")
+        lines.append(f"not delivered: {_NOT_DELIVERED.get(why, _line(why))}")
+    if preview.get("code_only"):
+        files = " or the agent opens one of its files" if preview.get("code_refs") else ""
+        said = f"{_line(name)} is a common word: agents get this line when a prompt writes it "
+        said += f"as code {_code_forms(_line(name))}{files}. To match it in plain prose, "
+        if kind == "attribute":
+            said += "register it as an attribute named in two or more words."
+        else:
+            said += "add an alias of two or more words (--add-alias)."
+        lines.append(said)
+    return lines
+
+
 async def _set(args: argparse.Namespace, agent: Any) -> int:
     kind, term, listing = await _resolved(agent, args.name, args.kind)
     kind = kind or "entity_type"
@@ -846,8 +962,9 @@ async def _set(args: argparse.Namespace, agent: Any) -> int:
         raise _Stop(1, _REFS_UNREAD)
     body = _set_body(args, kind, term)
     if args.dry_run:
+        tried = await _tried(agent, body)
         if args.json:
-            print(_dump({"register_ontology": body, "preview": None, "new": term is None}))
+            print(_dump({"register_ontology": body, "preview": tried, "new": term is None}))
             cli_output.print_notes(listing)
             return 0
         lines = await _new_term_lines(args, agent, kind) if term is None else []
@@ -859,6 +976,8 @@ async def _set(args: argparse.Namespace, agent: Any) -> int:
                 f"agents read its first {_DESCRIPTION_SHOWN} characters; "
                 "put operational detail in --usage-notes"
             )
+        if tried is not None:
+            lines += _preview_lines(str(body["name"]), kind, tried)
         print("\n".join([*lines, APPLY_HINT]))
         cli_output.print_notes(listing)
         return 0
@@ -1004,6 +1123,152 @@ async def _closure(args: argparse.Namespace, agent: Any) -> int:
     return 0
 
 
+def _how(tried: Mapping[str, Any]) -> str:
+    why = str(tried.get("why") or "")
+    if why == "file":
+        return "points at this file"
+    return f"its alias {_line(why.removeprefix('alias:'))}" if why != "name" else "its name"
+
+
+def _names(entries: Sequence[Mapping[str, Any]]) -> str:
+    return ", ".join(_line(e.get("name")) for e in entries)
+
+
+def _terms_word(n: int) -> str:
+    return "1 term" if n == 1 else f"{n} terms"
+
+
+def _try_summary(answer: Mapping[str, Any], prompted: bool, path: str) -> list[str]:
+    """The lines that say what the try found: the prompt's, then the file's."""
+    matched, skipped = answer.get("matched") or [], answer.get("skipped") or []
+    files = answer.get("file_matched") or []
+    lines = []
+    if prompted:
+        left = ", ".join(f"{_line(s.get('name'))} ({_left_out(s)})" for s in skipped)
+        if matched:
+            verb = "matches" if len(matched) == 1 else "match"
+            line = f"{_terms_word(len(matched))} {verb}: {_names(matched)} "
+            line += f"({answer.get('tokens')} of {answer.get('budget_tokens')} tokens)"
+            lines.append(line + (f"; {len(skipped)} left out: {left}." if skipped else "."))
+        elif skipped:
+            lines.append(f"No term is delivered; {len(skipped)} left out: {left}.")
+        else:
+            lines.append("No term matches this prompt.")
+    if path and prompted:
+        adds = f"{_terms_word(len(files))}: {_names(files)}" if files else "no term"
+        lines.append(f"Opening {_line(path)} then adds {adds}.")
+    elif path and files:
+        verb = "points" if len(files) == 1 else "point"
+        lines.append(f"{_terms_word(len(files))} {verb} at {_line(path)}: {_names(files)}.")
+    elif path:
+        lines.append(f"No term points at {_line(path)}.")
+    return lines
+
+
+def _left_out(skip: Mapping[str, Any]) -> str:
+    """Why a skipped term is left out, in a few words; a reason this client does not know
+    (a newer server's) as the server wrote it."""
+    reason = str(skip.get("reason") or "")
+    return _LEFT_OUT.get(reason) or _line(reason)
+
+
+def _skip_line(skip: Mapping[str, Any], budget: int, remedy: Callable[[str, str], str]) -> str:
+    """A term the prompt names but does not deliver, with why in words; a common word's
+    names the key the guard held and, when no other name matches prose, the remedy."""
+    name = _line(skip.get("name"))
+    reason = skip.get("reason")
+    if reason == "over_budget":
+        return f"{name}: over the {budget}-token budget of a prompt"
+    if reason == "entry_cap":
+        return f"{name}: past the 5-term limit of a prompt"
+    if reason != "common_word_guard":
+        return f"{name}: {_left_out(skip)}"
+    why = str(skip.get("why") or "name")
+    key = name if why == "name" else _line(why.removeprefix("alias:"))
+    said = f"{key} is a common word: it matches only written as code {_code_forms(key)}"
+    if not skip.get("code_only"):
+        return f"{said}; in plain prose, a prompt names {name} by another of its names."
+    kind = str(skip.get("id") or "").partition("/")[0]
+    said += f". To match {name} in plain prose, "
+    if kind == "attribute":
+        return said + "register it as an attribute named in two or more words."
+    command = remedy(str(skip.get("name")), kind)
+    return said + f"add an alias of two or more words ({command})."
+
+
+def render_try(
+    answer: Mapping[str, Any], *, prompted: bool, path: str, remedy: Callable[[str, str], str]
+) -> str:
+    """What a try found, in the dashboard's Try a prompt words: the summary, the block
+    after the prompt and the one after opening `path`, each with its terms, then the terms
+    left out. `remedy(name, kind)` is the command that adds an alias."""
+    if not answer.get("enabled"):
+        return f"{_DELIVERY_OFF}."
+    if not answer.get("entries"):
+        return (
+            "This namespace delivers no term yet: give an accepted term usage notes or code refs."
+        )
+    first = "prompt of a session" if prompted else "file an agent opens in a session"
+    lines = [
+        *_try_summary(answer, prompted, path),
+        f"As the first {first}: nothing was delivered before it.",
+    ]
+    blocks = []
+    if prompted:
+        blocks.append(("After this prompt", "text", "matched", "for this prompt"))
+    if path:
+        opens = f"When the agent {'then ' if prompted else ''}opens {_line(path)}"
+        beyond = "for this file beyond what the prompt gave" if prompted else "for this file"
+        blocks.append((opens, "file_text", "file_matched", beyond))
+    for heading, text, terms, none in blocks:
+        lines += ["", f"{heading}:"]
+        block = str(answer.get(text) or "")
+        lines += [_line(row) for row in block.splitlines()] or [
+            f"Agents get no vocabulary text {none}."
+        ]
+        for tried in answer.get(terms) or ():
+            lines.append(
+                f"  {_line(tried.get('name'))}: {_how(tried)}, {tried.get('tokens')} tokens"
+            )
+    if skipped := answer.get("skipped") or []:
+        budget = int(answer.get("budget_tokens") or 0)
+        lines += ["", "Left out:", *(f"  {_skip_line(s, budget, remedy)}" for s in skipped)]
+    lines += [
+        "",
+        "Governed definitions can win for a term without code refs; this does not search memories.",
+    ]
+    return "\n".join(lines)
+
+
+async def _try(args: argparse.Namespace, agent: Any) -> int:
+    prompted, path = bool(args.prompt.strip()), args.file.strip()
+    if not prompted and not path:
+        raise _Stop(2, "give a PROMPT, --file PATH or both")
+    # the repository as the server resolves it, as every `--repo` is sent
+    repo = _checkout.repo_sent(args.repo) if args.repo else ""
+    body = {k: v for k, v in (("prompt", args.prompt), ("file_path", path), ("repo", repo)) if v}
+    try:
+        answer = await agent.call(TRY_OP, body)
+    except NotFound as e:
+        if (e.detail or {}).get("code"):
+            raise
+        raise _Stop(1, _NO_TRY) from e
+    session = cli_output.session_words(args)
+
+    def remedy(name: str, kind: str) -> str:
+        head = cli_output.printed_command(["loom", "ontology", "set", name, "--kind", kind], [])
+        tail = cli_output.printed_command(["--namespace", agent.namespace], session)
+        return f'`{head} --add-alias "<two words>" {tail}`'
+
+    print(
+        _dump(answer)
+        if args.json
+        else render_try(answer, prompted=prompted, path=path, remedy=remedy)
+    )
+    cli_output.print_notes(answer)
+    return 0
+
+
 _RUNNERS: dict[str, Callable[[argparse.Namespace, Any], Coroutine[Any, Any, int]]] = {
     "list": _list,
     "show": _show,
@@ -1013,6 +1278,7 @@ _RUNNERS: dict[str, Callable[[argparse.Namespace, Any], Coroutine[Any, Any, int]
     "retire": _retire_or_restore,
     "restore": _retire_or_restore,
     "closure": _closure,
+    "try": _try,
 }
 
 

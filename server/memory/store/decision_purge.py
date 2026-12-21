@@ -39,7 +39,11 @@ DECISION_PURGE_TABLES: Final = {
     "pg:loom.memory_vector_stage": "staged vectors of the ids, in delete_pg_memory_keys",
     "pg:loom.memory_redactions": "redaction rows of the ids, in delete_pg_memory_keys",
     # pinned to pg_followers.DELETE_CONTENT_KEYS_SQL in tests/unit/test_pg_authority.py
-    "pg:loom.content_keys": "the ids' content keys, in delete_pg_memory_keys",
+    "pg:loom.content_keys": (
+        "the ids' content keys, in delete_pg_memory_keys; the key partition's rewrite, before"
+        " any edge is written deleted, drops them from its file (key_rewrite, in"
+        " purge_decisions)"
+    ),
     "pg:loom.records": "the extractor's decision heads of the keys, under each key's record lock",
     "pg:loom.record_fields": "the heads' field rows (ON DELETE CASCADE)",
     "pg:loom.jobs": (

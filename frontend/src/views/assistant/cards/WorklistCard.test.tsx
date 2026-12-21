@@ -1044,6 +1044,49 @@ describe("Assistant: the worklist card", () => {
     expect(await axeViolations(card)).toEqual([]);
   });
 
+  // Fails when a possibly stale term opens Structure without its row, or the arrival takes
+  // the focus to the page heading in place of the row.
+  it("opens a possibly stale term in Settings → Structure at its row", async () => {
+    const navigate = vi.fn();
+    useStore.setState({ navigate });
+    const card = await openWorklist({
+      ...WORKLIST,
+      kinds: [
+        ...WORKLIST.kinds,
+        kind("stale_term", 2, { settle_op: "namespace.confirm_ontology", settle_role: "admin" }),
+      ],
+      entries: [
+        entry({
+          kind: "stale_term",
+          target_kind: "ontology",
+          target_key: "entity_type/Customer",
+          ref: "entity_type/Customer",
+          revision: null,
+          state: "missing",
+          label: "Customer",
+        }),
+        entry({
+          kind: "stale_term",
+          target_kind: "ontology",
+          target_key: "relation_verb/works_at",
+          ref: "relation_verb/works_at",
+          revision: null,
+          state: "renamed",
+          label: "works_at",
+        }),
+      ],
+    });
+    const [customer, worksAt] = rowsOf(card, "Possibly stale terms");
+    expect(customer).toHaveTextContent("Missing · waiting since");
+    expect(worksAt).toHaveTextContent("Renamed · waiting since");
+    await userEvent.click(within(customer).getByRole("button", { name: "Open Customer in Structure" }));
+    expect(navigate).toHaveBeenLastCalledWith("setup", {
+      query: { tab: "structure", term: "entity_type/Customer", filter: "stale" },
+      arriveFocus: "term:entity_type/Customer",
+    });
+    expect(await axeViolations(card)).toEqual([]);
+  });
+
   // Fails when a disputed name opens nothing, opens the tab unfiltered, or its link is
   // named as any other entry's.
   it("opens a dispute at its name on the Definitions tab", async () => {

@@ -7,12 +7,13 @@ first; then, inside the rule-256 fence a forget takes (`refusals.forget_fence`),
 Postgres authority's rows (the memory heads, then the record heads and the record jobs'
 copies, each step waiting out the sends it scrubbed), under Postgres the wait for the
 namespace's content sends in flight, and then every ClickHouse table of
-`DECISION_PURGE_TABLES`; then a residue check, of the Postgres heads too, and only for the
-keys with nothing left are the lineage edges written `deleted`. A key whose rows are still
-readable (a running mutation, a fence that was busy, a delivery that landed during the
-deletes) keeps its edges and is answered unconfirmed, for the caller's next call, as is
-the group while a content send of its namespace may still land. No content refusal is
-recorded: a purged decision is not refused.
+`DECISION_PURGE_TABLES`; then a residue check, of the Postgres heads too. Once every group
+has run, and under Postgres once the org's content key partition is rewritten
+(`key_rewrite`), the lineage edges of the keys with nothing left are written `deleted`. A
+key whose rows are still readable (a running mutation, a fence that was busy, a delivery
+that landed during the deletes) keeps its edges and is answered unconfirmed, for the
+caller's next call, as is the group while a content send of its namespace may still land. No
+content refusal is recorded: a purged decision is not refused.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from server.core import (
     ch_params,
     content_deliveries,
     governance_journal,
+    key_rewrite,
     lease_writes,
     pg,
     rmt_carry,
@@ -106,20 +108,28 @@ async def purge_decisions(
     calls again with the rest."""
     if vectors not in ("now", "window"):
         raise ValueError(f"vectors is 'now' or 'window', not {vectors!r}")
-    confirmed = 0
+    clean: list[tuple[str, list[MemoryKey]]] = []
     for namespace, names in _groups(keys).items():
         for start in range(0, len(names), store.GROUP_KEYS):
             group = names[start : start + store.GROUP_KEYS]
             with governance_journal.not_journalled("decision.purge"):
-                confirmed += await _purge_group(
-                    org,
-                    namespace,
-                    group,
-                    cause=cause,
-                    pass_id=pass_id,
-                    vectors=vectors,
-                    due_by=due_by,
-                )
+                ready = await _purge_group(org, namespace, group, vectors=vectors, due_by=due_by)
+            if ready:
+                clean.append((namespace, ready))
+    if clean and pg.enabled():
+        # The keys' content keys went with their rows, in this call, an earlier one or an
+        # erasure page: no edge reads `deleted` before a rewrite of their partition has
+        # dropped them, so a rewrite that fails leaves the keys to the caller's next call.
+        # One rewrite serves every group, and none runs while the last one covered each key
+        # delete in the partition.
+        await key_rewrite.rewrite(org)
+    confirmed = 0
+    for namespace, ready in clean:
+        with governance_journal.not_journalled("decision.purge"):
+            done = await _confirm(org, ready, cause=cause, pass_id=pass_id)
+            if done:
+                await _focus_resting(org, namespace, done)
+        confirmed += len(done)
     return confirmed
 
 
@@ -128,11 +138,11 @@ async def _purge_group(
     namespace: str,
     group: list[str],
     *,
-    cause: str,
-    pass_id: str,
     vectors: Literal["now", "window"],
     due_by: datetime | None,
-) -> int:
+) -> list[MemoryKey]:
+    """The group's deletes, then its residue check: the keys with nothing left, whose
+    edges the caller writes."""
     identities = [(org, namespace, EXTRACTOR_AGENT, "-", "-", k) for k in group]
     # 1: every id each key ever held, read before any delete, on every call
     heads = await memory_rows_by_identity_keys(identities, sequential=True, include_tombstoned=True)
@@ -183,10 +193,10 @@ async def _purge_group(
             "decision purge fence unavailable",
             extra={"org": org, "namespace": namespace, "cause": lease_writes.cause_summary(e)},
         )
-        return 0
+        return []
     except refusals.RefusalLocked:
         log.info("decision purge: an erasure holds %s; the group waits for the next call", org)
-        return 0
+        return []
     live = [row for ident, row in heads.items() if row.tombstoned_at is None]
     for key in group:
         try:
@@ -206,11 +216,8 @@ async def _purge_group(
             namespace,
             org,
         )
-        return 0
-    confirmed = await _confirm(org, namespace, parts, ids, identities, cause=cause, pass_id=pass_id)
-    if confirmed:
-        await _focus_resting(org, namespace, confirmed)
-    return len(confirmed)
+        return []
+    return await _clean(org, namespace, parts, ids, identities)
 
 
 async def _focus_resting(org: str, namespace: str, keys: list[str]) -> None:
@@ -288,20 +295,16 @@ async def _delete(
         await store.delete_heads(org, namespace, part)
 
 
-async def _confirm(
+async def _clean(
     org: str,
     namespace: str,
     parts: Sequence[list[str]],
     ids: Mapping[str, Collection[str]],
     identities: Sequence[IdentityKey],
-    *,
-    cause: str,
-    pass_id: str,
-) -> list[str]:
-    """The residue check, a part at a time as the deletes bound them, then the edges of
-    the keys with nothing left written `deleted`: no edge reads `deleted` while a row of
-    its key is readable. Under Postgres a memory or record head the authority still holds
-    counts too. Answers the keys confirmed."""
+) -> list[MemoryKey]:
+    """The residue check, a part at a time as the deletes bound them: the keys with
+    nothing left. Under Postgres a memory or record head the authority still holds counts
+    too."""
     left: set[str] = set()
     for part in parts:
         left.update(await store.residue(org, namespace, part, _ids_of(part, ids)))
@@ -309,11 +312,14 @@ async def _confirm(
         heads = await pg_memory.heads_by_keys(identities, include_tombstoned=True)
         left.update(ident[5] for ident in heads)
         left.update(await pg_records.decision_heads(org, namespace, [k for p in parts for k in p]))
-    clean = [
+    return [
         (namespace, EXTRACTOR_AGENT, "-", "-", k) for part in parts for k in part if k not in left
     ]
-    if not clean:
-        return []
+
+
+async def _confirm(org: str, clean: list[MemoryKey], *, cause: str, pass_id: str) -> list[str]:
+    """The edges of the keys with nothing left (`_clean`) written `deleted`: no edge reads
+    `deleted` while a row of its key is readable. Answers the keys confirmed."""
     edges = await decision_sources.edges_of_decisions(org, clean)
     erasure = cause == ERASURE_CAUSE
     todo = [e for es in edges.values() for e in es if erasure or e.state != "deleted"]

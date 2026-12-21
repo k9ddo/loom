@@ -66,6 +66,17 @@ async def drop_database(admin_dsn: str, name: str, *, force: bool = True) -> Non
         await admin.close()
 
 
+async def _admin_execute(admin_dsn: str, *statements: str) -> None:
+    import asyncpg
+
+    admin = await asyncpg.connect(admin_dsn)
+    try:
+        for statement in statements:
+            await admin.execute(statement)
+    finally:
+        await admin.close()
+
+
 async def _journal_partitions(conn: Any) -> None:
     """The memory journal's partitions of this hour and the next, which a commit writes
     into and a server's boot adds (`pg_journal.prepare`)."""
@@ -86,16 +97,29 @@ async def own_database(
     threads_copied: bool = True,
     saved_copied: bool = True,
     locale: str = "",
+    owner: bool = False,
 ) -> AsyncIterator[str]:
     """The DSN of a new database holding every Postgres migration and, with `journal`, the
     journal partitions a commit needs, of `locale` when given. With `threads_copied` it
     records the copy of ClickHouse's thread rows as ended, as a booted deployment's database
     does, so erasure steps on the thread heads run, and with `saved_copied` the copy of the
-    saved messages, so a CLI saga runs."""
+    saved messages, so a CLI saga runs. With `owner`, a role that is no superuser owns the
+    database and runs the migrations, as on a managed service, and the DSN is that role's."""
     dsn = os.environ.get("LOOM_PG_DSN") or pytest.skip("LOOM_PG_DSN not set")
     import asyncpg
 
-    name, target = await create_database(dsn, locale=locale)
+    if not owner:
+        name, target = await create_database(dsn, locale=locale)
+    else:
+        name = f"loom_it_{uuid.uuid4().hex[:10]}"
+        await _admin_execute(
+            dsn,
+            f"CREATE ROLE \"{name}\" LOGIN PASSWORD '{name}' NOSUPERUSER",
+            f'CREATE DATABASE "{name}" OWNER "{name}"',
+        )
+        parts = urlsplit(with_database(dsn, name))
+        host = parts.netloc.rsplit("@", 1)[-1]
+        target = urlunsplit(parts._replace(netloc=f"{name}:{name}@{host}"))
     try:
 
         @contextlib.asynccontextmanager
@@ -124,6 +148,8 @@ async def own_database(
         yield target
     finally:
         await drop_database(dsn, name)
+        if owner:
+            await _admin_execute(dsn, f'DROP ROLE IF EXISTS "{name}"')
 
 
 @contextlib.asynccontextmanager

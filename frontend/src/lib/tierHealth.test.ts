@@ -31,6 +31,10 @@ describe("failureSummary", () => {
   it("reads a disk failure as low disk space, which also fits a stop at the reserve", () => {
     expect(kindWord("disk")).toBe("low disk space");
   });
+
+  it("names a refused shipment", () => {
+    expect(kindWord("shipment")).toBe("shipped index refused");
+  });
 });
 
 describe("unavailableTiers", () => {

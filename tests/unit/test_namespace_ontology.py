@@ -1291,3 +1291,42 @@ async def test_a_list_with_no_unresolved_ref_asks_no_role_and_a_retired_entry_fl
     assert (customer.possibly_stale, [r.state for r in customer.refs]) == (True, ["changed"])
     assert (invoice.possibly_stale, invoice.refs) == (False, [])
     assert lister.asked == []
+
+
+async def _listed(**fields: Any) -> Any:
+    body = {"org": "acme", "namespace": "eng", **fields}
+    return await onto.handle_namespace_list_ontology(NamespaceListOntologyInput(**body))
+
+
+async def test_the_list_says_which_entries_agents_are_told(
+    table: Ontology, fleet: list[int], clock: list[datetime], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "vocabulary_section_tokens", 250)
+    monkeypatch.setattr(settings, "vocabulary_entries_max", 5000)
+    await _entity(name="customer", usage_notes="Excludes test accounts.")
+    await _entity(name="invoice", usage_notes="Totals exclude tax.")
+    await _entity(name="draft", usage_notes="Not yet.", status="pending")
+    await _entity(name="plain", description="No notes, no refs.")
+    out = await _listed(status=None, kind=None, origin="namespace")
+    told = {e.name: e.delivered for e in out.entries}
+    assert told == {"customer": True, "invoice": True, "draft": False, "plain": False}
+    accepted = await _listed(origin="namespace")
+    assert accepted.delivery is not None
+    assert accepted.delivery.model_dump() == {"enabled": True, "deliverable": 2, "capped": 0}
+    # past the cap, in kind and name order: the later one is not told
+    monkeypatch.setattr(settings, "vocabulary_entries_max", 1)
+    capped = await _listed(origin="namespace")
+    assert {e.name: e.delivered for e in capped.entries} == {
+        "customer": True,
+        "invoice": False,
+        "plain": False,
+    }
+    assert capped.delivery is not None and capped.delivery.capped == 1
+    # a list of some entries checks no cap and says nothing of the namespace's delivery
+    some = await _listed(kind="entity_type")
+    assert some.delivery is None and all(e.delivered for e in some.entries if e.usage_notes)
+    # delivery off: no entry is told
+    monkeypatch.setattr(settings, "vocabulary_section_tokens", 0)
+    off = await _listed(origin="namespace")
+    assert off.delivery is not None and off.delivery.enabled is False
+    assert not any(e.delivered for e in off.entries)

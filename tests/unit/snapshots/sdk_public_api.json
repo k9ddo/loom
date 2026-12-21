@@ -481,6 +481,14 @@
               "body",
               "options"
             ],
+            "paths_ingest": [
+              "body",
+              "options"
+            ],
+            "paths_status": [
+              "body",
+              "options"
+            ],
             "pr_check": [
               "body",
               "options"
@@ -1346,6 +1354,10 @@
               "body",
               "options"
             ],
+            "source_list_org": [
+              "body",
+              "options"
+            ],
             "source_live": [
               "body",
               "options"
@@ -2121,6 +2133,10 @@
               "options"
             ],
             "taxonomy": [
+              "body",
+              "options"
+            ],
+            "try_ontology": [
               "body",
               "options"
             ],
@@ -3180,6 +3196,7 @@
           "include_decisions",
           "namespace_scope",
           "reviewed_only",
+          "include_vocabulary",
           "user_id",
           "session_id",
           "run_id",

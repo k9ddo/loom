@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from server.core.errors import BackendUnavailableError
 from server.observability import degradations
+from server.tracker.app.handlers import search_record
 
 if TYPE_CHECKING:
     from server.tracker.app.dupcheck import DuplicateCheckPlan
@@ -216,13 +217,26 @@ async def tracker_leg(
         return None
     async with asyncio.timeout_at(plan.deadline):
         if plan.duplicate is None:
-            return await _similar_section(plan, query, top_k)
+            return _noted(plan, await _similar_section(plan, query, top_k))
         from server.tracker.app.dupcheck import execute_duplicate_check
 
         out = await execute_duplicate_check(plan.duplicate)
     if out.tracker_unavailable:
         raise BackendUnavailableError("the tracker record is unavailable")
-    return lean_tracker_section(out, defect_report_shape(query) or {})
+    return _noted(plan, lean_tracker_section(out, defect_report_shape(query) or {}))
+
+
+def _noted(plan: TrackerSearchPlan, section: dict[str, Any] | None) -> dict[str, Any] | None:
+    """`section`, each of its records noted where a reply budget cut parks it: under the
+    org the plan read, which a record does not name, and, for the records of a duplicate
+    check of one tracker, which name none, in that tracker (`parked.note_records`)."""
+    # Imported here: `parked` imports the plan module, which imports this one.
+    from server.memory.app.loom_search import parked
+
+    if section is not None:
+        only = plan.namespaces[0] if len(plan.namespaces) == 1 else ""
+        parked.note_records(plan.org, section, only)
+    return section
 
 
 async def _similar_section(
@@ -262,21 +276,11 @@ async def _similar_section(
             degradations.partial("loom_search", "tracker_dropped", "tracker_unavailable")
             continue
         served.append(namespace)
-        for row in output.items:
-            if float(row.get("score") or 0) <= 0:
-                continue
-            results.append(
-                {
-                    "namespace": namespace,
-                    **{
-                        field: row[field]
-                        for field in ("kind", "number", "state", "score")
-                        if field in row
-                    },
-                    "title": str(row.get("title") or "")[:300],
-                    "url": str(row.get("url") or "")[:2048],
-                }
-            )
+        results += [
+            search_record(namespace, row)
+            for row in output.items
+            if float(row.get("score") or 0) > 0
+        ]
     results.sort(
         key=lambda row: (
             -float(row["score"]),

@@ -37,7 +37,6 @@ def lease(monkeypatch: pytest.MonkeyPatch) -> _Lease:
 
 def test_check_stop_outside_a_pass_does_nothing(lease: _Lease) -> None:
     lease.stale = True  # a request path: no pass, no lease of its own
-    pass_context.clear()
     pass_context.check_stop()
     assert pass_context.stop_requested() is False
 

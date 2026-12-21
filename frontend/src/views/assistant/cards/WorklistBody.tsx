@@ -67,8 +67,9 @@ import { useCardSection } from "./section";
  * or chat decision opens the Meetings and chat tab at the decision, a skill draft opens
  * its skill's page on Changes, a suite whose draft cases
  * wait opens on Regression suites, a correction opens its record on the queue's
- * Corrections tab, and a possibly stale section opens its document in the Library at the
- * section's callout. A kind the answer did not read for the caller is
+ * Corrections tab, a possibly stale section opens its document in the Library at the
+ * section's callout, and a possibly stale term opens Settings → Structure at its row. A
+ * kind the answer did not read for the caller is
  * one line with no number. Under the sections one line names the newest correction the
  * card's read found, where it found the kind listed. The card settles nothing: it links to
  * where a person does.
@@ -80,11 +81,13 @@ import { useCardSection } from "./section";
  * stored card is bounded.
  */
 
-/** Where an entry opens: the page, its query and the link's accessible name. */
+/** Where an entry opens: the page, its query and the link's accessible name, and the
+ *  `data-focus-key` the arrival focuses when the page draws it. */
 interface EntryLink {
   view: View;
   query: Record<string, string>;
   name: string;
+  arriveFocus?: string;
 }
 
 /** A kind the card knows: its section's heading, where a memory row's key opens, where
@@ -297,6 +300,19 @@ const KINDS: Record<string, KindSpec> = {
           }
         : null,
   },
+  stale_term: {
+    label: docsText("ui.worklist.stale_term"),
+    // Settings → Structure filtered to possibly stale terms, at the term's row, which the
+    // arrival focuses once the page draws it.
+    link: (e) => ({
+      view: "setup",
+      query: { tab: "structure", term: e.target_key, filter: "stale" },
+      name: docsText("ui.worklist.open_term", { term: e.label }),
+      arriveFocus: `term:${e.target_key}`,
+    }),
+    // The worst state of the term's stale refs.
+    stateWords: stateWord,
+  },
   stale_verification: { label: "Stale verifications", opens: "drawer" },
   suite_draft: {
     label: SUITE_DRAFTS,
@@ -336,10 +352,10 @@ const openQueue = (query: Record<string, string>) => useStore.getState().navigat
 /** Opens an entry's address: a Library document through the store, which opens it once the
  *  page lists it; a draft's review, and any other address, by a navigation, whose `doc`
  *  opens the document the same way. */
-function openLink({ view, query }: EntryLink) {
+function openLink({ view, query, arriveFocus }: EntryLink) {
   const store = useStore.getState();
   if (view === "knowledge" && query.doc && !query.draft) store.openDocument(query.doc, { mark: query.mark });
-  else store.navigate(view, { query });
+  else store.navigate(view, arriveFocus ? { query, arriveFocus } : { query });
 }
 
 /** The rows a kind shows at rest: the count the assistant's connection lists, so the card

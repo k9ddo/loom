@@ -34,13 +34,6 @@ class _Lease(SupervisorLease):
         return True
 
 
-@pytest.fixture(autouse=True)
-def _no_term_left() -> Any:
-    yield
-    pass_context.clear()
-    election_fence.bind(NO_TERM)
-
-
 def _sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     sent: list[tuple[Any, ...]] = []
 
