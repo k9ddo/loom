@@ -563,6 +563,8 @@ _WORKERS: tuple[_Worker, ...] = (
         needs_llm=True,
         # Off under LOOM_LLM_PROVIDER=none until an LLM coming into force turns it on:
         # started then too, `needs_llm` holding every pass until that LLM is in force.
+        # Not always on with a check in each pass, as link_suggestions is: workers.status
+        # would then read it as on while its switch is off everywhere else.
         starts_while="conflict_resolver_waits_for_llm",
     ),
     # One model call per coding capture that wrote rows: kind and link suggestions. Always

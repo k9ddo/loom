@@ -19,6 +19,7 @@ from server.memory.api.models_bulk import MemorySetFromMessagesOutput, _BulkSetR
 from server.memory.domain.observation_tags import CRYSTALLIZE_DONE_TAG, CRYSTALLIZE_READY_TAG
 from server.memory.store.rows import MemoryRow, identity_key
 from server.memory.workers import observe_extract as ox
+from server.observability import degradations
 from server.settings import settings
 
 _READY = ["observation", CRYSTALLIZE_READY_TAG]
@@ -103,9 +104,11 @@ class _World:
             out = MemorySetFromMessagesOutput(deferred=defer)  # queued before any step runs
             if not defer:
                 self._at("replay")  # before the extract step asks the model
-                # Under none the extract step asks no model: it names no provider and
-                # extracts nothing.
-                if not settings.llm_disabled():
+                # Under none the extract step asks no model: it extracts nothing and leaves
+                # the note the replay reads.
+                if settings.llm_disabled():
+                    degradations.partial("llm", "extraction_skipped", "LOOM_LLM_PROVIDER=none")
+                else:
                     out.llm_provider = "openai"
                     out.written = [
                         _BulkSetResult(memory_key=f"f{i}", version=1) for i in range(writes)

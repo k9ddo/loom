@@ -619,11 +619,8 @@ async def _begin_loop(spec: WorkerSpec) -> tuple[float, LoopState]:
     stagger = first_pass_delay(spec)
     state = LoopState()
     if held_for_llm(spec.needs_llm):
-        # It runs no pass at boot, so there is no burst to spread, and the interval's
-        # stagger would hold off an LLM that comes into force meanwhile (a week for
-        # code_summary). Its first look is offset by its name: the held workers keep that
-        # phase between looks, so an LLM coming into force does not start them all in
-        # one second.
+        # Offset by its name, a phase the held workers keep between looks, so an LLM
+        # coming into force does not start them all in one second.
         recheck = _llm_recheck_seconds(spec)
         stagger = float(zlib.crc32(spec.name.encode("utf-8")) % max(1, int(recheck)))
     elif stagger > 0 and await first_pass_is_due(spec):

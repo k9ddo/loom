@@ -928,51 +928,62 @@ instead of reaching a provider. The gates read `Settings.llm_disabled()` when th
 The workers whose purpose needs an LLM carry `needs_llm` on their registry row:
 `conflict_resolver`, `link_suggestions`, `conversation_titler`, `query_history`,
 `profile_consolidation`, `structured_profile`, `reflection_distill`, `observe_extract`
-and `code_summary`. The supervisor runs and records no pass of theirs while the setting
-holds. It reads the setting before a pass and again once the pass is admitted, so
-a worker that waited at the model-work gate while a configuration that sets `none`
-was applied runs no pass either. It reads the setting again after the worker's idle
-interval, else its interval, a second at least and a minute at most, and a pass that
-ends while `none` still holds waits that long in place of its interval, failed-leg
-retry or failure hold, so an LLM saved from the dashboard starts the running ones within
-a minute of being in force (for a save that queues an embedding rebuild, after the
-rebuild commits), without a restart. One held at boot skips its boot stagger, which runs
-up to an interval (a week for `code_summary`): its first look comes within that wait,
-offset by its name so an LLM coming into force does not start them all at once. A step
-of theirs that calls no model waits with them: `link_suggestions` ends no stale job, and
-the steps of `structured_profile`, `profile_consolidation` and `code_summary` that call
-no model wait too. A pass already running when `none` takes effect (a reset that keeps
-the embedding applies it at once, with no drain) takes no further item, since a client
-it built before then still sends. An item already started finishes with that client:
-`conversation_titler` writes the title, `reflection_distill` the label or reflection,
-and `code_summary` the cards in flight. The pass leaves the item whose model step
-was refused as it was: `observe_extract` marks none of a session's observations done when
-`none` kept its replay from extracting, so the session is taken again; one whose replay
-returns after asking its model, that the defer list queued or that had no turns to send is
-marked done, and a note `none` keeps from its model counts as a failed extra, since a
-second extraction would write the facts again in new words;
-`link_suggestions` gives the claimed job its attempt back;
-`structured_profile` puts the user back with no wait; `conflict_resolver` leaves the row
-owed; `profile_consolidation`, `query_history` and `code_summary` record no failure, and
-a definition draft keeps no claim. A code-index purge does not wait on `code_summary`
-while it is held: a card or tombstone that a pass begun before `none` took effect still
-writes to the namespace being erased fails `verify.residue`, and the saga is repeated
-([code-index operations](../operations/code-index-operations.md)). `workers.status`
-reads a switched-on one as `effective: false` with `disabled_reason: "llm_disabled"`.
-A held worker runs no pass that could end the failure streak its last passes
-left, so `ops.incidents` and `ops.health`'s `workers` check leave it out, and its
+and `code_summary`. While the setting holds, the supervisor runs and records no pass of
+theirs:
+
+- It reads the setting before a pass and again once the pass is admitted, so a worker
+  that waited at the model-work gate while a configuration that sets `none` was applied
+  runs no pass either.
+- It reads the setting again after the worker's idle interval, else its interval, a
+  second at least and a minute at most. A pass that ends while `none` still holds waits
+  that long in place of its interval, failed-leg retry or failure hold, so an LLM saved
+  from the dashboard starts the running ones within a minute of being in force (for a
+  save that queues an embedding rebuild, after the rebuild commits), without a restart.
+- One held at boot skips its boot stagger, which runs up to an interval (a week for
+  `code_summary`): its first look comes within that wait, offset by its name so an LLM
+  coming into force does not start them all at once.
+- A step of theirs that calls no model waits with them: `link_suggestions` ends no stale
+  job, and the steps of `structured_profile`, `profile_consolidation` and `code_summary`
+  that call no model wait too.
+- `workers.status` reads a switched-on one as `effective: false` with
+  `disabled_reason: "llm_disabled"`.
+
+A pass already running when `none` takes effect (a reset that keeps the embedding applies
+it at once, with no drain) takes no further item, since a client it built before then
+still sends. An item already started finishes with that client, and the pass leaves the
+item whose model step was refused as it was:
+
+| Worker                                   | What the pass leaves                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `observe_extract`                        | None of a session's observations is marked done when `none` kept its replay from extracting, so the session is taken again. A session whose replay returns after asking its model, that the defer list queued or that had no turns to send is marked done, and a note `none` keeps from its model counts as a failed extra, since a second extraction would write the facts again in new words. |
+| `conversation_titler`                    | The title in flight is written.                                                                                                                                                                                                                                                                                                                                                                 |
+| `reflection_distill`                     | The label or reflection in flight is written.                                                                                                                                                                                                                                                                                                                                                   |
+| `code_summary`                           | The cards in flight are written, and no failure is recorded.                                                                                                                                                                                                                                                                                                                                    |
+| `link_suggestions`                       | The claimed job gets its attempt back.                                                                                                                                                                                                                                                                                                                                                          |
+| `structured_profile`                     | The user is put back with no wait.                                                                                                                                                                                                                                                                                                                                                              |
+| `conflict_resolver`                      | The row stays owed.                                                                                                                                                                                                                                                                                                                                                                             |
+| `profile_consolidation`, `query_history` | No failure is recorded, and a definition draft keeps no claim.                                                                                                                                                                                                                                                                                                                                  |
+
+A code-index purge does not wait on `code_summary` while it is held: a card or tombstone
+that a pass begun before `none` took effect still writes to the namespace being erased
+fails `verify.residue`, and the saga is repeated
+([code-index operations](../operations/code-index-operations.md)).
+
+A held worker runs no pass that could end the failure streak its last passes left, so
+`ops.incidents` and `ops.health`'s `workers` check leave it out, and its
 `loom.worker.consecutive_failures` reads 0 from the moment `none` takes effect. The
 process that applies the configuration publishes the zero for each worker it supervises
-that `none` holds (`WorkerSupervisor.publish_llm_holds`), whatever wait the worker is
-in: its interval, a failure hold, which can last the whole interval, or a failed-leg
-retry. A held worker's look at the setting publishes nothing, and a pass that ends while
-`none` still holds publishes 0. The supervisor reads the setting for that zero and for
-the held wait when the pass ends, so a pass that `none` reached and that ends after an
-LLM is configured again keeps its streak and waits its own interval. `entity_extractor`
-has no `needs_llm`, since its mirror heal calls no model: under `none` its pass reads
-no candidate and calls no model, so it stamps no sentinel on a row whose value reads
-as high, and it still copies the entities onto a search row that missed them, every
-`LOOM_ENTITY_HEAL_INTERVAL_SECONDS`.
+that `none` holds (`WorkerSupervisor.publish_llm_holds`), whatever wait the worker is in:
+its interval, a failure hold, which can last the whole interval, or a failed-leg retry. A
+held worker's look at the setting publishes nothing, and a pass that ends while `none`
+still holds publishes 0. The supervisor reads the setting for that zero and for the held
+wait when the pass ends, so a pass that `none` reached and that ends after an LLM is
+configured again keeps its streak and waits its own interval.
+
+`entity_extractor` has no `needs_llm`, since its mirror heal calls no model: under `none`
+its pass reads no candidate and calls no model, so it stamps no sentinel on a row whose
+value reads as high, and it still copies the entities onto a search row that missed
+them, every `LOOM_ENTITY_HEAL_INTERVAL_SECONDS`.
 
 Under `none` the conflict resolver's switch resolves off, and a load that also sets
 `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=true` is refused. Unset, over an environment that

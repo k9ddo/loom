@@ -649,12 +649,27 @@ async def _replay() -> int:
 async def test_a_replay_whose_extract_step_asked_no_model_refuses(
     no_llm: Any, capture_env: Any
 ) -> None:
-    """The real handler names no provider, and defers nothing, when its extract step
-    asked no model; `_extract_replay` reads that answer and raises, so `observe_extract`
-    marks none of the session's observations done."""
+    """The real handler's extract step notes `extraction_skipped` under none and defers
+    nothing; `_extract_replay` reads that note and raises, so `observe_extract` marks
+    none of the session's observations done."""
     with pytest.raises(LLMDisabledError):
         await _replay()
     assert capture_env.calls == []
+
+
+async def test_a_replay_whose_answer_names_no_provider_without_the_skip_note_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails when the replay reads an empty provider as none in force: an answer that
+    names no provider for another reason, such as every turn removed, skipped no
+    extraction, so the replay returns and `observe_extract` marks the session done."""
+    from server.memory.api.models_bulk import MemorySetFromMessagesOutput
+    from server.memory.app.extract import handler
+
+    answer = AsyncMock(return_value=MemorySetFromMessagesOutput())
+    monkeypatch.setattr(handler, "handle_memory_set_from_messages", answer)
+    assert await _replay() == 0
+    answer.assert_awaited_once()
 
 
 @pytest.fixture
@@ -690,11 +705,9 @@ def replay_env(monkeypatch: pytest.MonkeyPatch, no_blacklisted_values: None) -> 
 
 
 async def test_a_replay_whose_extract_step_asked_its_model_returns(replay_env: Any) -> None:
-    """The positive control: with an LLM in force the real handler names the provider its
-    extract step asked, so `_extract_replay` returns and `observe_extract` marks the
-    session done. A handler that left the provider empty on this path would make the
-    replay raise, and `observe_extract` would end each pass at the session with no failure
-    or backoff recorded."""
+    """The positive control: with an LLM in force the real handler's extract step asks
+    its model and notes no skip, so `_extract_replay` returns and `observe_extract` marks
+    the session done."""
     written = await _replay()
     (out,) = replay_env.answers
     assert (out.llm_provider, out.deferred, out.llm_cache_misses) == ("fake", False, 0)
@@ -702,8 +715,8 @@ async def test_a_replay_whose_extract_step_asked_its_model_returns(replay_env: A
 
 
 async def test_a_replay_its_response_cache_answers_returns(replay_env: Any) -> None:
-    """A replay whose extract step every cached reply answers asks the provider nothing,
-    and its answer still names the provider, so `_extract_replay` returns. The extractor's
+    """A replay whose extract step every cached reply answers asks the provider nothing
+    and notes no skip, so `_extract_replay` returns. The extractor's
     response cache is on for the `bench` class (`LOOM_LLM_POLICY_BY_TRAFFIC_CLASS`); the
     first replay fills it."""
     from server.core.traffic_context import traffic_class_var
