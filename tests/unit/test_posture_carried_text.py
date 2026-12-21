@@ -210,7 +210,7 @@ async def test_a_tracker_items_text_is_judged_by_its_tracker(embedder, sent) -> 
     restricted tracker addressed directly (`customer.HOLDS`)."""
     from server.tracker.app import similar
 
-    item = {"kind": "issue", "body": "the trace"}
+    item = {"kind": "issue", "title": "crash", "body": "the trace"}
     known = SimpleNamespace(number=7, title="crash")
     pasted = SimpleNamespace(number=0, title="")
 

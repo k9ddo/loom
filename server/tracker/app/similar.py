@@ -49,7 +49,8 @@ async def handle_tracker_similar(input: TrackerSimilarInput) -> TrackerSimilarOu
             head = f"{item.get('title') or ''}\n{item.get('body') or ''}"
             text = head + (f"\n{text}" if text.strip() else "")
     # Every tracker's vector leg compares the item as its row is stored, a document embedded
-    # at most once, without the caller's text, which the others' other legs read.
+    # at most once, without the caller's text, which the others' other legs read. The first
+    # tracker's leg seeds it from its stored row, so it runs before the linked legs.
     shared = _ItemVector.of(item, org=input.org, namespace=linked[0]) if item is not None else None
     first = await _similar_one(
         input.model_copy(update={"namespace": linked[0]}), item_vector=shared
@@ -106,8 +107,8 @@ async def similar_in_namespace(
     input: TrackerSimilarInput, *, item_vector: _ItemVector | None = None
 ) -> TrackerSimilarOutput:
     """Read one resolved tracker namespace without following repository bindings.
-    `item_vector`: the item's vector shared by the trackers of one search, for a leg with
-    no stored row of it."""
+    `item_vector`: the first tracker's item, shared by the trackers of one search; the
+    first tracker's leg seeds it from its stored row, so it runs before the linked legs."""
     if (
         not input.text.strip()
         and input.issue_number <= 0
@@ -561,18 +562,17 @@ async def _vector_query(
     *,
     item_vector: _ItemVector | None = None,
 ) -> tuple[list[float] | None, int]:
-    """The query vector: the item's own stored row when the table has one
-    (a point read, no embedding call), which seeds `item_vector`; else, for an item, its
-    text embedded as the pass would store it (`embed_text`, a document), so it compares
-    with the stored rows as the row itself would, once for every tracker of the search
-    (`item_vector`: the trackers linked beside the item's hold no row of it); else the
+    """The query vector. For an item, its own stored row when the table has one (a point
+    read, no embedding call), which seeds `item_vector`; else its text embedded as the pass
+    would store it (`_ItemVector`, a document), so it compares with the stored rows as the
+    row itself would. A linked tracker's leg, given no number, compares `item_vector`, the
+    first tracker's item, embedded at most once for every tracker of the search. Else the
     free text embedded once as a query, through loom's embedder and the shared
     query-embedding cache; (None, 0) when there is no text."""
-    from server.embedding.documents import document_vector
     from server.embedding.embedder import get_embedder
     from server.tracker.app.embed_index import embed_text
 
-    if item is not None and q.number > 0:
+    if item is not None:
         stored = await repo.stored_vector(
             input.org, input.namespace, str(item.get("kind") or "issue"), q.number
         )
@@ -580,28 +580,26 @@ async def _vector_query(
             if item_vector is not None:  # the linked trackers compare the same row
                 item_vector.seed(stored["embedding"])
             return stored["embedding"], int(stored["embedding_dim"])
-    # A leg given a number whose own read found no item searches by the caller's text.
-    if item_vector is not None and not (q.number > 0 and item is None):
+        # An item's text is its tracker's, which a code namespace's binding makes another
+        # namespace than the request's.
+        item_vector = item_vector or _ItemVector.of(item, org=input.org, namespace=input.namespace)
+        if item_vector is None:
+            return None, 0
+    elif q.number > 0:
+        item_vector = None  # its own read found no item: it searches by the caller's text
+    if item_vector is not None:
         vector = await item_vector.get()
         return vector, len(vector)
-    body = str(item.get("body") or "") if item is not None else str(input.text or "")
-    title = q.title if item is not None else ""
-    text = embed_text(title, body, body_chars=int(settings.tracker_embed_body_chars))
+    text = embed_text("", str(input.text or ""), body_chars=int(settings.tracker_embed_body_chars))
     if not text.strip():
         return None, 0
-    # An item's text is the tracker's, which a code namespace's binding makes another
-    # namespace than the request's; a pasted text is the caller's own.
-    with endpoint_posture.carrying([(input.org, input.namespace)] if item is not None else []):
-        if item is not None:
-            vector = await document_vector(get_embedder(), text, path="tracker")
-        else:
-            vector = await get_embedder().embed(text)
+    vector = await get_embedder().embed(text)  # a pasted text is the caller's own
     return vector, len(vector)
 
 
 class _ItemVector:
-    """The first tracker's item as the pass stores its row (`embed_text`), for the vector
-    legs of that tracker and of the trackers linked beside it (`handle_tracker_similar`):
+    """An item as the pass stores its row (`embed_text`), for the vector leg of its tracker
+    and, in a search of linked trackers, of the trackers beside it (`handle_tracker_similar`):
     the row that tracker holds (`seed`), else the text embedded once as a document. The
     first leg to need the embed makes it, judged by the item's tracker (`org`,
     `namespace`) whichever leg that is; a failure, the embedder's own retries spent or a
