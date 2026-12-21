@@ -443,8 +443,8 @@ class _Result:
 
 
 # A mutation row's third item: 1 for one created before every time a read counts from (the
-# new layout's creation, the oldest one a listing names), or the time it was created. A
-# row without one was created after every such time.
+# new layout's creation, a run's start), or the time it was created. A row without one was
+# created after every such time.
 _BEFORE, _LATEST = "1999-12-31 23:59:59", "9999-12-31 23:59:59"
 
 
@@ -507,9 +507,6 @@ class _CH:
             t = self.t[name]
             full = t.get("engine_full", t["engine"])
             return _Result([(t["engine"], full, self.keep, self.replicated_keep)])
-        if "min(create_time)" in sql:  # the oldest finished one listed, if any
-            done = [_created(m) for m in self.t[name].get("mutations", []) if m[1]]
-            return _Result([(min(done, default=_LATEST), len(done))])
         if "min(mutation_id)" in sql:  # a Replicated table's ids count from 0000000000
             t = self.t[name]
             return _Result([(t.get("first_mutation", "0000000000"), len(t.get("mutations", [])))])
@@ -2013,6 +2010,8 @@ def test_a_rollback_whose_copy_still_holds_a_newer_key_keeps_it(capsys: Any) -> 
     out = capsys.readouterr().out
     assert "still holds 1 key(s) at a newer version" in out and "ROLLED BACK: loom" not in out
     assert "stopped before `ROLLED BACK:`" in _next(out)
+    # The keys left are counted on the server, not read back.
+    assert [q for q in ch.queries if "in_copy" in q][-1].startswith("SELECT count()")
     # Its resume keeps the override this run was given, after the merges start it lacks.
     ch = _MergesFail(**_rolled_back_tables())
     ch.newer, ch.newer_stays = [("o", "n", "x")], True
@@ -2259,9 +2258,12 @@ def test_a_delete_stop_keeps_the_override_and_the_merges_start_the_run_knows(
     ch.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
     assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.TOUCHED
     step = _next(capsys.readouterr().out)
+    body = tool.mutation_body(_ERASED_AGAIN)
     assert step.startswith(
-        "run `SYSTEM START MERGES loom.code_test_facets`; run `ALTER TABLE "
-        f"loom.code_test_facets_pre_rebuild {tool.mutation_body(_ERASED_AGAIN)}`"
+        "run `SYSTEM START MERGES loom.code_test_facets`; run each of these "
+        "loom.code_test_facets_pre_rebuild did not take, which its listing may no longer name "
+        f"(it took one when {tool._TAKEN}): `ALTER TABLE loom.code_test_facets_pre_rebuild "
+        f"{body}` then `ALTER TABLE loom.code_test_facets {body}`{tool._AGAIN}; wait"
     )
     assert step.endswith(f"{_ROLLBACK} --since 3 --history-checked --yes` before an erasure runs")
     assert "MERGES loom.code_test_facets` (a delete" not in step
@@ -2324,7 +2326,8 @@ def _unfinished(flags: str = "") -> str:
     return (
         "if the rollback did not log `ROLLED BACK:`, finish it before an erasure runs with "
         f"{_ROLLBACK} --since <v>{flags} --yes` (<v> from its `rollback:` line), run the "
-        f"statements its `next:` line names if it stops, then {_DROP}{flags} --yes`; if it did"
+        f"statements its `next:` line names if it refuses or stops, then {_DROP}{flags} --yes`; "
+        "if it did"
     )
 
 
@@ -2369,7 +2372,9 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_del
     drop keeps the copy, says so, and names the statement for it. After `ROLLED BACK:` no
     copy back wrote rows after that delete, so the live table is not named to take it
     again; a rollback that did not log it is finished first. Once the copy took it, the
-    drop goes ahead. A listing that may be cut keeps the copy until `--history-checked`."""
+    drop goes ahead. A listing that may be cut keeps the copy until `--history-checked`: the
+    next step names the check by hand first, then both commands with the flag, which a
+    resume without it would refuse for the same cut."""
     ch = _CH(**_exchanged(_rolled_back_tables()))
     ch.t["code_test_facets"]["mutations"] = [(_ERASED, 1)]
     assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED
@@ -2396,10 +2401,26 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_del
     ch.keep = 1
     assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED and not _dropped(ch)
     step = _next(capsys.readouterr().out)
-    assert step.startswith(f"{_unfinished()}: {_CHECK}")
-    assert step.endswith(f"then {_DROP} --history-checked --yes`")
+    assert step.startswith(_CHECK)
+    flag = " --history-checked"
+    assert step.endswith(f"; then {_unfinished(flag)}, {_DROP}{flag} --yes`")
     assert _run(ch, "--drop-pre-rebuild", "--history-checked", "--yes") == tool.OK
     assert _dropped(ch)
+
+
+def _at(second: int) -> str:
+    return f"2000-01-01 00:00:{second:02d}"
+
+
+def _cut(on_live: list[tuple[Any, ...]], on_copy: list[tuple[Any, ...]]) -> _CH:
+    """After a rollback's exchange, the live table (the old layout) and the copy took
+    `on_live` and `on_copy`, and the server keeps one finished mutation: both listings may
+    be cut. The run starts at second 30."""
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    ch.t["code_test_facets"]["mutations"] = on_live
+    ch.t["code_test_facets_pre_rebuild"]["mutations"] = on_copy
+    ch.keep, ch.clock = 1, iter([_at(30)])
+    return ch
 
 
 @pytest.mark.parametrize(
@@ -2407,47 +2428,61 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_del
     [["--drop-pre-rebuild"], ["--rollback", "--since", "3"]],
     ids=["drop", "rollback"],
 )
-def test_a_cut_listing_past_the_check_by_hand_names_no_delete_it_may_have_dropped(
+def test_a_cut_listing_past_the_check_by_hand_names_a_delete_only_since_the_run_started(
     flags: list[str], capsys: Any
 ) -> None:
-    """One saga's purge reached both tables before the rollback, then the live table, the
-    old layout, took more finished mutations than the server keeps, so its listing dropped
-    the purge. Past `--history-checked`, the copy's purge, older than the oldest finished
-    mutation the live listing still names, is that check's: run again on the live table it
-    would remove the rows written since. A delete the copy took since that time is still
-    compared, and named. Likewise a delete the live table took before the oldest finished
-    mutation the copy's cut listing names."""
-    ch = _CH(**_exchanged(_rolled_back_tables()))
-    # The purge on the copy, created before the oldest finished mutation the live table lists.
-    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1, 1)]
-    ch.t["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
-    ch.keep = 1
+    """One saga's purge reached the live table, the old layout, at second 5 and the copy at
+    second 8; the live table then took a later mutation at second 7 and its listing, cut,
+    dropped the purge. The copy's step is newer than every mutation that listing still
+    names, but its match is older: no time on that listing tells whether the live table
+    took it. Past `--history-checked`, whose check by hand covers each delete until the run
+    starts, the copy's purge is that check's: run again on the live table it would remove
+    the rows written since. A delete since the run started is named to run where the query
+    log shows the table lacks it, so the run refuses until a later run, which the check
+    covers it for. Likewise the other way round, where a copy back may have written rows
+    back after the delete on the live table, which runs there again too."""
+    purge, kept = (_ERASED, 1, _at(5)), ("(MATERIALIZE INDEX i)", 1, _at(7))
+    there = (_ERASED_THERE, 1, _at(8))
+    ch = _cut([kept], [there])
     assert _run(ch, *flags, "--yes") == tool.REFUSED  # the cut, without the check by hand
     capsys.readouterr()
+    ch.clock = iter([_at(30)])
     assert _run(ch, *flags, "--history-checked", "--yes") == tool.OK
-    done = "ROLLED BACK:" in capsys.readouterr().out
-    assert _dropped(ch) if flags[0] == "--drop-pre-rebuild" else done
-    # A later delete on the copy that the live table lacks.
-    ch = _CH(**_exchanged(_rolled_back_tables()))
-    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [
-        (_ERASED_THERE, 1, 1),
-        (_ERASED_AGAIN, 1),
-    ]
-    ch.t["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
-    ch.keep = 1
-    assert _run(ch, *flags, "--history-checked", "--yes") == tool.REFUSED
+    out = capsys.readouterr().out
+    assert "left to the check by hand: 1 delete(s) or update(s) loom.code_test_facets_pre" in out
+    assert _dropped(ch) if flags[0] == "--drop-pre-rebuild" else "ROLLED BACK:" in out
+    # A delete the copy took since the run started, which the live table's listing lacks.
+    body = tool.mutation_body(_ERASED_AGAIN)
+    ch = _cut([kept], [there, (_ERASED_AGAIN, 1, _at(40))])
+    assert _run(ch, *flags, "--history-checked", "--yes") == tool.REFUSED and not _dropped(ch)
+    out = capsys.readouterr().out
+    assert (
+        "1 delete(s) or update(s) reached loom.code_test_facets_pre_rebuild since this run "
+        "started, and loom.code_test_facets's listing, which may be cut, does not name them"
+    ) in out
+    step = _next(out)
+    assert "run `" not in step  # no statement to run whatever the query log shows
+    assert (
+        "run each of these loom.code_test_facets did not take, which its listing may no "
+        f"longer name (it took one when {tool._TAKEN}): `ALTER TABLE loom.code_test_facets "
+        f"{body}`{tool._AGAIN}; wait"
+    ) in step
+    ch.clock = iter([_at(50)])  # once checked, a later run's check by hand covers it
+    assert _run(ch, *flags, "--history-checked", "--yes") == tool.OK
+    # The other way round: the copy's listing is cut.
+    ch = _cut([purge], [kept])
+    assert _run(ch, *flags, "--history-checked", "--yes") == tool.OK
+    ch = _cut([purge, (_ERASED_AGAIN, 1, _at(40))], [kept])
+    assert _run(ch, *flags, "--history-checked", "--yes") == tool.REFUSED and not _dropped(ch)
     step = _next(capsys.readouterr().out)
-    named = re.findall(r"run `([^`]+)`", step)
-    assert named and all("erasure:s2:" in n for n in named)
-    assert f"ALTER TABLE loom.code_test_facets {tool.mutation_body(_ERASED_AGAIN)}" in named
-    # The other way round: the copy's listing is cut, and the live table took a delete
-    # after the new layout's creation, before the oldest finished mutation the copy names.
-    ch = _CH(**_exchanged(_rolled_back_tables()))
-    later = "2000-01-01 00:00:09"
-    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1, later)]
-    ch.t["code_test_facets"]["mutations"] = [(_ERASED, 1, "2000-01-01 00:00:05")]
-    ch.keep = 1
-    assert _run(ch, *flags, "--history-checked", "--yes") == tool.OK
+    statements = [f"`ALTER TABLE loom.code_test_facets_pre_rebuild {body}`"]
+    if flags[0] == "--rollback":  # exchanged: a copy back may have written rows back since
+        statements.append(f"`ALTER TABLE loom.code_test_facets {body}`")
+    assert (
+        "run each of these loom.code_test_facets_pre_rebuild did not take, which its listing "
+        f"may no longer name (it took one when {tool._TAKEN}): {' then '.join(statements)}"
+        f"{tool._AGAIN}; wait"
+    ) in step
 
 
 def test_a_drop_without_the_live_table_keeps_the_copy(capsys: Any) -> None:

@@ -258,11 +258,12 @@ line asks for the live table's deletes since the exchange to run again by hand. 
 the statements to run. The checks read `system.mutations`, which keeps a table's last
 `finished_mutations_to_keep` finished mutations. While a listing may be cut, the rollback's
 first check refuses (exit 3) and a later one stops it (exit 6) until `--history-checked`,
-after which its checks no longer look for a cut and leave to the check by hand a delete one
-table took before the oldest finished mutation the other's cut listing still names; the
-resume's first check refuses, until the same flag, on a cut of the old table's listing, or
-of the live table's on a table with steps; and the swap or a later check of the resume stops
-(exit 6), naming what to check or run by hand. Step 2 of the
+after which its checks no longer look for a cut, leave to the check by hand a delete from
+before the run started that the other table's cut listing does not name, and name one since
+to run only if the query log shows that table lacks it; the resume's first check refuses,
+until the same flag, on a cut of the old table's listing, or of the live table's on a table
+with steps; and the swap or a later check of the resume stops (exit 6), naming what to check
+or run by hand. Step 2 of the
 [upgrade procedure](../operations/upgrades.md#upgrade-procedure) gives each case, its
 refusal and what to run, as `python -P -m scripts.ops.table_rebuild --help` does.
 

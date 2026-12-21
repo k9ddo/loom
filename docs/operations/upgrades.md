@@ -644,9 +644,9 @@ Upgrading to the first release after 1.4 does not roll: it is
      version its `rollback:` line printed: run it before the drop and before an erasure.
      After a rollback's exchange the drop runs the rollback's checks first: it keeps the
      copy, and names what to run, while the copy holds a key the live table lacks or holds
-     at an older version, or a delete or update reached one of the two tables alone. Each
-     erasure after the rollback reaches the live table alone, so each one blocks the drop
-     until the statement its `next:` line names runs on the copy too. While a mutation
+     at an older version, or a delete or update reached one of the two tables alone. Most
+     erasures after the rollback reach the live table alone, so each of those blocks the
+     drop until the statement its `next:` line names runs on the copy too. While a mutation
      listing may be cut, the drop refuses as the rollback does, until the check by hand
      below and `--drop-pre-rebuild --history-checked --yes`.
    - Some refusals wait for an earlier pending file. A `--yes` that stops on
@@ -768,9 +768,10 @@ Upgrading to the first release after 1.4 does not roll: it is
    which the exchange swapped, and each node its own: on a cluster read
    `clusterAllReplicas('<cluster>', system.query_log)`), then run the command its `next:`
    line names with `--history-checked`, which a resume it names later keeps, or restore a
-   backup taken before the upgrade. Past that flag, a delete one table took before the
-   oldest finished mutation the other's cut listing still names is left to the check by
-   hand, since the listing may have dropped its match. After its exchange keep the rollback
+   backup taken before the upgrade. The check covers each erasure until the command starts:
+   past that flag a cut listing cannot show that its table lacks a delete the other took, so
+   the command leaves one from before it started to the check and names one since to run
+   only if the query log shows the table lacks it. After its exchange keep the rollback
    copy, which alone holds the rows written since the swap. Otherwise its first check
    refuses (exit 3), on a `--since` resume too, and a later one stops it (exit 6). Its
    `next:` line names the `ALTER TABLE` statements to run (once it has exchanged, a delete
