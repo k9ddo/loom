@@ -336,7 +336,7 @@ async def _distill_session(
         if va is not None:
             observation_date = va.date().isoformat()
 
-    # A session is marked DONE only once its replay ran, and no replay runs under
+    # A session is marked DONE only once its replay ran, and no replay starts under
     # LOOM_LLM_PROVIDER=none. One whose extract step asked no model raises. One that asked
     # its model (run again, its facts would be worded anew), was deferred or had no turns
     # to send is DONE whatever is then in force, and a note `none` stops is a failed extra.
