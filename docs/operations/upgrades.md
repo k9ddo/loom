@@ -444,7 +444,7 @@ Two ways through:
   [through an inference gateway](../getting-started/models-and-keys.md#through-an-inference-gateway)),
   which needs no key, and save it there. That save's check calls the gateway with the
   gateway's token, not the key, so where the gateway no longer answers it fails with
-  `MODEL_VALIDATION_FAILED`. Then choose **Use environment configuration** on that server
+  `MODEL_VALIDATION_FAILED`: choose **Use environment configuration** on that server
   instead (`POST /v1/admin/models/reset`), with the key and the saved configuration's
   embedding model and width in the environment, so the reset sends nothing and queues no
   rebuild. Where the environment held another embedding model or width, setting them

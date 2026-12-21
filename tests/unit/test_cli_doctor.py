@@ -429,7 +429,7 @@ def test_the_doctor_opens_the_saved_configuration_for_the_key_its_embedder_needs
             # A process that loads it refuses to start: with none running, a server with
             # the keyless gateway the empty key was saved under starts and saves it, or,
             # where that gateway no longer answers the save's check, resets to the
-            # environment's settings.
+            # environment's settings, published first where they change the embedding space.
             assert detail.split(" Fix: ", 1)[1] == (
                 "Save OPENAI_API_KEY in Settings → Models & keys on a server that still "
                 "runs. Where none runs, start one with the keyless inference gateway that "
@@ -443,7 +443,8 @@ def test_the_doctor_opens_the_saved_configuration_for_the_key_its_embedder_needs
                 "another embedding model or width, publish the new environment before the "
                 "reset (loom deployment publish --yes, or a new mustMatchChange.publish token "
                 "in the Helm upgrade that sets them): until then the server answers the reset "
-                "with 503 CONFIG_DRIFT. Then start every process without the gateway settings."
+                "and the Models page's reads with 503 CONFIG_DRIFT. Then start every process "
+                "without the gateway settings."
             )
         else:
             assert "neither that configuration nor the environment holds one" in detail

@@ -255,7 +255,7 @@ lists the checks that prove a call reached the intended provider.
   environment. Where the environment held another embedding model or width, publish that
   environment before the reset (`loom deployment publish --yes` under Compose, or a new
   `mustMatchChange.publish` token in the Helm upgrade that sets them): until then the
-  server answers the reset with 503 `CONFIG_DRIFT`
+  server answers the reset and the Models page's reads with 503 `CONFIG_DRIFT`
   ([embedding key at boot](./upgrades.md#embedding-key-at-boot)). Then start every process
   without the gateway settings. The reset drops the saved configuration's LLM and keys
   too. Or choose an embedder that needs no key (`LOOM_EMBEDDING_MODEL=local`, or

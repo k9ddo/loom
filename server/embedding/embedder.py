@@ -244,8 +244,9 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
             "environment. In a deployment (LOOM_DEPLOYMENT=1) whose environment held "
             "another embedding model or width, publish the new environment before the reset "
             "(loom deployment publish --yes, or a new mustMatchChange.publish token in the "
-            "Helm upgrade that sets them): until then the server answers the reset with 503 "
-            "CONFIG_DRIFT. Then start every process without the gateway settings.",
+            "Helm upgrade that sets them): until then the server answers the reset and the "
+            "Models page's reads with 503 CONFIG_DRIFT. Then start every process without the "
+            "gateway settings.",
         )
     if isinstance(reason, KeysMissing):
         return (
