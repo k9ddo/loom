@@ -197,6 +197,18 @@ async def test_a_local_target_rebuilds_documents_and_queries_each_by_its_own_raw
 
 
 @pytest.mark.asyncio
+async def test_a_fake_target_rebuilds_a_document_as_its_write_path_stores_it():
+    """Fails when the fake target sends documents down `embed`, the query path, which
+    normalises whitespace: a write path stores `embed_many`'s raw vector."""
+    fake = FakeNGramEmbedder(dim=64)
+    instance = target.rebuild_target(("fake", "fake", 64, "", False), None)
+    text = "Tabs\tand  double  spaces"
+    assert await instance.embed_many([text]) == await fake.embed_many([text])
+    assert await instance.embed_queries([text]) == [await fake.embed(text)]
+    assert await fake.embed_many([text]) != [await fake.embed(text)]
+
+
+@pytest.mark.asyncio
 async def test_a_hosted_target_gets_a_query_as_its_embed_would(monkeypatch):
     """Bedrock's document and query purposes stay apart; a query is whitespace-normalised
     and cut to the limit, counted on path "query", as a search's embed sends it."""

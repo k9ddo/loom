@@ -359,6 +359,35 @@ def test_on_windows_every_check_hashes_the_files(
     assert sorted(hashed) == ["model.onnx", "model.onnx", "tokenizer.json", "tokenizer.json"]
 
 
+def test_a_file_whose_change_time_is_whole_seconds_is_hashed_at_every_check(
+    toy: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A filesystem that keeps change times in whole seconds keeps them through a same-size
+    rewrite within that second: fails when such a stat is trusted."""
+    hashed: list[str] = []
+    sha256 = local_models._sha256
+
+    def counted(path: Path) -> str:
+        hashed.append(path.name)
+        return sha256(path)
+
+    monkeypatch.setattr(local_models, "_sha256", counted)
+    monkeypatch.setattr(local_models, "_VERIFIED", {})
+    local_models.model_dir("toy")  # fetched, its hash checked as it downloads
+    real = Path.stat
+
+    def coarse(self: Path, **kwargs: Any) -> Any:
+        st = real(self, **kwargs)
+        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_mode")
+        whole = st.st_ctime_ns - st.st_ctime_ns % 1_000_000_000
+        return types.SimpleNamespace(**{f: getattr(st, f) for f in fields}, st_ctime_ns=whole)
+
+    monkeypatch.setattr(Path, "stat", coarse)
+    local_models.model_dir("toy")
+    local_models.model_dir("toy")
+    assert sorted(hashed) == ["model.onnx", "model.onnx", "tokenizer.json", "tokenizer.json"]
+
+
 _TOKENIZER_BODY = {
     "model.onnx": b"weights",
     "config.json": json.dumps({"max_position_embeddings": 512}).encode(),

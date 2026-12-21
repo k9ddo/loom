@@ -133,7 +133,11 @@ def rebuild_target(
         root = url
     elif provider == "fake":
         target = fake = FakeNGramEmbedder(dim=dim)
-        document = query = fake.embed
+
+        async def fake_document(text: str) -> list[float]:
+            return (await fake.embed_many([text]))[0]  # raw, as a write path stores it
+
+        document, query = fake_document, fake.embed
     elif provider == "local":
         target = local = LocalEmbedder(spec=model)
         document, query = local._embed_document_raw, local._embed_query_raw

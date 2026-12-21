@@ -1194,6 +1194,13 @@ the square of the input.
   deployment), so leave room for both in one process. A Models & keys save that keeps
   the local embedder (a new LLM, a rotated key) keeps each process's loaded model, and
   the check before each such save embeds on it, so it needs no room for a second copy.
+  A rebuild to either model embeds each stored text in an inference of its own, one at a
+  time, so it lasts about the stored texts times the table's time for their length: with
+  `local:qwen3-0.6b` about 7,000 texts of 63 tokens an hour, or 1,200 of 511, and with
+  `local:arctic-m-v2` about 9,000 of 64 tokens or 2,500 of 510, at the table's upper
+  bounds. Until it ends, data-plane requests get a retryable maintenance response
+  ([provider reconfiguration](../architecture/provider-reconfiguration.md)), so switch a
+  large store when it can wait.
 
 ### Models per job
 

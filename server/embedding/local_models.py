@@ -78,30 +78,21 @@ class PinnedModel:
     query_prefix: str = ""
     # Set only for a model fastembed does not list (`register`).
     listing: Listing | None = None
+    # The four fields below are how a process runs a large model; "Selection" in
+    # docs/architecture/llm-architecture.md gives each rule and its measurement.
     # The most padded tokens one inference may hold (its texts times its longest text's
-    # tokens), for a model whose activations would otherwise outgrow a server's memory:
-    # `LocalEmbedder` splits a batch to fit and runs one such inference at a time. None:
-    # a batch is `local_embedding_batch_size` texts, whatever their length.
+    # tokens); None: a batch is `local_embedding_batch_size` texts, whatever their length.
     max_batch_tokens: int | None = None
-    # The query lane, with `max_batch_tokens`: the most tokens, its prefix counted, a query
-    # (`embed`) may hold to run on a thread of its own beside the one inference at a time
-    # the budget allows. Every leg of a search cuts its query to them first
-    # (`LocalEmbedder.fit_search`, through `bound.fit_search_query`), so it waits for no
-    # document and a long one searches by its head. Any other caller's query is cut to
-    # `max_input_tokens`, and one past the lane takes its turn with the documents. At most
-    # `max_input_tokens`. None: no lane, and every query of a budgeted model takes that turn.
+    # With `max_batch_tokens`: the most tokens, its prefix counted, a query may hold to run
+    # on a thread of its own, at most `max_input_tokens`; every search leg cuts its query to
+    # it (`LocalEmbedder.fit_search`). None: no lane.
     query_lane_tokens: int | None = None
-    # The memory to count for a process embedding with the model, from a measured one, for
-    # a model on one-thread streams whose process outgrows the GiB `loom code backfill`
-    # counts for each worker it sizes (`code_backfill_workers.sized`). None: it fits that
-    # GiB, its streams included, or it has a token budget, and a sized run of it has one
-    # worker whatever it holds. Sizing only: how a process runs the model's batches is
-    # `serial_batches`.
+    # The memory `loom code backfill` counts for each worker of a model that outgrows the
+    # GiB it counts by default (`code_backfill_workers.sized`). None: it fits that GiB, or
+    # it has a token budget, which gives a sized run one worker.
     footprint: Footprint | None = None
     # Whether a process runs the model's document batches one at a time, each on every
-    # thread it has (`LocalEmbedder`), outside the backfill's one-thread streams: for a
-    # model whose batch of long texts holds its activations beside a large loaded model.
-    # A token budget runs its inferences one at a time already.
+    # thread it has, as for a large model whose batch of long texts holds its activations.
     serial_batches: bool = False
 
 
@@ -477,17 +468,20 @@ def pinned_dir(alias: str, family: Family = EMBEDDERS) -> Path:
 # (file, its pinned sha256) -> the file's stat (`_stat`) when this process last found it
 # pinned. A rebuild builds its target embedder for each page it embeds, and hashing a
 # model file of over a gigabyte for each page costs seconds. A file written or replaced
-# since has another change time or inode, and is hashed again. Not trusted on Windows,
-# where every check hashes: `st_ctime_ns` there is the creation time, which a write does
-# not move, so a same-size rewrite with its mtime set back leaves the stat unchanged.
-_VERIFIED: dict[tuple[Path, str], tuple[int, ...]] = {}
+# since has another change time or inode, and is hashed again; one whose stat cannot
+# show a write (`_stat`) is hashed at every check.
+_VERIFIED: dict[tuple[Path, str], tuple[int, ...] | None] = {}
 
 
-def _stat(path: Path) -> tuple[int, ...]:
+def _stat(path: Path) -> tuple[int, ...] | None:
     """What changes whenever a file's bytes do, on POSIX: a write moves `st_ctime_ns`,
-    which `os.utime` cannot set back, and a replacement is another inode. Not on Windows,
-    where `st_ctime_ns` is the creation time."""
+    which `os.utime` cannot set back, and a replacement is another inode. None where it
+    may not: on Windows, where `st_ctime_ns` is the creation time, and on a filesystem
+    that keeps change times in whole seconds, where a same-size rewrite within the second
+    of a check keeps them (a fine-grained time is a whole second once in 10^9)."""
     st = path.stat()
+    if sys.platform == "win32" or st.st_ctime_ns % 1_000_000_000 == 0:
+        return None
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
@@ -496,8 +490,8 @@ def _checked(
 ) -> Path:
     """The directory of `alias`'s files with `names` checked, fetching any that are missing.
     Raises ModelFileMismatch for a file, on disk or fetched, that is not the pinned one. A
-    file this process checked is hashed again only once it changed (`_VERIFIED`), and on
-    Windows at every check."""
+    file this process checked is hashed again only once it changed (`_VERIFIED`), or at
+    every check where its stat cannot show a change (`_stat`)."""
     model = family.pins[alias]
     where = pinned_dir(alias, family)
     where.mkdir(parents=True, exist_ok=True)
@@ -509,7 +503,7 @@ def _checked(
             _VERIFIED[path, pinned] = _stat(path)
             continue
         seen = _stat(path)  # before the hash: a write during it moves the change time
-        if sys.platform != "win32" and _VERIFIED.get((path, pinned)) == seen:
+        if seen is not None and _VERIFIED.get((path, pinned)) == seen:
             continue
         if _sha256(path) != pinned:
             raise ModelFileMismatch(f"{path} is not the pinned file of {alias} (sha256 differs)")

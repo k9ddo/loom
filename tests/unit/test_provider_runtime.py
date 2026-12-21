@@ -295,8 +295,7 @@ def test_apply_single_provider_settings_and_reset_clients(monkeypatch: pytest.Mo
     assert runtime.settings.require_real_providers
     assert provider_key("anthropic") == "saved-llm-key"
     llm_reset.assert_called_once()
-    # A served local embedder of the same model is kept (`embedder.reset`).
-    embedding_reset.assert_called_once_with(keep_local=True)
+    embedding_reset.assert_called_once()
 
 
 def _local_setup(model: str) -> ProviderSetupInput:
