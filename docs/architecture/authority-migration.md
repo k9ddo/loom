@@ -650,13 +650,14 @@ one. In order:
 3. **Freeze.** ClickHouse records `migrating` at the next epoch, so a process that starts
    refuses.
 4. **The copy.** `--precopy`'s pass copies and verifies every unit that changed: a scope's
-   memory heads and revisions, document heads and dataset catalog rows, and an org's
+   memory heads and journal floor, document heads and dataset catalog rows, and an org's
    refusals. Passes run until one leaves none for the next.
 5. **One Postgres transaction**, into tables that must be empty:
    - `idempotency`, the stored answers unexpired at the read, as `done`;
    - `erasure_ledger`, the ended requests (completed or abandoned) in the ledger's days;
-   - `scope_generations` at each namespace's highest revision seq, and each namespace's
-     journal floor at it, with `through_at` the switch time;
+   - `scope_generations` at each namespace's journal floor, which the copy wrote at its
+     last head's seq, and each floor's `through_at` at the switch time, since the journal
+     holds no migrated revision;
    - `loom.authority` as `postgres` two epochs above the deployment's, and the mover's
      tables emptied.
 6. **Switch.** ClickHouse records `postgres` at that epoch.

@@ -11,12 +11,13 @@ the online migration's fencing: no ClickHouse user of its own, no user swap. In 
 2. binds the Postgres to the deployment and marks the copy in ClickHouse, as a first
    pre-copy pass does (`authority_mover.bind_postgres`, `authority_copy.mark`);
 3. freezes: ClickHouse records `migrating` one epoch up, so a process that starts refuses;
-4. copies each scope's memory heads and revisions, document heads and dataset catalog rows,
-   and each org's refusals, each unit verified (`authority_mover.precopy`), until a pass
-   leaves none for the next;
+4. copies each scope's memory heads and journal floor, document heads and dataset catalog
+   rows, and each org's refusals, each unit verified (`authority_mover.precopy`), until a
+   pass leaves none for the next;
 5. in one Postgres transaction: the unexpired idempotency answers and the erasure ledger's
-   ended requests; each namespace's generation and journal floor at its highest seq; the
-   authority record `postgres` two epochs up; the mover's tables emptied;
+   ended requests; each namespace's generation at its journal floor, and the floor's time
+   at the switch; the authority record `postgres` two epochs up; the mover's tables
+   emptied;
 6. ClickHouse records `postgres` at that epoch.
 
 A run cut off anywhere is run again: before 5 it binds and copies again (each pass copies
@@ -45,12 +46,7 @@ _PASSES = 5
 SWITCHED = ("idempotency", "erasure_requests")
 # Step 5's Postgres tables, which nothing else writes before the switch: each must be
 # empty when it starts.
-_FILLED = (
-    "idempotency",
-    "erasure_ledger",
-    "scope_generations",
-    "memory_journal_floor",
-)
+_FILLED = ("idempotency", "erasure_ledger", "scope_generations")
 
 
 def add_parser(asub: Any) -> None:
@@ -290,16 +286,15 @@ async def _switch_postgres(ch: Any, deployment: str, epoch: int) -> dict[str, in
                 raise Refused(f"loom.{table} already holds rows: switch into an empty Postgres")
         counts["idempotency"] = await _copy_idempotency(ch, conn)
         counts["erasure_ledger"] = await _copy_ledger(ch, conn)
+        # The journal holds no migrated revision up to the switch: a reconcile after a
+        # ClickHouse restore to a point before it republishes every head.
+        await conn.execute("UPDATE loom.memory_journal_floor SET through_at = now()")
+        # The copy numbered each scope's heads from 1 and wrote its floor at the last: the
+        # namespace's next commit takes the seq above it.
         counts["scope_generations"] = _rows(
             await conn.execute(
                 "INSERT INTO loom.scope_generations (org, scope, generation) "
-                "SELECT org, namespace, max(seq) FROM loom.memory_revisions GROUP BY 1, 2"
-            )
-        )
-        counts["memory_journal_floor"] = _rows(
-            await conn.execute(
-                "INSERT INTO loom.memory_journal_floor (org, namespace, through_seq, through_at) "
-                "SELECT org, scope, generation, now() FROM loom.scope_generations"
+                "SELECT org, namespace, through_seq FROM loom.memory_journal_floor"
             )
         )
         await conn.execute("DELETE FROM loom.authority_mover_scopes")
