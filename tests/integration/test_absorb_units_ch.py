@@ -1,16 +1,17 @@
-"""An absorb's ClickHouse units on a real server (`server/cli/consolidate_ch.py`). After
-the Postgres copy committed and the orgs are served here, a merge on the source changes its
+"""An absorb's ClickHouse units on a real server (`server/cli/consolidate_ch.py`). After the
+Postgres copy committed and the orgs are served here, a merge on the source changes its
 parts and its tally and is no write, nor are another org's rows, an insert of the orgs'
 there is one, and a late table lands beside what this deployment wrote of the orgs since,
-once. Before it, a lightweight update on the source copies its partition again. An
-aggregate state is judged by its result: a row folded into a key with something new is a
-write, before the commit and after it. A table partitioned on the source alone is one unit
-over the partitions of the orgs' rows. Of one key's rows in several unmerged source parts,
-the copy keeps the one the source's engine keeps, and a bot is judged by the version it
-keeps. The orgs' minutes of the SLI roll-up beside the schema land in every pass, and this
-deployment folds none of the ledger rows an absorb copies. A staging copy that merged on
-arrival passes only when a read with FINAL sees what the source's does. A first pass
-refuses orgs with rows here in any table it copies.
+once, whatever merged here since its attach. Before it, a lightweight update on the
+source copies its partition again. An aggregate state is judged by its result: a row
+folded into a key with something new is a write, before the commit and after it. A table
+partitioned on the source alone is one unit over the partitions of the orgs' rows. Of one
+key's rows in several unmerged source parts, the copy keeps the one the source's engine
+keeps, and a bot is judged by the version it keeps. The orgs' minutes of the SLI roll-up
+beside the schema land in every pass, and this deployment folds none of the ledger rows
+an absorb copies. A staging copy that merged on arrival passes only when a read with
+FINAL sees what the source's does. A first pass refuses orgs with rows here in any table
+it copies.
 
 Databases of their own on the test's ClickHouse stand for the source's and this
 deployment's; each is dropped after."""
@@ -169,6 +170,45 @@ def test_a_late_table_lands_beside_what_this_deployment_wrote_since_the_commit_o
     # A run that stopped between the attach and the record lands nothing twice.
     move_ch.connect(here).command(f"TRUNCATE TABLE `{here.database}`.move_partitions")
     assert _absorb(there, here, "sso_links", committed=True) == landed
+
+
+def test_a_late_table_lands_once_whatever_merged_here_since_its_attach(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    """A merge here after the attach drops a version the source kept unmerged and a copied
+    row this deployment wrote over since, and sums the source's unmerged change counts,
+    which this deployment does not write under the Postgres authority: a run that stopped
+    between the attach and the record lands none of them again."""
+    there, here = stores
+    for side in (there, here):
+        move_ch.connect(side).command(
+            f"CREATE TABLE `{side.database}`.acl_versions (org String, k String, "
+            "version UInt64, at Date) ENGINE = SummingMergeTree(version) "
+            "PARTITION BY toYYYYMM(at) ORDER BY (org, k)"
+        )
+    _insert(there, "sso_links", ("acme", "ada", 1))
+    _insert(there, "sso_links", ("acme", "ada", 2), ("acme", "bob", 1))
+    _insert(there, "acl_versions", ("acme", "grants", 1))
+    _insert(there, "acl_versions", ("acme", "grants", 1))
+    assert _absorb(there, here, "sso_links", committed=True) == [
+        ("acme", "ada", 1),
+        ("acme", "ada", 2),
+        ("acme", "bob", 1),
+    ]
+    assert _absorb(there, here, "acl_versions", committed=True) == [
+        ("acme", "grants", 1),
+        ("acme", "grants", 1),
+    ]
+    _insert(here, "sso_links", ("acme", "bob", 7))
+    dst = move_ch.connect(here)
+    for table in ("sso_links", "acl_versions"):
+        dst.command(f"OPTIMIZE TABLE `{here.database}`.{table} FINAL")
+    dst.command(f"TRUNCATE TABLE `{here.database}`.move_partitions")
+    assert _absorb(there, here, "sso_links", committed=True) == [
+        ("acme", "ada", 2),
+        ("acme", "bob", 7),
+    ]
+    assert _absorb(there, here, "acl_versions", committed=True) == [("acme", "grants", 2)]
 
 
 def test_another_orgs_rows_and_a_merge_on_the_source_after_the_commit_are_no_write_of_its_orgs(

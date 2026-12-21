@@ -119,15 +119,21 @@ def _purpose(module: object, arg: ast.expr) -> object:
     return None
 
 
+def _calls(node: ast.AST, function: str) -> bool:
+    """A call of `function`, bare or through its module (`secrets_at_rest.seal(...)`)."""
+    if not isinstance(node, ast.Call):
+        return False
+    f = node.func
+    if isinstance(f, ast.Attribute):
+        return f.attr == function and getattr(f.value, "id", "") == "secrets_at_rest"
+    return getattr(f, "id", "") == function
+
+
 def _purposes_passed(path: Path, function: str) -> dict[str, object]:
     """The first argument of each `function(...)` call in the module at `path`, as
     written and as the module holds it (`_purpose`)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    args = [
-        n.args[0]
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == function
-    ]
+    args = [n.args[0] for n in ast.walk(tree) if _calls(n, function)]
     if not args:
         return {}
     module = importlib.import_module(".".join(path.with_suffix("").parts))

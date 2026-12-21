@@ -742,11 +742,8 @@ def test_an_org_named_that_the_source_does_not_hold_is_refused() -> None:
         instance_absorb.AbsorbRefused,
         match=r"--org acmee: the ClickHouse at team-a holds no such org \(it holds acme, globex\)",
     ):
-        instance_absorb._refuse_unheld(["acmee"], ["acme", "globex"], False, source)
-    # Once the record was begun, its first pass found each org it names on the source: one
-    # the source let go since is still named, and the pass deletes what was copied of it.
-    instance_absorb._refuse_unheld(["initech"], ["acme"], True, source)
-    instance_absorb._refuse_unheld(["acme"], ["acme"], False, source)
+        instance_absorb._refuse_unheld(["acmee"], ["acme", "globex"], source)
+    instance_absorb._refuse_unheld(["acme"], ["acme"], source)
 
 
 def test_the_tables_whose_rows_name_a_bucket_object_are_the_ones_that_can() -> None:

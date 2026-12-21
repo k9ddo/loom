@@ -110,13 +110,57 @@ def test_a_named_absorb_whose_source_holds_only_its_orgs_finds_its_landing(
     assert lines[-1] == "✓ acme were absorbed here already"
 
 
+def _departed(
+    monkeypatch: pytest.MonkeyPatch, records: dict[str, dict[Any, Any]], held: list[str]
+) -> tuple[list[str], list[tuple[str, list[str], list[str]]], Any]:
+    """`absorb` over `records` from a source holding `held`; each pass's plan lines, and for
+    a pass that runs, its key, orgs and the orgs it deletes the copies of."""
+    states: dict[str, str] = {}
+    monkeypatch.setattr(ia, "_checked", lambda request, say: _checked(None, tuple(held)))
+    monkeypatch.setattr(cc, "recorded", lambda client, db, key: records.get(key, {}))
+    monkeypatch.setattr(
+        cc,
+        "begun_absorbs",
+        lambda client, db, prefix: {k: cc.recorded_orgs(v) for k, v in records.items()},
+    )
+    monkeypatch.setattr(
+        ia,
+        "_move_row",
+        lambda client, db, key, role: {"state": states[key]} if key in states else None,
+    )
+    monkeypatch.setattr(ia, "_preflight", lambda *args: {})
+    lines: list[str] = []
+    runs: list[tuple[str, list[str], list[str]]] = []
+
+    def run(self: Any, request: Any, done: Any, *args: Any, committed: bool = False) -> Any:
+        runs.append((self.absorb_id, self.orgs, self.orgs_left(done, committed)))
+        return ia.Outcome(self.orgs)
+
+    monkeypatch.setattr(ia._Landing, "run", run)
+    fence: list[list[str]] = []
+    monkeypatch.setattr(ia._Fence, "write", lambda self, landed, orgs: fence.append(orgs))
+
+    def absorb(*orgs: str, apply: bool = False) -> list[str]:
+        lines.clear()
+        request = ia.Request(clickhouse="http://source:8123", orgs=orgs, dry_run=not apply)
+        return ia.absorb(request, say=lines.append).orgs
+
+    return lines, runs, (absorb, states, fence)
+
+
+LEFT = (
+    "  globex left the source since an earlier pass: the run deletes what was copied of them here"
+)
+
+
 def test_a_named_absorb_whose_source_let_one_of_its_orgs_go_deletes_its_copies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A pass of acme and globex, resumed once the source let globex go, keeps their record
     and leaves globex out of the pass, which deletes what earlier passes copied of it here
-    (`_Landing._track_orgs`). Its record then holds acme alone, and a pass of acme and
-    globex, or of acme, resumes it."""
+    (`_Landing._track_orgs`). So does a pass of acme alone, the one a pass beside the
+    absorb is sent to. The record then holds acme, and either pass resumes it. Once it
+    landed, a run whose orgs the source deleted since says so instead of refusing."""
     named = "absorb:d:acme,globex"
     records = {
         named: {
@@ -125,34 +169,48 @@ def test_a_named_absorb_whose_source_let_one_of_its_orgs_go_deletes_its_copies(
         }
     }
     held = ["acme", "zeta"]
-    monkeypatch.setattr(ia, "_checked", lambda request, say: _checked(None, tuple(held)))
-    monkeypatch.setattr(cc, "recorded", lambda client, db, key: records.get(key, {}))
-    monkeypatch.setattr(
-        cc,
-        "begun_absorbs",
-        lambda client, db, prefix: {k: cc.recorded_orgs(v) for k, v in records.items()},
-    )
-    monkeypatch.setattr(ia, "_move_row", lambda client, db, key, role: None)
-    monkeypatch.setattr(ia, "_preflight", lambda *args: {})
-    lines: list[str] = []
-
-    def plan(*orgs: str) -> list[str]:
-        lines.clear()
-        request = ia.Request(clickhouse="http://source:8123", orgs=orgs, dry_run=True)
-        return ia.absorb(request, say=lines.append).orgs
-
-    assert plan("acme", "globex") == ["acme"]
-    assert lines == [
-        "  globex left the source since an earlier pass: the run deletes what was copied "
-        "of them here"
-    ]
+    lines, runs, (absorb, states, fence) = _departed(monkeypatch, records, held)
+    for orgs in (("acme", "globex"), ("acme",)):
+        assert (absorb(*orgs), lines) == (["acme"], [LEFT])
+        assert absorb(*orgs, apply=True) == ["acme"]
+    assert runs == [(named, ["acme"], ["globex"])] * 2
     records[named][cc.ORGS_RECORD] = cc.Done(json.dumps(["acme"]), 1, 0)
     for orgs in (("acme", "globex"), ("acme",)):
-        assert (plan(*orgs), lines) == (["acme"], [])
+        assert (absorb(*orgs), lines) == (["acme"], [])
     # A source that holds neither refuses, as an absorb of every org does once it holds none.
     held[:] = ["zeta"]
     with pytest.raises(ia.AbsorbRefused, match="^x holds none of acme, globex now$"):
-        plan("acme", "globex")
+        absorb("acme", "globex", "acme")
+    states[named] = "moved"
+    records[named][cc.ORGS_RECORD] = cc.Done(json.dumps(["acme", "globex"]), 2, 0)
+    assert absorb("acme", "globex", apply=True) == ["acme", "globex"]
+    assert (lines, fence) == (["✓ acme, globex were absorbed here already"], [["acme", "globex"]])
+
+
+def test_a_pass_naming_every_org_resumes_the_whole_absorb_once_the_source_let_one_go(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pass naming acme and globex, every org the source held, keyed the `*` record. Once
+    the source let globex go, the same pass, which no longer names exactly what the source
+    holds, resumes `*` and deletes globex's copies; a name no pass copied is refused."""
+    whole = "absorb:d:*"
+    records = {
+        whole: {
+            cc.ORGS_RECORD: cc.Done(json.dumps(["acme", "globex"]), 2, 0),
+            ("memory", "all"): cc.Done("p1", 3, 7),
+        }
+    }
+    held = ["acme"]
+    lines, runs, (absorb, _, _) = _departed(monkeypatch, records, held)
+    assert (absorb("acme", "globex"), lines) == (["acme"], [LEFT])
+    assert absorb("acme", "globex", apply=True) == ["acme"]
+    assert runs == [(whole, ["acme"], ["globex"])]
+    with pytest.raises(ia.AbsorbRefused, match="--org acmee: x holds no such org"):
+        absorb("acme", "acmee")
+    # With an org the source took on since, a pass of some orgs is no pass of every org.
+    held[:] = ["acme", "initech"]
+    with pytest.raises(ia.AbsorbRefused, match="run it again with no --org"):
+        absorb("acme")
 
 
 class _Planned(Exception):
@@ -297,8 +355,7 @@ def test_a_pass_of_every_org_names_the_absorbs_of_some_begun_here(
     with pytest.raises(ia.AbsorbRefused) as refused:
         ia.absorb(request, say=lambda line: None)
     assert str(refused.value) == f"{which} begun here, which this pass would copy again: {then}"
-    # The key's lookup of a named absorb that holds exactly these orgs, then the refusal's.
-    assert prefixes == ["absorb:d:", "absorb:d:"]
+    assert set(prefixes) == {"absorb:d:"}
 
 
 @pytest.mark.parametrize(

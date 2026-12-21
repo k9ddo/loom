@@ -630,10 +630,9 @@ class _Unit:
     def _copy(self, pid: str | None, staging: str) -> tuple[int, tuple[int, int]]:
         """Land the source's rows of the orgs of one unit here; how many, and their tally as
         the record keeps it (`_kept`). Until the orgs are served here, they replace what an
-        earlier pass attached of them. Once the
-        Postgres copy committed they join what this deployment wrote of the orgs since: a
-        staged partition is attached unless every row of it is here already, as when a
-        run stopped between its attach and its record."""
+        earlier pass attached of them. Once the Postgres copy committed they join what this
+        deployment wrote of the orgs since: a staged partition is attached unless it is here
+        already (`_landed`), as when a run stopped between its attach and its record."""
         if not self.a.committed:
             self._drop_ours(pid)
         rows, kept = self._stage_checked(pid, staging)
@@ -727,9 +726,21 @@ class _Unit:
         return why if theirs == ours else f"{held}; {why}"
 
     def _landed(self, staging: str, part: str) -> bool:
-        """Whether every row of a staged partition is here already, by its hash over the
-        columns the copy does not rewrite."""
-        h = move_ch.row_hash(tuple(c for c in self.table.stored if c.name not in self.rewritten))
+        """Whether a staged partition is here already, as when a run stopped between its
+        attach and its record: an attach lands a partition whole. Where the engine's merges
+        collapse rows, a merge here drops a row a newer one of its key supersedes, among
+        the copy's versions or over what this deployment wrote since, and sums counts, so
+        the partition is here once each of its keys is. A key this deployment wrote of the
+        orgs since the commit holds the newer row already, and it writes no change count
+        (`acl_versions`) under the Postgres authority, the only one with a commit.
+        Elsewhere each row stays, matched by its hash over the columns the copy does not
+        rewrite."""
+        if self.table.collapsing:
+            h: str | None = f"({self._sorting_key()})"
+        else:
+            h = move_ch.row_hash(
+                tuple(c for c in self.table.stored if c.name not in self.rewritten)
+            )
         if h is None:
             return False
         missing = self.dst.query(
@@ -740,6 +751,16 @@ class _Unit:
             settings=dict(move_ch.READ_SETTINGS),
         ).result_rows[0][0]
         return not int(missing)
+
+    def _sorting_key(self) -> str:
+        """The key this table's engine collapses rows by."""
+        return str(
+            self.dst.query(
+                "SELECT sorting_key FROM system.tables WHERE database = {db:String} "
+                "AND name = {t:String}",
+                parameters={"db": self.a.target.database, "t": self.table.name},
+            ).result_rows[0][0]
+        )
 
     def _stage(self, pid: str | None, staging: str) -> int:
         """The orgs' rows of one source unit, written to staging, and how many: sealed

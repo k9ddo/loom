@@ -133,14 +133,16 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   Run it as often as wanted: each run copies again only the partitions whose parts
   changed. Without `--org` it brings every org the source holds, an org created there
   between runs included; a run that names every org the source holds is the same absorb.
-  An org deleted there between runs takes what earlier runs copied of it here with it,
-  named with `--org` or not: a named run goes on with the same `--org`, or with only the
-  orgs the source still holds. Once such an absorb has begun, a run that names only some of its orgs is refused: finish
+  An org deleted there between runs takes what earlier runs copied of it here with it.
+  Once such an absorb has begun, a run that names only some of its orgs is refused: finish
   it without `--org`. Once a run that names some orgs has begun, a run without `--org`
   while the source holds other orgs, or one that names some of the same orgs and not
   exactly them, is refused: finish the named run with its `--org`, then bring the others
   with theirs. A run that names some orgs goes on as the same absorb once the source holds
-  no other org, with `--org` or without. Once an absorb of every org landed, an org the
+  no other org, with `--org` or without. Once the source deleted some of the orgs a run
+  named, the next run with the same `--org`, or with only the orgs the source still holds,
+  goes on with that absorb and deletes what earlier runs copied of the others; after it,
+  name only the orgs the source still holds. Once an absorb of every org landed, an org the
   team creates after (with the source released) comes with `--org`, and a run without
   `--org` names it; once the source holds none of the orgs that absorb brought, a run
   brings the orgs it holds, with `--org` or without. Under the Postgres authority an

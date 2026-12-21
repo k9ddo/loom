@@ -255,28 +255,26 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     checked = _checked(request, say)
     (src, source), (dst, target) = checked.there, checked.here
     pg_side, held_there = checked.pg_side, checked.held_there
-    orgs = _absorbed_orgs(request, held_there, source)
-    absorb_id = _absorb_key(checked, orgs)
-    if set(request.orgs) - set(held_there):
-        begun = bool(cc.recorded(dst, target.database, absorb_id))
-        _refuse_unheld(request.orgs, held_there, begun, source)
-        # The orgs it let go since keep the record's key and leave the pass, which deletes
-        # what was copied of them here (`_Landing._track_orgs`).
-        orgs = [o for o in orgs if o in held_there]
-        if not orgs:
-            raise AbsorbRefused(f"{source.describe} holds none of {', '.join(request.orgs)} now")
+    named = _absorbed_orgs(request, held_there, source)
+    absorb_id = _absorb_key(checked, named)
+    done = cc.recorded(dst, target.database, absorb_id)
+    if not done:
+        _refuse_unheld(request.orgs, held_there, source)
     fence = _Fence((src, source.database), (dst, target.database), held_there, say)
     landed = _move_row(dst, target.database, absorb_id, "target")
     if landed and landed["state"] == "moved":
         # The cutover ran: copying again would bring the source's fence along with it.
-        brought = cc.recorded_orgs(cc.recorded(dst, target.database, absorb_id))
-        _refuse_taken_on(brought, orgs, postgres=pg_side is not None)
-        say(f"✓ {', '.join(orgs)} were absorbed here already")
+        _refuse_taken_on(cc.recorded_orgs(done), named, postgres=pg_side is not None)
+        say(f"✓ {', '.join(named)} were absorbed here already")
         if request.dry_run:
-            return Outcome(orgs)
-        fence.write(landed, orgs)
-        return Outcome(orgs, landed=True)
-    done = cc.recorded(dst, target.database, absorb_id)
+            return Outcome(named)
+        fence.write(landed, named)
+        return Outcome(named, landed=True)
+    # An org named that the source let go since an earlier pass keeps the record's key and
+    # leaves the pass, which deletes what was copied of it here (`_Landing._track_orgs`).
+    orgs = [o for o in named if o in held_there]
+    if not orgs:
+        raise AbsorbRefused(f"{source.describe} holds none of {', '.join(named)} now")
     if not done:
         if set(orgs) != set(held_there):
             _refuse_beside_whole(checked)
@@ -325,10 +323,12 @@ def _absorb_key(checked: _Checked, orgs: list[str]) -> str:
     the rows the named one copied (`_target_checks`), and once landed the orgs it did not
     bring (`_refuse_taken_on`).
 
-    A pass whose key no pass recorded takes the record of a named absorb that holds exactly
-    these orgs: one whose other orgs the source let go, deleted here by a pass since. That
-    absorb's first pass found its orgs on the source, so its key names them all, and
-    `_refuse_beside_named` sends a pass of the orgs it holds back to it."""
+    A pass whose own key no pass recorded takes the one begun absorb it is a pass of, once
+    the source let some of that absorb's orgs go: the pass names only orgs it copied, every
+    one of them the source still holds, and for `*` every org the source holds. The pass
+    then deletes what was copied of the others (`_Landing._track_orgs`); without this, the
+    run of exactly those orgs that `_refuse_beside_named` asks for would key a record of
+    its own and be refused again."""
     from server.cli import consolidate_ch as cc
 
     dst, target = checked.here
@@ -336,13 +336,15 @@ def _absorb_key(checked: _Checked, orgs: list[str]) -> str:
     if cc.recorded(dst, target.database, key):
         return key
     prefix = _key_prefix(checked.deployment_id)
-    whole = record_key(checked.deployment_id, [], [])
-    narrowed = sorted(
+    named, held = set(orgs), set(checked.held_there)
+    found = [
         k
-        for k, held in cc.begun_absorbs(dst, target.database, prefix).items()
-        if k != whole and set(held) == set(orgs)
-    )
-    return narrowed[0] if narrowed else key
+        for k, copied in cc.begun_absorbs(dst, target.database, prefix).items()
+        if named <= set(copied)
+        and set(copied) & held <= named
+        and (k != f"{prefix}*" or held <= named)
+    ]
+    return found[0] if len(found) == 1 else key
 
 
 def _orgs_key(checked: _Checked, orgs: list[str]) -> str:
@@ -502,14 +504,11 @@ def _absorbed_orgs(request: Request, held_there: list[str], source: Any) -> list
     return orgs
 
 
-def _refuse_unheld(named: Sequence[str], held_there: list[str], begun: bool, source: Any) -> None:
+def _refuse_unheld(named: Sequence[str], held_there: list[str], source: Any) -> None:
     """Refuse, on a first pass, an org the request names that the source holds no namespace
-    of: a typo would key a record no absorb of every org finds, and the cutover would
-    suspend on the source an org it never held. Once begun, the record's first pass found
-    every org it names on the source: one the source let go since is still named, so the
-    key finds the record, and the pass deletes what was copied of it here."""
-    if begun:
-        return
+    of: a typo would key a record no absorb of every org finds. A later pass may name one
+    the source let go since, which that first pass found there: the key finds the record,
+    and the pass deletes what was copied of it here."""
     if missing := sorted(set(named) - set(held_there)):
         held = ", ".join(held_there[:20]) + (" …" if len(held_there) > 20 else "")
         raise AbsorbRefused(

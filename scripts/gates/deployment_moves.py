@@ -59,6 +59,7 @@ from scripts.gates.mixed_version import (  # noqa: E402
     base_tree,
     clickhouse_run_args,
 )
+from server.core.moved_away import lite_release  # noqa: E402
 
 JWT_SECRET = "deployment-moves-gate-secret-" + "0" * 32
 ORG = "acme"
@@ -816,7 +817,7 @@ def lite(stores: Stores, work: Path) -> None:
         src.serve(lite_path=path)
     except GateFailed:
         said = src.log.read_text(errors="replace")[before:]
-        if f"clickhouse-loom-lite --move --release-source --path {path.resolve()}" not in said:
+        if lite_release(str(path)) not in said:
             raise GateFailed(
                 f"the moved Lite directory exited, not naming its release:\n{said[-3000:]}"
             ) from None
