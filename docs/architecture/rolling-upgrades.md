@@ -13052,26 +13052,7 @@ in ClickHouse as before.
      `tests/unit/test_live_query_reduce.py` checks N's answer while the fleet is behind;
      the mixed-version gate does not check this rule.
 
-579. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-
-583. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-585. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-586. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-587. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-588. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-589. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-590. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-592. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
-
-595. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
+598. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
      vectors embedded as documents** (no migration): N lists two local aliases N-1 does
      not. A model configuration saved with either one (Settings › Models & keys,
      `POST /v1/admin/models`) is one N-1's `EmbeddingSetup` rejects, so N-1 behaves as
