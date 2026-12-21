@@ -1153,7 +1153,8 @@ the square of the input.
   `namespace.search_categories`. They share one vector where `memory.search` embeds the
   bare query: across the org's requests, or, under private work on a model with a query
   lane (`local:qwen3-0.6b`), within the request while its inference is queued or running,
-  or for one search bound after it ends with its callers gone.
+  or until one search bound after its last caller left, if that caller left without the
+  vector.
 - **Queries up to the input limit.** Other callers embed a query up to the input limit:
   `code.ask`'s question, `code.search`'s query (an issue body it searches by its first
   512 words) and hypothetical passage, the duplicate check's draft (which `loom_search`'s
