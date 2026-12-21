@@ -850,7 +850,7 @@ async def contract_incidents(
 
 
 TABLE_INDEX = "loom.knowledge_catalog_index"
-INDEX_MIGRATION = 316  # the migration that creates the catalogue index
+INDEX_MIGRATION = 318  # the migration that creates the catalogue index
 INDEX_READ_MAX = 100_000  # not a setting: index rows of one namespace one read returns
 
 

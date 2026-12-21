@@ -306,7 +306,7 @@ class CatalogSearchHit(BaseModel):
     kind: str
     # The first sentence of the card's or the item's description; null for an item the
     # reader sees by name alone, or one with no description.
-    description: str | None = None
+    description: Annotated[str | None, CONTENT] = None
     # How the source is read (`index`, `rolling(<days>)`, `cache(<ttl>s)`, `live`,
     # `none`); null for an item the reader sees by name alone.
     mode: str | None = None
