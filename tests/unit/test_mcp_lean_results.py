@@ -944,6 +944,38 @@ def test_a_time_field_with_no_scope_named_searches_one_namespace_over_mcp() -> N
         assert arguments["namespace_scope"] == scope, fields
 
 
+def test_a_top_k_past_the_setting_is_clamped_over_mcp_and_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Over MCP a `top_k` past `search_top_k_max` reads the setting and one below 1 reads
+    1, each returned as the reply's `applied` entry, and a `top_k` inside the bounds is
+    kept with none: fails when the cap is a fixed number, or a clamp goes unnamed."""
+    from server.core import request_work
+    from server.core.read_envelope import Applied
+    from server.settings import settings
+    from server.transport import mcp_call
+    from server.transport.mcp_defaults import coerce_search_arguments
+
+    monkeypatch.setattr(settings, "search_top_k_max", 250)
+    arguments: dict[str, Any] = {"query": "q", "top_k": 400}
+    capped = coerce_search_arguments(arguments)
+    assert arguments["top_k"] == 250
+    assert capped == [Applied(field="top_k", requested=400, served=250, setting="search_top_k_max")]
+    arguments = {"query": "q", "top_k": 0}
+    assert coerce_search_arguments(arguments) == [Applied(field="top_k", requested=0, served=1)]
+    assert arguments["top_k"] == 1
+    arguments = {"query": "q", "top_k": 200}
+    assert coerce_search_arguments(arguments) == [] and arguments["top_k"] == 200
+
+    # The clamp noted for the call is named first in the reply's `applied`.
+    held = Applied(field="order", requested="recent", served="relevance", reason="no_query")
+    result = SimpleNamespace(applied=[held])
+    with request_work.bind(request_work.RequestWork()):
+        request_work.note_argument_clamp(capped[0])
+        mcp_call._with_argument_clamps(result)
+    assert result.applied == [capped[0], held]
+
+
 def test_stage_kept_only_when_undecided() -> None:
     decided = {"memory_key": "a", "said_by": "user", "stage": "decided", "value": "x"}
     undecided = {"memory_key": "b", "said_by": "assistant", "stage": "undecided", "value": "y"}

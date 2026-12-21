@@ -5080,6 +5080,13 @@ class MemorySearchSettings(BaseModel):
     # statement per namespace. A guard, not a tuning knob: set well above what one
     # person holds, so it bounds a runaway sweep rather than trimming normal ones.
     memory_search_fanout_max_namespaces: Annotated[int, LIVE] = Field(default=32, ge=1)
+    # Most hits a search.query section or a knowledge.search returns; a request past it is
+    # refused naming this setting, and loom_search clamps it. Raise it past 100 only once
+    # every replica runs a build that knows it.
+    search_top_k_max: Annotated[int, LIVE] = Field(default=100, ge=10, le=500)
+    # Most source names, and most source kinds, one search filters by (`sources`,
+    # `kinds`); a request past it is refused naming this setting.
+    search_sources_max: Annotated[int, LIVE] = Field(default=32, ge=1, le=1000)
     # Seconds memory.search's reranker (a named endpoint of rerank_endpoints_json,
     # builtin:cohere, builtin:openai or builtin:local) may take to answer, connect
     # included; past it the search keeps its input order and says so in `degraded`. It

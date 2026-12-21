@@ -542,6 +542,8 @@
  "search_archived_down_rank_factor",
  "search_page_ttl_s",
  "search_scope_ceiling_rows",
+ "search_sources_max",
+ "search_top_k_max",
  "search_trace_log_enabled",
  "self_signup_new_org",
  "self_signup_orgs_per_domain",

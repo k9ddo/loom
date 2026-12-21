@@ -45,6 +45,8 @@ _FILTER_VALUES = {
     "block_types": ["code"],
     "match": "all",
     "contains": "error-42",
+    "sources": ["team-wiki"],
+    "kinds": ["web"],
 }
 
 

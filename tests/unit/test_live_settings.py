@@ -77,7 +77,8 @@ def _reads(tree: ast.Module, fields: frozenset[str]) -> list[tuple[str, int, str
     checked as), the name a readiness check is registered under
     (`readiness.register("<name>", check)`), the setting an answer's `Applied` names as
     the bound of an option (`Applied(..., setting="<name>")`) or a refusal names as the
-    bound it hit (`ValidationError(..., setting="<name>")`), and a key of the governance
+    bound it hit (`ValidationError(..., setting="<name>")`,
+    `LimitExceededError(..., setting="<name>")`), and a key of the governance
     inventory's `GOVERNED_SETTINGS`, which names a setting whose override it classifies:
     the last three read no setting.
     `where` is "call" for a read in a plain function body."""
@@ -103,7 +104,7 @@ def _reads(tree: ast.Module, fields: frozenset[str]) -> list[tuple[str, int, str
             id(keyword.value)
             for node in ast.walk(tree)
             if isinstance(node, ast.Call)
-            and ast.unparse(node.func) in ("Applied", "ValidationError")
+            and ast.unparse(node.func) in ("Applied", "ValidationError", "LimitExceededError")
             for keyword in node.keywords
             if keyword.arg == "setting"
         }

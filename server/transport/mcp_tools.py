@@ -306,11 +306,12 @@ def _synthetic_tool_descriptors_core() -> list[dict[str, Any]]:
                             "sections that cannot match text are skipped."
                         ),
                     },
+                    # No maximum: a value past `search_top_k_max` is clamped to it, and
+                    # the reply names the clamp in `applied`.
                     "top_k": {
                         "anyOf": [{"type": "integer"}, {"type": "string"}],
                         "default": 5,
                         "minimum": 1,
-                        "maximum": 100,
                     },
                     "tags": {
                         "type": "array",

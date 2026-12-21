@@ -39,6 +39,7 @@ from server.core.read_envelope import (
     LegCoverage,
     LegState,
     NextCall,
+    RerankLeg,
     coverage_add_leg,
     coverage_notes,
     coverage_trim,
@@ -87,6 +88,7 @@ from server.memory.app.loom_search.sections import (
     filter_skip,
     finish_section,
     note_dropped,
+    order_skip,
     register_section,
     run_sections,
 )
@@ -314,7 +316,8 @@ class _Knowledge(NamedTuple):
     built from scored (`lexical_leg.first_path`) and what their literal passes did,
     which its coverage leg names (`knowledge_leg`), and the coverage notes, the options
     served otherwise than sent and the archived hits left out of the search whose hits
-    it serves; the section carries none of them."""
+    it serves, with those that held no creation date under `date: "created"` and why
+    the reranker did not run; the section carries none of them."""
 
     section: dict[str, Any]
     lexical: str | None
@@ -322,6 +325,8 @@ class _Knowledge(NamedTuple):
     applied: tuple[Applied, ...] = ()
     archived: int = 0
     literal: LiteralOutcome | None = None
+    no_created_at: int = 0
+    rerank: RerankLeg | None = None
 
 
 async def _filtered_knowledge(
@@ -337,13 +342,13 @@ async def _filtered_knowledge(
     # served: the widened one once its hits answer; its applied options, archived trims
     # and literal passes too.
     notes, applied, archived = first._coverage_notes, first.applied, first._archived_trimmed
-    literal = first._literal
+    literal, uncreated, rerank = first._literal, first._no_created_at, first._rerank
 
     async def expanded(k: int) -> list[dict[str, Any]]:
-        nonlocal lexical, notes, applied, archived, literal
+        nonlocal lexical, notes, applied, archived, literal, uncreated, rerank
         found = await widen(k)
         notes, applied, archived = found._coverage_notes, found.applied, found._archived_trimmed
-        literal = found._literal
+        literal, uncreated, rerank = found._literal, found._no_created_at, found._rerank
         wider = found.model_dump()
         # Widening changes the served reranker, and a wider ranking that read a sample
         # leaves the answer incomplete; other metadata belongs to the first pass.
@@ -354,10 +359,12 @@ async def _filtered_knowledge(
     know["results"] = await served_hits(
         know["results"], expanded, lambda hit: hit["tags"], request_rule_agent(plan.agent), top_k
     )
-    section, below = knowledge_above_floor(know, plan.min_similarity, literal=plan.input.literal)
+    # A page ordered by date is unscored: no similarity to hold a floor against.
+    floor = 0.0 if plan.order == "recent" else plan.min_similarity
+    section, below = knowledge_above_floor(know, floor, literal=plan.input.literal)
     if below:
         section[BELOW_FLOOR_DROPPED] = below
-    return _Knowledge(section, lexical, notes, tuple(applied), archived, literal)
+    return _Knowledge(section, lexical, notes, tuple(applied), archived, literal, uncreated, rerank)
 
 
 async def _ordinary_knowledge(
@@ -502,6 +509,8 @@ def _raise_fatal(results: Iterable[SectionResult], *, reviewed_only: bool) -> No
 # The literal filters the conversation section applies: `contains`, as its search's
 # word-bounded `phrase`.
 _CONVERSATION_FILTERS: frozenset[PlanFilter] = frozenset({"contains"})
+# The most hits the conversation search answers (its own `top_k` bound).
+CONVERSATION_TOP_K_MAX = 200
 
 
 def _searched(
@@ -575,7 +584,9 @@ def _conversation_input(plan: SearchPlan) -> ConversationSearchInput:
         query=query,
         phrase=phrase,
         search_mode="lexical" if _exact_text(plan) else "hybrid",
-        top_k=plan.top_k,
+        # Unset lists the turns holding the literal newest first, as without a query.
+        order="recent" if plan.order == "recent" and query else None,
+        top_k=min(plan.top_k, CONVERSATION_TOP_K_MAX),
         namespace_scope=plan.namespace_scope,
     )
 
@@ -589,7 +600,7 @@ class _MemorySection:
     name = "memory"
 
     def applies(self, plan: SearchPlan) -> LegCoverage | None:
-        return filter_skip(self.name, plan)
+        return filter_skip(self.name, plan) or order_skip(self.name, plan)
 
     async def run(self, plan: SearchPlan) -> SectionResult:
         # A later page continues the home search alone; the knowledge leg re-runs on
@@ -649,17 +660,20 @@ async def _knowledge_result(
     did rides on the result, for the leg to name once the answer is trimmed
     (`_coverage`)."""
     knowledge = await _published_knowledge(first, read, plan)
-    section, lexical, notes, applied, archived, literal = knowledge
+    section, lexical, notes, applied, archived, literal, uncreated, rerank = knowledge
     leg = knowledge_leg(
         lexical,
         section.get("namespaces_skipped") or [],
         sources_unread=isinstance(sources, coverage_sources.SourcesUnread),
     )
+    leg.rerank = rerank
     result = SectionResult("knowledge", section, leg, applied=list(applied), literal=literal)
     result.notes.add(notes)
     result.trimmed["below_floor"] = int(section.get(BELOW_FLOOR_DROPPED) or 0)
     if archived:
         result.trimmed["archived"] = archived
+    if uncreated:
+        result.trimmed["no_created_at"] = uncreated
     if not isinstance(sources, coverage_sources.SourcesUnread):
         result.sources = list(sources)
     return result
@@ -674,7 +688,7 @@ class _ProfileSection:
     def applies(self, plan: SearchPlan) -> LegCoverage | None:
         if plan.input.reviewed_only:
             return _skipped(self.name, "filtered_out")
-        return filter_skip(self.name, plan)
+        return filter_skip(self.name, plan) or order_skip(self.name, plan)
 
     async def run(self, plan: SearchPlan) -> SectionResult:
         rows = await search_profile(  # By words, then by meaning
@@ -695,7 +709,9 @@ class _ConversationsSection:
     leg could apply, so a read scoped below the namespace gets no conversations. Its
     search matches a literal word-bounded, never as a whole identifier, and keeps no
     document address or every-word filter: under `contains_whole`, `match: "all"` or
-    `uri_prefix` it is skipped."""
+    `uri_prefix`, and under a source filter, it is skipped. A search ordered by date lists
+    the turns that hold its words newest first; with no word, the turns that hold its
+    literal, else it is skipped (`no_query`)."""
 
     name = "conversations"
 
@@ -706,7 +722,7 @@ class _ConversationsSection:
             return _skipped(self.name, "identity")
         if (skipped := filter_skip(self.name, plan, _CONVERSATION_FILTERS)) is not None:
             return skipped
-        if not (plan.query.strip() or plan.input.contains):
+        if plan.listing and plan.input.contains is None:
             return _skipped(self.name, "no_query")
         return None
 
@@ -730,7 +746,7 @@ class _TrackerSection:
             return _skipped(self.name, "filtered_out")
         if plan.narrowed:
             return _skipped(self.name, "identity")
-        return filter_skip(self.name, plan)
+        return filter_skip(self.name, plan) or order_skip(self.name, plan)
 
     async def run(self, plan: SearchPlan) -> SectionResult:
         if isinstance(plan.tracker, Exception):
@@ -751,17 +767,23 @@ class _LiveSection:
     name = "live"
 
     def applies(self, plan: SearchPlan) -> LegCoverage | None:
-        return filter_skip(self.name, plan)
+        return filter_skip(self.name, plan, sources=True) or order_skip(self.name, plan)
 
     async def run(self, plan: SearchPlan) -> SectionResult:
         namespaces = (
             [*plan.namespaces, plan.repo_namespace] if plan.repo_namespace else plan.namespaces
         )
+        # Under a source filter only the selected sources are asked.
         found = await live_search.search(
             plan.org,
             list(namespaces),
             plan.query,
             top_k=plan.top_k,
+            selection=(
+                None
+                if plan.selection is None
+                else [(s.namespace, s.name) for s in plan.selection.sources]
+            ),
             deadline_s=plan.live_deadline_s,
         )
         if found is None:

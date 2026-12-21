@@ -3776,7 +3776,7 @@ an exact-key leg, and fuses them by reciprocal rank:
 | Field               | Default     | Effect                                                                                                                                                                                                                                           |
 | ------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `search_mode`       | `hybrid`    | `semantic` (vector only) or `lexical` (BM25 only) pins one leg.                                                                                                                                                                                  |
-| `order`             | `relevance` | `recent` returns the documents that hold a word of the query, newest first, one hit per document ([ordering by date](#ordering-by-date)).                                                                                                        |
+| `order`             | `relevance` | `recent` returns the documents that hold a word of the query, or that the filters keep when it holds none, newest first, one hit per document ([ordering by date](#ordering-by-date)).                                                           |
 | `match`             | `any`       | `all` keeps only the chunks whose text or context holds every word of the query ([exact matches](#matching-every-word-or-an-exact-string)).                                                                                                      |
 | `contains`          | unset       | Keep only the chunks whose text holds this exact string, in any case ([exact matches](#matching-every-word-or-an-exact-string)).                                                                                                                 |
 | `contains_whole`    | `false`     | With `true`, match `contains` only as a whole identifier ([exact matches](#matching-every-word-or-an-exact-string)).                                                                                                                             |
@@ -3788,12 +3788,14 @@ an exact-key leg, and fuses them by reciprocal rank:
 | `exclude_tags`      | `[]`        | Up to 64 tags: leave out the chunks of a document carrying any of them, exact case ([leaving tagged documents out](#leaving-tagged-documents-out-of-a-search)).                                                                                  |
 | `since_seconds`     | unset       | Only chunks Loom wrote in the window: the write time, whatever the source's date.                                                                                                                                                                |
 | `since`, `until`    | unset       | Only chunks of documents dated inside the range, both bounds inclusive ([filtering by date](#filtering-by-date)).                                                                                                                                |
+| `date`              | `modified`  | The date `since` and `until` compare: `created` reads when the item was created at its source ([filtering by date](#filtering-by-date)).                                                                                                         |
+| `sources`, `kinds`  | `[]`        | Only chunks of documents of these sources, by name, or of sources of these kinds ([filtering by source](#filtering-by-source)).                                                                                                                  |
 | `formats`           | `[]`        | Only chunks of documents in these formats: an ingested file's `format` (`sql`, `toml`, `markdown`, ...), or `""` for every other document, a synced one included whatever `knowledge.inspect` names it (`knowledge.get` returns null for those). |
 | `block_types`       | `[]`        | Only chunks of these block types (`sql_statement`, `toml_key`, `paragraph`, `mixed`, ...).                                                                                                                                                       |
 | `collapse_sections` | `true`      | One hit per (document, section); the survivor reports `siblings_folded`.                                                                                                                                                                         |
 | `narrow_spans`      | `false`     | Also return the two-sentence `span` nearest the query, with its offsets and similarity.                                                                                                                                                          |
 | `include_turns`     | `false`     | List every cited turn of a meeting or chat hit, up to 20, instead of the first and last ([who said a passage](#who-said-a-passage-of-a-meeting-or-chat)).                                                                                        |
-| `top_k`             | `5`         | 1–100.                                                                                                                                                                                                                                           |
+| `top_k`             | `5`         | 1 to `search_top_k_max` (100 by default); a larger value is refused naming the setting.                                                                                                                                                          |
 | `rerank`            | `""`        | Reranker for the fused head; `""` = the deployment default, `"none"` = off.                                                                                                                                                                      |
 | `brute_force`       | `false`     | Rank this request by brute force even where a namespace's vector index is on: slower, highest recall ([how the vector leg was ranked](#how-the-vector-leg-was-ranked)).                                                                          |
 | `lifecycle`         | `include`   | How hits of archived sources and namespaces rank: `include` keeps their rank, `down_rank` lowers it by a factor, `exclude_archived` leaves them out ([archived sources](#archived-sources)).                                                     |
@@ -4102,6 +4104,14 @@ therefore filtered whole: an undated document is inside the range when it was wr
 inside it. `since_seconds` on `knowledge.search` reads only the write time, and a search
 that sends it with `since` or `until` applies both.
 
+`date: "created"` on `knowledge.search` and `search.query` makes `since` and `until`
+compare when the item was created at its source instead: its
+[`source_created_at`](#creation-date-and-author). A document that records none is left
+out of that search and counted in the answer's `coverage.trimmed.no_created_at`, so a
+page can hold fewer than `top_k` hits while more documents follow. `date: "modified"`,
+the default, compares `dated_at` as above. A search ordered by date still lists in
+`dated_at` order, and `date` changes nothing without a bound.
+
 The date compared is not always the `source_modified_at` a read answers. A write that
 names `source_modified_at` only inside `metadata` is not checked, and `dated_at` also
 reads a time or a day there that has no offset (`2024-03-01T12:00:00`, `2024-03-01`), as
@@ -4143,6 +4153,43 @@ it leaves no document out and names the field in `ignored_args`.
 ```bash
 loom call knowledge.search query="deploy window" exclude_tags:='["draft","deprecated"]'
 ```
+
+### Filtering by source
+
+`sources` on `knowledge.search` and `search.query` keeps the documents of the
+[sources](#document-sources) it names, by name, in every namespace the search reads,
+their [mirrored copies](#who-reads-a-sources-copies) included. `kinds` keeps those of the
+sources of these kinds (a source's `kind`); sent with `sources`, a source must be named and
+of a listed kind. A source a worker paused is still selected: pausing stops its syncs,
+not its documents.
+
+```bash
+loom call knowledge.search query="deploy window" sources:='["team-wiki"]'
+loom call search.query query="" kinds:='["notion"]' since=2024-03-01T00:00:00Z
+```
+
+- **Limits.** Each list holds at most `search_sources_max` entries (32 by default). A
+  longer one, or a `top_k` past `search_top_k_max`, is refused with 422
+  `VALIDATION_FAILED`, `reason` `limit_exceeded`, and `detail` names the `field`, the
+  `setting`, its `limit` and what was `sent`.
+- **A name the caller cannot read.** A name that is not an active source of a namespace
+  the search reads is refused with `reason` `unknown_source`, whether no such source
+  exists or it sits where the caller does not read: the answer is the same. `detail.index`
+  names the entry and `detail.nearest` up to five readable source names close to it,
+  which the message lists too. A kind no readable source has is not refused: the search
+  reads nothing and answers an empty page.
+- **How it reads.** The filter is a term of every leg's statement and of the pass over a
+  mirrored source's copies, on the tag a source's documents carry (`source:<name>`, or
+  `source-id:<id>` on a mirrored copy), so a filtered page fills from the sources'
+  documents and no source name reaches a statement. The namespaces searched narrow to
+  those the selected sources are registered on. The repository documents a
+  [code scope](#how-do-agents-search-documents-beside-their-code) adds are left out: they
+  belong to no source.
+
+A filtered search records no [knowledge gap](#knowledge-gaps), and `live_sources` is
+refused beside it. A server a release behind names `sources`, `kinds` and `date` in
+`ignored_args` and searches every source
+([rolling upgrades](../architecture/rolling-upgrades.md)).
 
 ### Leaving tagged documents out of a list
 
@@ -4213,8 +4260,8 @@ query, newest first, one hit per document. Ranking by relevance and sorting that
 date returns the newest of the most relevant documents, which is another answer.
 
 ```bash
-loom call knowledge.search query="deploy window" search_mode=lexical order=recent \
-  since=2024-03-01T00:00:00Z
+loom call knowledge.search query="deploy window" order=recent since=2024-03-01T00:00:00Z
+loom call knowledge.search query="" order=recent sources:='["team-wiki"]'
 ```
 
 The date is the one [`since` and `until`](#filtering-by-date) compare, the document's
@@ -4228,7 +4275,9 @@ last. The hits are not scored: `score`, `lexical_score` and `similarity` are 0,
 retrieval-quality metrics record no similarity for the page. A query that matches no
 document answers an empty page. A request that sends
 [`contains`](#matching-every-word-or-an-exact-string) needs no word in its query: it
-lists the documents with a chunk whose text holds the string. `order` applies to the
+lists the documents with a chunk whose text holds the string. Nor does one that sends a
+filter: `sources`, `kinds`, `uri_prefix`, `tags`, `since` or `until`. With no word and no
+`contains` it lists every document the filters keep. `order` applies to the
 stored documents: the `live` section of a request that
 names [`live_sources`](#searching-named-live-sources) keeps its sources' order.
 
@@ -4254,17 +4303,19 @@ the version its head serves. A namespace fan-out is one pass over every namespac
 the pass over a [mirrored source's](#who-reads-a-sources-copies) copies orders the
 same way.
 
-Three requests are refused with 422, each message naming what to send:
+A search ordered by date reads by words alone, so three options are served otherwise
+than sent, each named in `applied` with `reason` `order_recent`: a `search_mode` other
+than `lexical` (`hybrid` by default) is served as `lexical`, a `rerank` that names a
+reranker as `none`, and `narrow_spans: true` as `false`. The deployment's default
+reranker is not applied either, and the answer's `coverage` leg names its reranker
+`skipped` with `order_recent`. With a vector leg the date cannot be the sort key:
+ClickHouse pushes the top-k into the vector scan only when the distance is the one sort
+key ([query shape](../architecture/clickhouse.md#vector-storage)).
 
-| Code                         | The request                                                                                                                              | Send instead                                                                          |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `ORDER_RECENT_NEEDS_LEXICAL` | `search_mode` is `hybrid` (the default) or `semantic`.                                                                                   | `search_mode: "lexical"`.                                                             |
-| `ORDER_RECENT_NO_RERANK`     | `rerank` names a reranker, or `narrow_spans` is true.                                                                                    | Neither field, or `rerank: "none"`; the deployment's default reranker is not applied. |
-| `ORDER_RECENT_NEEDS_A_WORD`  | The query holds no word the lexical leg matches (a run of letters or digits of three bytes or more) and the request sends no `contains`. | A query with a word, `contains`, or `knowledge.list` with `since` and `until`.        |
-
-With a vector leg the date cannot be the sort key: ClickHouse pushes the top-k into the
-vector scan only when the distance is the one sort key
-([query shape](../architecture/clickhouse.md#vector-storage)).
+A request whose query holds no word the lexical leg matches (a run of letters or digits
+of three bytes or more), with no `contains` and no filter, is refused with 422
+`ORDER_RECENT_NEEDS_A_WORD`: `detail.admits` names the filters that let it list and
+`detail.list_op` names `knowledge.list`, which lists by date with none.
 
 ### Paging a search ordered by date
 

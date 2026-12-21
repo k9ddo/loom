@@ -10880,6 +10880,9 @@ type KnowledgeSearchInput struct {
 	SinceSeconds       Optional[int64]  `json:"since_seconds,omitempty"`
 	Since              Optional[string] `json:"since,omitempty"`
 	Until              Optional[string] `json:"until,omitempty"`
+	Date               *string          `json:"date,omitempty"`
+	Sources            *[]string        `json:"sources,omitempty"`
+	Kinds              *[]string        `json:"kinds,omitempty"`
 	TopK               *int64           `json:"top_k,omitempty"`
 	NamespaceScope     *string          `json:"namespace_scope,omitempty"`
 	Namespaces         *[]string        `json:"namespaces,omitempty"`
@@ -21906,6 +21909,10 @@ type SearchInput struct {
 	AsOf           Optional[string]   `json:"as_of,omitempty"`
 	Since          Optional[string]   `json:"since,omitempty"`
 	Until          Optional[string]   `json:"until,omitempty"`
+	Date           *string            `json:"date,omitempty"`
+	Sources        *[]string          `json:"sources,omitempty"`
+	Kinds          *[]string          `json:"kinds,omitempty"`
+	Order          Optional[string]   `json:"order,omitempty"`
 	Recipe         *string            `json:"recipe,omitempty"`
 	Bodies         *string            `json:"bodies,omitempty"`
 	Explain        *bool              `json:"explain,omitempty"`
@@ -21931,6 +21938,7 @@ type SearchOutput struct {
 	Live          Optional[LiveSearchResults]          `json:"live,omitempty"`
 	Applied       *[]Applied                           `json:"applied,omitempty"`
 	AbstainCode   Optional[string]                     `json:"abstain_code,omitempty"`
+	SetChanged    Optional[bool]                       `json:"set_changed,omitempty"`
 	Memory        *SearchSection                       `json:"memory,omitempty"`
 	Knowledge     *SearchSection                       `json:"knowledge,omitempty"`
 	Profile       *map[string]json.RawMessage          `json:"profile,omitempty"`

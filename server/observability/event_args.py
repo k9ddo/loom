@@ -16,6 +16,8 @@ keeps. Three classes, by field NAME, independent of operation:
 * **free text** — never stored; replaced by `sha256:<16 hex>/<length>` so
   "the same query" or "the same value" is answerable (and exact repeats
   countable) without persisting the text. `value`, `query`, `content`, …
+* **counted** — a list stored as how many entries it holds, never what they
+  are: the source names and kinds a search filters by.
 * everything else — dropped. Identity fields are already columns; nested
   structures are neither identifiers nor text we can digest meaningfully.
 
@@ -105,6 +107,10 @@ IDENTIFIER_KEYS: frozenset[str] = frozenset(
         "sections",
         "coverage",
         "search_mode",
+        # A search's order and the date its window compares, each one of a fixed set of
+        # words.
+        "order",
+        "date",
         # A search's enum and numeric knobs, never text: whether a literal matched as a
         # whole identifier, whether every query word must match, whether the literal
         # passes ran, and the similarity floor asked for.
@@ -395,6 +401,8 @@ UNPLACED_ROW_KEYS: frozenset[str] = frozenset(
         "sections",
         "coverage",
         "search_mode",
+        "order",
+        "date",
         "contains_whole",
         "match",
         "literal",
@@ -540,6 +548,9 @@ TEXT_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# Stored as their count: the names a search filters by may name a customer or a team.
+COUNTED_KEYS: frozenset[str] = frozenset({"sources", "kinds"})
+
 _MAX_IDENT_CHARS = 200
 _MAX_LIST_ITEMS = 20
 # A numeric map (`prompt_blocks`: up to 17 named blocks with
@@ -679,6 +690,8 @@ def project_args(raw: Any) -> dict[str, str]:
                 rendered = _identifier(value)
             elif key in TEXT_KEYS:
                 rendered = _text(value)
+            elif key in COUNTED_KEYS:
+                rendered = str(len(value)) if isinstance(value, (list, tuple)) else None
             else:
                 continue
             if rendered is not None:
@@ -1155,6 +1168,7 @@ def marked_request_args(args: dict[str, str]) -> dict[str, str]:
 
 
 __all__ = [
+    "COUNTED_KEYS",
     "COVERAGE_OPS",
     "IDENTIFIER_KEYS",
     "IDENTITY_KEYS",

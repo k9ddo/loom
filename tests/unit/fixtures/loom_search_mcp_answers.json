@@ -799,6 +799,14 @@
       "trimmed": {},
       "summary": "Searched memory, documents, the profile, conversations."
      },
+     "applied": [
+      {
+       "field": "top_k",
+       "requested": 500,
+       "served": 100,
+       "setting": "search_top_k_max"
+      }
+     ],
      "memory": {
       "results": [
        {

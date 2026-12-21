@@ -1373,13 +1373,16 @@ Search the user's uploaded document library — bills, contracts, receipts, resu
 | `tags_every` | `bool` | `False` | Require every one of `tags` on the chunk's document instead of any one; default off. |
 | `exclude_tags` | `list[str]` | *(computed)* | Leave out chunks whose document carries any one of these tags, exact case, at most 64; empty (the default) leaves none out. |
 | `since_seconds` | `int \| None` | `None` | Keep only chunks Loom wrote in the last this many seconds: the write time, whatever the source's date. |
-| `since` | `AwareDatetime \| None` | `None` | Keep only chunks of documents dated at or after this time, ISO 8601 with an offset: a document's date is its `source_modified_at`, or its write time when it has none. |
+| `since` | `AwareDatetime \| None` | `None` | Keep only chunks of documents dated at or after this time, ISO 8601 with an offset: by `date`, a document's `source_modified_at` (its write time when it has none) or its creation time. |
 | `until` | `AwareDatetime \| None` | `None` | Keep only chunks of documents dated at or before this time, by the date `since` compares; one earlier than `since` is refused (DATE_RANGE_EMPTY). |
-| `top_k` | `int` | `5` | At most this many hits are returned (1-100). |
+| `date` | `Literal['modified', 'created']` | `'modified'` | The date `since` and `until` compare: modified (the source's last change, else the write time) or created (when the document was created at its source; a document with no creation time is left out and counted in… |
+| `sources` | `list[str]` | *(computed)* | Keep only documents from these sources, by name, their mirrored copies included; a name the caller cannot read is refused (`unknown_source`). |
+| `kinds` | `list[str]` | *(computed)* | Keep only documents from sources of these kinds (a source's `kind`); with `sources`, both must hold. |
+| `top_k` | `int` | `5` | At most this many hits are returned (1 to `search_top_k_max`, 100 by default). |
 | `namespace_scope` | `Literal['this', 'all_mine']` | `'all_mine'` | "this" → input.namespace only, and for a collection the collections inside it the caller reads, up to `knowledge_search_max_namespaces` (with `known_as_of`, the collection alone); "all_mine" → also the caller's own namespaces, up to the… |
 | `namespaces` | `list[str]` | *(computed)* | Search `namespace` and exactly these (an agent's collection, `@me`) instead of a fan-out; each must be one the caller may read, else the call is refused (403). |
 | `search_mode` | `Literal['hybrid', 'semantic', 'lexical']` | `'hybrid'` | hybrid: the vector leg, the BM25 lexical leg and the exact-key leg (the query's identifiers looked up in an extracted file's chunk keys) fused by reciprocal rank; semantic: vector only; lexical: BM25 only. |
-| `order` | `Literal['relevance', 'recent']` | `'relevance'` | recent: the documents that hold a word of the query, newest first by the date `since` compares, one unscored hit per document; it needs `search_mode: "lexical"` and takes no `rerank` or `narrow_spans`. |
+| `order` | `Literal['relevance', 'recent']` | `'relevance'` | recent: the documents that hold a word of the query, newest first by their last change, one unscored hit per document; it reads by words alone, so it serves `search_mode` as lexical with no reranker and no `narrow_spans`, each named in… |
 | `cursor` | `str \| None` | `None` | The `next_cursor` of the page before, to read the next page of a search with `order: "recent"`; send it with the same query and filters (`top_k` may change). |
 | `page` | `str` | `''` | The handle a reply cut by its budget names in `cut.next` for the hits it left out. |
 | `match` | `Literal['any', 'all']` | `'any'` | all: keep only chunks whose text or context holds every word of the query (a run of letters or digits of three bytes or more), in every mode; a query of more than 32 words is refused (TOO_MANY_TOKENS). |

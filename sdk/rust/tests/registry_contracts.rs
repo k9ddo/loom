@@ -13760,6 +13760,11 @@ fn search_query() {
         "search.query:abstain_code"
     );
     assert_eq!(
+        encoded["set_changed"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "search.query:set_changed"
+    );
+    assert_eq!(
         encoded["memory"],
         serde_json::from_str::<serde_json::Value>("{}").unwrap(),
         "search.query:memory"

@@ -4,6 +4,7 @@ server/memory/api/models_loom_search.py; the legs and assembly in memory/app/loo
 from __future__ import annotations
 
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from typing import Any
 
 from server.core.diagnostics import private_work
@@ -28,7 +29,7 @@ from server.memory.app.loom_search.fanout import (
     memory_section,
     search_sections,
 )
-from server.memory.app.loom_search.plan import build_plan
+from server.memory.app.loom_search.plan import build_plan, served_order
 from server.memory.app.loom_search.sections import BudgetDeadline, SearchPlan
 from server.memory.app.search import date_window
 from server.memory.app.search.output import page_expired_output
@@ -104,6 +105,7 @@ async def handle_search(input: SearchInput) -> SearchOutput:
     date_window.window(input)  # refuses `until` earlier than `since`
     if input.match == "all":
         check_every_token(knowledge_bm25.tokenize(input.query))
+    order, _ = served_order(input)  # refuses a query with no word and no filter
     # A time field reads the version history of the addressed namespace by its own
     # short path: nothing below serves a request that carries one.
     instants = past_time.instants_of(
@@ -124,6 +126,11 @@ async def handle_search(input: SearchInput) -> SearchOutput:
             "uri_prefix": bool(input.uri_prefix),
             # The memory section alone answers at another time.
             "sections": input.sections is not None and "memory" not in input.sections,
+            # Documents are not searched at another time, nor listed by date.
+            "sources": bool(input.sources),
+            "kinds": bool(input.kinds),
+            "date": input.date == "created",
+            "order": order == "recent",
         },
     )
     if instants is not None:
@@ -134,14 +141,19 @@ async def handle_search(input: SearchInput) -> SearchOutput:
         # reply budget cut is served from its parked refs alone.
         found = await parked.read_page("search.query", input.org, input.namespace, input.page)
         version = found[2].get("v") if found is not None else None
-        if found is None or version not in (PAGE_VERSION, parked.PAGE_VERSION_REFS):
+        if found is None or version not in _PAGE_VERSIONS:
             return _page_expired(input)
         if version == parked.PAGE_VERSION_REFS:
             page = await parked.search_query_page(input, found)
             return page if page is not None else _page_expired(input)
+        if version == parked.PAGE_VERSION_RECENT:
+            page = await parked.search_query_recent_page(input, found)
+            return page if page is not None else _page_expired(input)
         memory_page = found
+    listed_at = datetime.now(UTC)
     plan = await build_plan(input, parked=memory_page)
     payload, cov = await search_sections(plan, BudgetDeadline())
+    recent = await _listing(input, plan, payload, listed_at) if plan.order == "recent" else None
     with private_work() if mirror_marked() else nullcontext():
         _record_gap_miss(plan, payload, cov)
         served = payload.pop(SERVED_MEMORY_HITS, [])  # none from a stand-in fan-out
@@ -149,13 +161,46 @@ async def handle_search(input: SearchInput) -> SearchOutput:
         empty = not any(leg.hits for leg in cov.legs)
         coverage = finish_coverage(cov, empty=empty, view=plan.view)
         metrics.record_coverage("search.query", coverage)
-        applied = [plan.live_applied] if plan.live_applied is not None else []
+        applied = [a for a in (plan.order_applied, plan.live_applied) if a is not None]
         applied += payload.pop(SERVED_APPLIED, [])
         out = SearchOutput.model_validate({**payload, "coverage": coverage, "applied": applied})
         out._memory_hits = served
         out._live_legs = live_legs
         out._repo_namespace = plan.repo_namespace
+        out._recent = recent
         return out
+
+
+# The parked pages a `search.query` page reads: the memory leg's own, a cut reply's refs,
+# and a listing ordered by date.
+_PAGE_VERSIONS = frozenset({PAGE_VERSION, parked.PAGE_VERSION_REFS, parked.PAGE_VERSION_RECENT})
+
+
+async def _listing(
+    input: SearchInput, plan: SearchPlan, payload: dict[str, Any], listed_at: datetime
+) -> parked.RecentNote | None:
+    """Where the listing of `input`, ordered by date and read at `listed_at`, continues:
+    its knowledge section's `knowledge.search` cursor, taken off the section, which
+    instead names the page of the next documents (`cut`) when any follow. None when the
+    knowledge section was not searched."""
+    from server.knowledge.app import parked_reads
+    from server.knowledge.app.repo_docs import RepoSearchRequest
+
+    knowledge = payload.get("knowledge")
+    prepared = plan.knowledge[0] if plan.knowledge is not None else None
+    if not isinstance(knowledge, dict) or not isinstance(prepared, RepoSearchRequest):
+        return None
+    cursor = knowledge.pop("next_cursor", None)
+    note = parked.RecentNote(
+        cursor,
+        parked_reads.scope_digest(prepared.base),
+        listed_at,
+        parked.continued(input),
+        plan.repo_namespace,
+    )
+    if cursor is not None:
+        await parked.continue_listing(input, knowledge, note)
+    return note
 
 
 # The held-back reasons that mean an answer led and the rest was set aside.
@@ -176,6 +221,8 @@ def _record_gap_miss(plan: SearchPlan, payload: dict[str, Any], cov: Coverage) -
     input, repo_namespace = plan.input, plan.repo_namespace
     if input.reviewed_only or date_window.asked(input) or plan.filters:
         return  # a filtered search that finds nothing is no gap in the namespace
+    if plan.selection is not None or plan.order == "recent":
+        return  # a source filter, or a listing by date, asks for part of the namespace
     if payload.get("live"):
         return  # a live answer must not become a persisted unanswered-query contribution
     if input.page.strip() or input.tags or input.exclude_tags:

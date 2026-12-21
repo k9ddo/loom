@@ -70,7 +70,7 @@ import { LiveSourcePicker, LiveSourceResults } from "./LiveSourcePicker";
 
 // The passages a search lists first, and how many more each "Show more" adds.
 const TOP_K = 10;
-// The most knowledge.search lists (`MAX_SEARCH_TOP_K`, server/knowledge/domain/documents.py).
+// The most knowledge.search lists by default (the `search_top_k_max` setting).
 const MAX_TOP_K = 100;
 
 // A change to the filter row is sent this long after the last one, so typing an exact text

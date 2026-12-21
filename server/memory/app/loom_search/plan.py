@@ -10,6 +10,10 @@ left unread, and the memory leg adds those its search left past the scope ceilin
 Prompt text is captured at the most restrictive consent of every namespace read, the
 code scope's repository namespace and every planned tracker namespace included, before
 any section runs.
+
+The request's limits, its order (`search_order.order_for`) and its source filter are
+settled first: a query with no word lists newest first under a filter, and a source
+name the caller cannot read is refused before any section runs.
 """
 
 from __future__ import annotations
@@ -18,10 +22,13 @@ import logging
 from typing import TYPE_CHECKING, Final, Literal, get_args
 
 from server.code.app.repo_scope import repo_namespace_in_scope
+from server.core.bm25 import query_tokens
+from server.core.errors import ValidationError
 from server.core.read_envelope import Applied
 from server.identity.app.request_scope import request_scope
-from server.knowledge.app import repo_docs
+from server.knowledge.app import repo_docs, source_filter
 from server.knowledge.app.source_access import ReadPlan, prepare
+from server.knowledge.domain.search_order import Order, listing_filters, order_for
 from server.memory.api.models_loom_search import SearchInput, SectionName
 from server.memory.app.loom_search.sections import SearchPlan, plan_filters
 from server.memory.app.loom_search.tracker_leg import TrackerSearchPlan, prepare_tracker_search
@@ -37,11 +44,32 @@ log = logging.getLogger(__name__)
 
 # The corpora a request may select; `live` is asked for by its own field.
 SECTION_NAMES: Final[tuple[str, ...]] = get_args(SectionName)
+# The sections that honour `sources` and `kinds`.
+SOURCE_SECTIONS: Final = frozenset({"knowledge", "live"})
+SOURCES_WITHOUT_SECTION: Final = (
+    "sources and kinds filter the knowledge and live sections; add knowledge to sections "
+    "or leave sources and kinds out."
+)
 
 
-async def build_plan(input: SearchInput, *, parked: ParkedPage | None = None) -> SearchPlan:
+def served_order(input: SearchInput) -> tuple[Order, Applied | None]:
+    """The order `input` is served in and, when the rule served it otherwise than sent,
+    its `applied` entry (`search_order.order_for`): a word is any run of letters or digits
+    of the query."""
+    return order_for(
+        tokens=query_tokens(input.query, min_len=1),
+        filters=listing_filters(input),
+        requested=input.order,
+    )
+
+
+async def build_plan(
+    input: SearchInput, *, parked: ParkedPage | None = None, cursor: str | None = None
+) -> SearchPlan:
     """The plan of `input`, addressed to the namespace the transport authorized, with the
-    page its `page` names as the handler read it (`parked`). An
+    page its `page` names as the handler read it (`parked`), its knowledge search
+    continuing from the `knowledge.search` cursor `cursor` when given (a later page of a
+    listing ordered by date). An
     `all_mine` search also reads the caller's memory-kind namespaces; when they cannot
     be resolved it narrows to `namespace`, never widens.
 
@@ -54,8 +82,28 @@ async def build_plan(input: SearchInput, *, parked: ParkedPage | None = None) ->
     are prepared after the consent is narrowed, unless the knowledge section does not
     run."""
     from server.auth.fanout import namespaces_to_search
+    from server.knowledge.app.knowledge_search import resolve_selection
     from server.observability.capture_consent import narrow_to
 
+    source_filter.check_limits(top_k=input.top_k, sources=input.sources, kinds=input.kinds)
+    order, order_applied = served_order(input)
+    listing = not query_tokens(input.query, min_len=1)
+    sections = set(input.sections or SECTION_NAMES)
+    # A live hit is undated and carries no tag: under a window, required or excluded tags
+    # or a later page the live sources are not asked, nor under `reviewed_only`.
+    if input.live and not (
+        input.reviewed_only
+        or date_window.asked(input)
+        or input.page.strip()
+        or input.tags
+        or input.exclude_tags
+    ):
+        sections.add("live")
+    sourced = bool(input.sources or input.kinds)
+    if sourced and not sections & SOURCE_SECTIONS:
+        raise ValidationError(
+            SOURCES_WITHOUT_SECTION, reason="sources_without_section", field="sources"
+        )
     namespace_scope: Literal["this", "all_mine"] = input.namespace_scope or "all_mine"
     try:
         read, skipped = await namespaces_to_search(input.org, input.namespace, namespace_scope)
@@ -69,10 +117,17 @@ async def build_plan(input: SearchInput, *, parked: ParkedPage | None = None) ->
     # page, its documents only).
     repo_namespace = await repo_namespace_in_scope(input.org)
     narrowed = request_scope().narrowed
-    sections = set(input.sections or SECTION_NAMES)
     filters = plan_filters(input)
-    # Under a literal filter the tracker section is skipped (`filter_skip`): no discovery.
-    prepared = "tracker" in sections and not (input.reviewed_only or narrowed or filters)
+    # Refused here, before any section reads, alike for a name that does not exist and
+    # one the caller cannot read.
+    know_input = knowledge_input(input, namespace_scope, cursor=cursor)
+    selection = await resolve_selection(know_input) if sourced else None
+    # The knowledge section searches the sources resolved here.
+    know_input._selection = selection
+    # Under a literal or source filter, or an order by date, the tracker section is
+    # skipped (`filter_skip`, `order_skip`): no discovery.
+    skips_tracker = filters or sourced or order == "recent"
+    prepared = "tracker" in sections and not (input.reviewed_only or narrowed or skips_tracker)
     tracker = await _tracker(input) if prepared else None
     consent = [*read, repo_namespace] if repo_namespace else list(read)
     if isinstance(tracker, TrackerSearchPlan) and tracker.org == input.org:
@@ -82,20 +137,10 @@ async def build_plan(input: SearchInput, *, parked: ParkedPage | None = None) ->
         await narrow_to(tracker.org, list(tracker.namespaces))
     if prepared and tracker is None:
         sections.discard("tracker")
-    # A live hit is undated and carries no tag: under a window, required or excluded tags
-    # or a later page the live sources are not asked, nor under `reviewed_only`.
-    if input.live and not (
-        input.reviewed_only
-        or date_window.asked(input)
-        or input.page.strip()
-        or input.tags
-        or input.exclude_tags
-    ):
-        sections.add("live")
     # The knowledge plane records no review by another person: under `reviewed_only` its
     # section is skipped, and no scope is resolved for it.
     knowledge = (
-        await _prepare_knowledge(knowledge_input(input, namespace_scope), repo_namespace)
+        await _prepare_knowledge(know_input, repo_namespace)
         if "knowledge" in sections and not input.reviewed_only
         else None
     )
@@ -127,6 +172,10 @@ async def build_plan(input: SearchInput, *, parked: ParkedPage | None = None) ->
         live_deadline_s=live_deadline_s,
         live_applied=live_applied,
         parked=parked,
+        order=order,
+        listing=listing,
+        order_applied=order_applied,
+        selection=selection,
     )
 
 
@@ -157,10 +206,14 @@ async def _tracker(input: SearchInput) -> TrackerSearchPlan | Exception | None:
 
 
 def knowledge_input(
-    input: SearchInput, namespace_scope: Literal["this", "all_mine"]
+    input: SearchInput,
+    namespace_scope: Literal["this", "all_mine"],
+    *,
+    cursor: str | None = None,
 ) -> KnowledgeSearchInput:
     """The `knowledge.search` input the knowledge section of `input` searches with, over
-    `namespace_scope`; a parked page reads its document refs under the same filters."""
+    `namespace_scope`, in the order `input` is served in, from `cursor` when given; a
+    parked page reads its document refs under the same filters."""
     from server.knowledge.api.models_knowledge import KnowledgeSearchInput
 
     return KnowledgeSearchInput(
@@ -181,6 +234,11 @@ def knowledge_input(
         match=input.match,
         uri_prefix=list(input.uri_prefix),
         literal=input.literal,
+        sources=list(input.sources),
+        kinds=list(input.kinds),
+        date=input.date,
+        order=served_order(input)[0],
+        cursor=cursor,
     )
 
 

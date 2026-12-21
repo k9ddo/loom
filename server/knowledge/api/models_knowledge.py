@@ -35,6 +35,7 @@ from server.core.read_envelope import (
     CoverageNotes,
     CoverageView,
     Cut,
+    RerankLeg,
     SourceCoverage,
 )
 from server.core.tag_sql import BlankFreeTags
@@ -67,10 +68,13 @@ from server.knowledge.api.models_discussion import (
     TranscribedByOut,
 )
 from server.knowledge.api.models_docset import (
+    SOURCE_FILTER_WIRE_MAX,
     URI_PREFIXES_MAX,
+    DateBasis,
     LiteralOutcome,
     LiteralPass,
     LiteralText,
+    SourceName,
     WholeIdentifier,
     clean_uri_prefixes,
 )
@@ -87,7 +91,7 @@ from server.knowledge.domain.datasets import DatasetType
 from server.knowledge.domain.decision_links import DECISIONS_MAX, ChangeKind
 from server.knowledge.domain.deleted_reasons import DeletedReason
 from server.knowledge.domain.discussion import TURNS_CURSOR_CHARS, CitedSpan, Kind
-from server.knowledge.domain.documents import MAX_SEARCH_TOP_K
+from server.knowledge.domain.documents import SEARCH_TOP_K_WIRE_MAX
 from server.knowledge.domain.drafts import NOTE_CHARS_MAX
 from server.knowledge.domain.frontmatter import (
     PROPERTY_FILTERS_MAX,
@@ -574,15 +578,30 @@ class KnowledgeSearchInput(ReplyChars):
     # the source's date. Unset = any age.
     since_seconds: int | None = None
     # Keep only chunks of documents dated at or after this time, ISO 8601 with an
-    # offset: a document's date is its `source_modified_at`, or its write time when it
-    # has none. Unset = no lower bound.
+    # offset: by `date`, a document's `source_modified_at` (its write time when it has
+    # none) or its creation time. Unset = no lower bound.
     since: AwareDatetime | None = None
     # Keep only chunks of documents dated at or before this time, by the date `since`
     # compares; one earlier than `since` is refused (DATE_RANGE_EMPTY). Unset = no upper
     # bound.
     until: AwareDatetime | None = None
-    # At most this many hits are returned (1-100).
-    top_k: int = Field(default=5, ge=1, le=MAX_SEARCH_TOP_K)
+    # The date `since` and `until` compare: modified (the source's last change, else the
+    # write time) or created (when the document was created at its source; a document
+    # with no creation time is left out and counted in `coverage.trimmed.no_created_at`).
+    date: DateBasis = "modified"
+    # Keep only documents from these sources, by name, their mirrored copies included; a
+    # name the caller cannot read is refused (`unknown_source`). At most
+    # `search_sources_max` names. Empty = every source.
+    sources: list[SourceName] = Field(default_factory=list, max_length=SOURCE_FILTER_WIRE_MAX)
+    # Keep only documents from sources of these kinds (a source's `kind`); with `sources`,
+    # both must hold. At most `search_sources_max` kinds. Empty = every kind.
+    kinds: list[SourceName] = Field(default_factory=list, max_length=SOURCE_FILTER_WIRE_MAX)
+    # The sources `sources` and `kinds` select (`source_filter.SourceSelection`), set in
+    # process by a caller that resolved them first to refuse a name before any section
+    # reads; the search then reads the source registry no second time. Never on the wire.
+    _selection: Any = PrivateAttr(default=None)
+    # At most this many hits are returned (1 to `search_top_k_max`, 100 by default).
+    top_k: int = Field(default=5, ge=1, le=SEARCH_TOP_K_WIRE_MAX)
     # "this" → input.namespace only, and for a collection the collections inside it the
     # caller reads, up to `knowledge_search_max_namespaces` (with `known_as_of`, the
     # collection alone); "all_mine" → also the caller's own namespaces, up to the same
@@ -598,9 +617,11 @@ class KnowledgeSearchInput(ReplyChars):
     # semantic: vector only;
     # lexical: BM25 only.
     search_mode: Literal["hybrid", "semantic", "lexical"] = "hybrid"
-    # recent: the documents that hold a word of the query, newest first by the date
-    # `since` compares, one unscored hit per document; it needs `search_mode: "lexical"`
-    # and takes no `rerank` or `narrow_spans`. Default relevance: hits best first.
+    # recent: the documents that hold a word of the query, newest first by their last
+    # change, one unscored hit per document; it reads by words alone, so it serves
+    # `search_mode` as lexical with no reranker and no `narrow_spans`, each named in
+    # `applied`. With no word in the query it needs `contains` or a filter (`sources`,
+    # `kinds`, `uri_prefix`, `tags`, `since`, `until`). Default relevance: hits best first.
     order: Literal["relevance", "recent"] = "relevance"
     # The `next_cursor` of the page before, to read the next page of a search with
     # `order: "recent"`; send it with the same query and filters (`top_k` may change).
@@ -876,6 +897,12 @@ class KnowledgeSearchOutput(BaseModel):
     # Not on the wire: the hits `lifecycle: exclude_archived` left out of the ranking,
     # which the op's handler counts in `coverage.trimmed`.
     _archived_trimmed: int = PrivateAttr(default=0)
+    # Not on the wire: the documents a creation-date filter left out for recording no
+    # creation time, which the op's handler counts in `coverage.trimmed`.
+    _no_created_at: int = PrivateAttr(default=0)
+    # Not on the wire: the reranker a search ordered by date skipped (None when none
+    # would have applied), which the coverage's documents leg names.
+    _rerank: RerankLeg | None = PrivateAttr(default=None)
     # Not on the wire: on a parked page, the blob it was read from, the index in it of each
     # served hit's ref and of the first ref the page did not read (None at the list's
     # end): where a further cut continues (`parked.park`).

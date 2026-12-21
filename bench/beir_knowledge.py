@@ -80,7 +80,6 @@ from bench.knowledge_retrieval import (
 from bench.quality import run_metadata
 from server.knowledge.api.models_knowledge import KnowledgeSearchInput
 from server.knowledge.domain.discussion import discussion_kind
-from server.knowledge.domain.documents import MAX_SEARCH_TOP_K
 
 RELEASE = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/{name}.zip"
 # The small datasets and the MD5 the BEIR release publishes for each archive.
@@ -96,7 +95,7 @@ KEPT = ("corpus.jsonl", "queries.jsonl", "qrels/test.tsv")
 DATA_DIR = Path(__file__).parent / "datasets" / "beir"  # git-ignored
 PREFIX = "beir-"
 URI_PREFIX = "beir:"
-DEPTH = MAX_SEARCH_TOP_K  # hits a search asks for: the wire bound
+DEPTH = 100  # hits a search asks for: the default of `search_top_k_max`
 # Documents per knowledge.bulk_add (the op takes 500): each is embedded by its own call,
 # so a batch must finish inside the client timeout on a slow embedder.
 BATCH = 50

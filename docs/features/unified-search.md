@@ -300,6 +300,11 @@ An answer names the call that reads more in a `next`, which a client makes as it
   ([parked continuation](../reference/read-envelope.md#parked-continuation)).
 - `memory.cut.next`: `memory.search` ranked more hits than the memory section served. Its page continues the home
   search alone (`sections: ["memory"]`) and counts its matches only.
+- `knowledge.cut.next`: a search [ordered by date](#an-empty-query-and-the-order-by-date) found more documents than
+  `top_k`. Its page lists the next ones, newest first, past `top_k` to the end. A reply cut to its budget names one
+  `cut.next` instead, which reads the hits it left out and then the next documents. A later page answers
+  `set_changed: true` when a document it lists was written, or the sources and namespaces it reads changed, since the
+  first page: the pages may then miss or repeat a document.
 
 A page is readable for `LOOM_SEARCH_PAGE_TTL_S` seconds (1,800 by default), and only by the caller who made it. A page
 that is unknown, expired or made by another caller answers no hits with `abstain_code: "page_expired"` and runs no
@@ -456,6 +461,67 @@ Python and TypeScript SDKs raise `NotAppliedError` on such an answer.
 curl -s -X POST "$LOOM_BASE_URL/v1/search.query" \
   -H "Authorization: Bearer $LOOM_API_KEY" -H 'Content-Type: application/json' \
   -d '{"org": "acme", "namespace": "team-a", "query": "export schedule", "since": "2026-11-02T00:00:00Z"}'
+```
+
+### Sources, kinds and dates
+
+`sources` keeps the documents of the [sources](./knowledge.md#filtering-by-source) it
+names, by name, their mirrored copies included, and `kinds` those of sources of these
+kinds; sent together, a source must hold both. `date: "created"` makes `since` and
+`until` compare when a document was created at its source; one that records no creation
+time is left out and counted in `coverage.trimmed.no_created_at`
+([filtering by date](./knowledge.md#filtering-by-date)). The knowledge section applies
+them, and the live section asks only the selected sources. Memory, profile, conversations
+and tracker hold no source's documents, so under `sources` or `kinds` they are `skipped`
+with `filtered_out`, which leaves the answer `complete` and its summary with no absence
+sentence. A request whose `sections` leaves out `knowledge` and does not ask for `live` is
+refused with 422 `VALIDATION_FAILED`, `reason` `sources_without_section`.
+
+Each list holds at most `search_sources_max` names (32 by default) and `top_k` is at most
+`search_top_k_max` (100 by default): a larger value is refused with `reason`
+`limit_exceeded`, naming the setting. Over MCP, `loom_search` clamps a larger `top_k` to
+the setting and names the clamp in `applied`. A source name the caller cannot read is
+refused with `reason` `unknown_source` and up to five readable names close to it, the same
+answer whether the source does not exist or sits where the caller does not read. A search
+under `sources` or `kinds` records no [knowledge gap](../architecture/knowledge-gaps.md),
+and a server that does not know the fields names them in `ignored_args` and searches
+every source.
+
+```bash
+curl -s -X POST "$LOOM_BASE_URL/v1/search.query" \
+  -H "Authorization: Bearer $LOOM_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"org": "acme", "namespace": "team-a", "query": "release notes", "sources": ["team-wiki"], "date": "created", "since": "2026-11-01T00:00:00Z"}'
+```
+
+### An empty query and the order by date
+
+`order: "recent"` lists newest first by each document's date. A query with no word (no
+run of letters or digits) is ordered by date when the request sends `contains` or a
+filter (`sources`, `kinds`, `uri_prefix`, `tags`, `since` or `until`), and the answer
+names it in `applied` (`field: order`, `reason: no_query`); with neither it is refused
+with 422 `ORDER_RECENT_NEEDS_A_WORD`, whose `detail.admits` names those filters and whose
+`detail.list_op` names `knowledge.list`. Each section answers the order on its own terms:
+
+| Section                  | Under `sources` or `kinds`          | No word in the query                                                   | `order: "recent"` with a word              |
+| ------------------------ | ----------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------ |
+| Knowledge                | Applied                             | Lists every document the filters keep, newest first                    | The documents holding a word, newest first |
+| Conversations            | `skipped`, `filtered_out`           | The turns holding `contains`, newest first; else `skipped`, `no_query` | Newest first                               |
+| Memory, profile, tracker | `skipped`, `filtered_out`           | `skipped`, `no_query`                                                  | `skipped`, `order_recent`                  |
+| Live                     | Only the selected sources are asked | `skipped`, `no_query`                                                  | `skipped`, `order_recent`                  |
+
+Ordered by date, the knowledge section reads by words alone, as `knowledge.search` does
+([ordering by date](./knowledge.md#ordering-by-date)): no vector, no reranker, no
+similarity floor, and its leg names the reranker `skipped` with `order_recent`. Each
+skipped leg leaves the answer `complete`. The knowledge section pages past `top_k` by its
+`cut.next` ([paging](#paging)), and such a search records no
+[knowledge gap](../architecture/knowledge-gaps.md). Neither the order nor the filters of
+this section apply at another time: beside `known_as_of` or `as_of` they are refused with
+422 `PAST_TIME_UNSUPPORTED`.
+
+```bash
+curl -s -X POST "$LOOM_BASE_URL/v1/search.query" \
+  -H "Authorization: Bearer $LOOM_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"org": "acme", "namespace": "team-a", "query": "", "kinds": ["notion"], "top_k": 50}'
 ```
 
 ### Tag filters
@@ -819,15 +885,16 @@ The SDK's `Session.offload` / `Session.fetch` wrap the pair for one session.
 
 ## Settings
 
-| Setting                                                                      | Effect                                                                                                                                      |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LOOM_MCP_LOOM_SEARCH_*`                                                     | Legs, floors and withholding rules ([Mcp](../reference/configuration.md#mcp)).                                                              |
-| `LOOM_MEMORY_SEARCH_FANOUT_KINDS`                                            | Namespace kinds the memory, profile and conversation legs span ([MemorySearch](../reference/configuration.md#memorysearch)).                |
-| `LOOM_MEMORY_SEARCH_FANOUT_MAX_NAMESPACES`                                   | How many of the caller's namespaces those legs read besides the addressed one ([MemorySearch](../reference/configuration.md#memorysearch)). |
-| `LOOM_KNOWLEDGE_SEARCH_FANOUT_KINDS`, `LOOM_KNOWLEDGE_SEARCH_MAX_NAMESPACES` | The knowledge leg's kinds and cap ([Knowledge → Search](../reference/configuration.md#search)).                                             |
-| `LOOM_MCP_TOOLSET`                                                           | Which tools `tools/list` shows ([toolsets](../reference/mcp.md#toolsets)).                                                                  |
-| `LOOM_CONTEXT_OFFLOAD_MAX_BYTES`                                             | The largest body `context.offload` stores ([Context](../reference/configuration.md#context)).                                               |
-| `LOOM_SEARCH_PAGE_TTL_S`                                                     | Seconds a page stays readable ([MemorySearch](../reference/configuration.md#memorysearch)).                                                 |
+| Setting                                                                      | Effect                                                                                                                                            |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LOOM_MCP_LOOM_SEARCH_*`                                                     | Legs, floors and withholding rules ([Mcp](../reference/configuration.md#mcp)).                                                                    |
+| `LOOM_MEMORY_SEARCH_FANOUT_KINDS`                                            | Namespace kinds the memory, profile and conversation legs span ([MemorySearch](../reference/configuration.md#memorysearch)).                      |
+| `LOOM_MEMORY_SEARCH_FANOUT_MAX_NAMESPACES`                                   | How many of the caller's namespaces those legs read besides the addressed one ([MemorySearch](../reference/configuration.md#memorysearch)).       |
+| `LOOM_KNOWLEDGE_SEARCH_FANOUT_KINDS`, `LOOM_KNOWLEDGE_SEARCH_MAX_NAMESPACES` | The knowledge leg's kinds and cap ([Knowledge → Search](../reference/configuration.md#search)).                                                   |
+| `LOOM_MCP_TOOLSET`                                                           | Which tools `tools/list` shows ([toolsets](../reference/mcp.md#toolsets)).                                                                        |
+| `LOOM_CONTEXT_OFFLOAD_MAX_BYTES`                                             | The largest body `context.offload` stores ([Context](../reference/configuration.md#context)).                                                     |
+| `LOOM_SEARCH_PAGE_TTL_S`                                                     | Seconds a page stays readable ([MemorySearch](../reference/configuration.md#memorysearch)).                                                       |
+| `LOOM_SEARCH_TOP_K_MAX`, `LOOM_SEARCH_SOURCES_MAX`                           | The most hits a section returns, and the most `sources` or `kinds` one search names ([MemorySearch](../reference/configuration.md#memorysearch)). |
 
 ## Limits
 

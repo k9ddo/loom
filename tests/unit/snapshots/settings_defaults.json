@@ -1443,6 +1443,8 @@
  "search_archived_down_rank_factor": 0.5,
  "search_page_ttl_s": 1800,
  "search_scope_ceiling_rows": 1000000,
+ "search_sources_max": 32,
+ "search_top_k_max": 100,
  "search_trace_log_enabled": false,
  "self_signup": "off",
  "self_signup_new_org": false,

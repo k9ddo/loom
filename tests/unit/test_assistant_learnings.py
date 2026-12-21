@@ -1715,18 +1715,18 @@ async def test_an_unpinned_ask_under_the_default_agent_serves_every_bots_rules(
 
 @pytest.mark.asyncio
 async def test_hits_at_the_search_cap_answer_without_a_second_search() -> None:
-    """At knowledge.search's cap a wider search would send the same query again."""
-    from server.knowledge.domain.documents import MAX_SEARCH_TOP_K
+    """At knowledge.search's cap (`search_top_k_max`) a wider search would send the same
+    query again."""
+    from server.settings import settings
 
+    cap = settings.search_top_k_max
     other = ["source-kind:assistant_turn", "agent:sales-bot"]
-    hits = [{"id": 0, "tags": other}] + [{"id": i, "tags": []} for i in range(1, MAX_SEARCH_TOP_K)]
+    hits = [{"id": 0, "tags": other}] + [{"id": i, "tags": []} for i in range(1, cap)]
 
     async def widen(_k: int) -> list[dict[str, Any]]:
         raise AssertionError("no second query")
 
-    served = await agent_rules.served_hits(
-        hits, widen, lambda h: h["tags"], "support-bot", MAX_SEARCH_TOP_K
-    )
+    served = await agent_rules.served_hits(hits, widen, lambda h: h["tags"], "support-bot", cap)
     assert served == hits[1:]
 
 

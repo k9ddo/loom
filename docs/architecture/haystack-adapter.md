@@ -19,8 +19,8 @@ to every write and deletion. Documents are namespace-shared rather than user-pri
 
 `count_documents` and `filter_documents` hydrate the whole store through cursor pages
 of `knowledge.list`, then download each document. Native filter helpers apply
-comparisons and Boolean logic. Retrieval requests 100 chunks, the `knowledge.search`
-maximum (`MAX_SEARCH_TOP_K` in `server/knowledge/domain/documents.py`), with explicit
+comparisons and Boolean logic. Retrieval requests 100 chunks, the default
+`knowledge.search` maximum (the `search_top_k_max` setting), with explicit
 namespace, tag and URI boundaries, hydrates full documents and deduplicates by source
 URI, preserving each document's best-ranked hit. A query can return fewer than `top_k`
 documents when chunks repeat. These operations have no cross-request snapshot.

@@ -22,6 +22,7 @@ from server.core.repo_base import _default_client
 from server.core.tag_sql import exact_tag_filter, tag_where
 from server.core.vectors.search_settings import vector_search_settings
 from server.knowledge.app import copy_freshness
+from server.knowledge.domain import source_fields
 from server.knowledge.domain.assigned_source import counted_columns
 from server.knowledge.domain.chunk_metadata import read_structure
 from server.knowledge.domain.date_range import DateRange
@@ -60,6 +61,14 @@ class HybridSearchQuery:
     since_seconds: int | None = None
     # Only chunks of documents dated inside the range (`dated_at`); None = any date.
     dated: DateRange | None = None
+    # Only chunks of documents created inside the range (`source_created_at` in the
+    # document's metadata), and those that record no creation time, which the render
+    # leaves out and counts once the caller's access admitted them; None = any time.
+    created: DateRange | None = None
+    # Only chunks of documents of the sources a source filter selected: those carrying
+    # one of these tags (`source:<name>`, or `source-id:<id>` in a mirror); empty = no
+    # such filter.
+    source_tags: tuple[str, ...] = ()
     # Directory scope: keep chunks whose source_uri starts with any of these prefixes.
     # `source_uri` is the sort-key column after embedding_model, so each prefix is a
     # primary-key range, not a scan.
@@ -95,6 +104,9 @@ class HybridSearchQuery:
     # The position a later page of a search ordered by date continues from (its
     # `cursor`): only documents that sort after it are read. None reads the first page.
     after: Position | None = None
+    # A search ordered by date with neither a word nor a literal: every chunk its filters
+    # keep is listed, with no text term.
+    list_all: bool = False
     # Only chunks of documents written for no one user (`user_id` is '-'). Set in
     # process, by a read made for the namespace and not for a caller; no operation
     # carries it.
@@ -502,6 +514,31 @@ def filtered(q: HybridSearchQuery) -> bool:
     return q.record_ns is not None or bool(_filters(q)[0])
 
 
+# A document's creation time as its source recorded it, from the metadata every chunk
+# carries; NULL when it records none or one that is no time.
+_CREATED = (
+    "parseDateTime64BestEffortOrNull(JSONExtractString(doc_metadata, "
+    f"'{source_fields.CREATED_KEY}'), 0, 'UTC')"
+)
+
+
+def _source_filters(q: HybridSearchQuery) -> tuple[list[str], dict[str, Any]]:
+    """The creation range and the source filter's tags of `q`, with their parameters. A
+    document with no creation time passes on purpose: the render leaves it out after the
+    access check and counts it, so the count holds only what the caller may read."""
+    where: list[str] = []
+    params: dict[str, Any] = {}
+    for side, op in (("since", ">="), ("until", "<=")):
+        bound = getattr(q.created, side) if q.created is not None else None
+        if bound is not None:
+            where.append(f"({_CREATED} IS NULL OR {_CREATED} {op} {{created_{side}:DateTime}})")
+            params[f"created_{side}"] = bound
+    if q.source_tags:
+        where.append("hasAny(tags, {src_tags:Array(String)})")
+        params["src_tags"] = list(q.source_tags)
+    return where, params
+
+
 def _filters(q: HybridSearchQuery) -> tuple[list[str], dict[str, Any]]:
     """The request's filters on the chunks of its scope, with their parameters: every
     predicate of a leg beside the scope's. A vector index applies none of them."""
@@ -526,6 +563,8 @@ def _filters(q: HybridSearchQuery) -> tuple[list[str], dict[str, Any]]:
     if q.dated is not None and q.dated.until is not None:
         where.append("dated_at <= {dated_until:DateTime}")
         params["dated_until"] = q.dated.until
+    terms, bound = _source_filters(q)
+    where, params = where + terms, params | bound
     if q.session_ids:
         where.append("session_id IN {sessions:Array(String)}")
         params["sessions"] = list(q.session_ids)
@@ -603,8 +642,9 @@ async def recent_page(q: HybridSearchQuery, *, ch: _CHClient | None = None) -> R
     exact keys (`source_candidates.chunks`, 64 a batch), so a row retired between the
     two reads drops out and no other version stands in. No vector is read and no hit
     is scored: its distance is 1 and its score 0. A query with no word reads the chunks
-    that hold the request's literal (`contains`); no hit without either."""
-    if not q.tokens and q.docset.contains is None:
+    that hold the request's literal (`contains`), and a listing (`q.list_all`) every chunk
+    its filters keep; no hit without one of them."""
+    if not q.tokens and q.docset.contains is None and not q.list_all:
         return RecentPage([])
     ch = ch or _default_client()
     scope, params, held = await _held_where(q, ch)
@@ -618,6 +658,7 @@ async def recent_page(q: HybridSearchQuery, *, ch: _CHClient | None = None) -> R
             page_k=q.top_k,
             after=q.after,
             held=counted,
+            list_all=q.list_all,
         )
         return await ch.query_all(sql, params=bound)
 
@@ -672,12 +713,18 @@ async def answered_before(
     head check serves answered on an earlier page; a version the head refuses says
     nothing about the document's other versions, so the caller judges every one.
     Nothing without a position."""
-    if q.after is None or not addresses or (not q.tokens and q.docset.contains is None):
+    if q.after is None or not addresses:
+        return []
+    if not q.tokens and q.docset.contains is None and not q.list_all:
         return []
     ch = ch or _default_client()
     where, params = await _where(q, ch)
     sql, params = source_candidates.answered_statement(
-        where, {**params, "toks": q.tokens}, after=q.after, addresses=addresses
+        where,
+        {**params, "toks": q.tokens},
+        after=q.after,
+        addresses=addresses,
+        list_all=q.list_all,
     )
     return [
         ChunkHit(

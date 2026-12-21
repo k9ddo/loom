@@ -5875,6 +5875,15 @@ settings:
   # trimming normal ones. [live]
   # memory_search_fanout_max_namespaces: 32
 
+  # Most hits a search.query section or a knowledge.search returns; a request past it is
+  # refused naming this setting, and loom_search clamps it. Raise it past 100 only once
+  # every replica runs a build that knows it. [live]
+  # search_top_k_max: 100
+
+  # Most source names, and most source kinds, one search filters by (`sources`,
+  # `kinds`); a request past it is refused naming this setting. [live]
+  # search_sources_max: 32
+
   # Seconds memory.search's reranker (a named endpoint of rerank_endpoints_json,
   # builtin:cohere, builtin:openai or builtin:local) may take to answer, connect
   # included; past it the search keeps its input order and says so in `degraded`. It

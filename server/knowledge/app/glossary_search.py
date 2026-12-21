@@ -44,7 +44,6 @@ from server.knowledge.app.knowledge_search import resolve_search, run_checked_se
 from server.knowledge.app.readable import readable_namespaces
 from server.knowledge.app.source_access import prepare
 from server.knowledge.domain import mark_notes
-from server.knowledge.domain.documents import MAX_SEARCH_TOP_K
 from server.knowledge.domain.search_order import check_glossary
 from server.memory.app.search.term_leg import NamedDefinitions, named_definitions
 from server.memory.domain.definition_check import SharedDefinition
@@ -272,7 +271,7 @@ async def _added(
             "glossary": False,
             "live_sources": [],
             # The ordinary hits may come back too: read past them.
-            "top_k": min(MAX_SEARCH_TOP_K, input.top_k + room),
+            "top_k": min(settings.search_top_k_max, input.top_k + room),
         }
     )
     request = dataclasses.replace(

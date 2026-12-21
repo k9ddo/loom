@@ -1,8 +1,8 @@
 """`order: "recent"` on knowledge.search against a running server and its ClickHouse:
 the documents that hold a word of the query come back newest first by their date, one
-hit per document, the date range narrows the same page, the three refusals carry their
-codes, and while documents are rewritten with new dates no page holds one address twice
-or is out of order."""
+hit per document, the date range narrows the same page, a vector leg, a reranker and
+span narrowing are served off and named, and while documents are rewritten with new
+dates no page holds one address twice or is out of order."""
 
 from __future__ import annotations
 
@@ -161,40 +161,39 @@ async def test_recent_returns_the_newest_matching_documents_one_hit_each(
 
 
 @pytest.mark.asyncio
-async def test_recent_refusals_carry_their_codes_and_name_the_fix_first(
+async def test_recent_serves_a_vector_leg_and_a_reranker_off_and_names_them(
     control_plane_url: str,
 ) -> None:
-    """Fails when a refusal answers 200 with relevance order, carries another code, or
-    refuses the empty `rerank` and the default `narrow_spans`."""
-    org = unique_org("order-recent-refused")
-    refused = {
-        "ORDER_RECENT_NEEDS_LEXICAL": ({"search_mode": "hybrid"}, "Set search_mode"),
-        "ORDER_RECENT_NO_RERANK": ({"rerank": "builtin:cohere"}, "Leave out rerank"),
-        "ORDER_RECENT_NEEDS_A_WORD": ({"query": "? !"}, "Put a word"),
-    }
+    """A search ordered by date sent with the default hybrid mode, a reranker or span
+    narrowing answers 200 in date order by words alone, each option named in `applied`,
+    and one with no word to match is refused with its code: fails when an option is
+    refused, served silently, or a search with no word answers."""
+    org = unique_org("order-recent-clamped")
+    reason = "order_recent"
+    clamped = (
+        ({"search_mode": "hybrid"}, {"field": "search_mode", "served": "lexical"}),
+        ({"rerank": "builtin:cohere"}, {"field": "rerank", "served": "none"}),
+        ({"narrow_spans": True}, {"field": "narrow_spans", "served": False}),
+    )
     async with httpx.AsyncClient(base_url=control_plane_url, timeout=60) as c:
-        for code, (body, fix) in refused.items():
+        await _write(c, org, [_entry("vessel-01", _day(1)), _entry("vessel-02", _day(2))])
+        for body, entry in clamped:
             request = {"query": "harbour", "search_mode": "lexical", "order": "recent", **body}
-            r = await _post(c, "knowledge.search", org, **request)
-            assert r.status_code == 422, r.text
-            detail = r.json()["detail"]
-            assert detail["code"] == code and detail["message"].startswith(fix), detail
-        spans = await _post(
-            c,
-            "knowledge.search",
-            org,
-            query="harbour",
-            search_mode="lexical",
-            order="recent",
-            narrow_spans=True,
+            answer = await _op(c, "knowledge.search", org, namespace_scope="this", **request)
+            assert [h["source_uri"] for h in answer["results"]] == ["vessel-02", "vessel-01"]
+            named = {a["field"]: a for a in answer.get("applied", [])}
+            assert named[entry["field"]]["served"] == entry["served"], answer.get("applied")
+            assert named[entry["field"]]["reason"] == reason
+        # The default mode is hybrid: `order` alone is served by words, not refused.
+        alone = await _op(c, "knowledge.search", org, query="harbour", order="recent")
+        assert {a["field"] for a in alone.get("applied", [])} >= {"search_mode"}
+        r = await _post(
+            c, "knowledge.search", org, query="? !", search_mode="lexical", order="recent"
         )
-        assert spans.status_code == 422, spans.text
-        assert spans.json()["detail"]["code"] == "ORDER_RECENT_NO_RERANK"
-        # The default mode is hybrid: `order` alone is refused, not served by relevance.
-        alone = await _post(c, "knowledge.search", org, query="harbour", order="recent")
-        assert alone.json()["detail"]["code"] == "ORDER_RECENT_NEEDS_LEXICAL"
-        assert await _recent(c, org, rerank="", narrow_spans=False) == []
-        assert await _recent(c, org, rerank="none") == []
+        assert r.status_code == 422, r.text
+        detail = r.json()["detail"]
+        assert detail["code"] == "ORDER_RECENT_NEEDS_A_WORD"
+        assert detail["message"].startswith("Put a word"), detail
 
 
 @pytest.mark.asyncio

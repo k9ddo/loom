@@ -616,7 +616,8 @@ async def test_a_narrowed_read_and_a_blank_query_skip_what_they_cannot_answer(
     reads: _Reads,
 ) -> None:
     """Fails when a token scoped below the namespace reads conversations or the tracker,
-    which hold no bound it could apply, or a blank question searches conversations."""
+    which hold no bound it could apply, a blank question under a filter searches
+    conversations, or one with no filter is served."""
     narrowed = await search_plan(
         org=ORG,
         namespace=HOME,
@@ -629,9 +630,14 @@ async def test_a_narrowed_read_and_a_blank_query_skip_what_they_cannot_answer(
     assert _legs(cov)["conversations"] == _legs(cov)["tracker"] == ("skipped", "identity")
     assert "conversations" not in reads.asked and "tracker" not in reads.asked
 
-    blank = await search_plan(org=ORG, namespace=HOME, query=" ", namespace_scope="this")
+    blank = await search_plan(
+        org=ORG, namespace=HOME, query=" ", namespace_scope="this", tags=["ops"]
+    )
     _, cov = await fanout.search_sections(blank, NO_DEADLINE)
     assert _legs(cov)["conversations"] == ("skipped", "no_query")
+    with pytest.raises(ValidationError) as refused:
+        await search_plan(org=ORG, namespace=HOME, query=" ", namespace_scope="this")
+    assert refused.value.code == "ORDER_RECENT_NEEDS_A_WORD"
 
 
 async def test_a_failed_leg_leaves_the_answer_incomplete_and_the_others_served(

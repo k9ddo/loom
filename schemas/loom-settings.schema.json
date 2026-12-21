@@ -8411,6 +8411,20 @@
           "type": "integer",
           "description": "Vector rows (every memory_embeddings row of the namespace, about two a memory) past which a memory.search or memory.search_trace that reads the whole namespace answers 422 SCOPE_TOO_LARGE and a search with namespace_scope taken_up that reads its namespaces whole leaves a taken-up namespace unread; 0 = off. Separate from `namespace_scan_ceiling_rows`, which only flags writes and may be set lower."
         },
+        "search_sources_max": {
+          "default": 32,
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer",
+          "description": "Most source names, and most source kinds, one search filters by (`sources`, `kinds`); a request past it is refused naming this setting."
+        },
+        "search_top_k_max": {
+          "default": 100,
+          "maximum": 500,
+          "minimum": 10,
+          "type": "integer",
+          "description": "Most hits a search.query section or a knowledge.search returns; a request past it is refused naming this setting, and loom_search clamps it. Raise it past 100 only once every replica runs a build that knows it."
+        },
         "search_trace_log_enabled": {
           "default": false,
           "type": "boolean",

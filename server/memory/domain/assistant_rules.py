@@ -10,8 +10,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from server.knowledge.domain.documents import MAX_SEARCH_TOP_K
 from server.memory.domain.sensitivity import reads_high
+from server.settings import settings
 
 SOURCE_KIND = "assistant_turn"
 
@@ -35,8 +35,8 @@ def serves_agent(tags: list[str], agent: str) -> bool:
 def hits_to_ask(top_k: int) -> int:
     """How many knowledge hits a read asks for again when hits were dropped from its
     first `top_k` (another bot's rule, a noise section), so that `top_k` remain, within
-    knowledge.search's cap."""
-    return min(top_k * 4, MAX_SEARCH_TOP_K)  # not a setting: headroom for dropped hits
+    knowledge.search's cap (`search_top_k_max`)."""
+    return min(top_k * 4, settings.search_top_k_max)  # not a setting: headroom for dropped hits
 
 
 def _folded(text: str) -> str:

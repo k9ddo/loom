@@ -164,7 +164,8 @@ def mean_by_kind(rows: list[dict]) -> dict[str, dict[str, float]]:
 # adds the passages an original hid, which no agent's search reads. `include_turns` lists
 # a meeting hit's turns, which changes no ranking, and `coverage` how much the answer's
 # coverage block lists. `page` reads a later page and `reply_chars` cuts the reply, so a
-# run scores the first page whole.
+# run scores the first page whole. `sources` and `kinds` keep the documents of some
+# sources, and `date` picks the date `since` and `until` compare: more filters.
 FIXED_FIELDS = (
     "top_k",
     "org",
@@ -182,6 +183,9 @@ FIXED_FIELDS = (
     "since_seconds",
     "since",
     "until",
+    "date",
+    "sources",
+    "kinds",
     "session_ids",
     "source_classes",
     "formats",

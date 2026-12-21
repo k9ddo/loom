@@ -1075,15 +1075,7 @@ Raised in `server/transport/mcp_call.py`, `server/transport/mcp_op.py`.
 
 #### `ORDER_RECENT_NEEDS_A_WORD`
 
-HTTP 422, raised as `server.core.errors.OrderRecentNeedsAWordError`. 422 — a `knowledge.search` asks for `order: "recent"` with a query that holds no word to match and no `contains`: add one, or read documents by date with `knowledge.list`. Category `input`, retryable: no.
-
-#### `ORDER_RECENT_NEEDS_LEXICAL`
-
-HTTP 422, raised as `server.core.errors.OrderRecentNeedsLexicalError`. 422 — a `knowledge.search` asks for `order: "recent"` in a mode with a vector leg: set `search_mode` to `"lexical"`. Category `input`, retryable: no.
-
-#### `ORDER_RECENT_NO_RERANK`
-
-HTTP 422, raised as `server.core.errors.OrderRecentNoRerankError`. 422 — a `knowledge.search` asks for `order: "recent"` with a reranker or with `narrow_spans`: leave both out, or send `order: "relevance"`. Category `input`, retryable: no.
+HTTP 422, raised as `server.core.errors.OrderRecentNeedsAWordError`. 422 — a search ordered by date (`knowledge.search` with `order: "recent"`, or a `search.query` whose query holds no word) names no word, no `contains` and no filter that says which documents to list. Category `input`, retryable: no.
 
 #### `ORG_DELETE_GRACE`
 

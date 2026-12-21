@@ -8374,12 +8374,15 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     "knowledge.outline": {"include_hidden": ""},
     "knowledge.search": {
         "contains_whole": "",
+        "date": "",
         "exclude_tags": "",
         "include_hidden": "",
         "include_turns": "",
+        "kinds": "",
         "lifecycle": "",
         "page": "",
         "reply_chars": "",
+        "sources": "",
     },
     "knowledge.source.worker_assign": {
         "access": "",
@@ -8420,13 +8423,17 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     "search.query": {
         "contains": "",
         "contains_whole": "",
+        "date": "",
         "exclude_tags": "",
         "include_turns": "",
+        "kinds": "",
         "lifecycle": "",
         "live_deadline_ms": "",
         "match": "",
+        "order": "",
         "reply_chars": "",
         "since": "",
+        "sources": "",
         "tags_every": "",
         "until": "",
         "uri_prefix": "",
@@ -22052,6 +22059,9 @@ class KnowledgeSearchInput(TypedDict, total=False):
     since_seconds: NotRequired[Optional[int]]
     since: NotRequired[Optional[str]]
     until: NotRequired[Optional[str]]
+    date: NotRequired[Literal["modified", "created"]]
+    sources: NotRequired[list[str]]
+    kinds: NotRequired[list[str]]
     top_k: NotRequired[int]
     namespace_scope: NotRequired[Literal["this", "all_mine"]]
     namespaces: NotRequired[list[str]]
@@ -22101,6 +22111,9 @@ class KnowledgeSearchBody(TypedDict, total=False):
     since_seconds: NotRequired[Optional[int]]
     since: NotRequired[Optional[str]]
     until: NotRequired[Optional[str]]
+    date: NotRequired[Literal["modified", "created"]]
+    sources: NotRequired[list[str]]
+    kinds: NotRequired[list[str]]
     top_k: NotRequired[int]
     namespace_scope: NotRequired[Literal["this", "all_mine"]]
     namespaces: NotRequired[list[str]]
@@ -36937,6 +36950,10 @@ class SearchQueryInput(TypedDict, total=False):
     as_of: NotRequired[Optional[str]]
     since: NotRequired[Optional[str]]
     until: NotRequired[Optional[str]]
+    date: NotRequired[Literal["modified", "created"]]
+    sources: NotRequired[list[str]]
+    kinds: NotRequired[list[str]]
+    order: NotRequired[Optional[Literal["relevance", "recent"]]]
     recipe: NotRequired[
         Literal["", "fast", "balanced", "quality", "verbatim", "code", "temporal", "graph"]
     ]
@@ -36979,6 +36996,10 @@ class SearchQueryBody(TypedDict, total=False):
     as_of: NotRequired[Optional[str]]
     since: NotRequired[Optional[str]]
     until: NotRequired[Optional[str]]
+    date: NotRequired[Literal["modified", "created"]]
+    sources: NotRequired[list[str]]
+    kinds: NotRequired[list[str]]
+    order: NotRequired[Optional[Literal["relevance", "recent"]]]
     recipe: NotRequired[
         Literal["", "fast", "balanced", "quality", "verbatim", "code", "temporal", "graph"]
     ]
@@ -37005,6 +37026,7 @@ class SearchQueryOutput(TypedDict, total=False):
     live: NotRequired[Optional["LiveSearchResults"]]
     applied: NotRequired[list["Applied"]]
     abstain_code: NotRequired[Optional[str]]
+    set_changed: NotRequired[Optional[bool]]
     memory: NotRequired["SearchSection"]
     knowledge: NotRequired["SearchSection"]
     profile: NotRequired[dict[str, Any]]

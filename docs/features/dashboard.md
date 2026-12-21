@@ -913,7 +913,7 @@ The states of a filtered search:
   "No passage matches." An answer that is missing a part and lists no passage shows its
   count over the notice of what is missing, and neither sentence.
 - **Refused.** The server's words show under the control the refusal is about: the order
-  (`ORDER_RECENT_NEEDS_LEXICAL`, `ORDER_RECENT_NEEDS_A_WORD`), the date range
+  (`ORDER_RECENT_NEEDS_A_WORD`), the date range
   (`DATE_RANGE_EMPTY`) or the query (`TOO_MANY_TOKENS`). The passages on screen stay.
   A search that names live sources takes no filter on stored passages, and its refusal
   shows as the panel's own line.

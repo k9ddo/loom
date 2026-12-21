@@ -207,6 +207,7 @@ class RepoSearch:
             # The archived hits the repository leg's `lifecycle` left out count as the
             # base's do, and each option it served otherwise is named once.
             output._archived_trimmed += self.extra.output._archived_trimmed
+            output._no_created_at += self.extra.output._no_created_at
             output.applied = output.applied + [
                 a for a in self.extra.output.applied if a not in output.applied
             ]
@@ -233,6 +234,7 @@ def repo_input(input: KnowledgeSearchInput, repo_namespace: str) -> KnowledgeSea
         exclude_tags=list(input.exclude_tags),
         since=input.since,
         until=input.until,
+        date=input.date,
         contains=input.contains,
         contains_whole=input.contains_whole,
         match=input.match,
@@ -253,7 +255,11 @@ async def resolve_repo_search(
     base = await resolve_search(input)
     extra = None
     deadline = asyncio.get_running_loop().time() + settings.knowledge_repo_docs_timeout_s
-    if repo_namespace and input.query.strip():
+    # The repository's documents belong to no source, so a source filter leaves them out,
+    # and a search ordered by date continues by its own cursor alone, which they do not
+    # follow.
+    joins = not (input.sources or input.kinds) and input.order != "recent"
+    if repo_namespace and input.query.strip() and joins:
         try:
             async with asyncio.timeout_at(deadline):
                 extra = await resolve_search(repo_input(input, repo_namespace))

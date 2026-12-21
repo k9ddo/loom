@@ -357,10 +357,6 @@ describe("LibraryPassages", () => {
     expect(screen.getByRole("list", { name: "Passages found" })).toBeInTheDocument();
     expect(screen.queryByText(/Not accepted/)).toBeNull();
 
-    vi.mocked(searchKnowledge).mockRejectedValue(refusal("ORDER_RECENT_NEEDS_LEXICAL", "Set search_mode to lexical"));
-    await find();
-    await within(filterRow()).findByRole("radiogroup", { description: "Set search_mode to lexical." });
-
     vi.mocked(searchKnowledge).mockRejectedValue(refusal("DATE_RANGE_EMPTY", "until is earlier than since"));
     await find();
     const range = within(within(filterRow()).getByRole("group", { name: "Dates searched" }));

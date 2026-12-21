@@ -247,8 +247,8 @@ been run against it. See
 [framework adapters](../../development/testing.md#framework-adapters).
 
 `count_documents` and `filter_documents` list every document in the store and
-download each one. Retrieval asks `knowledge.search` for 100 chunks, the wire
-maximum (`MAX_SEARCH_TOP_K` in `server/knowledge/domain/documents.py`), then
+download each one. Retrieval asks `knowledge.search` for 100 chunks, the default
+maximum (the `search_top_k_max` setting), then
 returns distinct documents. Repeated chunks can leave fewer than `top_k`
 documents.
 

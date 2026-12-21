@@ -27,7 +27,7 @@ Search every plane of the caller's Loom content in one call.
 | `uri_prefix` | `list[str]` | *(computed)* | Keep only documents whose address starts with one of these prefixes (at most 8); the other sections are skipped. |
 | `literal` | `Literal['auto', 'off']` | `'off'` | auto: identifier-shaped words of the query (ids, symbols, file names, quoted text) also run as whole-identifier passes over the documents, and their hits rank first; off: no such passes. |
 | `min_similarity` | `float \| None` | `None` | Knowledge hits under this similarity are left out and counted in `coverage.trimmed.below_floor`; 0 turns the floor off. |
-| `top_k` | `int` | `5` | At most this many hits per section (1-100); tracker search caps it at 50, duplicate checks at 10. |
+| `top_k` | `int` | `5` | At most this many hits per section (1 to `search_top_k_max`, 100 by default); conversations cap it at 200, tracker search at 50, duplicate checks at 10. |
 | `tags` | `list[str]` | *(computed)* | Tag filter for the memory and knowledge legs, any one of these (every one under `tags_every`); profile, conversations and tracker search ignore it. |
 | `tags_every` | `bool` | `False` | Require every one of `tags` instead of any one, in the memory and knowledge legs; default off. |
 | `exclude_tags` | `list[str]` | *(computed)* | Leave out memory rows and documents carrying any one of these tags, as written (at most 64, default none); profile, conversations and tracker search ignore it, and live sources are not searched with it. |
@@ -35,8 +35,12 @@ Search every plane of the caller's Loom content in one call.
 | `namespace_scope` | `Literal['this', 'all_mine'] \| None` | `None` | Memory, knowledge, profile and conversation scope: `this` reads the addressed namespace (for knowledge, a collection and the collections inside it the caller reads), `all_mine` adds readable memory-kind namespaces; unset is `all_mine`, or… |
 | `known_as_of` | `datetime \| None` | `None` | ISO time: answer from what was recorded by then. |
 | `as_of` | `datetime \| None` | `None` | ISO date: answer about what held on that date. |
-| `since` | `AwareDatetime \| None` | `None` | Keep only memory rows and documents dated at or after this time, ISO 8601 with an offset: a row's valid_at (a meeting decision's said time), a document's source date, else the write time. |
+| `since` | `AwareDatetime \| None` | `None` | Keep only memory rows and documents dated at or after this time, ISO 8601 with an offset: a row's valid_at (a meeting decision's said time), a document's date by `date`, else the write time. |
 | `until` | `AwareDatetime \| None` | `None` | Keep only memory rows and documents dated at or before this time, by the date `since` compares; one earlier than `since` is refused (DATE_RANGE_EMPTY). |
+| `date` | `Literal['modified', 'created']` | `'modified'` | The date of a document `since` and `until` compare: modified (the source's last change, else the write time) or created (when the document was created at its source; a document with no creation time is left out and counted in… |
+| `sources` | `list[str]` | *(computed)* | Keep only documents from these sources, by name, their mirrored copies included; memory, profile, conversations and tracker are skipped (`filtered_out`). |
+| `kinds` | `list[str]` | *(computed)* | Keep only documents from sources of these kinds (a source's `kind`); with `sources`, both must hold. |
+| `order` | `Literal['relevance', 'recent'] \| None` | `None` | relevance: best first. recent: newest first by last change; the knowledge section reads by words in date order with no reranker and pages past `top_k` by its `cut.next`, conversations list newest first, and memory, profile and tracker are… |
 | `recipe` | `Literal['', 'fast', 'balanced', 'quality', 'verbatim', 'code', 'temporal', 'graph']` | `''` | Named `memory.search` preset for the memory leg (`fast`, `balanced`, `quality`, ...); empty = the server's defaults. |
 | `bodies` | `Literal['full', 'excerpt', 'none', 'unit']` | `'excerpt'` | What each memory hit carries: `excerpt` (the first 200 characters; a decision or a constraint as stored), `full` (the stored clip; a `kind:summary` row its head, `next` reads the rest), `none` (keys and scores only) or `unit` (whole values… |
 | `explain` | `bool` | `False` | Every section unwithheld, and the ranking terms of each memory hit. |
@@ -44,7 +48,7 @@ Search every plane of the caller's Loom content in one call.
 | `live_deadline_ms` | `int \| None` | `None` | Milliseconds the live sources may take, default `knowledge_live_search_timeout_s`, clamped to `knowledge_live_search_timeout_max_s` and named in `applied` when clamped. |
 | `reviewed_only` | `bool` | `False` | Keep only memory rows that a person other than their writer attested at their current content. |
 | `include_scoped` | `bool` | `False` | True also returns memories kept for one session, branch or person, each labelled; pass true when the user refers to this task, session or branch; default false leaves them out. |
-| `page` | `str` | `''` | A page handle from an earlier answer, to read the hits it left out: the `page` of a cut reply's `cut.next`, or of the memory section's `cut.next`, which reads the memory leg's next page. |
+| `page` | `str` | `''` | A page handle from an earlier answer, to read the hits it left out: the `page` of a cut reply's `cut.next`, or of the memory section's `cut.next`, which reads the memory leg's next page, or of the knowledge section's `cut.next`, which… |
 | `include_turns` | `bool` | `False` | List every cited turn of a meeting or chat knowledge hit, up to 20; default false. |
 | `sections` | `list[Literal['memory', 'knowledge', 'profile', 'conversations', 'tracker']] \| None` | `None` | The corpora to search, each named once; unset searches every one. |
 | `coverage` | `Literal['summary', 'full']` | `'summary'` | How much the coverage block lists: `summary` keeps it within 1,000 characters, `full` lists every leg, source and namespace; default `summary`. |
@@ -57,6 +61,7 @@ Search every plane of the caller's Loom content in one call.
 | `live` | `LiveSearchResults \| None` | Ephemeral connected-source hits; absent unless the optional live leg answered. |
 | `applied` | `list[Applied]` | Request options served differently from how they were asked, such as a `live_deadline_ms` past its ceiling; absent when every option was served as sent. |
 | `abstain_code` | `str \| None` | `page_expired` when the request's `page` is unknown, expired or parked for another caller, with no hits: run the search again. |
+| `set_changed` | `bool \| None` | On a later page of a search ordered by date: true when a document it lists was written, or its scope (namespaces, sources) changed, since the first page was read, so the pages may miss or repeat a document; false when neither. |
 | `memory` | `SearchSection` | The `memory.search` result plus the scoped repository's decisions, rendered as a reader block, without the hits the calibration flagged below its threshold (unless every hit is flagged). |
 | `knowledge` | `SearchSection` | The `knowledge.search` result plus the scoped repository's documents, hits below the knowledge similarity floor (`min_similarity`) dropped and counted in `below_floor_dropped` (absent when none was), a literal match never among them. |
 | `profile` | `dict[str, Any]` | Profile sections whose label or text matches the query words, then by meaning. |

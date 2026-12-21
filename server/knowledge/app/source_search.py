@@ -157,7 +157,15 @@ def _statement(
             domains=reader.domains if reader else frozenset(),
         )
     )
-    return store.statement(where, params, leg=leg, access_keys=coarse, after=after, limit=limit)
+    return store.statement(
+        where,
+        params,
+        leg=leg,
+        access_keys=coarse,
+        after=after,
+        limit=limit,
+        list_all=query.list_all,
+    )
 
 
 async def _count_stale(

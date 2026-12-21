@@ -144,10 +144,13 @@ _TOKEN_MATCH = (
 )
 
 
-def _text_match(params: dict[str, Any]) -> str:
+def _text_match(params: dict[str, Any], *, list_all: bool = False) -> str:
     """The text term of a search ordered by date: a query word in the chunk's text or
     context, or, for a request whose query holds no word, the literal it names
-    (`contains`), which its filters bind as `needle`."""
+    (`contains`), which its filters bind as `needle`; none for a listing (`list_all`),
+    which reads no text column."""
+    if list_all:
+        return "1"
     return _TOKEN_MATCH if params.get("toks") else HOLDS_NEEDLE
 
 
@@ -178,10 +181,13 @@ def recent_statement(
     after: tuple[datetime, str, str, int] | None = None,
     held: tuple[str, str] | None = None,
     stream_k: int | None = None,
+    list_all: bool = False,
+    written_after: datetime | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The order statement of a search by date: the chunks under `where` whose text or
     context holds one of `params["toks"]`, or with no word whose text holds the literal
-    `where` binds (`_text_match`), newest document first by `dated_at`, one row
+    `where` binds, or under `list_all` every chunk `where` keeps (`_text_match`),
+    newest document first by `dated_at`, one row
     per document version (its first matching chunk). The order, the one-per-version cut
     and the page limit are the statement's. It reads the two lower-case text columns,
     the key columns, the chunk's revision and `dated_at`, plus what `where` filters on:
@@ -202,9 +208,16 @@ def recent_statement(
     caller compares the copies of that second once they are admitted.
 
     `held` makes the ordinary pass a statement that counts its withheld copies
-    (`assigned_source.counted_columns`)."""
+    (`assigned_source.counted_columns`). `written_after` keeps only the rows written
+    after it, the first condition: with a `page_k` of 1, whether a document changed since
+    a listing was read at that time. A row is stored no earlier than its write
+    (`created_at` >= `ingested_at`), so the bound on `created_at` prunes the partitions
+    written before it."""
     params = _named(params)
     position = ""
+    if written_after is not None:
+        position = "created_at > {written:DateTime} AND ingested_at > {written:DateTime} AND "
+        params["written"] = written_after
     columns, rows = counted_columns(held)
     constants, limit, tail = columns, "LIMIT {page_k:UInt32}" + rows, ""
     if page_k is None:
@@ -215,10 +228,10 @@ def recent_statement(
     else:
         params["page_k"] = int(page_k)
     if after is not None and page_k is None:
-        position = "dated_at <= {c_at:DateTime} AND "
+        position += "dated_at <= {c_at:DateTime} AND "
         params["c_at"] = after[0]
     elif after is not None:
-        position = f"{_POSITION} < {_AFTER} AND "
+        position += f"{_POSITION} < {_AFTER} AND "
         params.update(c_at=after[0], c_ns=after[1], c_uri=after[2], c_version=after[3])
     # Direct read is off, as every text-index leg sets it: it can drop rows under
     # ORDER BY ... LIMIT.
@@ -227,7 +240,7 @@ def recent_statement(
         SELECT namespace, source_uri, chunk_idx, doc_version,
             JSONExtractUInt(chunk_metadata, 'revision') AS revision, dated_at{constants}
         FROM loom.chunks
-        PREWHERE {position}{_text_match(params)}
+        PREWHERE {position}{_text_match(params, list_all=list_all)}
         WHERE {" AND ".join(where)}
         ORDER BY dated_at DESC, namespace DESC, source_uri DESC, doc_version DESC, chunk_idx ASC
         LIMIT 1 BY namespace, source_uri, doc_version
@@ -244,6 +257,7 @@ def answered_statement(
     *,
     after: tuple[datetime, str, str, int],
     addresses: list[tuple[str, str]],
+    list_all: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """For a later page's documents (`addresses`): one matching live chunk of each
     version of each that sorts at or before the position `after`, where an earlier page
@@ -283,7 +297,7 @@ def answered_statement(
             JSONExtractUInt(chunk_metadata, 'revision') AS revision
         FROM loom.chunks
         PREWHERE (namespace, source_uri) IN {{addresses:Array(Tuple(String, String))}}
-            AND {_POSITION} >= {_AFTER} AND {_text_match(params)}
+            AND {_POSITION} >= {_AFTER} AND {_text_match(params, list_all=list_all)}
         WHERE {" AND ".join(where)}
         LIMIT 1 BY namespace, source_uri, doc_version, revision
         LIMIT {{limit:UInt32}}
@@ -300,11 +314,12 @@ def statement(
     access_keys: list[str] | None,
     after: tuple[datetime, str, str, int] | None = None,
     limit: int | None = None,
+    list_all: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Use trusted shared chunk filters; a Postgres head never depends on CH ACL keys.
-    `after` is the position a later page of the `recent` leg continues from. `limit`
-    ends the stream at that many rows, which ClickHouse then sorts as a top N; None
-    streams every candidate."""
+    `after` is the position a later page of the `recent` leg continues from, and
+    `list_all` makes that leg a listing. `limit` ends the stream at that many rows,
+    which ClickHouse then sorts as a top N; None streams every candidate."""
     where, params = list(where), dict(params)
     if access_keys is not None:
         params["acl_keys"] = access_keys
@@ -315,7 +330,9 @@ def statement(
             "AND hasAny(access_keys, {acl_keys:Array(String)}))"
         )
     if leg == "recent":
-        return recent_statement(where, params, page_k=None, after=after, stream_k=limit)
+        return recent_statement(
+            where, params, page_k=None, after=after, stream_k=limit, list_all=list_all
+        )
     cut = ""
     if limit is not None:
         cut, params["stream_k"] = " LIMIT {stream_k:UInt32}", int(limit)

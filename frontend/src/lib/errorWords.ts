@@ -364,7 +364,6 @@ export function refusalLine(err: unknown): string {
  *  code (`server/core/errors.py`): the order, the date range or the query. */
 export type RefusedSearchControl = "order" | "range" | "query";
 const SEARCH_REFUSALS: Record<string, RefusedSearchControl> = {
-  ORDER_RECENT_NEEDS_LEXICAL: "order",
   ORDER_RECENT_NEEDS_A_WORD: "order",
   DATE_RANGE_EMPTY: "range",
   TOO_MANY_TOKENS: "query",

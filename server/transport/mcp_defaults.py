@@ -41,6 +41,7 @@ from __future__ import annotations
 from typing import Any
 
 from server.code.api.models_symbol import EDIT_TEST_CONTEXT_LINES
+from server.core.read_envelope import Applied
 from server.operations.toolsets import resolve_toolset, toolset_parts
 
 MCP_DEFAULT_ARGUMENTS: dict[str, dict[str, Any]] = {
@@ -129,24 +130,36 @@ def _whole_number(value: Any) -> int | None:
     return None
 
 
-def coerce_search_arguments(arguments: dict[str, Any]) -> None:
+def coerce_search_arguments(arguments: dict[str, Any]) -> list[Applied]:
     """`loom_search`'s options clamped in place to values `search.query`
-    accepts, where HTTP would refuse them: a model's `top_k: 500` reads 100,
-    an unknown `recipe` the server's default, an unknown `bodies` an excerpt,
-    any scope but `this` the fan-out, a `tags` that is not a list none, a
-    `page` handle trimmed to its bound, and a blank `contains` none. Bodies
-    default to a 200-character excerpt over MCP, a decision or constraint as
-    stored (`memory.get` returns a full body on demand)."""
+    accepts, where HTTP would refuse them: a `top_k` past `search_top_k_max`
+    reads the setting and one below 1 reads 1, an unknown `recipe` the
+    server's default, an unknown `bodies` an excerpt, any scope but `this` the
+    fan-out, a `tags` that is not a list none, a `page` handle trimmed to its
+    bound, and a blank `contains` none. Bodies default to a 200-character
+    excerpt over MCP, a decision or constraint as stored (`memory.get` returns
+    a full body on demand). The `top_k` clamp is returned, for the reply's
+    `applied`."""
     from typing import get_args
 
     from server.memory.api.models_loom_search import SearchInput
+    from server.settings import settings
 
     fields = SearchInput.model_fields
+    applied: list[Applied] = []
+    cap = settings.search_top_k_max
     try:
-        top_k = int(arguments.get("top_k", 5))
+        sent = int(arguments.get("top_k", 5))
     except (TypeError, ValueError):
-        top_k = 5
-    arguments["top_k"] = max(1, min(100, top_k))
+        sent = 5
+    top_k = max(1, min(cap, sent))
+    if sent > cap:
+        applied.append(
+            Applied(field="top_k", requested=sent, served=top_k, setting="search_top_k_max")
+        )
+    elif sent < 1:
+        applied.append(Applied(field="top_k", requested=sent, served=top_k))
+    arguments["top_k"] = top_k
     # A search at another time reads one namespace: with a time field an unset scope is
     # `this`, and a scope the caller named is kept for the op to refuse.
     timed = arguments.get("known_as_of") is not None or arguments.get("as_of") is not None
@@ -164,3 +177,4 @@ def coerce_search_arguments(arguments: dict[str, Any]) -> None:
     arguments["page"] = str(arguments.get("page") or "").strip()[:120]
     if not str(arguments.get("contains") or "").strip():
         arguments.pop("contains", None)
+    return applied

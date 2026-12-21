@@ -3079,12 +3079,15 @@ pub(crate) const APPLIED_FIELDS: &[(&str, &[(&str, &str)])] = &[
         "knowledge.search",
         &[
             ("contains_whole", ""),
+            ("date", ""),
             ("exclude_tags", ""),
             ("include_hidden", ""),
             ("include_turns", ""),
+            ("kinds", ""),
             ("lifecycle", ""),
             ("page", ""),
             ("reply_chars", ""),
+            ("sources", ""),
         ],
     ),
     (
@@ -3154,13 +3157,17 @@ pub(crate) const APPLIED_FIELDS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("contains", ""),
             ("contains_whole", ""),
+            ("date", ""),
             ("exclude_tags", ""),
             ("include_turns", ""),
+            ("kinds", ""),
             ("lifecycle", ""),
             ("live_deadline_ms", ""),
             ("match", ""),
+            ("order", ""),
             ("reply_chars", ""),
             ("since", ""),
+            ("sources", ""),
             ("tags_every", ""),
             ("until", ""),
             ("uri_prefix", ""),
@@ -7426,6 +7433,15 @@ pub struct KnowledgeSearchOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeSearchInputDate {
+    #[serde(rename = "modified")]
+    Modified,
+    #[serde(rename = "created")]
+    Created,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeSearchInputNamespaceScope {
     #[serde(rename = "this")]
     This,
@@ -7564,6 +7580,24 @@ pub struct KnowledgeSearchInput {
         deserialize_with = "present_nullable"
     )]
     pub until: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub date: Option<KnowledgeSearchInputDate>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub sources: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub kinds: Option<Vec<String>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -7753,6 +7787,9 @@ impl KnowledgeSearchInput {
             since_seconds: None,
             since: None,
             until: None,
+            date: None,
+            sources: None,
+            kinds: None,
             top_k: None,
             namespace_scope: None,
             namespaces: None,
@@ -7837,6 +7874,18 @@ impl KnowledgeSearchInput {
     }
     pub fn until_null(mut self) -> Self {
         self.until = Some(None);
+        self
+    }
+    pub fn date(mut self, date: KnowledgeSearchInputDate) -> Self {
+        self.date = Some(date);
+        self
+    }
+    pub fn sources(mut self, sources: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.sources = Some(sources.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn kinds(mut self, kinds: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.kinds = Some(kinds.into_iter().map(Into::into).collect());
         self
     }
     pub fn top_k(mut self, top_k: impl Into<Integer>) -> Self {
@@ -103850,6 +103899,8 @@ pub struct SearchOutput {
     pub applied: Vec<Applied>,
     #[serde(default = "default_search_output_abstain_code")]
     pub abstain_code: Option<String>,
+    #[serde(default = "default_search_output_set_changed")]
+    pub set_changed: Option<bool>,
     #[serde(default = "default_search_output_memory")]
     pub memory: std::collections::HashMap<String, Value>,
     #[serde(default = "default_search_output_knowledge")]
@@ -103885,6 +103936,24 @@ pub enum SearchInputNamespaceScope {
     This,
     #[serde(rename = "all_mine")]
     AllMine,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SearchInputDate {
+    #[serde(rename = "modified")]
+    Modified,
+    #[serde(rename = "created")]
+    Created,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SearchInputOrder {
+    #[serde(rename = "relevance")]
+    Relevance,
+    #[serde(rename = "recent")]
+    Recent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104086,6 +104155,30 @@ pub struct SearchInput {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
+    pub date: Option<SearchInputDate>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub sources: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub kinds: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub order: Option<Option<SearchInputOrder>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
     pub recipe: Option<SearchInputRecipe>,
     #[serde(
         default,
@@ -104178,6 +104271,10 @@ impl SearchInput {
             as_of: None,
             since: None,
             until: None,
+            date: None,
+            sources: None,
+            kinds: None,
+            order: None,
             recipe: None,
             bodies: None,
             explain: None,
@@ -104305,6 +104402,26 @@ impl SearchInput {
     }
     pub fn until_null(mut self) -> Self {
         self.until = Some(None);
+        self
+    }
+    pub fn date(mut self, date: SearchInputDate) -> Self {
+        self.date = Some(date);
+        self
+    }
+    pub fn sources(mut self, sources: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.sources = Some(sources.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn kinds(mut self, kinds: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.kinds = Some(kinds.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn order(mut self, order: SearchInputOrder) -> Self {
+        self.order = Some(Some(order));
+        self
+    }
+    pub fn order_null(mut self) -> Self {
+        self.order = Some(None);
         self
     }
     pub fn recipe(mut self, recipe: SearchInputRecipe) -> Self {
@@ -131170,6 +131287,9 @@ fn default_search_output_applied() -> Vec<Applied> {
     serde_json::from_str("[]").expect("schema default")
 }
 fn default_search_output_abstain_code() -> Option<String> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_search_output_set_changed() -> Option<bool> {
     serde_json::from_str("null").expect("schema default")
 }
 fn default_search_output_memory() -> std::collections::HashMap<String, Value> {

@@ -12952,6 +12952,29 @@ in ClickHouse as before.
      `tests/integration/test_code_paths_jobs_pg.py` checks the jobs; the mixed-version gate
      does not check this rule.
 
+594. **Searches by source, by creation date and with no query word** (no migration;
+     wire change; `search_pages.store_page`). N's `search.query` and `knowledge.search`
+     take `sources`, `kinds` and `date`, and `search.query` takes `order` and an empty
+     `query`. N-1 names the three fields and `order` in `ignored_args` and searches
+     every source by each document's date, and refuses an empty `query` with 422
+     `VALIDATION_FAILED`; the SDKs raise their not-applied error on such an answer. Both
+     new settings start where N-1's bounds are, `search_top_k_max` at 100 and
+     `search_sources_max` at 32, so a mixed fleet refuses the same `top_k`, N-1 with its
+     pydantic body and N with `reason` `limit_exceeded`. Raise `search_top_k_max` past
+     100 only once every replica runs N. N serves `knowledge.search` with
+     `order: "recent"` in any `search_mode` and with a reranker, each served otherwise
+     and named in `applied`, where N-1 refuses them with `ORDER_RECENT_NEEDS_LEXICAL`
+     and `ORDER_RECENT_NO_RERANK`, which N no longer has. A cursor's digest gains the new
+     fields only when they are set, so a cursor either build issued without them reads on
+     the other. A `search.query` that N orders by date names the page of its next
+     documents in `knowledge.cut.next`, a version 4 list in `loom.context_blobs` holding
+     the parked refs, the `knowledge.search` cursor and the scope's digest under the
+     caller's identity, which the erasure of a namespace or a user covers as it covers a
+     version 3 list. N-1 answers a version 4 page `page_expired`, and the caller runs the
+     search again; after a rollback the lists expire after `search_page_ttl_s`.
+     `tests/unit/test_parked_recent.py` checks that N writes and serves a version 4 list,
+     and the mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

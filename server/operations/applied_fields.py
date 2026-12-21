@@ -196,12 +196,15 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     # release behind answers every `page` with `page_expired`.
     "knowledge.search": {
         "contains_whole": "",
+        "date": "",
         "exclude_tags": "",
         "include_hidden": "",
         "include_turns": "",
+        "kinds": "",
         "lifecycle": "",
         "page": "",
         "reply_chars": "",
+        "sources": "",
     },
     # A server a release behind assigns a source every reader of the namespace reads, and
     # names `access` and `permission_lag_bound_s` in `ignored_args`; one before
@@ -268,13 +271,17 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     "search.query": {
         "contains": "",
         "contains_whole": "",
+        "date": "",
         "exclude_tags": "",
         "include_turns": "",
+        "kinds": "",
         "lifecycle": "",
         "live_deadline_ms": "",
         "match": "",
+        "order": "",
         "reply_chars": "",
         "since": "",
+        "sources": "",
         "tags_every": "",
         "until": "",
         "uri_prefix": "",

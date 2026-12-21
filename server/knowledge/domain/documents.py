@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 
-# The most hits one knowledge.search returns; readers that widen a search stay within it.
-MAX_SEARCH_TOP_K = 100  # not a setting: a wire bound on knowledge.search
+# The most hits a search request may name: the maximum of `search_top_k_max`, which bounds
+# each call at run time, so every build accepts the same requests.
+SEARCH_TOP_K_WIRE_MAX = 500  # not a setting: the wire bound of the search ops' top_k
 
 
 def text_download_filename(title: str, source_uri: str) -> str:

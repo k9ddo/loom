@@ -40,6 +40,7 @@ from server.core.listed_names import quoted_name, shown_name
 from server.core.logging_config import log_value
 from server.core.naming import named, present
 from server.core.nesting import MAX_NESTING, nests_past
+from server.core.read_envelope import Applied
 from server.core.request_ids import bind_request
 from server.core.ttl_cache import TtlCache
 from server.identity.app.caller_home import home_namespace, search_home
@@ -191,7 +192,7 @@ MCP_TASK_LIST_FIELDS: tuple[str, ...] = (
 
 def _scope_arguments(
     op_name: str, arguments: dict[str, Any], defaults: dict[str, Any] | None, explicit_agent: bool
-) -> None:
+) -> list[Applied]:
     """The identity adjustments after the defaults fill. A call that names no agent, or
     the connection's own, is recorded under the connection's agent whatever the op
     (`request_work.note_connection_agent`): noted here, before the rewrites below and
@@ -202,7 +203,10 @@ def _scope_arguments(
     only an explicit agent narrows.
     The connection may name the checkout's code namespace
     (X-Loom-Code-Scope, from the plugin's headers helper); a code.* call that
-    names none is scoped to it, explicit values win, authz runs on it."""
+    names none is scoped to it, explicit values win, authz runs on it.
+    The arguments clamped to what the op accepts (`loom_search`'s `top_k`) are
+    returned, each as the reply's `applied` entry."""
+    clamps: list[Applied] = []
     connection_agent = (defaults or {}).get("agent")
     if connection_agent and (not explicit_agent or arguments.get("agent") == connection_agent):
         request_work.note_connection_agent(connection_agent)
@@ -226,10 +230,11 @@ def _scope_arguments(
             arguments["fields"] = list(MCP_TASK_LIST_FIELDS)
         arguments.setdefault("newest_first", True)
     if op_name == SEARCH_OP:
-        coerce_search_arguments(arguments)
+        clamps = coerce_search_arguments(arguments)
     if op_name == "code.read":
         coerce_read_arguments(arguments)
     apply_code_scope(op_name, arguments, current_code_scope())
+    return clamps
 
 
 async def _tag_session_repository(op: Operation, arguments: dict[str, Any], auth: Any) -> None:
@@ -612,6 +617,7 @@ async def _handled_within_budget(
                 result = await gates.handled(op, auth, call.target, input_obj, transport="mcp")
         except Exception as e:  # noqa: BLE001 — any handler error becomes a refusal or RPC error
             return failed(await gates.handler_refusal(op, e, auth), request_work.ms_since(began))
+        _with_argument_clamps(result)
         elapsed_ms = request_work.ms_since(began)
         mentor_hint = _mentor_hint(op.name, arguments, result, call.mcp_session_id, namer)
         try:
@@ -621,6 +627,15 @@ async def _handled_within_budget(
     _record_success_telemetry(call, result)
     _emit_success(op, arguments, elapsed_ms, request_id, result)
     return response
+
+
+def _with_argument_clamps(result: Any) -> None:
+    """Name the arguments the transport clamped before validation first in `result`'s
+    `applied`, for an answer that has one."""
+    clamps = request_work.argument_clamps()
+    held = getattr(result, "applied", None)
+    if clamps and isinstance(held, list):
+        result.applied = [*clamps, *held]
 
 
 def _hold_tenant_slot(call: _AdmittedCall, slots: ExitStack) -> dict[str, Any] | None:
@@ -1033,7 +1048,9 @@ async def _bind_caller_identity(
     if op.name == SEARCH_OP and defaults and not defaults["namespace"] and takes_default_ns:
         filled_ns = _address_first_claim(arguments, defaults.get("readable") or [])
     note_default_namespace(filled_ns, str(arguments.get("namespace") or ""), auth)
-    _scope_arguments(op.name, arguments, defaults, explicit_agent)
+    for clamp in _scope_arguments(op.name, arguments, defaults, explicit_agent):
+        # Named first in the reply's `applied` (`_with_argument_clamps`).
+        request_work.note_argument_clamp(clamp)
     if (
         defaults
         and defaults["namespace"]

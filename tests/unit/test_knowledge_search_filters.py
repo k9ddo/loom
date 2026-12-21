@@ -7,6 +7,7 @@ column the terms read.
 from __future__ import annotations
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -27,6 +28,7 @@ from server.knowledge.app import knowledge_search, source_search
 from server.knowledge.app.search import (
     HybridSearchQuery,
     _common_where,
+    filtered,
     hybrid_search,
     keys_search,
     lexical_search,
@@ -54,10 +56,12 @@ def _chunk(
     source_date: str | None = None,
     written: str = "now()",
     tags: tuple[str, ...] = (),
+    created: str | None = None,
 ) -> str:
-    """One embedded chunk of `uri`, its document dated `source_date` by its source (an
-    ISO 8601 text, as a write stores it) and written at `written` (SQL)."""
-    metadata = "{}" if source_date is None else f'{{"source_modified_at": "{source_date}"}}'
+    """One embedded chunk of `uri`, its document dated `source_date` and created `created`
+    by its source (ISO 8601 texts, as a write stores them) and written at `written` (SQL)."""
+    fields = {"source_modified_at": source_date, "source_created_at": created}
+    metadata = json.dumps({key: value for key, value in fields.items() if value is not None})
     listed = "[" + ", ".join(f"'{t}'" for t in tags) + "]"
     return (
         "INSERT INTO loom.chunks (org, namespace, source_uri, chunk_idx, content, context, "
@@ -322,6 +326,72 @@ def test_a_search_without_the_filters_carries_none_of_their_terms() -> None:
     where, params = _common_where(_q(exclude_tags=["wip"]))
     assert "NOT hasAny(tags, {exclude_tags:Array(String)})" in where
     assert params["exclude_tags"] == ["wip"] and "tags" not in params
+
+
+def test_a_source_filter_and_a_creation_range_are_terms_of_every_leg() -> None:
+    """The sources a filter selected are one any-tag term over their tags, beside the
+    request's own tag term, and each creation bound passes a document with no creation
+    time, which the render counts after the access check: fails when the source term
+    replaces the tag term, or a bound drops an undated document before it is counted."""
+    where, params = _common_where(
+        _q(tags=["billing"], source_tags=("source:team-wiki", "source-id:s1"), created=RANGE)
+    )
+    assert "hasAny(tags, {src_tags:Array(String)})" in where
+    assert "hasAny(tags, {tags:Array(String)})" in where
+    assert params["src_tags"] == ["source:team-wiki", "source-id:s1"]
+    created = [term for term in where if "created_" in term]
+    assert len(created) == 2
+    assert all(term.startswith("(parseDateTime64BestEffortOrNull(") for term in created)
+    assert all(" IS NULL OR " in term for term in created)
+    assert ">= {created_since:DateTime}" in created[0]
+    assert "<= {created_until:DateTime}" in created[1]
+    assert (params["created_since"], params["created_until"]) == (SINCE, UNTIL)
+    assert filtered(_q(source_tags=("source:team-wiki",)))
+    assert filtered(_q(created=DateRange(SINCE, None)))
+    where, params = _common_where(_q(created=DateRange(None, UNTIL)))
+    assert [term for term in where if "created_" in term] == [created[1]]
+    assert "created_since" not in params and "src_tags" not in params
+
+
+@needs_clickhouse
+def test_a_creation_range_keeps_the_documents_created_inside_it() -> None:
+    """A document created inside the range is found, one created outside it is not, and
+    one that records no creation time passes the statement: fails when the bound reads
+    the wrong key or drops the document with no creation time before the render."""
+    found = _found(
+        _q(created=RANGE),
+        _chunk("inside", created=_iso(SINCE + timedelta(days=1))),
+        _chunk("outside", created=_iso(SINCE - timedelta(days=1)), source_date=_iso(SINCE)),
+        _chunk("no-creation-time"),
+        _chunk("not-a-time", created="soon"),
+    )
+    assert found == {"inside", "no-creation-time", "not-a-time"}
+
+
+def test_a_cursor_holds_to_the_sources_kinds_and_date_it_was_cut_for() -> None:
+    """A cursor of a search that names sources, kinds or the creation date digests them,
+    and one of a search that sends none digests as a build without the fields: fails when
+    a later page reads past a position cut for another selection, or every cursor of a
+    plain search stops holding."""
+    base = {"org": "o", "namespace": "ns", "query": "deploy", "order": "recent"}
+
+    def digest(**fields: Any) -> str:
+        return knowledge_search._cursor_digest(KnowledgeSearchInput(**base, **fields))
+
+    plain = digest()
+    assert digest(sources=[], kinds=[], date="modified") == plain
+    assert (
+        len(
+            {
+                plain,
+                digest(sources=["team-wiki"]),
+                digest(sources=["runbooks"]),
+                digest(kinds=["web"]),
+                digest(date="created"),
+            }
+        )
+        == 5
+    )
 
 
 async def test_the_search_and_a_search_at_a_past_time_pass_the_excluded_tags_to_their_legs(
