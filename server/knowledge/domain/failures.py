@@ -36,14 +36,13 @@ GIVE_UP_PASSES = 3  # not a setting: a bound on how long one item may stall a st
 # turn so the dependency is checked before it fetches more.
 STREAK = 3  # not a setting: costs at most this many fetches per held turn
 
-# Failure class names, as a wait reason records them (`fetch_failed:<name>`,
-# `write_failed:<name>`), by the dependency each says did not answer. A unit test holds
-# every class whose `failure_dependency` is a class attribute to the same dependency here.
-# OverloadedError is not named: a stored reason cannot tell a busy pool from a contended
-# claim, which is the item's to retry.
+# Failure class names, as a wait reason records them (`failed_reason`), by the dependency
+# each says did not answer. A unit test holds every class whose `failure_dependency` is a
+# class attribute to the same dependency here, itself or through its nearest named
+# ancestor. OverloadedError is not named: a stored reason cannot tell a busy pool from a
+# contended claim, which is the item's to retry.
 DEPENDENCY_BY_NAME: Mapping[str, Dependency] = {
     "ProviderUnavailableError": "embedder",
-    "ProviderRefusedError": "embedder",
     "EmbedTimeoutError": "embedder",
     "RetryBudgetExhaustedError": "embedder",
     "BackendUnavailableError": "store",
@@ -73,6 +72,19 @@ def dependency_of(exc: BaseException) -> Dependency | None:
 
 def failure_class(exc: BaseException) -> FailureClass:
     return "dependency" if dependency_of(exc) else "item"
+
+
+def failed_reason(step: str, exc: BaseException) -> str:
+    """The wait reason of a failure at `step` (`fetch_failed`, `write_failed`):
+    `<step>:<class name>`. A failure that names a dependency records the nearest class of
+    its MRO that DEPENDENCY_BY_NAME holds for that dependency (an `ObjectStoreError` as
+    `BackendUnavailableError`), so the stored reason reads back with the class the failure
+    had when it was handled (`dependency_of_reason`)."""
+    if (dep := dependency_of(exc)) is not None:
+        for cls in type(exc).__mro__:
+            if DEPENDENCY_BY_NAME.get(cls.__name__) == dep:
+                return f"{step}:{cls.__name__}"
+    return f"{step}:{type(exc).__name__}"
 
 
 def dependency_of_reason(reason: str) -> Dependency | None:

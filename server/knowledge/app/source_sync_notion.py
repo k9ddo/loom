@@ -40,7 +40,7 @@ from server.core.errors import ChecksRequiredError, ValidationError
 from server.core.hashing import sha256_text
 from server.knowledge.app import source_sync as sync
 from server.knowledge.app import sources as source_ops
-from server.knowledge.domain import convert
+from server.knowledge.domain import convert, failures
 from server.knowledge.domain.sources import KnowledgeSource, item_ids, json_object
 from server.settings import settings
 
@@ -474,7 +474,7 @@ async def _fetch_and_write(t: _Turn, f: dict[str, Any], uri: str) -> str:
         return sync.wait(f, result, reason, sync.client_error(e))
     except Exception as e:  # noqa: BLE001 — one page's conversion must not stop the others
         log.warning("knowledge_source_sync: reading %s failed: %s", f["id"], e)
-        return sync.wait(f, result, f"fetch_failed:{type(e).__name__}", type(e).__name__)
+        return sync.wait(f, result, failures.failed_reason("fetch_failed", e), type(e).__name__)
     children = convert.child_page_ids(blocks)
     found = _record_children(
         t, f["id"], children, skipped, whole=not convert.unreadable_blocks(blocks)
@@ -526,7 +526,7 @@ async def _write(
         return sync.give_up(f, t.result, f"write_refused:{code}")
     except Exception as e:  # noqa: BLE001 — one page's write must not stop the others
         log.warning("knowledge_source_sync: writing %s failed: %s", f["id"], e)
-        return sync.wait(f, t.result, f"write_failed:{type(e).__name__}", type(e).__name__)
+        return sync.wait(f, t.result, failures.failed_reason("write_failed", e), type(e).__name__)
     return sync.counted(t.result, written)
 
 

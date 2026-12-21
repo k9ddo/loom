@@ -475,8 +475,8 @@ def test_a_failed_store_read_every_source_shares_notes_once(
 def test_a_documents_failed_mining_is_its_sources_unless_most_fail(
     world: _World, monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
-    """One document that fails to mine is retried for `failures.GIVE_UP_PASSES` passes, as many as
-    the worker's streak needs: it is its source's failure, in its sync state. Every
+    """One document that fails to mine is retried for `failures.GIVE_UP_PASSES` passes, as
+    many as the worker's streak needs: it is its source's failure, in its sync state. Every
     source's mining failing (the model) is the worker's."""
     from server.memory.app.decision_extract import ExtractReport
 

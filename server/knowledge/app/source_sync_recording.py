@@ -43,6 +43,7 @@ from server.core.errors import ChecksRequiredError, ValidationError
 from server.knowledge.app import discussion_writes, source_controls, source_gate
 from server.knowledge.app import source_sync as sync
 from server.knowledge.app import sources as source_ops
+from server.knowledge.domain import failures
 from server.knowledge.domain.discussion import (
     DiscussionItem,
     ItemMeta,
@@ -558,7 +559,7 @@ async def _fetch_and_write(
         return sync.wait(f, result, reason, sync.client_error(e))
     except Exception as e:  # noqa: BLE001 — one transcript's conversion must not stop the others
         log.warning("knowledge_source_sync: reading %s failed: %s", f["id"], e)
-        return sync.wait(f, result, f"fetch_failed:{type(e).__name__}", type(e).__name__)
+        return sync.wait(f, result, failures.failed_reason("fetch_failed", e), type(e).__name__)
     await sync.require_current(src)
     try:
         written = await discussion_writes.write_item(src, f, item, ingested_format="transcript")
@@ -570,7 +571,7 @@ async def _fetch_and_write(
         return sync.give_up(f, result, f"write_refused:{code}")
     except Exception as e:  # noqa: BLE001 — one transcript's write must not stop the others
         log.warning("knowledge_source_sync: writing %s failed: %s", f["id"], e)
-        return sync.wait(f, result, f"write_failed:{type(e).__name__}", type(e).__name__)
+        return sync.wait(f, result, failures.failed_reason("write_failed", e), type(e).__name__)
     return sync.counted(result, written)
 
 

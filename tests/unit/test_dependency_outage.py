@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -100,6 +101,18 @@ def test_the_held_shared_dependency_is_the_one_held_longest(clock: _Clock) -> No
     assert held is not None and held.dependency == "store"
 
 
+def test_a_shared_hold_is_logged_once_where_it_starts(
+    clock: _Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One line per hold the process starts, not per job or turn that confirms it."""
+    with caplog.at_level(logging.INFO, logger=dependency_holds.__name__):
+        first = dependency_holds.hold("embedder")
+        dependency_holds.hold("embedder")  # confirmed again while it runs
+        clock.t += first.backoff_s
+        dependency_holds.hold("embedder")  # renewed once it ended
+    assert [r.levelno for r in caplog.records] == [logging.WARNING, logging.INFO]
+
+
 def test_an_answer_ends_a_hold_and_starts_its_backoff_over(clock: _Clock) -> None:
     before = clock()
     clock.t += dependency_holds.hold("extractor").backoff_s
@@ -137,53 +150,119 @@ def test_an_upstream_hold_is_the_caller_s_and_holds_no_pass() -> None:
 def test_the_store_is_down_when_it_does_not_answer_its_check(
     monkeypatch: pytest.MonkeyPatch, answer: Any, down: bool
 ) -> None:
-    from server.knowledge.store import liveness
-
-    async def answers(**_: Any) -> bool:
+    async def answers() -> bool:
         if isinstance(answer, Exception):
             raise answer
         return bool(answer)
 
-    monkeypatch.setattr(liveness, "answers", answers)
+    monkeypatch.setattr(dependency_holds, "_stores_answer", answers)
     assert asyncio.run(dependency_holds.down("store")) is down
 
 
 def test_a_store_that_answers_past_the_check_s_deadline_is_down(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from server.knowledge.store import liveness
-
-    async def slow(**_: Any) -> bool:
+    async def slow() -> bool:
         await asyncio.sleep(1)
         return True
 
-    monkeypatch.setattr(liveness, "answers", slow)
+    monkeypatch.setattr(dependency_holds, "_stores_answer", slow)
     monkeypatch.setattr(dependency_holds, "_STORE_CHECK_S", 0.01)
     assert asyncio.run(dependency_holds.down("store"))
 
 
 @pytest.mark.parametrize(
-    ("authority", "pg_answer", "answers"),
-    [("clickhouse", None, True), ("postgres", 1, True), ("postgres", None, False)],
+    ("ch", "authority", "pg_answers", "bucket", "answers"),
+    [
+        (True, "clickhouse", False, True, True),
+        (False, "clickhouse", True, True, False),
+        (True, "postgres", True, True, True),
+        (True, "postgres", False, True, False),
+        (True, "clickhouse", True, False, False),
+    ],
+    ids=["clickhouse", "clickhouse-down", "postgres", "postgres-down", "bucket-down"],
 )
-def test_the_store_check_asks_each_store_the_deployment_writes(
-    monkeypatch: pytest.MonkeyPatch, authority: str, pg_answer: Any, answers: bool
+def test_the_store_check_asks_each_store_a_knowledge_write_reaches(
+    monkeypatch: pytest.MonkeyPatch,
+    ch: bool,
+    authority: str,
+    pg_answers: bool,
+    bucket: bool,
+    answers: bool,
+) -> None:
+    """ClickHouse, Postgres when it is the authority, and the document bucket: a bucket
+    outage holds the pass as a ClickHouse one does."""
+    from server.core import object_store, pg
+
+    def answer(value: bool) -> Any:
+        async def asked() -> bool:
+            return value
+
+        return asked
+
+    monkeypatch.setattr(dependency_holds, "clickhouse_answers", answer(ch))
+    monkeypatch.setattr(pg, "enabled", lambda: authority == "postgres")
+    monkeypatch.setattr(pg, "answers", answer(pg_answers))
+    monkeypatch.setattr(object_store, "answers", answer(bucket))
+    assert asyncio.run(dependency_holds._stores_answer()) is answers
+    assert asyncio.run(dependency_holds.down("store")) is not answers
+
+
+def test_a_store_that_answers_its_check_ends_the_store_s_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def answers() -> bool:
+        return True
+
+    monkeypatch.setattr(dependency_holds, "_stores_answer", answers)
+    dependency_holds.hold("store")
+    assert not asyncio.run(dependency_holds.down("store"))
+    assert dependency_holds.held_shared() is None
+    assert dependency_holds.recovered_since(None) == {"store"}
+
+
+@pytest.mark.parametrize(
+    ("bucket", "listing", "answers"),
+    [("", None, True), ("originals", None, True), ("originals", "refused", False)],
+    ids=["no-bucket", "answers", "refuses"],
+)
+def test_the_bucket_answers_a_one_key_listing(
+    monkeypatch: pytest.MonkeyPatch,
+    settings_override: Any,
+    bucket: str,
+    listing: str | None,
+    answers: bool,
+) -> None:
+    from server.core import object_store
+
+    settings_override(document_s3_bucket=bucket)
+    listed: list[tuple[str, str, int]] = []
+
+    async def list_page(b: str, prefix: str, *, max_keys: int = 1000, **_: Any) -> Any:
+        listed.append((b, prefix, max_keys))
+        if listing:
+            raise object_store.ObjectStoreError(listing, operation="list")
+        return object_store.Page([], False, datetime.now(UTC))
+
+    monkeypatch.setattr(object_store, "list_page", list_page)
+    assert asyncio.run(object_store.answers()) is answers
+    assert listed == ([(bucket, object_store.root_prefix(), 1)] if bucket else [])
+
+
+@pytest.mark.parametrize(("value", "answers"), [(1, True), (None, False), (RuntimeError(), False)])
+def test_postgres_answers_a_trivial_query(
+    monkeypatch: pytest.MonkeyPatch, value: Any, answers: bool
 ) -> None:
     from server.core import pg
-    from server.knowledge.store import liveness
-
-    class _CH:
-        async def query_one(self, sql: str, **_: Any) -> dict[str, Any]:
-            assert sql == "SELECT 1 AS one"
-            return {"one": 1}
 
     async def fetchval(sql: str) -> Any:
         assert sql == "SELECT 1"
-        return pg_answer
+        if isinstance(value, Exception):
+            raise value
+        return value
 
-    monkeypatch.setattr(pg, "enabled", lambda: authority == "postgres")
     monkeypatch.setattr(pg, "fetchval", fetchval)
-    assert asyncio.run(liveness.answers(ch=_CH())) is answers  # type: ignore[arg-type]
+    assert asyncio.run(pg.answers()) is answers
 
 
 @pytest.mark.parametrize(
@@ -204,6 +283,38 @@ def test_the_embedder_is_down_when_its_probe_goes_unanswered(
     assert asyncio.run(dependency_holds.down("embedder")) is down
 
 
+def _refused_key() -> BaseException:
+    from server.clients._http_errors import CredentialsRefused
+
+    return CredentialsRefused("HTTP 401")
+
+
+def _calls_off() -> BaseException:
+    from server.llm import customer
+
+    return customer.ModelCallsDisabled("the org's model calls are off")
+
+
+@pytest.mark.parametrize("refusal", [_calls_off(), _refused_key()], ids=["org-hold", "key"])
+def test_an_embedder_probe_refused_for_one_org_holds_nothing(
+    monkeypatch: pytest.MonkeyPatch, refusal: BaseException
+) -> None:
+    """One org's model-call switch, identity or key is that org's state: its item is
+    charged as before, and no hold pauses every other org's work, nor ends one."""
+    from server.embedding import outage
+
+    async def probe(self: Any, embedder: Any) -> bool:
+        raise refusal
+
+    monkeypatch.setattr(outage.Outage, "probe", probe)
+    monkeypatch.setattr("server.embedding.get_embedder", lambda: object())
+    assert not asyncio.run(dependency_holds.down("embedder"))
+    assert dependency_holds.held_shared() is None
+    held = dependency_holds.hold("embedder")
+    assert not asyncio.run(dependency_holds.down("embedder"))
+    assert dependency_holds.held_shared() == held, "an org's refusal is no answer"
+
+
 @pytest.mark.parametrize(
     ("answer", "down"), [(True, False), (False, True), (RuntimeError("unread"), True)]
 )
@@ -214,15 +325,58 @@ def test_an_extractor_is_down_when_a_configured_service_does_not_answer(
 
     asked: list[Any] = []
 
-    async def reachable(services: Any = ()) -> bool:
+    async def answers(services: Any = ()) -> dict[str, bool]:
         asked.append(set(services))
         if isinstance(answer, Exception):
             raise answer
-        return bool(answer)
+        return dict.fromkeys(services, bool(answer))
 
-    monkeypatch.setattr(extractors, "reachable", reachable)
+    monkeypatch.setattr(extractors, "answers", answers)
     assert asyncio.run(dependency_holds.down("extractor", services={"http://pdf"})) is down
     assert asked == [{"http://pdf"}], "the service the failure came from"
+
+
+def _services(monkeypatch: pytest.MonkeyPatch, up: dict[str, bool]) -> None:
+    """The configured extractor services, each answering as `up` says."""
+    from server.knowledge.app import extractors
+
+    async def answers(services: Any = ()) -> dict[str, bool]:
+        return {u: up[u] for u in (services or up)}
+
+    monkeypatch.setattr(extractors, "answers", answers)
+
+
+def test_one_extractor_service_answering_ends_no_hold_another_s_outage_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The extractors' hold is the process's, and a check asks only the services that
+    failed: it waits on each service confirmed down, and ends once each answered, at a
+    check or by serving an extraction (`extractor_answered`)."""
+    up = {"http://pdf": False, "http://docx": True}
+    _services(monkeypatch, up)
+    assert asyncio.run(dependency_holds.down("extractor", services={"http://pdf"}))
+    held = dependency_holds.hold("extractor")
+    assert not asyncio.run(dependency_holds.down("extractor", services={"http://docx"}))
+    dependency_holds.extractor_answered("http://docx")
+    assert dependency_holds.held_shared() == held and not dependency_holds.recovered_since(None)
+    dependency_holds.extractor_answered("http://pdf")
+    assert dependency_holds.held_shared() is None
+    assert dependency_holds.recovered_since(None) == {"extractor"}
+
+
+def test_an_extractor_hold_ends_when_its_services_answer_a_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    up = {"http://pdf": False, "http://docx": False}
+    _services(monkeypatch, up)
+    assert asyncio.run(dependency_holds.down("extractor"))
+    dependency_holds.hold("extractor")
+    up["http://pdf"] = True
+    assert asyncio.run(dependency_holds.down("extractor"))
+    assert dependency_holds.held_shared() is not None
+    up["http://docx"] = True
+    assert not asyncio.run(dependency_holds.down("extractor", services={"http://docx"}))
+    assert dependency_holds.held_shared() is None
 
 
 def test_an_extractor_check_reads_the_services_named_past_their_cache(
@@ -248,9 +402,9 @@ def test_an_extractor_check_reads_the_services_named_past_their_cache(
 
     monkeypatch.setattr(extractors, "capabilities", capabilities)
     extractors._declared["http://default"] = (float("inf"), None)  # type: ignore[assignment]
-    assert asyncio.run(extractors.reachable({"http://default", ""}))
-    assert not asyncio.run(extractors.reachable({"http://pdf"}))
-    assert not asyncio.run(extractors.reachable())
+    assert asyncio.run(extractors.answers({"http://default", ""})) == {"http://default": True}
+    assert asyncio.run(extractors.answers({"http://pdf"})) == {"http://pdf": False}
+    assert asyncio.run(extractors.answers()) == {"http://default": True, "http://pdf": False}
     assert read == ["http://default", "http://pdf", "http://default", "http://pdf"]
 
 

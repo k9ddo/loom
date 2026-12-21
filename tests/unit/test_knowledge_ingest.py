@@ -718,7 +718,8 @@ def test_an_extractor_that_cannot_be_reached_holds_the_job(
 ) -> None:
     """An outage, not the source: confirmed by a capabilities read that goes unanswered
     too, the job goes back held until the hold ends, its attempt refunded, and nothing
-    is published."""
+    is published. Once the extractor answers, the job's next run extracts and publishes,
+    and that extraction ends the hold."""
     import httpx
 
     from server.knowledge.app import extractors
@@ -726,6 +727,7 @@ def test_an_extractor_that_cannot_be_reached_holds_the_job(
     def unreachable(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("unreachable", request=request)
 
+    reference = extractors.transport
     monkeypatch.setattr(extractors, "transport", httpx.MockTransport(unreachable))
     job_id = _ingest(world, _upload(world))
     assert _run(world, job_id) == "pending"
@@ -733,6 +735,12 @@ def test_an_extractor_that_cannot_be_reached_holds_the_job(
     assert job is not None and job["attempts"] == 0 and job["error_code"] == "dependency_hold"
     assert job["failure_class"] == "dependency" and job["next_attempt_at"] > _now()
     assert world.documents == [] and world.chunks == []
+    assert dependency_holds.held_shared() is not None
+
+    monkeypatch.setattr(extractors, "transport", reference)
+    assert _run(world, job_id) == "ready"
+    assert dependency_holds.held_shared() is None
+    assert dependency_holds.recovered_since(None) == {"extractor"}
 
 
 @pytest.mark.parametrize(
@@ -1071,15 +1079,14 @@ def test_a_transient_failure_retries_with_a_growing_delay_then_fails(
 def test_a_store_failure_whose_store_answers_its_check_is_charged_to_the_job(
     world: World, settings_override: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A store failure past which the store answers `SELECT 1` is the job's own (a
+    """A store failure past which the stores answer their check is the job's own (a
     statement only it sends fails): each attempt is spent, the last fails the job, and
     nothing holds the process."""
-    from server.knowledge.store import liveness
 
-    async def answers(**_: Any) -> bool:
+    async def answers() -> bool:
         return True
 
-    monkeypatch.setattr(liveness, "answers", answers)
+    monkeypatch.setattr(dependency_holds, "_stores_answer", answers)
     settings_override(knowledge_ingest_max_attempts=2)
     world.fail_document = PostgresUnavailableError("lock timeout")
     job_id = _ingest(world, _upload(world))

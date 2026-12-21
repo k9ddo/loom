@@ -86,8 +86,8 @@ from server.knowledge.app import (
 from server.knowledge.app import source_sync as sync
 from server.knowledge.app import sources as source_ops
 from server.knowledge.app.removal_audit import address_sha256
+from server.knowledge.domain import failures, slack_follow
 from server.knowledge.domain import slack as slack_domain
-from server.knowledge.domain import slack_follow
 from server.knowledge.domain.discussion import DiscussionItem, ItemMeta
 from server.knowledge.domain.legal_holds import HeldSet, source_names_of
 from server.knowledge.domain.removals import MECHANISM_OF_CAUSE
@@ -2633,7 +2633,7 @@ async def _write(
         raise
     except Exception as e:  # noqa: BLE001 — one item's write must not stop the others
         log.warning("slack write of %s failed: %s", address_sha256(uri), type(e).__name__)
-        return sync.wait(f, t.result, f"write_failed:{type(e).__name__}", type(e).__name__)
+        return sync.wait(f, t.result, failures.failed_reason("write_failed", e), type(e).__name__)
     if written:
         # The turn's later legs (a walk over the days leg 1 listed) see this copy.
         row = _row_of(f, uri, metadata)

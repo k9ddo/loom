@@ -36,7 +36,7 @@ from server.core.ch import sequential_reads
 from server.core.errors import ChecksRequiredError, ValidationError
 from server.knowledge.app import source_sync as sync
 from server.knowledge.app import sources as source_ops
-from server.knowledge.domain import access_list
+from server.knowledge.domain import access_list, failures
 from server.knowledge.domain.sources import KnowledgeSource, home, item_ids, json_object
 from server.knowledge.store import documents
 from server.knowledge.store import sources as store
@@ -177,7 +177,7 @@ async def _fetch_and_write(
         return sync.give_up(f, result, f"write_refused:{code}")
     except Exception as e:  # noqa: BLE001 — one document's write must not stop the others
         log.warning("knowledge_source_sync: writing %s failed: %s", f["id"], e)
-        return sync.wait(f, result, f"write_failed:{type(e).__name__}", type(e).__name__)
+        return sync.wait(f, result, failures.failed_reason("write_failed", e), type(e).__name__)
     return sync.counted(result, written)
 
 

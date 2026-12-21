@@ -36,7 +36,7 @@ import {
 } from "../lib/frontmatterDecisions";
 import { DATE_NOT_STORED, DOCUMENT_DATE, DOCUMENT_DATE_HINT, DOCUMENT_DATE_RANGE } from "../lib/documentWords";
 import { humanizeError, toastCommitted } from "../lib/errorWords";
-import { isPublicationPending } from "../lib/errors";
+import { ApiError, isPublicationPending } from "../lib/errors";
 import { holdErrorCopy, openHoldAction } from "../lib/legalHolds";
 import { NotAppliedError, notAppliedLine, requireApplied } from "../lib/notApplied";
 import {
@@ -723,7 +723,9 @@ export function AddDocumentDialog({
   };
 
   // A namespace admin's Retry of the failed job (`knowledge.ingest_retry`): run again from
-  // its stored upload and followed as the first run was. A refusal is said in the alert.
+  // its stored upload and followed as the first run was. A refusal is said in the alert; a
+  // 409 (cancelled, upload gone, a later write) would refuse a second Retry too, so it
+  // takes the job's row away.
   const retryJob = async () => {
     if (!failedJob || !file) return;
     const { id, uri, adds, guard } = failedJob;
@@ -753,6 +755,7 @@ export function AddDocumentDialog({
       if (await settled(status, uri, adds, guard, ctrl.signal, file.name)) return;
     } catch (e) {
       if (followFailed(e, ctrl.signal, uri, adds)) return;
+      if (e instanceof ApiError && e.code === "PRECONDITION_FAILED") setFailedJob(null);
       setError(humanizeError(e));
     }
     setBusy(null);

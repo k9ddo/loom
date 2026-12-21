@@ -11,8 +11,9 @@ no workers), so each job reaches its state the way production reaches it:
   held until the extractor answers);
 - missing access: an original no longer stored (`original_gone`);
 - with the reference extractor at LOOM_DOCUMENT_EXTRACTOR_URL, also missing access (the
-  extractor refuses the server's token, which holds the job like an outage), bad content (a TOML file it cannot parse) and a
-  partial SQL extraction published with allow_partial that lost its structure.
+  extractor refuses the server's token, which holds the job like an outage), bad content
+  (a TOML file it cannot parse) and a partial SQL extraction published with allow_partial
+  that lost its structure.
 
 The report keeps each apart with its `kind`, names each job's id, and writes nothing.
 """

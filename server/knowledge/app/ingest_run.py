@@ -119,6 +119,7 @@ from server.knowledge.app.extractors import (
     FormatUnavailable,
     SourceReadFailed,
     SourceSizeMismatch,
+    endpoint_for,
     extract,
 )
 from server.knowledge.domain import failures, hidden_text, media, source_fields, transcript_upload
@@ -651,7 +652,8 @@ async def _extract(job: dict[str, Any]) -> tuple[Artifact, int]:
     transcribe worker."""
     opts = json.loads(job["options"] or "{}")
     declared = str(opts.get("format") or "")
-    if read_format(job["filename"], job["content_type"], declared) in MEDIA_FORMATS:
+    fmt = read_format(job["filename"], job["content_type"], declared)
+    if fmt in MEDIA_FORMATS:
         raise JobFailed("unsupported_format", media.UNQUEUED_TEXT)
     data = await _original(job)
     # Options go to the extractor only when set: one that does not take an
@@ -669,6 +671,8 @@ async def _extract(job: dict[str, Any]) -> tuple[Artifact, int]:
         raise JobFailed(e.code, str(e)) from e
     except FormatUnavailable as e:  # the deployment's extractors, which retries do not change
         raise JobFailed("format_unavailable", str(e)) from e
+    # The service answered: off the services an extractors' hold waits on.
+    dependency_holds.extractor_answered(endpoint_for(fmt, job["content_type"]))
     return artifact, len(data)
 
 
@@ -1568,6 +1572,19 @@ async def _retry_or_fail(job: dict[str, Any], e: Exception) -> str:
     return "pending"
 
 
+async def _exhausted(job: dict[str, Any]) -> str:
+    """End a job whose earlier runs spent its attempts without ending it, with the class of
+    the last failure it recorded: a transcription held after its paid call kept that
+    attempt, and the outage stays a dependency's."""
+    return await _end(
+        job,
+        "failed",
+        "retries_exhausted",
+        "earlier runs stopped before they finished",
+        failure_class=str(job.get("failure_class") or "item"),
+    )
+
+
 async def _hold(
     job: dict[str, Any], e: Exception, hold: dependency_holds.Hold, *, refund: bool
 ) -> str:
@@ -1641,8 +1658,6 @@ async def _after_failure(job: dict[str, Any], e: Exception, *, refund: bool = Tr
         services = (e.url,) if isinstance(e, ExtractorUnavailable) else ()
         if dep is not None and await dependency_holds.down(dep, services=services):
             return await _hold(job, e, dependency_holds.hold(dep), refund=refund)
-        if dep is not None:
-            dependency_holds.answered(dep)
         return await _retry_or_fail(job, e)
     if isinstance(e, JobGone | LeaseLost):
         raise e
@@ -1661,9 +1676,7 @@ async def run(job: dict[str, Any], lease: Any) -> str:
     if media.in_transcribe_lane(job):
         return await _transcribe(job)
     if int(job["attempts"]) >= settings.knowledge_ingest_max_attempts:
-        return await _end(
-            job, "failed", "retries_exhausted", "earlier runs stopped before they finished"
-        )
+        return await _exhausted(job)
     job = await _save(
         job, state="processing", stage=ingestions.PARSE, attempts=int(job["attempts"]) + 1
     )
@@ -1933,10 +1946,7 @@ async def _transcribe_once(job: dict[str, Any]) -> tuple[str, str, str]:
     called = False  # whether the run sent its paid call
     try:
         if int(job["attempts"]) >= settings.knowledge_ingest_max_attempts:
-            ended = await _end(
-                job, "failed", "retries_exhausted", "earlier runs stopped before they finished"
-            )
-            return ended, "failed", backend
+            return await _exhausted(job), "failed", backend
         job = await _save(
             job,
             state="processing",

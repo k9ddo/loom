@@ -619,6 +619,18 @@ async def list_page(
     return Page(listed, bool(page.get("IsTruncated")), _store_time(page))
 
 
+async def answers() -> bool:
+    """The document bucket answers a one-key listing under the originals' root now; True
+    with no bucket configured, as there is none to wait for."""
+    if not settings.document_s3_bucket:
+        return True
+    try:
+        await list_page(settings.document_s3_bucket, root_prefix(), max_keys=1)
+    except ObjectStoreError:
+        return False
+    return True
+
+
 # A store that sends no `Date`: this host's clock, less the most two clocks can
 # differ while S3 signatures still pass (SigV4 refuses past 15 minutes), so an
 # object can only look younger than it is.

@@ -171,6 +171,7 @@ def _mirrored(fake: _Store, monkeypatch: pytest.MonkeyPatch) -> KnowledgeSource:
 
     monkeypatch.setattr(app.domain, "mirror_synced", lambda s: True)
     monkeypatch.setattr(mirrors, "live_mirror", live_mirror)
+    monkeypatch.setattr(source_sync, "store", fake)  # `mirror_state` reads it there
     return src
 
 

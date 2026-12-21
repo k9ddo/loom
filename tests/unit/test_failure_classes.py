@@ -3,6 +3,7 @@ not answer (`server.knowledge.domain.failures`)."""
 
 from __future__ import annotations
 
+import importlib
 import inspect
 from types import ModuleType
 
@@ -28,6 +29,10 @@ def _classes() -> dict[str, type[BaseException]]:
     }
 
 
+def _subclasses(cls: type[BaseException]) -> list[type[BaseException]]:
+    return [c for sub in cls.__subclasses__() for c in (sub, *_subclasses(sub))]
+
+
 def test_a_class_that_declares_its_dependency_is_read_the_same_from_a_stored_reason() -> None:
     """A sync item's wait keeps its failure's class name, so a class attribute and the
     map by name must agree, or a held item would be charged after a restart."""
@@ -40,6 +45,25 @@ def test_a_class_that_declares_its_dependency_is_read_the_same_from_a_stored_rea
     for name, dep in declared.items():
         assert failures.DEPENDENCY_BY_NAME.get(name) == dep, name
         assert failures.dependency_of_reason(f"write_failed:{name}") == dep
+
+
+def test_every_failure_class_is_read_back_from_its_reason_with_the_class_ingest_gives_it() -> None:
+    """Ingest classes a failure by its `failure_dependency`, inherited or its own; a sync
+    item by the reason its wait stores (`failed_reason`). Every subclass the server
+    defines (an `ObjectStoreError`, a `SwitchUnread`) reads back with the same class."""
+    # Every module a pass can raise from, so each subclass is loaded and walked.
+    for module in ("server.operations.registry", "server.workers.registry"):
+        importlib.import_module(module)
+    checked = 0
+    for root in _classes().values():
+        for cls in (root, *_subclasses(root)):
+            dep = inspect.getattr_static(cls, "failure_dependency", None)
+            if isinstance(dep, property):  # a status decides those
+                continue
+            reason = failures.failed_reason("write_failed", cls.__new__(cls))
+            assert failures.dependency_of_reason(reason) == dep, (cls, reason)
+            checked += 1
+    assert checked > len(_classes()), "no subclass was walked"
 
 
 def test_a_named_class_of_these_modules_names_the_same_dependency_itself() -> None:
@@ -65,6 +89,8 @@ def test_every_named_dependency_is_one_of_the_four() -> None:
         (extractors.ExtractorBusy("every slot is taken", 5.0), "extractor"),
         (extractors.FormatUnavailable("none declares it"), None),
         (errors.OverloadedError("the pool is full"), "store"),
+        # A refused key or an unknown model: a configuration, no outage to wait out.
+        (errors.ProviderRefusedError("refused", provider="p", model="m"), None),
         (errors.OverloadedError("claimed", reason="source_busy"), None),
         (_vendor.VendorError("no status"), "upstream"),
         (_vendor.VendorError("bad gateway", status=502), "upstream"),
@@ -87,6 +113,29 @@ def test_an_unknown_dependency_name_is_the_item_s_failure() -> None:
         failure_dependency = "the moon"
 
     assert failures.dependency_of(Odd()) is None
+
+
+def _object_store_error() -> BaseException:
+    from server.core.object_store import ObjectStoreError
+
+    return ObjectStoreError("object store write failed (ServiceUnavailable)", operation="write")
+
+
+@pytest.mark.parametrize(
+    ("exc", "reason"),
+    [
+        (ValueError("a defect"), "write_failed:ValueError"),
+        (errors.BackendTimeoutError("slow"), "write_failed:BackendTimeoutError"),
+        (_object_store_error(), "write_failed:BackendUnavailableError"),
+        (extractors.ExtractorBusy("busy", 5.0), "write_failed:ExtractorBusy"),
+        (extractors.FormatUnavailable("none declares it"), "write_failed:FormatUnavailable"),
+        (errors.OverloadedError("the pool is full"), "write_failed:OverloadedError"),
+    ],
+)
+def test_a_failure_s_reason_names_the_class_its_dependency_is_read_back_from(
+    exc: BaseException, reason: str
+) -> None:
+    assert failures.failed_reason("write_failed", exc) == reason
 
 
 @pytest.mark.parametrize(

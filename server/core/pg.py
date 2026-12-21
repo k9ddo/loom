@@ -1755,6 +1755,14 @@ async def fetchval(sql: str, *args: Any) -> Any:
     return row[0] if row else None
 
 
+async def answers() -> bool:
+    """Postgres answers a trivial query now."""
+    try:
+        return bool(await fetchval("SELECT 1") == 1)
+    except Exception:  # noqa: BLE001 — a probe that fails is its answer
+        return False
+
+
 # The skip scan: one probe of an index led by `org` per distinct org, each the next org past
 # the last, so it reads a row per org however many rows each holds.
 _SKIP_SCAN = """

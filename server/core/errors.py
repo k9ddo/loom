@@ -1817,7 +1817,6 @@ class ProviderRefusedError(LoomServerError):
 
     code = "PROVIDER_REFUSED"
     status_code = 503
-    failure_dependency = "embedder"  # a background pass holds on it, charging no item
 
 
 class RetryBudgetExhaustedError(ProviderUnavailableError):

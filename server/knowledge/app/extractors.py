@@ -385,19 +385,23 @@ async def configured_services(*, timeout_s: float) -> list[Service]:
     return list(await asyncio.gather(*(read(u, s) for u, s in _setting_names().items())))
 
 
-async def reachable(services: Collection[str] = ()) -> bool:
+async def answers(services: Collection[str] = ()) -> dict[str, bool]:
     """Whether each of `services` (every configured service when none is named) answers
-    its capabilities now, each read past the minute's cache: the check that confirms an
-    extractor outage before a background pass holds on it, asked of the services the
-    failures came from, so one route down never makes another's failures an outage."""
+    its capabilities now, by its URL, each read past the minute's cache: the check that
+    confirms an extractor outage before a background pass holds on it, asked of the
+    services the failures came from, so one route down never makes another's failures an
+    outage."""
     urls = sorted({u for u in services if u}) or list(_setting_names())
-    for url in urls:
+
+    async def answered(url: str) -> bool:
         _declared.pop(url, None)
-    try:
-        await asyncio.gather(*(capabilities(url) for url in urls))
-    except ExtractorUnavailable:
-        return False
-    return True
+        try:
+            await capabilities(url)
+        except ExtractorUnavailable:
+            return False
+        return True
+
+    return dict(zip(urls, await asyncio.gather(*map(answered, urls)), strict=True))
 
 
 @dataclass(frozen=True)

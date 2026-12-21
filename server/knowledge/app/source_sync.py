@@ -38,10 +38,11 @@ their revision at once, so later passes skip them without a fetch; one with no h
 link or a format no extractor declares costs no fetch and is counted again each pass. A
 file whose fetch, extraction or write fails in a way that may pass (a 5xx or a timeout
 on that file, its extractor call, the write) waits: the turn stays incomplete for
-`failures.GIVE_UP_PASSES` passes on the same revision, then the file is given up on. A given-up
-file is tried again when it changes, once after each completed full listing, and on a
-full sync request. What fails for every file stays the turn's: the token exchange, the
-listing, a 401, a rate limit, an extractor whose capabilities cannot be read.
+`failures.GIVE_UP_PASSES` passes on the same revision, then the file is given up on. A
+given-up file is tried again when it changes, once after each completed full listing,
+and on a full sync request. What fails for every file stays the turn's: the token
+exchange, the listing, a 401, a rate limit, an extractor whose capabilities cannot be
+read.
 
 The source and the address are read again before each write. A source removed or
 replaced during its turn stops the turn, which records nothing. A document another
@@ -81,12 +82,12 @@ namespace. A namespace whose own spend on this leg reached
 `knowledge_source_sync_cap_share` of its daily cost cap (read before each document; a
 cap that cannot be read counts as reached), an org whose model calls are switched off
 and a namespace whose calls are held are left for a later pass. A document whose
-extraction fails waits like a file: it is tried again for `failures.GIVE_UP_PASSES` passes on the
-same revision, then left until it is written again. Its model reads stop shortly before
-the pass's deadline (a try, nothing written; one that had a whole pass's read time is
-given up on at once). Each decision's writes run whole with their audit row, and the run
-stops writing before the next one once the pass is stopped or the source's lease is
-lost.
+extraction fails waits like a file: it is tried again for `failures.GIVE_UP_PASSES`
+passes on the same revision, then left until it is written again. Its model reads stop
+shortly before the pass's deadline (a try, nothing written; one that had a whole pass's
+read time is given up on at once). Each decision's writes run whole with their audit
+row, and the run stops writing before the next one once the pass is stopped or the
+source's lease is lost.
 
 `knowledge_source_sync_documents_per_pass` bounds the files fetched, documents
 retired and documents mined for namespace sources in one pass. Mirrored sources
@@ -727,6 +728,9 @@ async def run_sync(
     # An admin's delete request goes first, before the backlog of changed files and
     # before anything that reads the code registry.
     await _retire_removed_sources(run, result, org=org, namespace=namespace, only=only)
+    # Nothing a tenant does fails a retirement (it deletes Loom's own copies, with no
+    # credential), so it is judged against the orgs it retired for alone, held pass or not.
+    result.retiring.note("retirement", set())
     if found:
         # The repository tags come from the registry: refresh it once per pass, and
         # stop the pass (RegistryUnread) while it has never been read.
@@ -759,9 +763,6 @@ async def run_sync(
     result.sources = len(order) + len(mirrored)
     await _sync_order(order, len(asked), rest, run, result)
     orgs -= result.refused_orgs - set(result.turns.ran)  # see `PassResult.refused_orgs`
-    # Nothing a tenant does fails a retirement (it deletes Loom's own copies, with no
-    # credential), so it is judged against the orgs it retired for alone.
-    result.retiring.note("retirement", set())
     result.turns.note("sync", orgs)
     if (hold := dependency_holds.held_shared()) is not None:
         return _held(result, hold)
@@ -1339,19 +1340,19 @@ async def resolve_uncharged(src: KnowledgeSource, detail: dict[str, Any], turn: 
     for dep in sorted({u.dependency for u in uncharged}):
         services = {u.service for u in uncharged if u.dependency == dep}
         if not await dependency_holds.down(dep, src=src, services=services):
-            dependency_holds.answered(dep)
             for u in uncharged:
                 if u.dependency == dep:
                     _charge(u.f, turn, u.reason, u.error)
             continue
         hold = dependency_holds.hold(dep, _stored_hold(detail))
         turn.set_dependency_hold(hold.record())
-        log.log(
-            logging.WARNING if hold.backoff_s == failures.HOLD_FIRST_S else logging.INFO,
-            "knowledge_source_sync: %s unavailable; pass held until %s",
-            dep,
-            hold.until.isoformat(),
-        )
+        if dep == "upstream":  # a shared hold is logged once where it starts (`hold`)
+            log.log(
+                logging.WARNING if hold.backoff_s == failures.HOLD_FIRST_S else logging.INFO,
+                "knowledge_source_sync: %s: upstream unavailable; source held until %s",
+                _cursor_of(src),
+                hold.until.isoformat(),
+            )
 
 
 def _stored_hold(detail: dict[str, Any]) -> dependency_holds.Hold | None:
@@ -1791,8 +1792,8 @@ def start_waits(turn: TurnResult, detail: dict[str, Any]) -> None:
 
 def grant_retries(turn: TurnResult, keep: Callable[[str, str], bool]) -> int:
     """One more try for each file given up on its revision for which `keep(file_id,
-    reason)` holds: its passes become `failures.GIVE_UP_PASSES` - 1, so a failure gives it up again
-    at once. Answers how many."""
+    reason)` holds: its passes become `failures.GIVE_UP_PASSES` - 1, so a failure gives it
+    up again at once. Answers how many."""
     n = 0
     for file_id, entry in turn.waits.items():
         if _spent(entry) and keep(file_id, str(entry[2])):
@@ -2416,10 +2417,10 @@ async def _fetch_and_write(
 ) -> str:
     """Fetch, convert and write one file: `written`, `unchanged` (a reconversion whose
     text equals the stored copy), `skipped` (another writer took the address during the
-    fetch), `waiting` (a failure that may pass holds the turn for `failures.GIVE_UP_PASSES` passes),
-    `given_up` (a refusal gives the file up at once; for both the wait entry is kept, and
-    `start_waits` says when it is tried again) or `stop` (the turn's own failure: a rate
-    limit, a refused credential)."""
+    fetch), `waiting` (a failure that may pass holds the turn for
+    `failures.GIVE_UP_PASSES` passes), `given_up` (a refusal gives the file up at once;
+    for both the wait entry is kept, and `start_waits` says when it is tried again) or
+    `stop` (the turn's own failure: a rate limit, a refused credential)."""
     try:
         fetched = await _fetch(token, f, comments=kinds.option(src, "include_comments") is True)
     except gdrive.RateLimited:
@@ -2448,7 +2449,7 @@ async def _fetch_and_write(
     except Exception as e:  # noqa: BLE001 — one file's conversion must not stop the others
         if not mirror_synced(src):
             log.warning("knowledge_source_sync: reading %s failed: %s", f["id"], e)
-        return wait(f, turn, f"fetch_failed:{type(e).__name__}", type(e).__name__)
+        return wait(f, turn, failures.failed_reason("fetch_failed", e), type(e).__name__)
     await require_current(src)
     extra: dict[str, Any] = {"extraction_coverage": fetched.coverage} if fetched.coverage else {}
     # A reconversion of a stored copy that held pictures' bytes.
@@ -2506,7 +2507,7 @@ async def _fetch_and_write(
     except Exception as e:  # noqa: BLE001 — one file's write must not stop the others
         if not mirror_synced(src):
             log.warning("knowledge_source_sync: writing %s failed: %s", f["id"], e)
-        return wait(f, turn, f"write_failed:{type(e).__name__}", type(e).__name__)
+        return wait(f, turn, failures.failed_reason("write_failed", e), type(e).__name__)
     if written:
         turn.comments_cut += fetched.comments_cut
         turn.comments_unread += fetched.comments_unread
@@ -2629,8 +2630,8 @@ def wait(f: dict[str, Any], turn: TurnResult, reason: str, error: str, *, servic
 
 def _charge(f: dict[str, Any], turn: TurnResult, reason: str, error: str) -> str:
     """One more pass this file waited on its revision; unconverted once it waited
-    `failures.GIVE_UP_PASSES`, else the turn stays incomplete. `waiting`: the entry stays once
-    exhausted too, so a given-up file is tried again only when it changes or
+    `failures.GIVE_UP_PASSES`, else the turn stays incomplete. `waiting`: the entry stays
+    once exhausted too, so a given-up file is tried again only when it changes or
     `start_waits` grants a retry."""
     file_id, revision = str(f["id"]), str(f.get("modifiedTime") or "")
     entry = _waiting(turn, f)
@@ -3854,7 +3855,8 @@ def _give_up_mining(mined: _Mined, uri: str, revision: str, reason: str) -> None
 
 
 def _extract_failed(mined: _Mined, uri: str, revision: str, reason: str) -> None:
-    """One more failed try on the document's revision; given up after `failures.GIVE_UP_PASSES`."""
+    """One more failed try on the document's revision; given up after
+    `failures.GIVE_UP_PASSES`."""
     entry = mined.waits.get(uri)
     tries = int(entry[1]) + 1 if entry and entry[0] == revision else 1
     if tries >= failures.GIVE_UP_PASSES:

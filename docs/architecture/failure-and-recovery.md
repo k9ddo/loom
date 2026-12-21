@@ -282,20 +282,26 @@ did not answer. The class comes from the failure itself (`server/knowledge/domai
 a provider, store or extractor outage, or an upstream answer of `5xx` or none, is a
 dependency's. A dependency failure is confirmed before it is charged: the process asks
 the dependency once (the embedder with a probe, the extractor service the failure came
-from for its capabilities, the stores with `SELECT 1` and a short deadline, the upstream
-with the source's own probe and credential). A dependency that answers makes the failure
-the item's after all, as for a write that runs past its deadline on one large document,
-and it is charged as before; one that does not starts a hold, and no item is charged for
-it.
+from for its capabilities, the stores under a short deadline: ClickHouse, and Postgres
+when it is the authority, with `SELECT 1`, and the document bucket with a one-key listing;
+the upstream with the source's own probe and credential). A dependency that answers makes
+the failure the item's after all, as for a write that runs past its deadline on one large
+document, and it is charged as before; one that does not starts a hold, and no item is
+charged for it. An embedder probe refused for one org (its model calls switched off or
+held, its key refused) is that org's state, not an outage: the item is charged as before
+and nothing is held.
 
 - **The hold.** It lasts 30 seconds, doubles each time the dependency is found down after
   the last hold ended, and stops at 5 minutes; a failure confirmed while a hold runs
   keeps that hold, and a hold that ended more than 5 minutes before starts the backoff
   over. The embedder, extractor and store holds belong to the process
   (`server/knowledge/app/dependency_holds.py`), like the embedding worker's provider
-  hold: each process learns of an outage itself, so nothing replica-wide is kept. An
-  upstream hold belongs to the source and is stored in its sync state
-  (`sync.dependency_hold`).
+  hold: each process learns of an outage itself, so nothing replica-wide is kept. A hold
+  ends when its dependency answers again: at a check, in an ingest job it served, or, for
+  the embedder and the stores, in a sync item written. The extractors' hold waits on each
+  extractor service a check found down and ends once each has answered, since one
+  service's answer says nothing of another's outage. An upstream hold belongs to the
+  source and is stored in its sync state (`sync.dependency_hold`).
 - **An ingest job** that a hold stops goes back to `pending` with its attempt refunded,
   `error_code` `dependency_hold` and its next try at the hold's end, and the ingest worker
   takes no job while a hold lasts. A hold never fails a job.

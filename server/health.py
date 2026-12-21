@@ -590,7 +590,7 @@ async def _capacity_observation(
 async def _pg_ok() -> bool:
     from server.core import pg
 
-    return bool(await _bounded(pg.fetchval("SELECT 1"), 0) == 1)
+    return bool(await _bounded(pg.answers(), False))
 
 
 async def _postgres_block() -> dict[str, object]:

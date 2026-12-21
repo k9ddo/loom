@@ -14,19 +14,33 @@ sync state (`source_sync`), never in this registry.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import httpx
 
+from server import embedding
+from server.clients._http_errors import CredentialsRefused
+from server.core import object_store, pg
+from server.core.ch_errors import clickhouse_answers
 from server.core.datetimes import utc_now
+from server.embedding.outage import Outage
+from server.knowledge.app import extractors, source_probes
+from server.knowledge.app import sources as source_ops
 from server.knowledge.domain import failures
 from server.knowledge.domain.failures import Dependency
 from server.knowledge.domain.sources import KnowledgeSource
+from server.llm import customer
+
+log = logging.getLogger(__name__)
 
 # How long the stores have to answer the check that confirms their outage.
-_STORE_CHECK_S = 5.0  # not a setting: a trivial statement; past this the store is not serving
+_STORE_CHECK_S = 5.0  # not a setting: a trivial request; past this the store is not serving
+# An embedder probe refused for one org (its model calls switched off or held, its identity
+# unread, its key refused): the org's state, not an outage.
+_ORG_REFUSED: tuple[type[Exception], ...] = (*customer.HOLDS, CredentialsRefused)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +65,10 @@ class Hold:
 _LAST: dict[str, Hold] = {}
 # When each shared dependency last answered after a hold.
 _RECOVERED_AT: dict[str, datetime] = {}
+# The extractor services a hold of the extractors waits on: each confirmed down by a check
+# and not answered since. The hold ends once none is left, so one service's answer never
+# ends a hold another one's outage set.
+_EXTRACTORS_DOWN: set[str] = set()
 
 
 def hold(dep: Dependency, previous: Hold | None = None) -> Hold:
@@ -73,6 +91,13 @@ def hold(dep: Dependency, previous: Hold | None = None) -> Hold:
     )
     if dep in failures.SHARED:
         _LAST[dep] = held
+        # Once per hold this process starts, not per job or turn that confirms it.
+        log.log(
+            logging.WARNING if last is None else logging.INFO,
+            "knowledge passes: %s unavailable; held until %s",
+            dep,
+            held.until.isoformat(),
+        )
     return held
 
 
@@ -99,41 +124,72 @@ async def down(
     dep: Dependency, *, src: KnowledgeSource | None = None, services: Collection[str] = ()
 ) -> bool:
     """Whether `dep` does not answer now. The embedder: a probe of the deployment's
-    embedder goes unanswered (`Outage.probe`), or its key is refused, a configuration
-    held like an outage. An extractor: one of `services`, the extractor services the
-    failures came from (`ExtractorUnavailable.url`; every configured one when none is
-    named), does not answer its capabilities, read past their cache. A store: ClickHouse,
-    or Postgres when it is the authority, does not answer a trivial statement within
-    `_STORE_CHECK_S`, so a statement that fails on its own input (a write past its
-    deadline) is the item's. The upstream: the kind's probe of `src` with its stored
-    credential gets no answer (`_unanswered`); a source with no stored credential or no
-    probe of its kind is not confirmed down. A check of the embedder, an extractor or a
-    store that raises counts as down; an upstream probe that raises does not, so a probe
-    that cannot run never keeps a source's failures from being charged."""
+    embedder goes unanswered (`Outage.probe`). An extractor: one of `services`, the
+    extractor services the failures came from (`ExtractorUnavailable.url`; every configured
+    one when none is named), does not answer its capabilities, read past their cache. A
+    store: ClickHouse, Postgres when it is the authority, or the document bucket when one
+    is configured does not answer a trivial request within `_STORE_CHECK_S`, so a statement
+    that fails on its own input (a write past its deadline) is the item's. The upstream:
+    the kind's probe of `src` with its stored credential gets no answer (`_unanswered`); a
+    source with no stored credential or no probe of its kind is not confirmed down.
+
+    A check of the embedder, an extractor or a store that raises counts as down, except
+    an embedder probe refused for one org (`_ORG_REFUSED`): that is the org's state, not
+    an outage, so its item is charged as before and no other org's work is held. An
+    upstream probe that raises does not count as down, so a probe that cannot run never
+    keeps a source's failures from being charged. A dependency that answers ends its hold
+    (`answered`); the extractors' ends once no service it waits on is left
+    (`_EXTRACTORS_DOWN`)."""
     if dep == "upstream":
         return src is not None and await _upstream_down(src)
     try:
         if dep == "store":
-            from server.knowledge.store import liveness
-
             async with asyncio.timeout(_STORE_CHECK_S):
-                return not await liveness.answers()
-        if dep == "embedder":
-            from server.embedding import get_embedder
-            from server.embedding.outage import Outage
-
-            return not await Outage().probe(get_embedder())
-        from server.knowledge.app import extractors
-
-        return not await extractors.reachable(services)
+                is_down = not await _stores_answer()
+        elif dep == "embedder":
+            is_down = not await Outage().probe(embedding.get_embedder())
+        else:
+            is_down = await _extractor_down(services)
+    except _ORG_REFUSED:
+        return False
     except Exception:  # noqa: BLE001 — a check that cannot answer holds; it never charges an item
         return True
+    if not is_down and (dep != "extractor" or not _EXTRACTORS_DOWN):
+        answered(dep)
+    return is_down
+
+
+async def _extractor_down(services: Collection[str]) -> bool:
+    """Whether one of `services` does not answer; each one asked is noted down or off the
+    services the extractors' hold waits on."""
+    asked = await extractors.answers(services)
+    for url, ok in asked.items():
+        if ok:
+            _EXTRACTORS_DOWN.discard(url)
+        else:
+            _EXTRACTORS_DOWN.add(url)
+    return not all(asked.values())
+
+
+def extractor_answered(url: str) -> None:
+    """The extractor service at `url` served an extraction: off the services a hold of the
+    extractors waits on, which ends once none is left."""
+    _EXTRACTORS_DOWN.discard(url)
+    if not _EXTRACTORS_DOWN:
+        answered("extractor")
+
+
+async def _stores_answer() -> bool:
+    """Whether every store a knowledge write reaches answers: ClickHouse, Postgres when it
+    is the authority, and the document bucket when one is configured."""
+    return (
+        await clickhouse_answers()
+        and (not pg.enabled() or await pg.answers())
+        and await object_store.answers()
+    )
 
 
 async def _upstream_down(src: KnowledgeSource) -> bool:
-    from server.knowledge.app import source_probes
-    from server.knowledge.app import sources as source_ops
-
     try:
         credential = source_ops.credential_of(src, warn=False)
         if not credential or src.kind not in source_probes.PROBES:
@@ -165,3 +221,4 @@ def _unanswered(cause: BaseException | None) -> bool:
 def _reset_for_tests() -> None:
     _LAST.clear()
     _RECOVERED_AT.clear()
+    _EXTRACTORS_DOWN.clear()

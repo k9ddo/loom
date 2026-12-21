@@ -3558,15 +3558,12 @@ async def _requeued(
     namespace source, the state under the mirror for a mirrored one (`detail` holding
     only its request)."""
     if domain.mirror_synced(src):
+        from server.knowledge.app import source_sync  # it imports this module
         from server.knowledge.app.mirrors import live_mirror  # it imports this module
 
         mirror = await live_mirror(src.org, src.namespace)
-        own = (
-            await store.read_states(src.org, mirror, {src.source_id: src.source_id}, maps=True)
-            if mirror
-            else {}
-        )
-        detail = domain.json_object(own.get(src.source_id, {}).get("detail", ""))
+        own = await source_sync.mirror_state(src, mirror) if mirror else {}
+        detail = domain.json_object(own.get("detail", ""))
     waits = detail.get("file_waits")
     counts = failures.failed_counts(waits if isinstance(waits, dict) else {})
     return {c: counts[c] for c in retry}

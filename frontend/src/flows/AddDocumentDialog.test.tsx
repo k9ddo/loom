@@ -344,6 +344,43 @@ describe("AddDocumentDialog", () => {
     useStore.setState({ myNamespaces: null });
   });
 
+  // Fails when a Retry the server refused for good is offered again.
+  it("takes Retry away once the server refuses it for a reason a second try keeps", async () => {
+    useStore.setState({
+      whoami: { authenticated: true, subject: "a@example.com", org: "o", roles: ["USER"] },
+      myNamespaces: [
+        {
+          namespace: "n",
+          role: "admin",
+          status: "active",
+          visibility: "private",
+          description: "",
+          joined_at: null,
+          is_new: false,
+        },
+      ],
+    });
+    vi.mocked(knowledgeIngestStatus).mockResolvedValue(
+      status("failed", { error_code: "retries_exhausted", error_message: "the extractor failed" }),
+    );
+    vi.mocked(retryIngestion).mockRejectedValue(
+      new ApiError({
+        status: 409,
+        code: "PRECONDITION_FAILED",
+        message: "the uploaded original is no longer stored; upload the file again with knowledge.ingest",
+        detail: { reason: "original_gone" },
+      }),
+    );
+    const { dialog } = mount();
+    await waitFor(() => expect(knowledgeFormats).toHaveBeenCalled());
+    const user = await pick("spec.pdf");
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+    await user.click(within(await within(dialog).findByRole("alert")).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("The uploaded file has expired:"));
+    expect(within(dialog).queryByRole("button", { name: "Retry" })).toBeNull();
+    useStore.setState({ myNamespaces: null });
+  });
+
   it("a refused document keeps the form and shows the suite and the hash", async () => {
     const sha = "51".repeat(32);
     const message = `'docs/refunds.md' is held by required regression suite 'finance' (revision 3, failed).`;

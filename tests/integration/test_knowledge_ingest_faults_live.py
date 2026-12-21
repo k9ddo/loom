@@ -74,7 +74,8 @@ async def _work(org: str, ns: str, ingestion_id: str) -> str | None:
 
 
 def _inject(fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from server.core.errors import BackendUnavailableError
+    from server.core import object_store
+    from server.core.errors import ProviderUnavailableError
     from server.core.object_store import ObjectStoreError
     from server.knowledge.app import extractors
     from server.knowledge.store import blobs
@@ -108,13 +109,19 @@ def _inject(fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
         async def bucket_fails(*a: Any, **k: Any) -> bytes:
             raise ObjectStoreError("get failed: ServiceUnavailable", operation="read")
 
+        async def bucket_unanswered() -> bool:
+            return False
+
         monkeypatch.setattr(blobs, "read", bucket_fails)
+        # The bucket is down, not this read: its check goes unanswered too.
+        monkeypatch.setattr(object_store, "answers", bucket_unanswered)
     elif fault == "embedder down":
         from server.embedding import get_embedder
 
         async def down(texts: list[str]) -> list[list[float]]:
-            raise BackendUnavailableError("provider down", operation="embed")
+            raise ProviderUnavailableError("no answer", provider="fake", model="fake")
 
+        # The probe that confirms the outage goes unanswered too.
         monkeypatch.setattr(get_embedder(), "embed_many", down)
     elif fault == "document row refused after the chunks":
 
@@ -127,13 +134,12 @@ def _inject(fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # A fault whose dependency does not answer its check holds the job (`dependency_hold`,
-# still pending, its attempt refunded) instead of failing it; the stores answer theirs here,
-# so a fault that names a store is the job's.
+# still pending, its attempt refunded) instead of failing it.
 FAULTS = [
     ("extractor down", "dependency_hold"),
     ("block under a missing parent", "invalid_artifact"),
-    ("bucket fails the original's read", "retries_exhausted"),
-    ("embedder down", "retries_exhausted"),
+    ("bucket fails the original's read", "dependency_hold"),
+    ("embedder down", "dependency_hold"),
     ("document row refused after the chunks", "internal"),
 ]
 
