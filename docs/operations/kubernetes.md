@@ -790,7 +790,9 @@ all but one through a drain. ClickHouse-only, the second pod is a standby with w
 Under the Postgres authority every workers pod also runs the code workers that read the git
 mirrors over the code entries it owns and keeps only their mirrors, so those workers scale
 with the pods: `max(2, ceil(entries / 250))`
-([entry shards](code-index-operations.md#entry-shards)).
+([entry shards](code-index-operations.md#entry-shards)). Each of those pods also runs
+document source sync turns, up to `knowledge_source_sync_concurrency` at once, so sync
+throughput scales with the pods too; size `workers.resources` for them.
 
 The StatefulSet replaces its pods one at a time, highest ordinal first, and stops each old
 pod before it starts the replacement, so a claim is never attached on two nodes. With

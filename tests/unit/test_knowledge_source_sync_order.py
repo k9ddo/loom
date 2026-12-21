@@ -11,7 +11,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
+import functools
+import inspect
 import json
+import time
 from collections import Counter
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -21,8 +25,11 @@ from typing import Any
 import pytest
 
 from server.code.app.index import repo_registry, shards
+from server.code.app.index.pass_budget import PassBudget
 from server.core import leases
+from server.core.election_fence import Term
 from server.knowledge.app import dependency_holds, source_sync
+from server.knowledge.app.in_flight import InFlight
 from server.knowledge.domain.sources import CUT_DOCUMENTS, KnowledgeSource
 from server.settings import Settings, settings
 from server.workers import leader, pass_context
@@ -60,16 +67,21 @@ def _turns(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return ran
 
 
+def _leading(monkeypatch: pytest.MonkeyPatch, leads: bool) -> None:
+    """This process holds a fresh deployment lease, or none."""
+    monkeypatch.setattr(leader, "leading_term", lambda: Term(1) if leads else None)
+
+
 def _on_a_workers_pod(monkeypatch: pytest.MonkeyPatch, *, leads: bool = False) -> None:
     monkeypatch.setattr(leader, "runs_shards", lambda: True)
-    monkeypatch.setattr(leader, "leads_deployment", lambda: leads)
+    _leading(monkeypatch, leads)
 
 
 def _as_pods(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each pass runs on the pod `_POD` names, none holding the deployment lease."""
     monkeypatch.setattr(shards, "host", lambda: _POD.get()[0])
     monkeypatch.setattr(leader, "runs_shards", lambda: _POD.get()[1])
-    monkeypatch.setattr(leader, "leads_deployment", lambda: False)
+    _leading(monkeypatch, False)
     monkeypatch.setattr(source_sync, "_rank", _RANK)
 
 
@@ -79,13 +91,16 @@ async def _pass_on(pod: str, *, sharded: bool = True) -> source_sync.PassResult:
 
 
 class _TurnLeases:
-    """Each source's turn lease, taken without waiting: LeaseBusy while a turn holds it."""
+    """Each source's turn lease, taken without waiting: LeaseBusy while a turn holds it, as
+    the take a turn makes answers (`test_a_turn_takes_its_source_s_turn_lease_without_waiting`)."""
 
     def __init__(self) -> None:
         self.held: set[str] = set()
+        self.taken: list[tuple[str, dict[str, Any]]] = []
 
     @contextlib.asynccontextmanager
-    async def lease(self, name: str, **_: Any) -> AsyncIterator[Any]:
+    async def lease(self, name: str, **options: Any) -> AsyncIterator[Any]:
+        self.taken.append((name, options))
         if name in self.held:
             raise leases.LeaseBusy(name)
         self.held.add(name)
@@ -183,12 +198,52 @@ def test_a_workers_pod_leaves_a_source_turned_within_half_the_interval(
     monkeypatch.setattr(settings, "knowledge_source_sync_interval_seconds", 900)
     stored = {"state_value": "", "detail": json.dumps({"last_synced_at": _ago(ago), **extra})}
     world.states["decks"] = dict(stored)
+    turn_leases = _TurnLeases()
+    monkeypatch.setattr(leases, "cluster_lease", turn_leases.lease)
+    idle: list[bool] = []
+    monkeypatch.setattr(pass_context, "mark_idle", lambda: idle.append(True))
     ran = _turns(monkeypatch)
     result = asyncio.run(source_sync.run_sync())
     assert ran == (["decks"] if turned else [])
+    # A pass that left its only source to the pod that turned it is not idle: the next pass
+    # comes after the interval, not the idle interval.
+    assert idle == []
     if not turned:
-        # Left alone: no state written and no failure counted.
-        assert world.states["decks"] == stored and result.failed == 0
+        # Left at the pass's start: no lease taken, no state written, no failure counted.
+        assert turn_leases.taken == [] and world.states["decks"] == stored
+        assert result.failed == 0 and result.left_to_others == {f"{ORG}/{NS}/decks"}
+
+
+def test_a_turn_leaves_a_source_its_fresh_read_finds_turned_since_the_pass_began(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass read no turn of the source at its start; another pod's turn ended since."""
+    _on_a_workers_pod(monkeypatch)
+    stored = {"state_value": "", "detail": json.dumps({"last_synced_at": _ago(5)})}
+    world.states["decks"] = dict(stored)
+
+    async def _at_start(found: list[KnowledgeSource], **_: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(source_sync, "_states", _at_start)
+    ran = _turns(monkeypatch)
+    result = asyncio.run(source_sync.run_sync())
+    assert ran == [] and world.states["decks"] == stored
+    assert result.failed == 0 and result.left_to_others == {f"{ORG}/{NS}/decks"}
+
+
+def test_a_source_left_at_the_cursor_keeps_the_rotation_s_place(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The previous pass stopped at bbb, which another pod turned since: this pass goes on
+    after it, not from the top of its ranking."""
+    _on_a_workers_pod(monkeypatch)
+    world.sources = [_source(name) for name in ("aaa", "bbb", "ccc", "ddd")]
+    world.states["bbb"] = {"state_value": "", "detail": json.dumps({"last_synced_at": _ago(5)})}
+    monkeypatch.setattr(pass_context, "resume_cursor", lambda: f"{ORG}/{NS}/bbb")
+    ran = _turns(monkeypatch)
+    asyncio.run(source_sync.run_sync())
+    assert ran == ["ccc", "ddd", "aaa"]
 
 
 def test_one_process_turns_a_source_whatever_its_last_turn(
@@ -224,6 +279,55 @@ def test_a_shared_hold_a_turn_sets_starts_no_more_turns(
     assert result.held is not None and result.held["dependency"] == "embedder"
 
 
+@pytest.mark.parametrize("stopped", [False, True], ids=["error", "stop"])
+def test_a_turn_that_raises_starts_no_other_and_its_error_reaches_the_pass(
+    monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    monkeypatch.setattr(settings, "knowledge_source_sync_concurrency", 3)
+    order = [_source(f"src{i}") for i in range(5)]
+    started: list[str] = []
+    finished: list[str] = []
+
+    async def _sync_one(src: KnowledgeSource, run: Any, result: Any, **_: Any) -> None:
+        started.append(src.name)
+        if src.name == "src0":
+            raise RuntimeError("boom")
+        await asyncio.sleep(0)
+        if stopped and src.name == "src1":
+            raise pass_context.PassStopped()  # a stop outranks the error
+        for _ in range(3):
+            await asyncio.sleep(0)
+        finished.append(src.name)
+
+    monkeypatch.setattr(source_sync, "_sync_one", _sync_one)
+    cursors: list[str] = []
+    monkeypatch.setattr(pass_context, "set_cursor", cursors.append)
+    start = time.monotonic()
+    run = source_sync.Pass(budget=PassBudget(start, start + 60.0), left=500)
+    with pytest.raises(pass_context.PassStopped if stopped else RuntimeError):
+        asyncio.run(source_sync._sync_order(order, order, run, source_sync.PassResult()))
+    # The turns in flight finish; none starts after the error, and the next pass resumes at
+    # the first source that did not start.
+    assert started == ["src0", "src1", "src2"]
+    assert finished == (["src2"] if stopped else ["src1", "src2"])
+    assert cursors[-1] == f"{ORG}/{NS}/src3"
+
+
+def test_a_turn_takes_its_source_s_turn_lease_without_waiting(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every build's turn takes this name with no wait, so a lease another process holds
+    raises LeaseBusy at once: the contract `_TurnLeases` stands for."""
+    turn_leases = _TurnLeases()
+    monkeypatch.setattr(leases, "cluster_lease", turn_leases.lease)
+    _turns(monkeypatch)
+    asyncio.run(source_sync.run_sync())
+    [(name, options)] = turn_leases.taken
+    assert name == source_sync.turn_lease_name(ORG, NS, "decks")
+    no_wait = inspect.signature(leases.take).parameters["wait_s"].default
+    assert options.get("wait_s", no_wait) == 0
+
+
 def test_the_mining_leg_reads_only_the_sources_this_process_turned(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -243,15 +347,20 @@ def test_the_mining_leg_reads_only_the_sources_this_process_turned(
 
 
 @pytest.mark.parametrize(
-    ("sharded", "leads", "whole"),
+    ("sharded", "leads", "deployment_wide"),
     [(True, False, False), (True, True, True), (False, False, True), (False, True, True)],
     ids=["pod", "lease-holder", "leader-mode", "leader-mode-holding"],
 )
 def test_only_the_lease_holder_retires_and_syncs_the_mirrored_sources(
-    world: _World, monkeypatch: pytest.MonkeyPatch, sharded: bool, leads: bool, whole: bool
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+    sharded: bool,
+    leads: bool,
+    deployment_wide: bool,
 ) -> None:
+    """`leads`: the process holds a fresh deployment lease (`leader.leading_term`)."""
     monkeypatch.setattr(leader, "runs_shards", lambda: sharded)
-    monkeypatch.setattr(leader, "leads_deployment", lambda: leads)
+    _leading(monkeypatch, leads)
     world.sources = [_source("decks"), _source("mirror")]
     monkeypatch.setattr(source_sync, "_mirrored", lambda s: s.name == "mirror")
 
@@ -276,8 +385,50 @@ def test_only_the_lease_holder_retires_and_syncs_the_mirrored_sources(
     monkeypatch.setattr(repo_registry, "refresh_db_repos", _refresh)
     ran = _turns(monkeypatch)
     result = asyncio.run(source_sync.run_sync())
-    assert legs == (["retire", "registry", "mirrored:mirror"] if whole else ["registry"])
-    assert ran == ["decks"] and result.sources == (2 if whole else 1)
+    assert legs == (["retire", "registry", "mirrored:mirror"] if deployment_wide else ["registry"])
+    assert ran == ["decks"] and result.sources == (2 if deployment_wide else 1)
+
+
+def test_a_lease_holder_whose_lease_went_stale_retires_no_further_source(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fresh = [True]
+    monkeypatch.setattr(leader, "runs_shards", lambda: True)
+    monkeypatch.setattr(leader, "leading_term", lambda: Term(1) if fresh[0] else None)
+    world.sources = [
+        dataclasses.replace(_source(name), active=False, pending_delete=True)
+        for name in ("aaa", "bbb")
+    ]
+    retired: list[str] = []
+
+    async def _retire_all(src: KnowledgeSource, run: Any, result: Any) -> None:
+        retired.append(src.name)
+        fresh[0] = False  # its renewals lapse during the first retirement
+
+    monkeypatch.setattr(source_sync, "_retire_all", _retire_all)
+    asyncio.run(source_sync.run_sync())
+    assert retired == ["aaa"]
+
+
+def test_a_lease_holder_whose_lease_went_stale_starts_no_further_mirrored_turn(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fresh = [True]
+    monkeypatch.setattr(leader, "runs_shards", lambda: True)
+    monkeypatch.setattr(leader, "leading_term", lambda: Term(1) if fresh[0] else None)
+    started: list[str] = []
+
+    async def _sync_one(src: KnowledgeSource, run: Any, result: Any, **_: Any) -> None:
+        started.append(src.name)
+        fresh[0] = False
+
+    monkeypatch.setattr(source_sync, "_sync_one", _sync_one)
+    order = [_source("aaa"), _source("bbb")]
+    start = time.monotonic()
+    run = source_sync.Pass(budget=PassBudget(start, start + 60.0), left=500)
+    starts = functools.partial(source_sync._start_mirrored, order, run, source_sync.PassResult())
+    asyncio.run(InFlight(2).run(starts))
+    assert started == ["aaa"]
 
 
 def test_two_pods_turn_eight_sources_at_once_and_each_source_once(

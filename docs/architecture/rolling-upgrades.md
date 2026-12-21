@@ -12945,16 +12945,21 @@ in ClickHouse as before.
      the sync interval, unless a sync was asked for or that turn ended
      `dependency_hold`. Under ClickHouse-only N runs the sync on the leader alone, as N-1
      does. The retirements of removed sources and the mirrored sources run only in the
-     process that holds the deployment lease (or where the sync is not sharded), so N
-     pods that do not lead run neither beside an N-1 leader. N reads
+     process that holds a fresh deployment lease (or where the sync is not sharded), so
+     N pods that do not lead run neither beside an N-1 leader. N reads
      `knowledge_source_sync_documents_per_turn` and N-1
      `knowledge_source_sync_documents_per_pass`, each its own name alone, and each logs
      the other as unknown, so a deployment that changed the bound sets both names until
      every replica runs N. N adds `changes_from` and `first_full_at` to a source's sync
      state, times N-1 keeps as they are and does not read. No gate holds the rollout.
-     `tests/unit/test_knowledge_source_sync_order.py` checks that a leader-mode pass and
-     a workers pod never turn one source at once and that two pods turn each source
-     once; the mixed-version gate does not check this rule.
+     `tests/unit/test_knowledge_source_sync_order.py` checks that a turn takes
+     `turn_lease_name` without waiting, and, over a lease that raises `LeaseBusy` while
+     another holder has it, that a leader-mode pass and a workers pod never turn one
+     source at once and that two pods turn each source once.
+     `tests/integration/test_lease_rows_pg.py` holds the Postgres lease to that contract:
+     a take refused by a live row raises `LeaseBusy` naming its holder, and two processes
+     contending for one name hold it one after the other. The mixed-version gate does
+     not check this rule.
 
 ## What checks them
 

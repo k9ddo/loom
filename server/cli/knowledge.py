@@ -43,9 +43,9 @@ def register_knowledge_cli(sub: Any) -> None:
         "documents and retire those a full listing no longer has, then mine each document "
         "written since it was last mined for decisions (model calls, within "
         "LOOM_KNOWLEDGE_SOURCE_SYNC_CAP_SHARE of the namespace's cost cap), each source's turn "
-        "bounded like a worker pass's by LOOM_KNOWLEDGE_SOURCE_SYNC_DOCUMENTS_PER_TURN; run it "
-        "again to go on. Leaves a manual knowledge_source_sync row in loom.worker_status. Exits "
-        "1 when a source's turn or a document's extraction failed.",
+        "bounded, as in a worker pass, by LOOM_KNOWLEDGE_SOURCE_SYNC_DOCUMENTS_PER_TURN; run "
+        "it again to go on. Leaves a manual knowledge_source_sync row in loom.worker_status. "
+        "Exits 1 when a source's turn or a document's extraction failed.",
     )
     p_sync.add_argument("--org", required=True, help="The org of the namespace the sources live in")
     p_sync.add_argument("--namespace", required=True, help="The namespace the sources live in")

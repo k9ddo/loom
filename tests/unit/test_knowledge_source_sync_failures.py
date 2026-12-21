@@ -20,12 +20,15 @@ from typing import Any
 import pytest
 
 from server.code.app.index.pass_budget import PassBudget
+from server.core import leases
 from server.knowledge.app import source_sync
 from server.knowledge.domain.sources import KnowledgeSource
+from server.settings import settings
 from server.workers import pass_context
 from tests.unit.test_knowledge_source_sync import FOLDER, NS, ORG, _detail, _source, _World
 from tests.unit.test_knowledge_source_sync import world as world  # the fixture
 from tests.unit.test_knowledge_source_sync_mirror import _mirrored
+from tests.unit.test_knowledge_source_sync_order import _POD, _as_pods, _TurnLeases
 
 
 def _sources(world: _World, *names: str) -> None:
@@ -352,8 +355,6 @@ def test_a_source_another_copy_holds_is_not_counted(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only the sources whose turn ran count: one another copy syncs is neither."""
-    from server.core import leases
-
     _sources(world, "a", "b", "c")
     _turns(monkeypatch, {"a"})
     held = leases.cluster_lease
@@ -370,6 +371,39 @@ def test_a_source_another_copy_holds_is_not_counted(
     _, ctx = asyncio.run(_supervised())
 
     assert ctx.failures == _noted("sync", "failed")
+
+
+def test_every_turn_failing_on_two_workers_pods_notes_a_failure_on_each(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two workers pods split eight orgs' sources, four turns each at once, and every turn
+    fails: each pod judges the orgs of the turns it ran, not those of the sources it left
+    to the other pod, so the outage reaches both pods' streaks."""
+    _as_pods(monkeypatch)
+    monkeypatch.setattr(settings, "knowledge_source_sync_concurrency", 4)
+    world.sources = [dataclasses.replace(_source(f"s{i}"), org=f"o{i}") for i in range(8)]
+    monkeypatch.setattr(leases, "cluster_lease", _TurnLeases().lease)
+
+    async def _on(pod: str) -> tuple[source_sync.PassResult, pass_context.PassContext]:
+        _POD.set((pod, True))  # this task's own context
+        return await _supervised()
+
+    async def _both() -> list[tuple[source_sync.PassResult, pass_context.PassContext]]:
+        everyone = asyncio.Barrier(8)  # every turn ends once all eight run
+
+        async def turn(src: KnowledgeSource, state: Any, run: Any) -> source_sync.TurnResult:
+            async with asyncio.timeout(5):
+                await everyone.wait()
+            out = source_sync.TurnResult()
+            out.fail("failed", "ConnectionError")
+            return out
+
+        monkeypatch.setattr(source_sync, "_turn_of", lambda src: turn)
+        return list(await asyncio.gather(_on("pod-a"), _on("pod-b")))
+
+    for result, ctx in asyncio.run(_both()):
+        assert result.failed == 4 and len(result.left_to_others) == 4
+        assert ctx.failures == _noted("sync", "failed", "4 of 4")
 
 
 def test_mirrored_failures_count_toward_the_pass_with_their_one_code(

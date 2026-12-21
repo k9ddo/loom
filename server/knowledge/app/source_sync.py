@@ -9,18 +9,20 @@ a mirrored folder source and an owner's worker copy have their own turn module
 state keeps.
 
 A pass reads the active sources and drops those whose namespace is inactive. The
-retirements of removed sources and the mirrored sources are deployment-wide: they run on
-the workers pod that holds the deployment's lease, and in every process where the sync is
-not sharded (`leader.runs_shards`). The mirrored sources go first, starting work during
-the first quarter of the pass under their own document bound (`_sync_mirrored`), up to
-`knowledge_source_worker_turn_concurrency` worker copy turns at once and each native one
-alone; the namespace sources then have the rest of the pass. Each workers pod (the leader
-alone without Postgres) runs up to `knowledge_source_sync_concurrency` namespace source
-turns at once: those a namespace's admin asked to sync (`sync_now`) first, then the
-sources it ranks highest (`_rank`), from where its previous pass stopped. Each turn takes
-its source's lease without waiting, so no source runs two turns at once, and on a workers
-pod a source turned within half the sync interval is left to the pod that turned it
-(`NotDue`).
+retirements of removed sources and the mirrored sources are deployment-wide
+(`_deployment_wide`): they run on the workers pod that holds a fresh deployment lease,
+and in every process where the sync is not sharded (`leader.runs_shards`). The mirrored
+sources go first, starting work during the first quarter of the pass under their own
+document bound (`_sync_mirrored`), up to `knowledge_source_worker_turn_concurrency`
+worker copy turns at once and each native one alone; the namespace sources then have the
+rest of the pass. Each workers pod (the leader alone without Postgres) runs up to
+`knowledge_source_sync_concurrency` namespace source turns at once: those a namespace's
+admin asked to sync (`sync_now`) first, then the sources it ranks highest (`_rank`), from
+where its previous pass stopped. Each turn takes its source's lease without waiting, so
+no source runs two turns at once, and on a workers pod a source turned within half the
+sync interval is left to the pod that turned it: the pass leaves it out of its order
+(`_turned_lately`, on the states it read at its start), and a turn whose fresh read finds
+it so starts nothing (`NotDue`).
 
 A turn lists the source's files: every file on its first turn, when asked (`full`) and
 once `knowledge_source_sync_full_interval_seconds` have passed since the last full
@@ -659,6 +661,10 @@ class PassResult:
     # An org whose every turn was left out counts only in a leg that ran for it (mining
     # the documents it stored before, say).
     refused_orgs: set[str] = field(default_factory=set)
+    # Sources this process left to another copy: one held the source's turn lease, or, on a
+    # workers pod, turned it within half the sync interval (`_turned_lately`). Each counts
+    # neither way: the sync leg serves its org only through another source (`run_sync`).
+    left_to_others: set[str] = field(default_factory=set)
     # The pass bound stopped the pass before every source, or every file of one, was
     # handled; `cut_reason` is which of its two bounds did first (CUT_DOCUMENTS or
     # CUT_TIME). Set by `cut_on` alone.
@@ -731,9 +737,7 @@ async def run_sync(
     leg reads only the sources whose turn ran on this process."""
     result = PassResult()
     run = Pass(budget=_budget(), left=int(settings.knowledge_source_sync_documents_per_turn))
-    # Retirements and the mirrored leg are deployment-wide: one pod runs them, the one that
-    # holds the deployment lease, and every process where the sync is not sharded.
-    whole = not leader.runs_shards() or leader.leads_deployment()
+    deployment_wide = _deployment_wide()
     found = await store.all_active_sources()
     # A source of an org that is not active on this cell waits; a shut cell gate takes
     # none. Retirements below delete, and run either way.
@@ -743,7 +747,7 @@ async def run_sync(
         found = [s for s in found if (s.org, s.namespace) == (org, namespace)]
     if only:
         found = [s for s in found if s.name == only]
-    if whole:
+    if deployment_wide:
         # An admin's delete request goes first, before the backlog of changed files and
         # before anything that reads the code registry.
         await _retire_removed_sources(run, result, org=org, namespace=namespace, only=only)
@@ -753,9 +757,8 @@ async def run_sync(
         # (RegistryUnread) while it has never been read.
         await repo_registry.refresh_db_repos()
         require_registry_read()
-    usable = [s for s in await _usable(found) if whole or not _mirrored(s)]
-    # The orgs the pass serves: the sync and mining notes count against them.
-    orgs = {s.org for s in usable}
+    usable = [s for s in await _usable(found) if deployment_wide or not _mirrored(s)]
+    serving = usable  # the sources whose orgs the sync note counts against
     if full:
         for src in usable:
             await source_ops.request_full_sync(src)
@@ -776,23 +779,45 @@ async def run_sync(
         key=lambda s: _requested(states, s),
     )
     rest = sorted((s for s in usable if not _requested(states, s)), key=_rank, reverse=True)
-    order = asked + rotate_to(rest, pass_context.resume_cursor(), key=_cursor_of)
+    # On a workers pod, a source another copy turned lately is left before its leases are
+    # taken; `_turn_start` judges the rest again on the state it reads fresh. The rotation
+    # runs over the whole ranking, so the cursor keeps its place.
+    lately = {_cursor_of(s) for s in rest if _turned_lately(_detail_of(states, s))}
+    result.left_to_others |= lately
+    rotated = rotate_to(rest, pass_context.resume_cursor(), key=_cursor_of)
+    order = asked + [s for s in rotated if _cursor_of(s) not in lately]
     result.sources = len(order) + len(mirrored)
     turned = await _sync_order(order, rest, run, result)
-    orgs -= result.refused_orgs - set(result.turns.ran)  # see `PassResult.refused_orgs`
+    # Orgs whose every turn was left out of the tally (`PassResult.refused_orgs`).
+    left_out = result.refused_orgs - set(result.turns.ran)
     # Nothing a tenant does fails a retirement (it deletes Loom's own copies, with no
     # credential), so it is judged against the orgs it retired for alone.
     result.retiring.note("retirement", set())
-    result.turns.note("sync", orgs)
+    # The sync serves the orgs with a source the pass did not leave to another copy, those
+    # the bound left for the next pass included; the mining, which reads only the sources
+    # this process turned (another pod mines its own), those sources' orgs.
+    synced = {s.org for s in serving if _cursor_of(s) not in result.left_to_others}
+    result.turns.note("sync", synced - left_out)
     if (hold := dependency_holds.held_shared()) is not None:
         return _held(result, hold)
-    # Only what this process turned: another pod mines the sources it turned.
     await _extract_pending(turned, run, result)
-    result.mining.note("mining", orgs, unit="documents", least=_LEAST_TRIES)
-    # A source an upstream hold kept out turns again at the next pass, not the idle one.
-    if not order and not mirrored and not result.retired and not held_back:
+    result.mining.note(
+        "mining", {s.org for s in turned} - left_out, unit="documents", least=_LEAST_TRIES
+    )
+    # A source an upstream hold kept out turns again at the next pass, not the idle one, and
+    # so does one another copy turned lately.
+    if not order and not mirrored and not result.retired and not held_back and not lately:
         pass_context.mark_idle()
     return result
+
+
+def _deployment_wide() -> bool:
+    """Whether this process runs the pass's deployment-wide legs, the retirements of
+    removed sources and the mirrored sources: every process where the sync is not sharded,
+    and among the workers pods the holder of a fresh deployment lease (`leading_term`). A
+    holder whose renewals lapsed, which another pod may have replaced, starts none; the
+    legs ask again before each source."""
+    return not leader.runs_shards() or leader.leading_term() is not None
 
 
 def _held(result: PassResult, hold: dependency_holds.Hold) -> PassResult:
@@ -809,7 +834,7 @@ def _upstream_held(states: dict[str, dict[str, str]], src: KnowledgeSource, now:
     """Whether the source's last turn held its upstream past `now` and no sync was asked
     for since the hold began: a person's request ends an upstream hold. The hold is never
     longer than `failures.HOLD_MAX_S`, so the source turns again within a pass or two."""
-    detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
+    detail = _detail_of(states, src)
     held = detail.get("dependency_hold")
     if not isinstance(held, dict) or held.get("dependency") != "upstream":
         return False
@@ -937,14 +962,15 @@ async def _start_mirrored(
     order: list[KnowledgeSource], run: Pass, result: PassResult, turns: InFlight
 ) -> None:
     """Start each mirrored turn in order. Once the phase is out of time, stopped, a turn
-    raised or a shared dependency is held, none starts; those in flight finish before the
-    phase ends."""
+    raised, a shared dependency is held or the deployment lease went stale
+    (`_deployment_wide`), none starts; those in flight finish before the phase ends."""
 
     def stopped() -> bool:
         return (
             turns.error is not None
             or run.budget.exhausted()  # which checks for a stop
             or dependency_holds.held_shared() is not None
+            or not _deployment_wide()  # the deployment lease went stale
         )
 
     for src in order:
@@ -987,9 +1013,13 @@ async def _states(found: list[KnowledgeSource], *, maps: bool = False) -> dict[s
     return {source_key(*key): state for key, state in states.items()}
 
 
+def _detail_of(states: dict[str, dict[str, str]], src: KnowledgeSource) -> dict[str, Any]:
+    """The source's sync detail in the states the pass read at its start (`_states`)."""
+    return json_object(states.get(_cursor_of(src), {}).get("detail", ""))
+
+
 def _requested(states: dict[str, dict[str, str]], src: KnowledgeSource) -> str:
-    detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
-    return str(detail.get("requested_at") or "")
+    return str(_detail_of(states, src).get("requested_at") or "")
 
 
 def _turn_operation(worker: str) -> str:
@@ -1214,12 +1244,14 @@ async def _sync_turn(
                 outcome.error_code = turn.status if _turn_failed(src, turn) else ""
     except leases.LeaseBusy:
         log.info("knowledge_source_sync: %s is being synced by another copy", _cursor_of(src))
+        result.left_to_others.add(_cursor_of(src))
         return None
     except SourceGone:
         log.info("knowledge_source_sync: %s was removed before its turn", _cursor_of(src))
         return None
     except NotDue:
         log.debug("knowledge_source_sync: %s was turned within the interval", _cursor_of(src))
+        result.left_to_others.add(_cursor_of(src))
         return None
     except NoPromptTurn:
         raise  # the request worker's to read: its marker waits, or is no longer pending
@@ -1682,7 +1714,13 @@ def newest_first[T: Mapping[str, Any]](items: Iterable[T]) -> list[T]:
     """Listed items by `modifiedTime`, newest first, ties in listing order. A turn cut at
     its document bound has written the newest, and its next turn, which lists again,
     starts at the newest it did not write: an item edited meanwhile moves to the front."""
-    return sorted(items, key=lambda f: str(f.get("modifiedTime") or ""), reverse=True)
+    return sorted(items, key=listed_revision, reverse=True)
+
+
+def listed_revision(item: Mapping[str, Any]) -> str:
+    """A listed item's revision time (`modifiedTime`), '' when it has none: the order of
+    `newest_first`."""
+    return str(item.get("modifiedTime") or "")
 
 
 def vendor_failure(turn: TurnResult, e: gdrive.VendorError) -> None:
@@ -3318,6 +3356,8 @@ async def _retire_removed_sources(
         if bound := run.cut_by():
             result.cut_on(bound)
             return
+        if not _deployment_wide():
+            return  # the deployment lease went stale: its next holder retires the rest
         try:
             async with _source_turn(src):
                 await _retire_all(src, run, result)
@@ -3939,6 +3979,7 @@ __all__ = [
     "give_up",
     "hold_for_checks",
     "index_with_room",
+    "listed_revision",
     "mirror_state",
     "newest_first",
     "open_listing",

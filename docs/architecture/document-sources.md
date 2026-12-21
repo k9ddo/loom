@@ -102,16 +102,20 @@ process ranks them, by the rendezvous hash of its host name and the source id
 (`shards.rank`), from where its last pass stopped. Each pod ranks the sources its own
 way, so pods rarely reach for the same source, and a turn takes its source's turn lease
 without waiting: a source another process holds is skipped, so no source runs two turns
-at once. On a workers pod a turn reads its source's state under the sources lease and
-leaves a source whose last turn ended within half the sync interval to the process that
-ran it, unless a sync was asked for or that turn ended `dependency_hold`; so with several
-pods each source turns between half an interval and an interval apart. One process
-alone, and `loom knowledge sync`, turn a source whatever its last turn. The retirements
-of removed sources and the mirrored sources run only where the pass is deployment-wide:
-on the pod that holds the deployment's lease, and in every process where the sync is not
-sharded. A process mines only the sources it turned. Turns of one namespace that start
-together queue on its sources lease at their start and at their state write, and wait up
-to 30 seconds for it.
+at once. On a workers pod a source whose last turn ended within half the sync interval is
+left to the process that ran it, unless a sync was asked for or that turn ended
+`dependency_hold`: the pass leaves it out of its order, by the states it read at its
+start, and a turn checks again on the state it reads under the sources lease. So with
+several pods each source turns between half an interval and an interval apart, and a pod
+takes no lease for a source another pod just turned. One process alone, and
+`loom knowledge sync`, turn a source whatever its last turn. The retirements of removed
+sources and the mirrored sources run only where the pass is deployment-wide: on the pod
+that holds a fresh deployment lease, asked again before each source, and in every
+process where the sync is not sharded. A process mines only the sources it turned, and
+judges its sync leg without the sources it left to another process
+([source failures](../features/knowledge.md#source-failures-and-the-workers-health)).
+Turns of one namespace that start together queue on its sources lease at their start and
+at their state write, and wait up to 30 seconds for it.
 
 Each turn has its own document budget, `LOOM_KNOWLEDGE_SOURCE_SYNC_DOCUMENTS_PER_TURN`
 (500 by default): the files it fetches and writes and the documents it retires, an
