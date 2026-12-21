@@ -15,10 +15,10 @@ stored (settings that refuse with no override at all judge none: each is taken a
 field takes it). Another LIVE field a validator settles from an override (a Vertex
 provider routes the assistant's model) is applied with it, stores nothing, and goes back
 with it. A listing, the audit and a refusal show a URL's text after its `//` as `***` at
-least up to its last `@` (`settings_display`). A check judges the values in force in the process
-that runs it: a `loom settings set` from a CLI started with another environment than the
-servers' is judged against the CLI's, and each server judges the stored set again when it
-adopts it.
+least up to its last `@` (`settings_display`). A check judges the values in force in the
+process that runs it: a `loom settings set` from a CLI started with another environment
+than the servers' is judged against the CLI's, and each server judges the stored set
+again when it adopts it.
 """
 
 from __future__ import annotations

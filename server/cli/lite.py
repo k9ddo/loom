@@ -816,8 +816,10 @@ def _preset_refused(data: Path, target: Path) -> bool:
 
 def _preset_edit(data: Path, path: Path, *, rewritten: bool) -> tuple[str, str, list[str]]:
     """The text of the settings file at `path` ('' while it is missing), that text with
-    the preset's lines set, and the keys whose lines the preset replaces. Raises what a
-    read that fails raises."""
+    the preset's lines set, and the keys whose lines the preset replaces. The data
+    directory must be private, and with `rewritten`, as the file is to be replaced, the
+    directory it is written in too: one that is not ends the start (SystemExit).
+    Otherwise raises what a read that fails raises."""
     # The file can hold keys. The settings check copies its text into the data directory,
     # and on Windows a rewrite takes the access list of the directory it is written in,
     # which a symlink can put outside the data directory: each is checked before the read.
@@ -904,11 +906,11 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
 def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | None:
     """Write the local-LLM preset into the directory's settings file: on `--local-llm
     ollama`, over any LLM the file or a provider key chooses, refused while Lite's
-    environment chooses another provider; on LOOM_LOCAL_MODELS=ollama (which the SDK's
-    `local_llm` sets at each start it makes) or the person's yes, only on the first
-    start of a new directory with no LLM chosen, so a repeated start keeps the file's
-    edits and the model it names. `off` never asks. Whether the file changed; None once
-    a refusal is said."""
+    environment chooses another provider; on LOOM_LOCAL_MODELS=ollama (which
+    `loom.lite.start(local_llm=...)` sets at each start it makes) or the person's yes, only
+    on the first start of a new directory with no LLM chosen, so a repeated start keeps the
+    file's edits and the model it names. `off` never asks. Whether the file changed; None
+    once a refusal is said."""
     flag = args.local_llm
     choice = flag or os.environ.get("LOOM_LOCAL_MODELS") or ""
     if choice not in ("", *local_llm_preset.CHOICES):
