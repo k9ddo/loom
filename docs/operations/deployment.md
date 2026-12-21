@@ -1115,38 +1115,40 @@ the square of the input.
   of 30 tokens took 0.6 to 1.1 s and one of 96 tokens 1.0 to 1.5 s (2.0 s at 2 threads,
   and 2.1 s at 1 thread with a core to itself, as long as with no text beside it), where
   one of 255 tokens took up to 3.4 s.
-- **What the cut leaves out.** A longer query searches by its head, without the dates a
-  search appends to a query that names some. So does a search with HyDE on
-  (`hyde: true`, the `quality` recipe, some searches of a `deep` budget), which embeds its
-  query, a hypothetical answer of up to 128 tokens and then those dates.
-- **Searches at once.** At 1 thread a query takes most of the 2.5 s and queries take
-  turns on their thread, so a second query at the same moment, a slower host, or cores
-  the other processes hold may need a higher `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`. One
-  search can itself make several: `memory.search` embeds its query with the dates it
-  names, a respelled identifier or a HyDE passage where other legs embed it bare, and
-  embeds its sub-queries and the entities it boosts. At any thread count a process runs
-  these queries one at a time on that thread, whichever search sends them, and a try's
-  wait for it counts in the try's bound, so searches that arrive together on one process
-  queue there: to serve several at once, run more processes on more CPUs
-  (`LOOM_WEB_WORKERS` divides the container's CPUs between its processes) or more
-  replicas. A retry after the bound takes the vector of the inference its cancelled try
-  queued, which the org's requests share, or the request alone under
-  [private work](../architecture/live-broker.md#private-work): it waits for the queries
-  ahead of that inference and for the inference itself, not for a second one behind it,
-  and a query whose callers have all been gone for one bound when its turn comes does
-  not run. In the chart's default (`workers.enabled: false`) the web pod that leads the
-  workers runs the workers child beside its server processes, each process with its own
-  session on the pod's CPUs, so a search's query shares the CPUs with the child's
-  document inferences. On 4 Arm CPUs, with one server process and the workers child each
-  embedding a long text in windows of 90% of the input limit with `local:qwen3-0.6b` (4
-  threads each, so 8 ONNX threads on the 4 CPUs), a search sent one at a time took 3.3
-  to 4.95 s at a bound of 4 s, and none of 30 failed. At the 2.5 s bound up to 4 of 30
-  failed, each after 5.1 to 5.16 s, and the slowest answer took 5.35 s. Sent one a
-  second, each queued behind the ones before it on the query thread: up to 29 of 30
-  failed at 2.5 s, the slowest after about 5.2 s, and up to 28 of 30 at 4 s and at 5 s.
-  To keep that pod's searches within the bound, set `workers.enabled` to move the
-  workers to pods of their own, give the web pods more CPUs, or, where searches arrive
-  one at a time, raise `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`.
+- **What the cut leaves out.** With `local:qwen3-0.6b`, a longer query searches by its
+  head, without the dates a search appends to a query that names some. So does a search
+  with HyDE on (`hyde: true`, the `quality` recipe, some searches of a `deep` budget),
+  which embeds its query, a hypothetical answer of up to 128 tokens and then those
+  dates. `local:arctic-m-v2` cuts such a query at its 512-token input limit instead.
+- **Searches at once.** With `local:qwen3-0.6b`, at 1 thread a query takes most of the
+  2.5 s and queries take turns on their thread, so a second query at the same moment, a
+  slower host, or cores the other processes hold may need a higher
+  `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`. One search can itself make several:
+  `memory.search` embeds its query with the dates it names, a respelled identifier or a
+  HyDE passage where other legs embed it bare, and embeds its sub-queries and the
+  entities it boosts. At any thread count a process runs these queries one at a time on
+  that thread, whichever search sends them, and a try's wait for it counts in the try's
+  bound, so searches that arrive together on one process queue there: to serve several
+  at once, run more processes on more CPUs (`LOOM_WEB_WORKERS` divides the container's
+  CPUs between its processes) or more replicas. A retry after the bound takes the vector
+  of the inference its cancelled try queued, which the org's requests share, or the
+  request alone under [private work](../architecture/live-broker.md#private-work): it
+  waits for the queries ahead of that inference and for the inference itself, not for a
+  second one behind it, and a query whose callers have all been gone for one bound when
+  its turn comes does not run. In the chart's default (`workers.enabled: false`) the web
+  pod that leads the workers runs the workers child beside its server processes, each
+  process with its own session on the pod's CPUs, so a search's query shares the CPUs
+  with the child's document inferences. On 4 Arm CPUs, with one server process and the
+  workers child each embedding a long text in windows of 90% of the input limit with
+  `local:qwen3-0.6b` (4 threads each, so 8 ONNX threads on the 4 CPUs), a search sent
+  one at a time took 3.3 to 4.95 s at a bound of 4 s, and none of 30 failed. At the
+  2.5 s bound up to 4 of 30 failed, each after 5.1 to 5.16 s, and the slowest answer
+  took 5.35 s. Sent one a second, each queued behind the ones before it on the query
+  thread: up to 29 of 30 failed at 2.5 s, the slowest after about 5.2 s, and up to 28 of
+  30 at 4 s and at 5 s. To keep that pod's searches within the bound, set
+  `workers.enabled` to move the workers to pods of their own, give the web pods more
+  CPUs, or, where searches arrive one at a time, raise
+  `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`.
 - **Legs that cut a search's query.** With `local:qwen3-0.6b`, every leg that embeds a
   search's query cuts it to the query lane, inside that bound or not: `memory.search` and
   `knowledge.search`, the memory, knowledge, conversations and profile sections of
