@@ -103,20 +103,17 @@ async def achat(
             return False  # the Messages API stops at the cap; it sends no starved 400
 
         def read(data: dict[str, Any]) -> _Reply:
-            text = "".join(
-                b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text"
-            )
+            blocks = data.get("content") or []
             u = data.get("usage") or {}
-            starved = _anthropic._thinking_starved(data)
             return _Reply(
-                text=text,
+                text="".join(b.get("text", "") for b in blocks if b.get("type") == "text"),
                 usage={
                     "prompt_tokens": int(u.get("input_tokens") or 0),
                     "completion_tokens": int(u.get("output_tokens") or 0),
                 },
                 hidden=_anthropic._thinking_tokens(data),
-                starved=starved,
-                reasoned=any(b.get("type") == "thinking" for b in data.get("content") or []),
+                starved=_anthropic._thinking_starved(data),
+                reasoned=any(b.get("type") == "thinking" for b in blocks),
             )
 
         def cap_field(sent: dict[str, Any]) -> str | None:

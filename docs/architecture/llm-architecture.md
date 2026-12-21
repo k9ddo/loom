@@ -532,17 +532,17 @@ traits once per model per process:
   the cap with no visible text is re-sent once at the caller's cap plus that ceiling,
   within the model's learned output limit, whatever reserve the cut request carried, so
   no request asks for more; a cut request that already carried that much is not re-sent,
-  and so a re-send cut again, or a retry of a failed re-send cut again, ends the call. A 400 that refuses a field or an
-  effort, or names the model's output limit, rebuilds the request at a first send's cap,
-  the caller's cap plus the learned reserve, without the re-send's room, also when it
-  answers a re-send, so a cut reply to it is re-sent under the same rule. When a cut
-  reply reports no reasoning tokens but showed reasoning (a block it opened with
-  `<think>`, a `reasoning` or `reasoning_content` field, a Responses reasoning item,
-  thinking blocks), it raises the reserve to 2,048 tokens, at most the ceiling, when the
-  reserve is lower, whatever cap the reply was cut at, a re-send's included: with no
-  count the cut says the cap ran out, not what the model needs, and the re-send gives
-  that call its room. A reply cut with nothing to show, such as a run of whitespace, is
-  re-sent but teaches nothing;
+  and so a re-send cut again, or a retry of a failed re-send cut again, ends the call. A
+  400 that refuses a field or an effort, or names the model's output limit, rebuilds the
+  request at a first send's cap, the caller's cap plus the learned reserve, without the
+  re-send's room, also when it answers a re-send, so a cut reply to it is re-sent under
+  the same rule. When a cut reply reports no reasoning tokens but showed reasoning (a
+  block it opened with `<think>`, a `reasoning` or `reasoning_content` field, a Responses
+  reasoning item, thinking blocks), it raises the reserve to 2,048 tokens, at most the
+  ceiling, when the reserve is lower, whatever cap the reply was cut at, a re-send's
+  included: with no count the cut says the cap ran out, not what the model needs, and the
+  re-send gives that call its room. A reply cut with nothing to show, such as a run of
+  whitespace, is re-sent but teaches nothing;
 - a 400 that says the cap ran out before the reply finished reports no count either, and
   is read as a cut reply that showed reasoning: it raises the reserve to 2,048 tokens, at
   most the ceiling, when the reserve is lower, and the request is re-sent at the caller's
