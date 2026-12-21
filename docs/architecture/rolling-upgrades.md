@@ -12985,6 +12985,7 @@ in ClickHouse as before.
 
 575. **An embedder without its key refuses to start** (no migration; `PROVIDER_REFUSED`
 
+
 582. **An embedder without its key refuses to start** (no migration; `PROVIDER_REFUSED`
      gains a cause): N's server and workers stop at boot when the served embedder's
      provider needs a key the process lacks (`openai` without `OPENAI_API_KEY` and no
@@ -12992,16 +12993,17 @@ in ClickHouse as before.
      and when a `local` model has no `fastembed`, unless the gateway check refuses the
      saved configuration, whose hold stops model work on N as on N-1. Where the
      environment's embedder cannot embed, N's server refuses before it enrolls as a
-     provider participant (`boot.require_embedder_before_enrolling`) when no saved model
-     configuration is committed, a reset to the environment's is, or the committed saved
-     configuration's embedder cannot embed either, opened from its envelope, so a refused
-     boot leaves no participant row. A saved configuration whose embedder cannot embed
-     (another model without its key, the key saved empty, or a `local` model without
-     `fastembed`) beside an environment embedder that can, one committed after that
-     check, and, where that check could not read the configurations (a failure other
-     than a missing table or database), one whose embedder cannot embed, are refused
-     once they load, after enrolling, and the row such a boot leaves blocks the next
-     model change until it is retired
+     provider participant (`boot.require_embedder_before_enrolling`) when it reads the
+     saved configurations and none is committed, a reset to the environment's is, or the
+     committed saved configuration's embedder cannot embed either, opened from its
+     envelope, so a refused boot leaves no participant row. A saved configuration whose
+     embedder cannot embed (another model without its key, the key saved empty, or a
+     `local` model without `fastembed`) beside an environment embedder that can, one
+     committed after that check, and, where that check could not read the configurations
+     (a failure other than a missing table or database), a served embedder that cannot
+     embed, the environment's or a saved configuration's, are refused once they load,
+     after enrolling, and the row such a boot leaves blocks the next model change until
+     it is retired
      ([where a stopped participant can be retired](provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
      A call that reaches such an embedder at runtime answers 503 `PROVIDER_REFUSED`
      (`EmbedderKeyMissing`). N-1 serves the fake n-gram embedder for the missing key
