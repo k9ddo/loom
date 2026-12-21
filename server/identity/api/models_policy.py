@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
 class PolicySetInput(BaseModel):
@@ -84,7 +84,7 @@ class PolicySetOutput(BaseModel):
     change: list[str] = []
 
 
-class PolicyListInput(ReplyChars):
+class PolicyListInput(ReplyResume):
     org: str
     namespace: str
     # False leaves out rules with `enabled` false; deleted rules never appear.
@@ -116,7 +116,7 @@ class PolicyDeleteOutput(BaseModel):
     widening: bool = False
 
 
-class PolicyCheckInput(ReplyChars):
+class PolicyCheckInput(ReplyResume):
     """A hypothetical call: what would the rules decide right now?"""
 
     org: str
@@ -163,7 +163,7 @@ class PolicyCheckOutput(BaseModel):
     latency_ms: int
 
 
-class PolicyDecisionsInput(ReplyChars):
+class PolicyDecisionsInput(ReplyResume):
     org: str
     namespace: str
     # Only decisions with this verdict; None returns both.

@@ -70,10 +70,10 @@ from server.memory.domain.fact_scope import FactScope, wire_of
 from server.memory.domain.trust import VerificationState
 from server.memory.domain.use_guidance import UseGuidance
 from server.operations.base import MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class MemoryForFileInput(ReplyChars):
+class MemoryForFileInput(ReplyResume):
     org: str
     namespace: str
     # The file's path from the repository's root ("src/Storages/MergeTreeData.cpp"); a

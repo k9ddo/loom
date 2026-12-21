@@ -17,7 +17,7 @@ from server.core.content_tag import CONTENT
 from server.memory.api.models_common import IdentityName
 from server.memory.domain.fact_scope import ServeLine
 from server.memory.domain.use_guidance import UseGuidance
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
 class ProcedureAddInput(BaseModel):
@@ -56,7 +56,7 @@ class ProcedureAddOutput(BaseModel):
     version: int
 
 
-class ProcedureMatchInput(ReplyChars):
+class ProcedureMatchInput(ReplyResume):
     org: str
     namespace: str
     agent: str = "*"  # default fan-out — procedures from any agent in scope
@@ -165,7 +165,7 @@ class ProcedureMatchOutput(BaseModel):
     score: float = 0.0
 
 
-class ProcedureListInput(ReplyChars):
+class ProcedureListInput(ReplyResume):
     org: str
     namespace: str
     agent: str = "*"
@@ -409,7 +409,7 @@ class ProcedureForkOutput(BaseModel):
     forked_from: Annotated[dict[str, Any], CONTENT] = Field(default_factory=dict)
 
 
-class ProcedureLocateInput(ReplyChars):
+class ProcedureLocateInput(ReplyResume):
     org: str
     namespace: str
     agent: str = "*"

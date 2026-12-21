@@ -32,7 +32,7 @@ from server.memory.domain.rerank_names import RerankName
 from server.memory.domain.search_types import ChunkRef
 from server.memory.domain.use_guidance import UseGuidance
 from server.operations.base import MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyChars, ReplyResume
 
 # ============================================================
 # memory.search
@@ -1014,6 +1014,10 @@ class MemorySearchOutput(BaseModel):
 
     # The settled input this search ran (None for a parked page); private, never on the wire.
     _settled_input: MemorySearchInput | None = None
+    # A parked page's (reviewed_only, date window, tag filter) as the page holds them
+    # (`search_pages.PageFilters`; None for a search): a reply budget's cut of the page
+    # parks its dropped rows under them. Private, never on the wire.
+    _page_filters: tuple[bool, list[str | None] | None, list[Any] | None] | None = None
     # The hits `reader_block` was rendered from, in its order; private, never on the wire.
     _reader_rows: tuple[_MemorySearchHit, ...] = ()
     # The served hits in rank order, with the rows of `kinds_first` ahead on the first page;
@@ -1221,7 +1225,7 @@ class MemorySearchOutput(BaseModel):
 # lands typed records; free-text rows are silently excluded (JSONExtract → 0).
 
 
-class MemoryAggregateInput(_Identity, ReplyChars):
+class MemoryAggregateInput(_Identity, ReplyResume):
     """Templated SQL aggregation over typed records in loom.memory.
 
     A high row is never counted, grouped or matched: its value is readable by key only.
@@ -1262,7 +1266,7 @@ class MemoryAggregateOutput(BaseModel):
 # ============================================================
 
 
-class MemorySearchTraceInput(MemorySearchFields, ReplyChars):
+class MemorySearchTraceInput(MemorySearchFields, ReplyResume):
     """Same shape as memory.search, less `coverage`; returns the vector leg's
     per-candidate scoring breakdown (no fusion, assembly or reranker).
     Why a served row ranked where it did: memory.search with explain=true."""
@@ -1314,7 +1318,7 @@ class MemorySearchTraceOutput(BaseModel):
 # ============================================================
 
 
-class SearchTraceLogInput(ReplyChars):
+class SearchTraceLogInput(ReplyResume):
     """Read loom.search_trace_log for a namespace (requires the telemetry
     flag). Optional agent / run_id filters; time window in hours."""
 

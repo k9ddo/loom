@@ -11,14 +11,14 @@ from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from server.code.api.models_common import _CodeIdentity, _LessonsOut, _ResultLessons
 from server.code.api.models_search import QUERY_MAX_CHARS
 from server.core.content_tag import CONTENT
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 # ============================================================
 # code.context_pack / code.map
 # ============================================================
 
 
-class CodeContextPackInput(_CodeIdentity, _ResultLessons, ReplyChars):
+class CodeContextPackInput(_CodeIdentity, _ResultLessons, ReplyResume):
     # Indexed merged PR -> precomputed pack; 0 -> orientation map; unknown PR
     # -> explicit abstention. ge=0 because a negative number would reach
     # ClickHouse as a UInt32 bind and surface as a 500.
@@ -63,7 +63,7 @@ class CodeContextPackOutput(_LessonsOut):
     _paths: list[str] = PrivateAttr(default_factory=list)
 
 
-class CodeMapInput(_CodeIdentity, ReplyChars):
+class CodeMapInput(_CodeIdentity, ReplyResume):
     # Estimated-token cap on map entries; 0 (default) is unlimited.
     token_budget: int = Field(default=0, ge=0)
     # Only modules and hubs under this repo-relative prefix; '' = the whole repository.
@@ -87,7 +87,7 @@ class CodeMapOutput(BaseModel):
 # ============================================================
 
 
-class CodeContextPacksInput(_CodeIdentity, ReplyChars):
+class CodeContextPacksInput(_CodeIdentity, ReplyResume):
     # At most this many packs per page, newest first (1..200).
     limit: int = Field(default=50, ge=1, le=200)
     # Packs to skip before the page starts.

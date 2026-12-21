@@ -22,7 +22,7 @@ from server.knowledge.domain.schema_checks import (
     State,
     TargetKind,
 )
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
 class SchemaCheckObject(BaseModel):
@@ -181,7 +181,7 @@ class SchemaCheckSetOutput(BaseModel):
     item: SchemaCheckItem | None = None
 
 
-class SchemaCheckGetInput(ReplyChars):
+class SchemaCheckGetInput(ReplyResume):
     """The schema check attached to a shared memory or a document, with its state."""
 
     org: str
@@ -236,7 +236,7 @@ class SchemaCheckRunOutput(BaseModel):
     result: SchemaCheckResult
 
 
-class SchemaCheckListInput(ReplyChars):
+class SchemaCheckListInput(ReplyResume):
     """Every schema check attached in the namespace, ordered by target, each with its
     state. The list is whole: a namespace holds at most 500 checks."""
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
 from server.insights.domain.objectives import BurnState, ObjectiveName
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyChars, ReplyResume
 
 
 class OpsHealthInput(BaseModel):
@@ -224,7 +224,7 @@ class OpsCapabilitiesOutput(BaseModel):
 # ============================================================
 
 
-class OpsIncidentsInput(ReplyChars):
+class OpsIncidentsInput(ReplyResume):
     """Whether Loom is degraded now, from its checks, providers, workers and calls.
 
     It lists failing readiness checks, providers and workers, the share of the org's

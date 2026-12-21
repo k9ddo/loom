@@ -20,10 +20,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class MentorBriefInput(ReplyChars):
+class MentorBriefInput(ReplyResume):
     """One agent's usage profile and the store's hints. `agent` defaults
     to the caller's; `window_seconds` bounds the ledger read (7 days)."""
 
@@ -161,7 +161,7 @@ class MentorBriefOutput(BaseModel):
     healthy: bool = True
 
 
-class MentorGuideInput(ReplyChars):
+class MentorGuideInput(ReplyResume):
     """The agent guide this server ships; the same for every caller."""
 
     org: str = ""

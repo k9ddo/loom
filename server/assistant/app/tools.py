@@ -55,11 +55,14 @@ _INPUTS = frozenset(
 )
 # What a cut result's `cut.next` names so the model can read on: accepted as it is sent on
 # an op whose input declares it, and never offered to the model. `reply_chars` is always
-# the host's bound (`Tools.call`); `page` reads the hits a cut search reply left out, and
-# `cursor` the rows after those a cut `knowledge.list` reply kept.
-_CONTINUED = frozenset({"reply_chars", "reply_offset", "reply_set", "page", "cursor"})
+# the host's bound (`Tools.call`); `page` reads the hits a cut search reply left out,
+# `cursor` the rows after those a cut `knowledge.list` reply kept, and the `reply_*`
+# position the rest of any other cut reply.
+_CONTINUED = frozenset(
+    {"reply_chars", "reply_offset", "reply_item_offset", "reply_set", "page", "cursor"}
+)
 # The inputs of a search that read a later page of its hits.
-_PAGES = ("page", "cursor")
+_PAGES = ("page", "cursor", "reply_offset", "reply_item_offset")
 
 
 def set_app(app: Any) -> None:

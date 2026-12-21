@@ -162,3 +162,22 @@ def test_the_library_method_table_keeps_its_head_and_lists_sorted_names() -> Non
     assert names == sorted(set(names)) and {"append", "split", "items"} <= set(names)
     assert all(gen._METHOD_RE.match(n) for n in names)
     ast.parse(out)
+
+
+def test_every_op_continued_by_its_position_has_its_continuation_checked() -> None:
+    """Fails when an op whose cut reply continues by `reply_offset` leaves the field out
+    of the generators' table, so an SDK that follows `next` to a server a release behind
+    returns the first page again as the second, or when an op that continues by a hook of
+    its own gets the field."""
+    from scripts.codegen.common import applied_fields
+    from server.operations.registry import ALL_OPERATIONS
+    from server.operations.reply_shape import ReplyResume
+
+    table = applied_fields()
+    assert table["knowledge.outline"]["reply_offset"] == ""
+    assert table["memory.history"]["reply_offset"] == ""
+    hooked = [op for op in ALL_OPERATIONS if op.reply_shape and callable(op.reply_shape.resume)]
+    assert {"knowledge.list", "context.fetch"} <= {op.name for op in hooked}
+    assert not [op.name for op in hooked if "reply_offset" in table.get(op.name, {})]
+    resumed = {op.name for op in ALL_OPERATIONS if issubclass(op.input_model, ReplyResume)}
+    assert {name for name, fields in table.items() if "reply_offset" in fields} == resumed

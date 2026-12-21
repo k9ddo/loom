@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
 from server.memory.api.models_common import _Identity
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 DEFAULT_CHAR_LIMIT = 4096
 MAX_CHAR_LIMIT = 16384
@@ -46,7 +46,7 @@ class WorkingMemoryReplaceInput(_Identity):
     new: str = ""
 
 
-class WorkingMemoryGetInput(_Identity, ReplyChars):
+class WorkingMemoryGetInput(_Identity, ReplyResume):
     # The block to read, within the caller's (agent, user, session, run) scope.
     block_key: str = Field(default="scratchpad", min_length=1, max_length=80)
 
@@ -56,7 +56,7 @@ class WorkingMemoryDeleteInput(_Identity):
     block_key: str = Field(default="scratchpad", min_length=1, max_length=80)
 
 
-class WorkingMemoryRenderInput(_Identity, ReplyChars):
+class WorkingMemoryRenderInput(_Identity, ReplyResume):
     # Only these blocks (at most 20); empty = every live block in the scope.
     block_keys: list[str] = Field(default_factory=list, max_length=20)
     # `xml` wraps each block in a `<working-memory block=...>` tag;

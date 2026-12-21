@@ -518,7 +518,9 @@ Every registry operation not in `_MCP_HIDDEN_OPS` is a tool:
   the dashboard-only fields (`_HIDDEN_OP_PROPS` in
   `server/transport/mcp_schemas.py`) and every field marked `MCP_HIDDEN`;
   `namespace` stays as an optional property. Hidden fields stay accepted by
-  name. `loom_memory_get` lists `agent`, `user_id` and `session_id`, each with
+  name: the continuation fields `reply_offset`, `reply_item_offset` and `reply_set`
+  appear only inside a cut reply's rendered `next`
+  ([continuing a cut answer](read-envelope.md#continuing-a-cut-answer)). `loom_memory_get` lists `agent`, `user_id` and `session_id`, each with
   its description, on every toolset and profile. On the assistant toolset each
   names the search hit's own field, as on its other reads; on every other
   toolset each names the value in a hit's `next`, the call that reads that

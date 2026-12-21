@@ -179,9 +179,12 @@ def applied_fields() -> dict[str, dict[str, str]]:
     each op is served, each field is one of its input's (`entries[].f` one of each
     entry's), each proof is one of its output's, and a field of each entry names a proof,
     since a server that does not know it drops it without naming it. ValueError names the
-    first entry that is not so."""
+    first entry that is not so. Every op whose input takes `ReplyResume` gets
+    `reply_offset` with no proof, after the table's rows: a continuation a server a
+    release behind serves from the start names it in `ignored_args`."""
     from server.operations.applied_fields import APPLIED_FIELDS
-    from server.operations.registry import OPERATIONS_BY_NAME
+    from server.operations.registry import ALL_OPERATIONS, OPERATIONS_BY_NAME
+    from server.operations.reply_shape import ReplyResume
 
     for name, fields in APPLIED_FIELDS.items():
         op = OPERATIONS_BY_NAME.get(name)
@@ -197,7 +200,11 @@ def applied_fields() -> dict[str, dict[str, str]]:
                 raise ValueError(f"APPLIED_FIELDS: {name} takes no request field {field}")
             if proof and proof not in op.output_model.model_fields:
                 raise ValueError(f"APPLIED_FIELDS: {name} answers no field {proof}")
-    return APPLIED_FIELDS
+    table = {name: dict(fields) for name, fields in APPLIED_FIELDS.items()}
+    for op in sorted(ALL_OPERATIONS, key=lambda op: op.name):
+        if issubclass(op.input_model, ReplyResume):
+            table.setdefault(op.name, {})["reply_offset"] = ""
+    return table
 
 
 def running_checkout() -> Path | None:

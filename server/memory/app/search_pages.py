@@ -26,6 +26,10 @@ after its own code read). A later page carries no `code_changed_since` or
 `code_moved` for a fact hit. It shows a link state only when its own code read
 found one, and otherwise the hit's guidance reads the code state `unknown` or
 `not_applicable`.
+
+A reply budget's cut of a `memory.search` answer parks the hits it dropped as a page of
+the same version (`park_dropped`): the cut's `cut.next` reads it as any page is read, with
+no retrieval, and each later cut of a page parks its own dropped hits again.
 """
 
 from __future__ import annotations
@@ -35,11 +39,12 @@ import json
 from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from server.core import pg
-from server.core.ch import sequential_reads
+from server.core.ch import get_client, sequential_reads
 from server.core.datetimes import naive_utc_now
+from server.core.read_envelope import NextCall
 from server.identity.app.request_scope import request_scope
 from server.identity.domain.read_scope import READ_SCOPE_KEY, stored_read_scope
 from server.memory.domain.code_change import UNLINKED
@@ -49,7 +54,7 @@ from server.observability import degradations
 from server.settings import settings
 
 if TYPE_CHECKING:
-    from server.memory.api.models_search import _MemorySearchHit
+    from server.memory.api.models_search import MemorySearchInput, _MemorySearchHit
 
 PAGE_PREFIX = "page/"
 # The `memory.search` ranked tail. A search a reply budget cut parks its dropped hits as
@@ -214,6 +219,62 @@ def encode_page(
         ensure_ascii=False,
         separators=(",", ":"),
     )
+
+
+class PageFilters(NamedTuple):
+    """The filters a page's rows were kept by, which every later page of the list checks
+    again: `reviewed_only`, the date window (`date_window.parked_window`) and the hard tag
+    filter (`output.parked_tag_filter`), as `encode_page` writes them."""
+
+    reviewed_only: bool
+    date_window: list[str | None] | None
+    tag_filter: list[Any] | None
+
+
+async def park_dropped(
+    *,
+    dropped: Sequence[Any],
+    first_page: Sequence[Any],
+    input: MemorySearchInput,
+    candidates_total: int,
+    namespaces_searched: list[str],
+    namespaces_skipped: list[str],
+    filters: PageFilters,
+    degraded: Sequence[str],
+) -> NextCall:
+    """Park the hits a reply budget's cut dropped from a `memory.search` answer to `input`,
+    after the `first_page` it kept, as a page of their own under the input's identity, with
+    every key a searched tail's page holds; the call that reads it. The call is `input` as
+    sent with the page's handle, so the page serves every parked hit (`top_k`) shaped as the
+    first answer was (`bodies`). Each parked row keeps what a page's checks read: its
+    identity, version and chunk (`parked_row`)."""
+    content = encode_page(
+        query=input.query,
+        top_k=int(input.top_k),
+        candidates_total=candidates_total,
+        tail=list(dropped),
+        first_page=first_page,
+        namespaces_searched=namespaces_searched,
+        namespaces_skipped=namespaces_skipped,
+        degraded=degraded,
+        reviewed_only=filters.reviewed_only,
+        date_window=filters.date_window,
+        tag_filter=filters.tag_filter,
+    )
+    key = await store_page(
+        get_client(),
+        org=input.org,
+        namespace=input.namespace,
+        agent=str(input.agent or "*"),
+        user_id=str(input.user_id or "-"),
+        session_id=str(input.session_id or "-"),
+        run_id=str(input.run_id or "-"),
+        content=content,
+        summary="memory.search reply budget cut",
+    )
+    sent = input.model_dump(mode="json", exclude_unset=True)
+    arguments = {k: v for k, v in sent.items() if v is not None and k != "page"}
+    return NextCall(op="memory.search", arguments={**arguments, "page": make_handle(key, 0)})
 
 
 def page_blob_key(content: str) -> str:

@@ -22,7 +22,7 @@ from pydantic import (
 from server.core.content_tag import CONTENT
 from server.core.read_envelope import Coverage
 from server.operations.base import CREDENTIAL, MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 from server.tracker.domain.current import CurrentRule
 from server.tracker.domain.scope import Audience
 
@@ -53,7 +53,7 @@ class _TrackerIdentity(BaseModel):
 ITEM_NUMBERS_MAX = 10  # not a setting: the wire contract's bound
 
 
-class TrackerItemInput(_TrackerIdentity, ReplyChars):
+class TrackerItemInput(_TrackerIdentity, ReplyResume):
     """The tracker record of up to ten issue / PR numbers: component, severity,
     bisect verdict and branches still affected, test presence, CI result,
     reviewers, backport lineage, and the fixes / backports / caused_by graph."""
@@ -74,7 +74,7 @@ class TrackerItemOutput(BaseModel):
     tracker_unavailable: bool = False
 
 
-class TrackerReleaseInput(_TrackerIdentity, ReplyChars):
+class TrackerReleaseInput(_TrackerIdentity, ReplyResume):
     """Release readiness for one version (`26.3`): the blocker rows with
     their status and the latest health snapshot."""
 
@@ -99,7 +99,7 @@ class TrackerReleaseOutput(BaseModel):
     tracker_unavailable: bool = False
 
 
-class TrackerComponentInput(_TrackerIdentity, ReplyChars):
+class TrackerComponentInput(_TrackerIdentity, ReplyResume):
     """One component's risk snapshot and its open issues, most severe first."""
 
     # Component name, matched exactly as the tracker spells it.
@@ -125,7 +125,7 @@ class TrackerComponentOutput(BaseModel):
     tracker_unavailable: bool = False
 
 
-class TrackerFlakyInput(_TrackerIdentity, ReplyChars):
+class TrackerFlakyInput(_TrackerIdentity, ReplyResume):
     """Is this test a known flaky? The flaky-test issues that name it. With
     `include_signal`, the answer also carries the test's own CI history read
     (`tracker.test_signal`) beside the issue verdict — a read of
@@ -168,7 +168,7 @@ class TrackerFlakyOutput(BaseModel):
     signal: Annotated[dict[str, Any] | None, CONTENT] = None
 
 
-class TrackerTestSignalInput(_TrackerIdentity, ReplyChars):
+class TrackerTestSignalInput(_TrackerIdentity, ReplyResume):
     """Flaky, regression or infrastructure? One test's own CI history from
     the `checks` table: runs, fail rate, flip rate, outcome
     entropy, same-commit rerun flips, the last failure on a branch head, the
@@ -264,7 +264,7 @@ class TrackerTestSignalOutput(BaseModel):
     resolved_from: Annotated[str, CONTENT] = ""
 
 
-class TrackerAnswerInput(_TrackerIdentity, ReplyChars):
+class TrackerAnswerInput(_TrackerIdentity, ReplyResume):
     """Answer a tracker question in prose — or from an artefact's
     anchors — by running the catalogue's templates: escalation / incident
     context, a customer across channels, incidents / escalations / customers in a
@@ -311,7 +311,7 @@ class TrackerAnswerOutput(BaseModel):
     verdict: str = "unknown"
 
 
-class TrackerBindingInput(_TrackerIdentity, ReplyChars):
+class TrackerBindingInput(_TrackerIdentity, ReplyResume):
     """What this namespace may ask the tracker plane: a QA
     namespace answers itself; a code namespace answers the tracker namespace
     bound to it (`LOOM_TRACKER_CODE_NAMESPACE_BINDINGS_JSON`),
@@ -343,7 +343,7 @@ class TrackerBindingOutput(BaseModel):
     templates: list[str] = Field(default_factory=list)
 
 
-class TrackerSimilarInput(_TrackerIdentity, ReplyChars):
+class TrackerSimilarInput(_TrackerIdentity, ReplyResume):
     """The reports that already say it: duplicate and
     related issues / PRs for a pasted report (`text`), an existing item
     (`issue_number` — its own title, body, component, versions and error
@@ -425,7 +425,7 @@ class TrackerSimilarOutput(BaseModel):
     namespaces: list[str] = Field(default_factory=list)
 
 
-class TrackerDuplicateCheckInput(_TrackerIdentity, ReplyChars):
+class TrackerDuplicateCheckInput(_TrackerIdentity, ReplyResume):
     """Does this draft already exist? Give the draft as a
     reporter would file it — `title`, `body`, the crash's `frames`, the
     `component`, the `version` (`X.Y`), the issue numbers it `mentions` —
@@ -591,7 +591,7 @@ class TrackerDuplicateCheckOutput(BaseModel):
     coverage: Coverage | None = None
 
 
-class TrackerSourceListInput(ReplyChars):
+class TrackerSourceListInput(ReplyResume):
     """The tracker sources of an org: every configured source with
     its contract verdict, breaker and freshness, and the tracker namespaces reading
     it — each with the directory row's effective join rule and the caller's
@@ -773,7 +773,7 @@ class TemplateReadiness(BaseModel):
     inputs: list[str] = Field(default_factory=list)
 
 
-class TrackerContractInput(ReplyChars):
+class TrackerContractInput(ReplyResume):
     """The record contract as the register page shows it before anyone
     connects: every table loom reads, required or optional,
     each column's family, the type a view writes, whether a default is safe,
@@ -818,7 +818,7 @@ class TrackerContractOutput(BaseModel):
     version_rule: str = ""
 
 
-class TrackerSourceInspectInput(ReplyChars):
+class TrackerSourceInspectInput(ReplyResume):
     """Connect with a read-only credential and say what the
     database holds — every table the user can read, its columns and types —
     plus a first mapping of it onto loom's logical model. Writes nothing."""
@@ -880,7 +880,7 @@ class TrackerSourceSetMappingOutput(BaseModel):
     written: bool = True
 
 
-class TrackerSourceCheckInput(ReplyChars):
+class TrackerSourceCheckInput(ReplyResume):
     """Run the record-contract check on a configured tracker source now:
     the same read the boot gate runs, its verdict cached."""
 
@@ -1000,7 +1000,7 @@ class TrackerSourceRemoveOutput(BaseModel):
     namespaces_under_legal_hold: list[str] = Field(default_factory=list)
 
 
-class TrackerLinksInput(_TrackerIdentity, ReplyChars):
+class TrackerLinksInput(_TrackerIdentity, ReplyResume):
     """Which PR probably fixed this issue — or which issue this PR probably
     fixed — when nobody wrote the link down. Candidates
     computed daily by the `tracker_links` pass: the merged trunk PRs of the

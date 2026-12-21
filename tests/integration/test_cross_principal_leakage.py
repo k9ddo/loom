@@ -15689,3 +15689,40 @@ async def test_a_parked_page_withholds_a_namespace_its_caller_lost_and_serves_th
     assert served == [hit for hit in order[kept:] if hit[0] != shared]
     assert pages._withheld(page) == len(lost)
     assert "tideline" not in json.dumps(page)
+
+
+def test_a_continuation_replayed_by_another_tenant_answers_only_its_own_call(
+    control_plane_url, seed, tokens
+) -> None:
+    """Tenant A's `memory.history` cut to its reply budget names the call that reads on
+    from a position. Replayed with a token of another namespace or org, it answers what the
+    same call without the continuation fields answers that token, and holds none of A's
+    rows: a replay runs under the caller's own token, and nothing is kept between pages."""
+    nonce = _canary()
+    key = f"continued_{uuid.uuid4().hex[:6]}"
+    scope = {"org": seed.org, "namespace": seed.ns_a, "agent": "a"}
+    for n in range(4):
+        wrote = _post(
+            control_plane_url,
+            tokens["a_writer"],
+            "memory.set",
+            {**scope, "memory_key": key, "value": f"Rota {n} for {nonce}: " + "gate shift " * 40},
+        )
+        assert wrote.status_code == 200, wrote.text[:300]
+    history = {**scope, "memory_key": key}
+    whole = _post(control_plane_url, tokens["a_writer"], "memory.history", history)
+    assert whole.status_code == 200 and len(whole.json()["rows"]) == 4, whole.text[:300]
+    budget = len(json.dumps(whole.json(), separators=(",", ":"), ensure_ascii=False)) // 2
+    own = _post(
+        control_plane_url, tokens["a_writer"], "memory.history", {**history, "reply_chars": budget}
+    )
+    assert own.status_code == 200, own.text[:300]
+    following = own.json()["cut"]["next"]["arguments"]
+    assert following["reply_offset"] > 0 and following["reply_set"], following
+    for who in ("b_writer", "b_viewer", "other_org"):
+        replayed = _post(control_plane_url, tokens[who], "memory.history", following)
+        fresh = _post(control_plane_url, tokens[who], "memory.history", history)
+        assert replayed.status_code == fresh.status_code, (who, replayed.text[:300])
+        assert nonce not in replayed.text.lower() and not seed.leaked(replayed.text), who
+        if fresh.status_code == 200:
+            assert replayed.json()["rows"] == fresh.json()["rows"] == [], who

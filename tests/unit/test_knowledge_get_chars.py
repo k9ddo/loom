@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError as PydanticValidationError
 
-from server.core.errors import PastTimeUnsupportedError, ValidationError
+from server.core.errors import ValidationError
+from server.core.read_envelope import Coverage
 from server.knowledge.api.models_knowledge import CharRange, KnowledgeGetInput, LineRange
 from server.knowledge.app import document_reads, past_time, source_access
 from server.knowledge.app.document_reads import _fit_page, _get_output
@@ -119,7 +120,7 @@ async def test_chars_of_a_missing_document_answers_found_false(reads: dict[str, 
         ({"lines": LineRange(start=1, end=2)}, "chars_with_lines"),
         ({"chars": CharRange(start=9, end=3)}, "bad_chars"),
         ({"include_turns": True}, "include_turns_with_chars"),
-        ({"reply_item_offset": 1}, "bad_resume"),
+        ({"reply_offset": 5, "reply_item_offset": 1}, "bad_resume"),
     ],
 )
 async def test_refused_before_any_read(
@@ -146,15 +147,24 @@ def test_a_span_with_an_unknown_key_is_refused_by_name(span: dict[str, int]) -> 
 
 
 @pytest.mark.parametrize(
-    "when", [{"revision": 2}, {"known_as_of": datetime(2025, 1, 1, tzinfo=UTC)}]
+    "when", [{"revision": 3}, {"known_as_of": datetime(2025, 1, 1, tzinfo=UTC)}]
 )
-async def test_chars_at_a_past_time_is_refused(
+async def test_chars_at_a_past_time_serve_that_span_of_the_exact_answer(
     reads: dict[str, Any], monkeypatch: pytest.MonkeyPatch, when: dict[str, Any]
 ) -> None:
-    monkeypatch.setattr(past_time, "get_past", AsyncMock())
-    with pytest.raises(PastTimeUnsupportedError, match="lines and chars"):
-        await document_reads.handle_knowledge_get(_get(chars=CharRange(start=0, end=5), **when))
-    past_time.get_past.assert_not_awaited()  # type: ignore[attr-defined]
+    """A document unchanged since the time asked answers its current row, whose text the
+    span addresses as it does today's."""
+
+    async def get_past(input: KnowledgeGetInput) -> Any:
+        return await past_time._exact(input, reads["own"], past_time._now())
+
+    monkeypatch.setattr(past_time, "_fenced", AsyncMock(return_value=False))
+    block = Coverage(complete=True, summary="")
+    monkeypatch.setattr(past_time, "_coverage", AsyncMock(return_value=block))
+    monkeypatch.setattr(past_time, "get_past", get_past)
+    out = await document_reads.handle_knowledge_get(_get(chars=CharRange(start=0, end=5), **when))
+    assert (out.as_recorded, out.content) == ("exact", TEXT[:5])
+    assert out.range is not None and (out.range.char_start, out.range.char_end) == (0, 5)
 
 
 def test_the_passages_of_the_span_are_listed_at_their_offsets_in_it() -> None:

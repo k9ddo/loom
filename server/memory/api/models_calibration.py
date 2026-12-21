@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class CalibrationGetInput(ReplyChars):
+class CalibrationGetInput(ReplyResume):
     org: str
     namespace: str
 

@@ -855,4 +855,4 @@ async def test_a_default_cut_never_shortens_an_envelope_field():
     assert fitted.payload["ignored_args"] == payload["ignored_args"]
     assert fitted.payload["degraded"] == payload["degraded"]
     assert 0 < len(fitted.payload["entries"]) < 6
-    assert fitted.kept == {"entries": (len(fitted.payload["entries"]), 6)}
+    assert fitted.kept == {"entries": (0, len(fitted.payload["entries"]), 6)}

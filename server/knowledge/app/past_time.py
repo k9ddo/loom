@@ -62,6 +62,7 @@ from server.knowledge.app import (
     search,
     vector_index_read,
 )
+from server.knowledge.domain import doc_lines
 from server.knowledge.domain.chunk_metadata import read_structure
 from server.knowledge.store import documents as documents_repo
 from server.knowledge.store import past_time as store
@@ -279,7 +280,8 @@ async def _missing(
 
 
 async def _exact(input: KnowledgeGetInput, head: DocumentRow, asked: _Asked) -> KnowledgeGetOutput:
-    """The document's current row, which is what the namespace held at the time asked."""
+    """The document's current row, which is what the namespace held at the time asked, its
+    text whole: `knowledge.get` serves the span and page asked of it."""
     from server.knowledge.app.document_reads import _get_output
 
     if await _fenced(input.org, input.namespace, head.user_id, head.ingested_at):
@@ -288,7 +290,8 @@ async def _exact(input: KnowledgeGetInput, head: DocumentRow, asked: _Asked) -> 
         input.namespace, input.source_uri, revision=head.revision, doc_version=head.version
     )
     found = _Found(level="exact", reason=None, todays=list(_TODAYS_EXACT))
-    return _get_output(head, input.source_uri, include_hidden=input.include_hidden).model_copy(
+    paged = _get_output(head, input.source_uri, include_hidden=input.include_hidden, paged=True)
+    return paged.model_copy(
         update={
             "as_recorded": "exact",
             "doc_version": head.version,
@@ -360,7 +363,8 @@ async def _identified(
 ) -> KnowledgeGetOutput:
     """The passages of an earlier ingestion with the head row's title, description, tags
     and metadata, which are today's; none of the four for a document deleted now, whose
-    row is no longer the document's."""
+    row is no longer the document's. `lines` and `chars` address one text, which the
+    passages are not: either is refused."""
     from server.knowledge.domain.sources import json_object
 
     org, ns, uri = input.org, input.namespace, input.source_uri
@@ -374,6 +378,8 @@ async def _identified(
         if await _fenced(org, ns, user, first):
             # uncounted: the answer of a document that is not there
             return await _missing(input, asked)
+    if input.lines is not None or input.chars is not None:
+        raise PastTimeUnsupportedError(doc_lines.PASSAGES_PAST_TIME)
     passages = []
     for r in rows:
         meta = read_structure(r["chunk_metadata"])

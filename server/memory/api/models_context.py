@@ -32,10 +32,10 @@ from server.memory.api.models_trust import DecisionTrustOptional, without_unset_
 from server.memory.domain.event_refs import EventFlag
 from server.memory.domain.use_guidance import UseGuidance
 from server.operations.base import MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class ContextPackInput(_Identity, ReplyChars):
+class ContextPackInput(_Identity, ReplyResume):
     # The user the pack reads for; "-" reads every user in the memories, profile,
     # procedures, runs and other_namespaces sections, and the rows filed under no user
     # in the stack and working-memory sections.

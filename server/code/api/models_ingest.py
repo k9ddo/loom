@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from server.code.api.models_common import _CodeIdentity, _git_sha
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 # ============================================================
 # code.refresh (CI merge trigger)
@@ -103,7 +103,7 @@ class CodeScipIngestOutput(BaseModel):
     complete: bool
 
 
-class CodeScipStatusInput(_CodeIdentity, ReplyChars):
+class CodeScipStatusInput(_CodeIdentity, ReplyResume):
     # The UUID the parts were uploaded under.
     batch_id: str
 

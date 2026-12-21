@@ -29,7 +29,7 @@ from server.code.domain.units import CodeUnit
 from server.core.content_tag import CONTENT
 from server.memory.domain.rerank_names import CodeSearchRerankName, RerankName
 from server.operations.base import MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 # ============================================================
 # code.search
@@ -40,7 +40,7 @@ from server.operations.reply_shape import ReplyChars
 QUERY_MAX_CHARS = 20000
 
 
-class CodeSearchInput(_NamedNamespace, _ResultLessons, ReplyChars):
+class CodeSearchInput(_NamedNamespace, _ResultLessons, ReplyResume):
     # The question, identifier or phrase to search for; a symbol-shaped query tries the
     # symbol table first (`route` says which path answered). A long one (a pasted issue
     # body) is clipped to QUERY_MAX_CHARS, never refused: the search keeps its rarest
@@ -378,7 +378,7 @@ class CodeSearchOutput(_LessonsOut):
 # ============================================================
 
 
-class CodeAskInput(_CodeIdentity, ReplyChars):
+class CodeAskInput(_CodeIdentity, ReplyResume):
     # The question to answer about the indexed code (grounded on a code.search of it).
     question: str = Field(min_length=1, max_length=2000)
     # True = a grounded server-side answer with citations, reused from the

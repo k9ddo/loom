@@ -604,3 +604,160 @@ def test_stage_not_parked() -> None:
     # a page reads them again from the tags and heads, as the first page did
     back = sp.unparked(parked)
     assert back is not None and (back.said_by, back.stage) == ("", "")
+
+
+# ------------------------------------------------------------------ the reply budget's parker
+
+
+class _Blobs(_CH):
+    """A store that serves each page it was given by its key."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.by_key: dict[str, str] = {}
+
+    async def insert(
+        self, table: str, rows: list[dict[str, Any]], settings: dict[str, Any] | None = None
+    ) -> None:
+        await super().insert(table, rows, settings)
+        self.by_key.update({row["blob_key"]: row["content"] for row in rows})
+
+    async def query_one(self, sql: str, params: dict[str, Any] | None = None):
+        self.queries.append((sql, params or {}))
+        content = self.by_key.get((params or {}).get("key", ""))
+        return {"content": content} if content is not None else None
+
+
+def _cut_answer(*keys: str, ns: str = "n") -> Any:
+    from server.memory.api.models_search import MemorySearchOutput
+
+    hits = [_hit(key, 1 - i / 10, ns=ns) for i, key in enumerate(keys)]
+    for hit in hits:
+        hit._row_version = 7
+    return MemorySearchOutput(
+        results=hits,
+        candidates_total=len(hits),
+        namespaces_searched=[ns],
+        embedding_model="m",
+    )
+
+
+async def _park(monkeypatch, out: Any, kept: int, **fields: Any) -> tuple[Any, _Blobs]:
+    from server.memory.api.models_search import MemorySearchInput
+    from server.transport.reply_budget import PARKERS
+
+    store = _Blobs()
+    monkeypatch.setattr(sp, "get_client", lambda: store)
+    patch_handler_name(monkeypatch, "get_client", lambda: store)
+    call = {"org": "o", "namespace": "n", "agent": "*", "query": "q", **fields}
+    park = PARKERS["memory.search"](out, None, MemorySearchInput(**call))
+    dropped = [hit.model_dump() for hit in out.results[kept:]]
+    return await park(dropped, kept), store
+
+
+@pytest.mark.asyncio
+async def test_a_budget_cut_parks_the_dropped_hits_with_what_a_page_checks(monkeypatch) -> None:
+    out = _cut_answer("a", "b", "c", "d")
+    call, store = await _park(monkeypatch, out, 1, top_k=4, reply_chars=900)
+    assert call.op == "memory.search" and call.arguments["page"].endswith("@0")
+    assert {k: call.arguments[k] for k in ("query", "top_k", "reply_chars")} == {
+        "query": "q",
+        "top_k": 4,
+        "reply_chars": 900,
+    }
+    page = json.loads(store.inserts[0][1][0]["content"])
+    assert page["v"] == sp.PAGE_VERSION and page["top_k"] == 4
+    assert [hit["memory_key"] for hit in page["hits"]] == ["b", "c", "d"]
+    assert {(tuple(hit["row_identity"]), hit["row_version"]) for hit in page["hits"]} == {
+        (("writer", "user", "-"), 7)
+    }
+    assert page["first_page_scope"] == [
+        {"namespace": "n", "row_identity": ["writer", "user", "-"], "source": out.results[0].source}
+    ]
+    assert "reviewed_only" not in page and page["tag_filter"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_parked_hits_are_served_through_the_cut_next(monkeypatch) -> None:
+    from server.memory.api.models_search import MemorySearchInput
+    from server.memory.app import search as h
+
+    _callers_namespaces(monkeypatch, ["n"])
+    call, store = await _park(monkeypatch, _cut_answer("a", "b", "c", "d"), 2, top_k=4)
+    out = await h.handle_memory_search(MemorySearchInput(**call.arguments))
+    assert [hit.memory_key for hit in out.results] == ["c", "d"]
+    assert out.next_page == "" and out._page_filters == (False, None, None)
+    assert len(store.inserts) == 1, "a page runs no search and parks nothing of its own"
+
+
+@pytest.mark.asyncio
+async def test_a_parked_hit_the_caller_can_no_longer_read_is_withheld(monkeypatch) -> None:
+    from server.memory.api.models_search import MemorySearchInput
+    from server.memory.app import search as h
+
+    out = _cut_answer("a", "b", "c")
+    out.results[2].namespace = "team"
+    call, _ = await _park(monkeypatch, out, 1, top_k=3)
+    _callers_namespaces(monkeypatch, ["n"])
+    page = await h.handle_memory_search(MemorySearchInput(**call.arguments))
+    assert [hit.memory_key for hit in page.results] == ["b"]
+    assert page.candidates_total == 2
+
+
+@pytest.mark.asyncio
+async def test_a_cut_with_no_top_k_parks_the_default(monkeypatch) -> None:
+    from server.memory.api.models_search import MemorySearchInput
+
+    call, store = await _park(monkeypatch, _cut_answer("a", "b"), 1)
+    page = json.loads(store.inserts[0][1][0]["content"])
+    assert page["top_k"] == MemorySearchInput.model_fields["top_k"].default
+    assert "top_k" not in call.arguments
+
+
+@pytest.mark.asyncio
+async def test_a_page_cut_again_parks_under_the_page_filters(monkeypatch) -> None:
+    """The call a `next` makes need not send the filters: a page's own decide, so every
+    page of a reviewed-only search checks its rows' reviews again."""
+    out = _cut_answer("a", "b", "c")
+    window = ["2026-01-01T00:00:00", None]
+    out._page_filters = (True, window, [["kind:adr"], "exact_any", []])
+    _, store = await _park(monkeypatch, out, 1, top_k=3, page="page/0123456789abcdef0123@0")
+    page = json.loads(store.inserts[0][1][0]["content"])
+    assert page["reviewed_only"] is True and page["date_window"] == window
+    assert page["tag_filter"] == [["kind:adr"], "exact_any", []]
+
+
+@pytest.mark.asyncio
+async def test_a_searched_answer_parks_under_its_own_filters_and_notes(monkeypatch) -> None:
+    from server.observability import degradations
+
+    degradations.begin()
+    degradations.partial("memory.search", "lexical_leg_dropped", "timeout")
+    _, store = await _park(
+        monkeypatch, _cut_answer("a", "b"), 1, reviewed_only=True, since="2026-01-01T00:00:00Z"
+    )
+    page = json.loads(store.inserts[0][1][0]["content"])
+    assert page["reviewed_only"] is True and page["date_window"][0].startswith("2026-01-01")
+    assert any("lexical_leg_dropped" in note for note in page["degraded"])
+
+
+@pytest.mark.asyncio
+async def test_the_parker_names_no_page_when_it_cannot_serve_one(monkeypatch) -> None:
+    out = _cut_answer("a", "b", "c")
+    nothing, store = await _park(monkeypatch, out, 3)
+    assert nothing is None, "nothing dropped: the answer's own next_page names the rest"
+    past, _ = await _park(monkeypatch, out, 1, known_as_of="2026-01-01T00:00:00Z")
+    assert past is None, "a page read today cannot serve an answer at another time"
+    assert store.inserts == []
+
+
+def test_the_reply_keeps_every_hit_in_order_over_http_and_mcp() -> None:
+    """The parker reads the answer's hits by the kept count: both transports' replies hold
+    them all, in the answer's order."""
+    from server.transport.lean_results import mcp_op_result
+
+    out = _cut_answer("a", "b", "c")
+    body = out.model_dump(mode="json")
+    lean = mcp_op_result("memory.search", body, {"query": "q"}, None)
+    for reply in (body, lean):
+        assert [hit["memory_key"] for hit in reply["results"]] == ["a", "b", "c"]

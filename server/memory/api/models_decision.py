@@ -31,7 +31,7 @@ from server.memory.domain.provenance import DeclaredSourceClass
 from server.memory.domain.review_state import MAX_NOTE_CHARS, MAX_REASON_CHARS, CallerReview
 from server.memory.domain.use_guidance import UseGuidance
 from server.operations.base import MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
 class DecisionRecordInput(BaseModel):
@@ -218,7 +218,7 @@ class DecisionRow(DecisionTrustOut):
     record_id: str = ""
 
 
-class DecisionPrecedentsInput(ReplyChars):
+class DecisionPrecedentsInput(ReplyResume):
     org: str
     namespace: str
     agent: str = "*"
@@ -347,7 +347,7 @@ class DecisionReviewOutput(BaseModel):
     as_admin: bool = False
 
 
-class DecisionReviewQueueInput(ReplyChars):
+class DecisionReviewQueueInput(ReplyResume):
     org: str
     namespace: str
     # meeting or chat; unset lists both (with marked_wrong, every origin).

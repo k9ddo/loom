@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyChars, ReplyResume
 
 
 class InsightsQueryInput(ReplyChars):
@@ -54,7 +54,7 @@ class InsightsQueryOutput(BaseModel):
     sql_digest: str = ""
 
 
-class InsightsCatalogInput(ReplyChars):
+class InsightsCatalogInput(ReplyResume):
     org: str
     namespace: str
 

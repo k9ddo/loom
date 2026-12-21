@@ -9,10 +9,10 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class MemoryDemonstrateInput(ReplyChars):
+class MemoryDemonstrateInput(ReplyResume):
     org: str
     namespace: str
     agent: str = "*"

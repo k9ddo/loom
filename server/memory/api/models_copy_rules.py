@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from server.memory.domain.copy_rules import RULE_ID_PATTERN, CopyRuleConditions
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
 class CopyRuleSchedule(BaseModel):
@@ -132,7 +132,7 @@ class MemoryCopyRuleSetOutput(BaseModel):
     revised: bool
 
 
-class MemoryCopyRuleListInput(ReplyChars):
+class MemoryCopyRuleListInput(ReplyResume):
     """List the namespace's copy rules by id, or the one named."""
 
     org: str

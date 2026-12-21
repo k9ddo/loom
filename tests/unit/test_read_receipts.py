@@ -2901,7 +2901,7 @@ def test_a_cut_list_page_receipts_the_rows_it_kept_by_position(
 
     async def go() -> None:
         await op(_INPUT)
-        rr.flush_deferred({"rows": wire[:1]}, dropped=wire[1:], kept={"rows": (1, 3)})
+        rr.flush_deferred({"rows": wire[:1]}, dropped=wire[1:], kept={"rows": (0, 1, 3)})
 
     _budgeted(go)
     assert _receipts(written) == [_receipt(LIST_ENTRY, "n", "doc://a", 3)]
@@ -2925,7 +2925,7 @@ def test_an_answer_that_cannot_be_cut_to_the_reply_records_nothing_and_does_not_
 
     async def go() -> None:
         await op(_INPUT)
-        rr.flush_deferred({"rows": [{"memory_key": "a"}]}, kept={"rows": (1, 2)})
+        rr.flush_deferred({"rows": [{"memory_key": "a"}]}, kept={"rows": (0, 1, 2)})
 
     _budgeted(go)
     assert written == []
@@ -2935,10 +2935,10 @@ def test_a_list_the_reply_reshaped_is_not_cut_by_position() -> None:
     """A reply list of another length than the answer's is no view of it: the answer's list
     is left whole, and the dropped entries' addresses decide."""
     out = SimpleNamespace(rows=["a", "b", "c"], other=["x"])
-    assert rr._kept_view(out, {"rows": (1, 3)}).rows == ["a"]
-    assert rr._kept_view(out, {"rows": (1, 4)}) is out
+    assert rr._kept_view(out, {"rows": (0, 1, 3)}).rows == ["a"]
+    assert rr._kept_view(out, {"rows": (0, 1, 4)}) is out
     nested = {"memory": {"results": [1, 2, 3]}, "knowledge": {"results": [4]}}
-    view = rr._kept_view(nested, {"memory.results": (2, 3), "knowledge.results": (0, 1)})
+    view = rr._kept_view(nested, {"memory.results": (0, 2, 3), "knowledge.results": (0, 0, 1)})
     assert view == {"memory": {"results": [1, 2]}, "knowledge": {"results": []}}
     assert nested["memory"]["results"] == [1, 2, 3], "the answer itself is unchanged"
 
@@ -2966,7 +2966,7 @@ def test_a_cut_search_receipts_the_memory_hits_its_reply_kept(
         rr.flush_deferred(
             {"memory": {"results": [{"content_excerpt": "x"}]}},
             dropped=[{"content_excerpt": "x"}] * 2,
-            kept={"memory.results": (1, 3)},
+            kept={"memory.results": (0, 1, 3)},
         )
 
     _budgeted(go)

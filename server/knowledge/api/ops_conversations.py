@@ -57,6 +57,7 @@ from server.knowledge.app.conversations import (
     handle_conversation_update,
 )
 from server.operations.base import Operation, Role
+from server.operations.reply_shape import ReplyShape
 
 conversation_create = Operation(
     name="conversation.create",
@@ -200,6 +201,8 @@ conversation_search = Operation(
     idempotent=True,
     required_role=Role.VIEWER,
     audit=False,
+    # A cut parks the turns it left out, which `page` reads again by their refs.
+    reply_shape=ReplyShape(kind="items", paths=("hits",), narrow=("top_k",)),
 )
 
 conversation_search_saved_messages = Operation(

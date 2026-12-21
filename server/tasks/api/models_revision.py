@@ -10,11 +10,11 @@ from pydantic import BaseModel, Field, model_validator
 
 from server.core.input_bounds import ClosedModel
 from server.knowledge.api.models_knowledge import NamedNamespaces
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 from server.tasks.domain.revision_comparison import NOTE, TASK_SET_VALUES
 
 
-class RunRevisionRunsInput(ReplyChars):
+class RunRevisionRunsInput(ReplyResume):
     """The revisions of one memory, document or skill that reads were served in a window,
     with the reads and readers of each and the runs that read it, by grade and by reliance.
 
@@ -228,7 +228,7 @@ class RunCompareRevisionsTaskSet(ClosedModel):
     consumer: _TaskSetValues = Field(default_factory=list)
 
 
-class RunCompareRevisionsInput(ReplyChars):
+class RunCompareRevisionsInput(ReplyResume):
     """Two revisions of one memory, document or skill compared by the runs each was
     served in a window: for each, the runs by grade, the pass share with its 95% Wilson
     interval and the durations. Each side also lists the agents, environments, models

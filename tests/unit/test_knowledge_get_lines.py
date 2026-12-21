@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from server.core.errors import PastTimeUnsupportedError, ValidationError
+from server.core.read_envelope import Coverage
 from server.knowledge.api.models_knowledge import KnowledgeGetInput, LineRange
 from server.knowledge.app import document_reads, past_time, source_access, source_documents
 from server.knowledge.app.source_access import Admitted
@@ -95,17 +96,43 @@ async def test_get_lines_of_a_missing_document_answers_found_false(reads: dict[s
     assert (out.found, out.content, out.line_count) == (False, None, None)
 
 
+@pytest.fixture
+def unchanged(monkeypatch: pytest.MonkeyPatch, reads: dict[str, Any]) -> None:
+    """A read at a past time that finds the document unchanged since: the exact answer of
+    its current row."""
+
+    async def get_past(input: KnowledgeGetInput) -> Any:
+        return await past_time._exact(input, reads["own"], past_time._now())
+
+    monkeypatch.setattr(past_time, "_fenced", AsyncMock(return_value=False))
+    block = Coverage(complete=True, summary="")
+    monkeypatch.setattr(past_time, "_coverage", AsyncMock(return_value=block))
+    monkeypatch.setattr(past_time, "get_past", get_past)
+
+
 @pytest.mark.parametrize(
-    "past", [{"revision": 2}, {"known_as_of": datetime(2025, 1, 1, tzinfo=UTC)}]
+    "past", [{"revision": 3}, {"known_as_of": datetime(2025, 1, 1, tzinfo=UTC)}]
 )
-async def test_lines_with_revision_or_known_as_of_is_past_time_unsupported(
-    reads: dict[str, Any], monkeypatch: pytest.MonkeyPatch, past: dict[str, Any]
+async def test_lines_at_a_past_time_read_the_exact_answer(
+    unchanged: None, past: dict[str, Any]
 ) -> None:
-    monkeypatch.setattr(past_time, "get_past", AsyncMock(side_effect=AssertionError("read")))
-    with pytest.raises(PastTimeUnsupportedError, match="as it is now"):
-        await document_reads.handle_knowledge_get(_get(lines=LineRange(start=1, end=2), **past))
-    source_access.prepare.assert_not_awaited()  # type: ignore[attr-defined]
-    documents.get_one.assert_not_awaited()  # type: ignore[attr-defined]
+    out = await document_reads.handle_knowledge_get(_get(lines=LineRange(start=2, end=3), **past))
+    assert (out.as_recorded, out.content, out.line_count) == ("exact", "step one\nstep two", 5)
+    assert out.range is not None and (out.range.line_start, out.range.line_end) == (2, 3)
+    assert out.complete is False and out.history_coverage is not None
+
+
+@pytest.mark.parametrize("span", [{"lines": LineRange(start=1, end=2)}, {"chars": {"start": 3}}])
+async def test_a_span_of_a_passages_answer_is_refused(
+    monkeypatch: pytest.MonkeyPatch, span: dict[str, Any]
+) -> None:
+    """The passages of an earlier ingestion are no one text a span addresses."""
+    monkeypatch.setattr(past_time, "_fenced", AsyncMock(return_value=False))
+    rows = [{"user_id": "u-1", "ingested_at": datetime(2024, 6, 1, tzinfo=UTC)}]
+    with pytest.raises(PastTimeUnsupportedError, match="without lines or chars"):
+        await past_time._identified(
+            _get(revision=2, **span), _row(), rows, past_time._now(), past_time._Found()
+        )
 
 
 async def test_a_range_that_ends_before_it_starts_is_refused_before_any_read(

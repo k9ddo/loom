@@ -933,3 +933,159 @@ def with_clamp(payload: dict[str, Any], budget: ReplyBudget) -> dict[str, Any]:
     held = payload.get("applied")
     entries = held if isinstance(held, list) else []
     return {**payload, "applied": [*entries, applied.model_dump(exclude_none=True)]}
+
+
+# ------------------------------------------------------------------ the offset continuation
+
+# The arguments by which a replayed call names where its earlier pages stopped
+# (`server.operations.reply_shape.ReplyResume`).
+RESUME_ARGS: Final = ("reply_offset", "reply_item_offset", "reply_set")
+
+
+def value_at(payload: Mapping[str, Any], path: str) -> Any:
+    """The value at the dotted `path`, or None."""
+    value: Any = payload
+    for key in path.split("."):
+        value = value.get(key) if isinstance(value, Mapping) else None
+    return value
+
+
+def lists_at(payload: Mapping[str, Any], paths: Sequence[str]) -> list[tuple[str, list[Any]]]:
+    """The lists at `paths`, in order; a path that is missing or holds no list is skipped,
+    never created."""
+    return [(path, value) for path in paths if isinstance(value := value_at(payload, path), list)]
+
+
+def with_lists(payload: dict[str, Any], lists: Mapping[str, list[Any]]) -> dict[str, Any]:
+    """`payload` with the list at each path replaced, copying only the dicts on the way."""
+    out = dict(payload)
+    for path, items in lists.items():
+        *parents, last = path.split(".")
+        node = out
+        for key in parents:
+            node[key] = dict(node[key])
+            node = node[key]
+        node[last] = items
+    return out
+
+
+@dataclasses.dataclass(frozen=True)
+class Units:
+    """An answer as an offset continuation counts its positions: the characters of its
+    lead or text field, then its items in serve order."""
+
+    # The lead (items) or text (ranges) field; None when the answer has none.
+    field: str | None
+    # Its value; '' when the answer holds no text there.
+    text: str
+    # The lists at the shape's paths, flattened in serve order; [] for a text answer.
+    items: list[Any]
+
+
+def serve_units(
+    payload: Mapping[str, Any], *, kind: str, paths: Sequence[str], lead: str | None
+) -> Units:
+    """The units of `payload` cut by a shape of `kind` over `paths`: a text answer's field
+    is its first path; a list answer's is its `lead`, served before the items."""
+    field = paths[0] if kind == "ranges" and paths else lead if kind == "items" else None
+    text = payload.get(field) if field is not None else None
+    items = [] if kind != "items" else [i for _, held in lists_at(payload, paths) for i in held]
+    return Units(field, text if isinstance(text, str) else "", items)
+
+
+def reply_digest(units: Units) -> str:
+    """32 hex characters naming `units`: a replay whose answer digests otherwise reads
+    something other than the page it continues."""
+    canonical = json.dumps(
+        [units.field, units.text, units.items],
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.blake2b(canonical.encode("utf-8", "surrogatepass"), digest_size=16).hexdigest()
+
+
+def clip_field(item: Any, fields: Sequence[str]) -> str | None:
+    """The field of `item` a cut clips: the longest of `fields` it holds as text, ties going
+    to the first; None when it holds none."""
+    best: str | None = None
+    if isinstance(item, Mapping):
+        for name in fields:
+            text = item.get(name)
+            if isinstance(text, str) and (best is None or len(text) > len(item[best])):
+                best = name
+    return best
+
+
+@dataclasses.dataclass(frozen=True)
+class Resumed:
+    """An answer served from the position an offset continuation names."""
+
+    payload: dict[str, Any]
+    # The text from the position on ('' once it is all served).
+    text: str
+    # The items no earlier page served whole, the first cut by `item_offset`.
+    items: list[Any]
+    # The items earlier pages served whole, as the uncut answer holds them.
+    skipped: list[Any]
+    # The characters of the first item's clip field earlier pages served; 0 for none.
+    item_offset: int
+    # That field, as the uncut item holds it, so every page clips the same field.
+    first_clip: str | None
+
+
+def skip_served(
+    payload: dict[str, Any],
+    units: Units,
+    *,
+    paths: Sequence[str],
+    offset: int,
+    item_offset: int,
+    clip: Sequence[str],
+) -> Resumed:
+    """`payload` without the first `offset` positions of `units`, its uncut answer: the text
+    from `offset` while that lies inside it, else no text and the items from
+    `offset - len(text)`, the first of them with its clip field (`clip_field`) starting at
+    `item_offset`. An `item_offset` that does not fall inside an item's clip field is not
+    one a page names, and is read as 0. An offset past the end serves no text and no item."""
+    n = len(units.text)
+    skipped = 0 if offset < n else min(offset - n, len(units.items))
+    items = units.items[skipped:]
+    first = clip_field(items[0], clip) if items else None
+    if offset < n or first is None or not 0 < item_offset < len(items[0][first]):
+        item_offset = 0
+    else:
+        items = [{**items[0], first: items[0][first][item_offset:]}, *items[1:]]
+    out = dict(payload)
+    if offset and units.field is not None and isinstance(out.get(units.field), str):
+        out[units.field] = units.text[offset:]
+    if skipped or item_offset:
+        lists, at = {}, 0
+        for path, held in lists_at(payload, paths):
+            lists[path] = items[max(at - skipped, 0) : max(at + len(held) - skipped, 0)]
+            at += len(held)
+        out = with_lists(out, lists)
+    return Resumed(
+        payload=out,
+        text=units.text[offset:],
+        items=items,
+        skipped=units.items[:skipped],
+        item_offset=item_offset,
+        first_clip=first,
+    )
+
+
+def offset_next(
+    op: str, args: Mapping[str, Any], *, offset: int, item_offset: int, digest: str
+) -> NextCall:
+    """The call that reads the answer on from position `offset`, and `item_offset`
+    characters into the item there: the call's other arguments as sent, without a null
+    one, and `digest`, the uncut answer's. It names no tool: `render_next` fills one in
+    per listing."""
+    arguments = {k: v for k, v in args.items() if v is not None and k not in RESUME_ARGS}
+    arguments["reply_offset"] = offset
+    if item_offset:
+        arguments["reply_item_offset"] = item_offset
+    arguments["reply_set"] = digest
+    return NextCall(op=op, arguments=arguments)

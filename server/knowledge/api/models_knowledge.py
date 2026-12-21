@@ -1220,7 +1220,7 @@ class DocumentPassage(BaseModel):
     hidden: str = ""
 
 
-class KnowledgeOutlineInput(ReplyChars):
+class KnowledgeOutlineInput(ReplyResume):
     """A document's table of contents, as recorded on its chunks at ingest,
     and optionally one section's assembled text.
 
@@ -2193,7 +2193,7 @@ class KnowledgeBulkDeleteOutput(BaseModel):
     total_chunks_tombstoned: int
 
 
-class KnowledgeReadsInput(ReplyChars):
+class KnowledgeReadsInput(ReplyResume):
     """How often agents opened each document over the last `days` (`knowledge.get`
     ledger rows; dashboard, assistant and bench traffic left out). Opened, not
     found — what a search returned is not recorded for knowledge."""
@@ -2388,7 +2388,7 @@ class KnowledgeIngestOutput(BaseModel):
     ignored_args: list[str] = Field(default_factory=list)
 
 
-class KnowledgeIngestStatusInput(ReplyChars):
+class KnowledgeIngestStatusInput(ReplyResume):
     """A knowledge.ingest job's state, stage, coverage, failure and published
     revision."""
 
@@ -2471,7 +2471,7 @@ class KnowledgeIngestCancelOutput(BaseModel):
     cancelled: bool = False
 
 
-class KnowledgeFormatsInput(ReplyChars):
+class KnowledgeFormatsInput(ReplyResume):
     """The document formats this deployment reads, as `knowledge.ingest` sends
     them to its extractors, and the upload's limits."""
 
@@ -2589,7 +2589,7 @@ class DatasetOut(BaseModel):
     rows: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class KnowledgeDatasetGetInput(ReplyChars):
+class KnowledgeDatasetGetInput(ReplyResume):
     """The typed datasets an ingested file's tables became: their schemas,
     what needs a person's answer, the rows rejected and, on request, the first
     rows."""

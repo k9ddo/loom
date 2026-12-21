@@ -28,7 +28,7 @@ from server.code.domain.index.remote import RepoReference
 from server.core.content_tag import CONTENT
 from server.memory.api.models_common import IdentityName
 from server.memory.domain.instruction_lines import parse_marker
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 MARKER_PATTERN = r"^loom:[0-9a-f]{12}\.[0-9a-f]{8}$"
 # A file's text in the plan, in UTF-8 bytes.
@@ -44,7 +44,7 @@ class InstructionFile(BaseModel):
     text: str = Field(max_length=MAX_FILE_BYTES)
 
 
-class InstructionsPlanInput(ReplyChars):
+class InstructionsPlanInput(ReplyResume):
     """Plan the rules from Loom for one instruction file of a repository."""
 
     org: str

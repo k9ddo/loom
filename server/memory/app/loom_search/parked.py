@@ -1,5 +1,6 @@
 """Parked reference lists: the hits a reply budget cut from a relevance search
-(`search.query`, `knowledge.search`), kept by reference and served on a later page.
+(`search.query`, `knowledge.search`, `conversation.search`), kept by reference and served
+on a later page.
 
 A cut reply's continuation names a page, `page/<sha>@<offset>`, of one parked list: a
 version 3 blob in `loom.context_blobs` under the request's org, namespace and identity
@@ -70,7 +71,11 @@ from server.core.read_envelope import (
 )
 from server.identity.app.request_scope import request_scope
 from server.identity.domain.read_scope import READ_SCOPE_KEY, stored_read_scope
-from server.knowledge.api.models_conversations import _ConversationHit
+from server.knowledge.api.models_conversations import (
+    ConversationSearchInput,
+    ConversationSearchOutput,
+    _ConversationHit,
+)
 from server.knowledge.api.models_knowledge import KnowledgeSearchInput, KnowledgeSearchOutput
 from server.knowledge.app.conversations import read_turns_around
 from server.knowledge.app.session_search import excerpt_needles
@@ -285,6 +290,10 @@ def _served_items(op: str, result: Any) -> list[tuple[str, Any]]:
         if not isinstance(result, KnowledgeSearchOutput):
             return []
         return [("knowledge", hit) for hit in result.results]
+    if op == "conversation.search":
+        if not isinstance(result, ConversationSearchOutput):
+            return []
+        return [("conversations", hit) for hit in result.hits]
     if not isinstance(result, SearchOutput):
         return []
     rows = (result.memory or {}).get("results") or []
@@ -305,14 +314,14 @@ def _ref_of(section: str, hit: Any, input: BaseModel, book: RefBook | None) -> P
     if section == "memory":
         return ParkedRef(section="memory", row=search_pages.parked_row(hit))
     if section == "conversations":
-        if not hit.get("ref"):
+        if not _field(hit, "ref"):
             return None
         return ParkedRef(
             section=section,
-            ns=str(hit.get("namespace") or getattr(input, "namespace", "")),
-            item=str(hit["ref"]),
-            msg=str(hit.get("msg_id") or ""),
-            matched_by=[str(hit.get("match") or "")],
+            ns=str(_field(hit, "namespace") or getattr(input, "namespace", "")),
+            item=str(_field(hit, "ref")),
+            msg=str(_field(hit, "msg_id") or ""),
+            matched_by=[str(_field(hit, "match") or "")],
         )
     key = section_ref(section, hit)
     noted = book.notes.get((section, key)) if book is not None and key is not None else None
@@ -362,12 +371,15 @@ def continued(input: BaseModel) -> dict[str, Any]:
 
 def _next(op: str, input: BaseModel, handle: str) -> NextCall:
     """The call that reads the page `handle`: the handle, the budget, and what any build
-    validates the call by. The list holds the first call's other arguments."""
+    validates the call by (the query and every field the op's input requires). The list
+    holds the first call's other arguments."""
+    required = [name for name, field in type(input).model_fields.items() if field.is_required()]
     arguments = {
         "page": handle,
         "org": getattr(input, "org", None),
         "namespace": getattr(input, "namespace", None),
         "query": getattr(input, "query", None),
+        **{name: getattr(input, name, None) for name in required},
         "reply_chars": getattr(input, "reply_chars", None),
     }
     # A query may be empty: a search ordered by date that names a literal needs no word.
@@ -536,7 +548,13 @@ def parker(op: str) -> Callable[[Any, AuthInfo | None, BaseModel], Any]:
 
 
 # The first call a parked list continues, as its op validates it.
-Asked = SearchInput | KnowledgeSearchInput
+Asked = SearchInput | KnowledgeSearchInput | ConversationSearchInput
+# Each op whose cut parks references, with the input its first call is validated as.
+_ASKED: Final[Mapping[str, type[Asked]]] = {
+    "search.query": SearchInput,
+    "knowledge.search": KnowledgeSearchInput,
+    "conversation.search": ConversationSearchInput,
+}
 # What a section's read of its refs gives: each surviving hit with its ref's index, in
 # parked order, how many of the refs failed, and the request options it served otherwise
 # than the first call sent (the answer's `applied`).
@@ -693,8 +711,7 @@ def _namespaces(asked: Asked, refs: Sequence[ParkedRef]) -> dict[str, list[str]]
 
 def _asked(op: str, args: Mapping[str, Any]) -> Asked:
     """The first call of a parked list as `op` took it, from the arguments it parked."""
-    model = KnowledgeSearchInput if op == "knowledge.search" else SearchInput
-    return model.model_validate(args)
+    return _ASKED.get(op, SearchInput).model_validate(args)
 
 
 async def _serve_section(
@@ -706,9 +723,11 @@ async def _serve_section(
         return await parked_reads.serve_parked_chunks(
             _knowledge_input(asked), refs, repo_namespace=str(blob.get("repo") or "")
         )
-    # Only a `search.query` list parks a hit of another section.
-    assert isinstance(asked, SearchInput)
+    # Only a `search.query` list parks a hit of another section, and of the two others
+    # a `conversation.search` list parks its turns.
+    assert not isinstance(asked, KnowledgeSearchInput)
     if section == "memory":
+        assert isinstance(asked, SearchInput)
         hits, missed = await _serve_memory(asked, blob, refs)
     elif request_scope().narrowed:
         # As the fresh search: a read scoped below the namespace gets neither.
@@ -716,6 +735,7 @@ async def _serve_section(
     elif section == "conversations":
         hits, missed = await _serve_conversations(asked, refs)
     else:
+        assert isinstance(asked, SearchInput)
         hits, missed = await tracker_reads.serve_parked_records(refs)
     return hits, missed, []
 
@@ -724,6 +744,8 @@ def _knowledge_input(asked: Asked) -> KnowledgeSearchInput:
     """The `knowledge.search` input the fresh search `asked` ran its documents with."""
     if isinstance(asked, KnowledgeSearchInput):
         return asked
+    # Only a `search.query` list parks a document beside its other sections.
+    assert isinstance(asked, SearchInput)
     return knowledge_input(asked, asked.namespace_scope or "all_mine")
 
 
@@ -752,7 +774,7 @@ async def _serve_memory(
 
 
 async def _serve_conversations(
-    asked: SearchInput, refs: list[tuple[int, ParkedRef]]
+    asked: SearchInput | ConversationSearchInput, refs: list[tuple[int, ParkedRef]]
 ) -> tuple[list[tuple[int, Any]], int]:
     """Each parked turn read again by its ref, as `conversation.get` reads one with no
     window: in the namespace that holds its session, under the caller's reach there. One
@@ -760,13 +782,18 @@ async def _serve_conversations(
     (`read_turns_around`). Its excerpt is centred on the first call's words, as the
     search centred it."""
     addressed = asked.namespace
+    words = (
+        (asked.query, asked.phrase)
+        if isinstance(asked, ConversationSearchInput)
+        else conversation_words(asked)
+    )
     reads = await read_turns_around(
         asked.org,
         addressed,
         [parse_ref(str(ref.get("item") or "")) for _, ref in refs],
         window=0,
         max_chars=settings.conversation_search_excerpt_chars,
-        needles=excerpt_needles(*conversation_words(asked)),
+        needles=excerpt_needles(*words),
     )
     served: list[tuple[int, Any]] = []
     for (i, ref), read in zip(refs, reads, strict=True):

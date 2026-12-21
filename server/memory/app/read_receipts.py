@@ -20,8 +20,10 @@ declared:
 - Under a reply budget the transport may cut the reply after the handler returns, so the
   wrapper holds the answer (`deferring`) and the transport commits it once the reply is
   fitted (`flush_deferred`): an item the cut left out has no row, and a refused reply
-  records nothing. The answer's items are read from it with each list cut as the reply
-  cut it (`_kept_view`), and an item only a dropped entry names is left out too. A
+  records nothing. So does a call that continues a cut answer (`reply_offset`), whose
+  reply leaves out the items earlier pages served and recorded. The answer's items are
+  read from it with each list cut as the reply cut it (`_kept_view`), and an item only a
+  dropped entry names is left out too. A
   direct answer and a held one commit through the same synchronous step (`_record`), a
   held one under the private work it was made in.
 
@@ -180,15 +182,15 @@ def flush_deferred(
     kept_payload: Mapping[str, Any] | None,
     *,
     dropped: Sequence[Any] = (),
-    kept: Mapping[str, tuple[int, int]] | None = None,
+    kept: Mapping[str, tuple[int, int, int]] | None = None,
 ) -> None:
     """Commit the receipts of the request's held answers, less the items a cut left out.
-    `kept` names each list the cut shortened by its path in the reply, with the items it
-    kept of those it held: an answer's items are read with its own list at each path cut
-    as the reply's was (`_kept_view`), so a receipt follows the reply's items by position,
-    whatever fields a row carries. `dropped` (the items the fitter dropped, as sent)
-    covers items an answer reads from elsewhere: one a dropped entry names and
-    `kept_payload`, the reply as sent, does not has no receipt."""
+    `kept` names each list the reply holds less of by its path in the reply, with the
+    items it holds, as (first, end), of those the answer held: an answer's items are read
+    with its own list at each path cut as the reply's was (`_kept_view`), so a receipt
+    follows the reply's items by position, whatever fields a row carries. `dropped` (the
+    items the reply left out, as sent) covers items an answer reads from elsewhere: one a
+    dropped entry names and `kept_payload`, the reply as sent, does not has no receipt."""
     scope = _deferred.get()
     if scope is None:
         return
@@ -207,25 +209,25 @@ def flush_deferred(
             )
 
 
-def _kept_view(out: Any, kept: Mapping[str, tuple[int, int]]) -> Any:
+def _kept_view(out: Any, kept: Mapping[str, tuple[int, int, int]]) -> Any:
     """`out` with the list at each path of `kept` cut to the items the reply kept, where
-    `out` holds a list there as long as the reply's was: HTTP's reply is `out`'s dump, and
+    `out` holds a list there as long as the answer's was: HTTP's reply is `out`'s dump, and
     MCP's lean shape keeps a list's items one for one. A list of another length, one the
     reply reshaped, is left whole. Copies are shallow, so private attributes stay."""
-    for path, (k, held) in kept.items():
-        out = _cut_at(out, path.split("."), k, held)
+    for path, (first, end, held) in kept.items():
+        out = _cut_at(out, path.split("."), slice(first, end), held)
     return out
 
 
-def _cut_at(node: Any, keys: Sequence[str], k: int, held: int) -> Any:
-    """`node` with the list under `keys` cut to its first `k` items, copying the nodes on
-    the way; `node` itself when there is no list of `held` items there."""
+def _cut_at(node: Any, keys: Sequence[str], kept: slice, held: int) -> Any:
+    """`node` with the list under `keys` cut to its `kept` items, copying the nodes on the
+    way; `node` itself when there is no list of `held` items there."""
     key = keys[0]
     child = node.get(key) if isinstance(node, Mapping) else getattr(node, key, None)
     if len(keys) > 1:
-        new = _cut_at(child, keys[1:], k, held)
+        new = _cut_at(child, keys[1:], kept, held)
     elif isinstance(child, list | tuple) and len(child) == held:
-        new = list(child[:k])
+        new = list(child[kept])
     else:
         return node
     if new is child:
@@ -418,7 +420,7 @@ def records_receipts(items_of: ItemsOf | None = None) -> _KeepsSignature:
             # No await from here to the scheduled write or the copy of the notes: a note a
             # background task of the request makes later is not this answer's.
             scope = _deferred.get()
-            if scope is not None and current_budget().chars is not None:
+            if scope is not None and (current_budget().chars is not None or _continues(input)):
                 held = _Answer(
                     handler.__name__, input, out, items_of, bag.copy(), private=codes_only()
                 )
@@ -430,6 +432,12 @@ def records_receipts(items_of: ItemsOf | None = None) -> _KeepsSignature:
         return handle
 
     return wrap
+
+
+def _continues(input: Any) -> bool:
+    """Whether `input` continues a cut answer (`reply_offset`): its reply leaves out what
+    earlier pages served, so its receipts wait for the fitted reply as under a budget."""
+    return getattr(input, "reply_offset", None) is not None
 
 
 def _replicas_can_erase() -> bool:
@@ -483,7 +491,7 @@ def _record(
     bag: _Bag,
     *,
     keep: Callable[[Item], bool] | None = None,
-    kept: Mapping[str, tuple[int, int]] | None = None,
+    kept: Mapping[str, tuple[int, int, int]] | None = None,
 ) -> None:
     """The one step after a receipted answer, held or not: queue its receipts, those of
     the items `keep` accepts, read from `out` cut as `kept` names (`_kept_view`). Never

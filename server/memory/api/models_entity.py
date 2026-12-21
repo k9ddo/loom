@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
 from server.memory.domain.entity_identity import GateReason
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 DecisionKind = Literal["same", "different", "not_entity"]
 ConfidenceBand = Literal["high", "medium", "low"]
@@ -266,7 +266,7 @@ class UpgradeSeparated(BaseModel):
     restored: PersonDecisionRef | None = None
 
 
-class EntityHistoryInput(ReplyChars):
+class EntityHistoryInput(ReplyResume):
     """A name's cluster, the decisions people made and the automatic joins: by name
     (`entity`), by name prefix (`prefix`) or for the whole namespace."""
 

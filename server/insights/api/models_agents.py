@@ -16,10 +16,10 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class AgentsConnectedInput(ReplyChars):
+class AgentsConnectedInput(ReplyResume):
     org: str
     # Empty → org-wide rollup across every namespace the caller can see.
     namespace: str | None = None

@@ -31,10 +31,10 @@ from server.core.content_tag import CONTENT
 from server.memory.domain.memory_stage import MemoryStage, SaidBy
 from server.memory.domain.proposal_policy import ProposalPolicy
 from server.memory.domain.provenance import SourceState
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class MemoryProposalsInput(ReplyChars):
+class MemoryProposalsInput(ReplyResume):
     org: str
     namespace: str
     # Narrow the listing: a key prefix (`lesson_`), any-match tags.

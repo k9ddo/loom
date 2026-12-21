@@ -34,7 +34,7 @@ from server.erasure.domain.scopes import (
 )
 from server.knowledge.api.models_legal_holds import omit_none
 from server.operations.base import MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 ScopeType = Literal["user_id", "namespace", "namespace_list", "session", "speaker"]
 # An export reads a user or namespaces, never one session.
@@ -276,7 +276,7 @@ class ErasureRequestOutput(BaseModel):
 # ============================================================
 
 
-class ErasureStatusInput(ReplyChars):
+class ErasureStatusInput(ReplyResume):
     # Id returned by `erasure.request`.
     erasure_id: str
 
@@ -467,7 +467,7 @@ class ErasureExportOutput(BaseModel):
     audit_log: ErasureExportSection
 
 
-class ErasureListInput(ReplyChars):
+class ErasureListInput(ReplyResume):
     org: str
     # Sagas per page, newest first; 1 to 500.
     limit: int = Field(default=50, ge=1, le=500)

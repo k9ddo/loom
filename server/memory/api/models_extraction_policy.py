@@ -18,7 +18,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from server.memory.domain.extraction_policy import MAX_CHARS
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 Scope = Literal["org", "namespace"]
 
@@ -35,7 +35,7 @@ class ExtractionPolicySetInput(BaseModel):
     policy: str = Field(..., min_length=1, max_length=MAX_CHARS)
 
 
-class ExtractionPolicyGetInput(ReplyChars):
+class ExtractionPolicyGetInput(ReplyResume):
     org: str
     # `org` reads the org's own policy; `namespace` reads `namespace`'s.
     scope: Scope

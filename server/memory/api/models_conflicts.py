@@ -24,14 +24,14 @@ from server.core.content_tag import CONTENT
 from server.memory.api.models_trust import DecisionTrustOptional, without_unset_trust
 from server.operations.base import MCP_HIDDEN
 from server.operations.read_projection import ProjectedRow, project
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 # What settles a marked conflict; `conflicts.propose_revision` suggests only these.
 SettleDecision = Literal["revise", "contract", "allow"]
 ResolveDecision = Literal["revise", "contract", "allow", "confirm"]
 
 
-class ConflictsListInput(ReplyChars):
+class ConflictsListInput(ReplyResume):
     org: str
     namespace: str
     # At most this many rows, 1-500, newest version first.
@@ -234,7 +234,7 @@ class ConflictsBulkAcceptOutput(BaseModel):
     failed: int
 
 
-class ConflictsProposeRevisionInput(ReplyChars):
+class ConflictsProposeRevisionInput(ReplyResume):
     org: str
     namespace: str
     # The conflicted memory to advise on (an org-wide id).
@@ -273,7 +273,7 @@ class ConflictsProposeRevisionOutput(BaseModel):
     note: str = "No changes were applied."
 
 
-class ConflictsAllowlistListInput(ReplyChars):
+class ConflictsAllowlistListInput(ReplyResume):
     org: str
     namespace: str
     # At most this many pairs, 1-1000, newest first.

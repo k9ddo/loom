@@ -10,14 +10,14 @@ from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_seri
 
 from server.code.api.models_common import _CodeIdentity, _drop_unset_resolved_by
 from server.core.content_tag import CONTENT
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 # ============================================================
 # code.test_gate (pre-PR obligations: tests to run + what no test is shown to run)
 # ============================================================
 
 
-class CodeTestGateInput(_CodeIdentity, ReplyChars):
+class CodeTestGateInput(_CodeIdentity, ReplyResume):
     """The pre-PR question in one call: for THIS change, which tests must run, and
     which touched definitions no test is shown to run. Diff-shaped like code.impact
     (files and/or a unified diff); the answer is the tests, two lists of touched
@@ -62,7 +62,7 @@ class CodeTestGateInput(_CodeIdentity, ReplyChars):
     at_commit: str = Field(default="", max_length=40, pattern=r"^([0-9a-fA-F]{4,40})?$")
 
 
-class CodeTestHomeInput(_CodeIdentity, ReplyChars):
+class CodeTestHomeInput(_CodeIdentity, ReplyResume):
     """Where does a new test case belong? A dedup fingerprint —
     the affected file stems, the settings the test uses, the engine class,
     the symbols it exercises — against the indexed tests tree. Answers
@@ -104,7 +104,7 @@ class CodeTestHomeOutput(BaseModel):
     trace_run_id: str = ""
 
 
-class CodeCoverageClaimInput(_CodeIdentity, ReplyChars):
+class CodeCoverageClaimInput(_CodeIdentity, ReplyResume):
     """Is this already tested? One subject — a symbol name (a C++ symbol or a SQL-level
     function name such as `sumMap`), a source path or a setting name — and the tests
     that reach it, each row with its evidence `tier`: `exact_scoped` (a test names the
@@ -316,7 +316,7 @@ class CodeTestGateOutput(BaseModel):
 # ============================================================
 
 
-class CodeTestsForInput(_CodeIdentity, ReplyChars):
+class CodeTestsForInput(_CodeIdentity, ReplyResume):
     """Which stateless tests carry EVERY named facet: the tests that `SET` a setting,
     call a function, create an `ENGINE`, read a `system.*` table, use a `FORMAT`, carry
     a `-- Tags:` tag, or expect an error name in a `{ serverError X }` hint — from the

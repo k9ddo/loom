@@ -22,7 +22,7 @@ from server.knowledge.api.models_catalog import CardTag, ItemText, RepoItemKey, 
 from server.knowledge.domain.catalog_card import DESCRIPTION_MAX, ITEM_CARD_ENTRIES_MAX, TAGS_MAX
 from server.operations.base import CREDENTIAL
 from server.operations.read_projection import ProjectedRow
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 from server.settings.catalog import GIT_PROXY_IDENTITY
 
 # An empty `git_proxy_identity` (the deployment's default) or one identity.
@@ -33,7 +33,7 @@ _GIT_PROXY_IDENTITY_OR_EMPTY = f"^(?:{GIT_PROXY_IDENTITY.pattern})?$"
 # ============================================================
 
 
-class CodeReposInput(_CodeIdentity, ReplyChars):
+class CodeReposInput(_CodeIdentity, ReplyResume):
     """List readable repositories and permitted request-only or adoption metadata.
 
     Each row names its organization. Rows with readable=False expose namespace
@@ -339,7 +339,7 @@ class CodeRepoAddInput(BaseModel):
     branches: list[str] = Field(default_factory=list, max_length=12)
 
 
-class CodeRepoRemoteBranchesInput(ReplyChars):
+class CodeRepoRemoteBranchesInput(ReplyResume):
     """What a Git remote shows before anything is written — every branch with
     its head, the default branch, the ones that look like release branches, and the ones
     indexed here already — so the add dialog offers a choice instead of one text field.

@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 from server.core.content_tag import CONTENT
 from server.memory.api.models_common import _Identity
 from server.memory.domain.memory_stage import MemoryStage, SaidBy
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
 class BriefEvidence(BaseModel):
@@ -44,7 +44,7 @@ class BriefEvidence(BaseModel):
     stage: MemoryStage = ""
 
 
-class MemoryBriefInput(_Identity, ReplyChars):
+class MemoryBriefInput(_Identity, ReplyResume):
     """A task or question to orient on. Same identity as every memory op."""
 
     # The task or question to orient on, passed to `memory.ask`.

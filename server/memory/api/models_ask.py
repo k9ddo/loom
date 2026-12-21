@@ -20,7 +20,7 @@ from server.core.read_envelope import Coverage
 from server.memory.api.models_common import _Identity
 from server.memory.api.models_search import SEARCH_BODY_BUDGET_MAX, _MemorySearchHit
 from server.operations.base import MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 # ============================================================
 # memory.ask — grounded synthesis over recalled memories
@@ -43,7 +43,7 @@ class _RecentMessage(BaseModel):
     timestamp: str = Field(default="", max_length=40)
 
 
-class MemoryAskInput(_Identity, ReplyChars):
+class MemoryAskInput(_Identity, ReplyResume):
     """Ask a question and get a grounded answer synthesized from the caller's
     recalled memories (or, with allow_synthesis=False, just the memories)."""
 

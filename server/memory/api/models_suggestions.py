@@ -28,10 +28,10 @@ from server.memory.domain.link_suggestions import (
     SuggestionType,
 )
 from server.operations.base import MCP_HIDDEN
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class MemorySuggestionsInput(ReplyChars):
+class MemorySuggestionsInput(ReplyResume):
     """Pending link and kind suggestions in the caller's read scope, newest first.
 
     Those naming a row the caller cannot read, or one that changed or was deleted since the

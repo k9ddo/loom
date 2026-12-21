@@ -27,7 +27,7 @@ from server.live.domain.model import (
 from server.live.domain.spec import LiveColumnIn, LiveParamIn
 from server.operations.base import CREDENTIAL
 from server.operations.read_projection import ProjectedRow
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 from server.settings.catalog import ascii_host
 
 # A name another part of the live plane keeps for itself.
@@ -288,7 +288,7 @@ class LiveSourceRow(ProjectedRow):
     required_filters: dict[str, str] | None = None
 
 
-class LiveSourceListInput(ReplyChars):
+class LiveSourceListInput(ReplyResume):
     """List the namespace's live sources. Connection details and checks are shown to
     namespace admins only."""
 

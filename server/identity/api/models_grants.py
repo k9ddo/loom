@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from server.operations.base import GrantRoleStr
 from server.operations.read_projection import ProjectedRow
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 GrantStatusStr = Literal["active", "pending"]
 
@@ -52,7 +52,7 @@ class GrantsCreateOutput(BaseModel):
     granted_at: datetime
 
 
-class GrantsListInput(ReplyChars):
+class GrantsListInput(ReplyResume):
     org: str
     namespace: str
     # Rows per page, one per person, newest grant first; 1 to 500.
@@ -92,7 +92,7 @@ class GrantsListOutput(BaseModel):
     truncated: bool = False
 
 
-class GrantsPendingForMeInput(ReplyChars):
+class GrantsPendingForMeInput(ReplyResume):
     org: str
     # At most this many requests, newest first; 1 to 2,000.
     limit: int = Field(default=500, ge=1, le=2000)

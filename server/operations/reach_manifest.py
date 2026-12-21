@@ -749,6 +749,7 @@ STATIC_REACH: dict[str, tuple[str, ...]] = {
     ),
     "knowledge.outline": (
         "sdk_method",
+        "sdk_example",
         "dashboard",
     ),
     "knowledge.query": ("sdk_method",),

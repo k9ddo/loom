@@ -696,6 +696,7 @@ def test_a_call_with_no_budget_binds_no_ref_book() -> None:
         ("search.query", ReplyBudget(900, "call"), True),
         ("knowledge.search", ReplyBudget(900, "call"), True),
         ("memory.search", ReplyBudget(900, "call"), False),
+        ("conversation.search", ReplyBudget(900, "call"), False),
     ):
         with parked_refs(op, budget):
             assert (parked._BOOK.get() is not None) is bound, (op, budget)
@@ -1715,3 +1716,107 @@ async def test_a_search_without_a_ref_book_builds_no_refs(
     )
     [served] = knowledge_search._as_search_hits([(NS, [hit])])
     assert served.source_uri == "doc://a"
+
+
+def _turn_hit(n: int) -> Any:
+    from server.knowledge.api.models_conversations import _ConversationHit
+
+    return _ConversationHit(
+        ref=f"session:s{n}#{n}",
+        thread_id=f"s{n}",
+        msg_id=f"m-{n}",
+        said="user",
+        ts=T0,
+        content_excerpt=f"we moved launch {n}",
+        match="both",
+    )
+
+
+async def _park_turns(parked_blobs: list[dict[str, Any]]) -> tuple[Any, str]:
+    """A `conversation.search` answer of three turns cut after the first, parked."""
+    from server.knowledge.api.models_conversations import (
+        ConversationSearchInput,
+        ConversationSearchOutput,
+    )
+
+    input = ConversationSearchInput(
+        org=ORG, namespace=NS, agent="*", query="launch", top_k=5, reply_chars=600
+    )
+    answer = ConversationSearchOutput(hits=[_turn_hit(n) for n in (1, 2, 3)])
+    call = await parked.park(
+        op="conversation.search", auth=_auth(), input=input, result=answer, kept=1, dropped=2
+    )
+    assert call is not None
+    return call, call.arguments["page"]
+
+
+async def test_a_conversation_search_cut_parks_its_turns_by_ref(
+    parked_blobs: list[dict[str, Any]],
+) -> None:
+    """The turns a cut left out are parked by ref, with no text; the continuation names
+    the page and every field the call requires, so any build validates it."""
+    call, handle = await _park_turns(parked_blobs)
+    assert call.op == "conversation.search"
+    assert call.arguments == {
+        "page": handle,
+        "org": ORG,
+        "namespace": NS,
+        "query": "launch",
+        "agent": "*",
+        "reply_chars": 600,
+    }
+    blob = parked_blobs[0]["blob"]
+    assert (blob["v"], blob["op"], blob["kept"]) == (3, "conversation.search", 1)
+    assert [(ref["item"], ref["ns"], ref["msg"]) for ref in blob["refs"]] == [
+        ("session:s2#2", NS, "m-2"),
+        ("session:s3#3", NS, "m-3"),
+    ]
+    for ref in blob["refs"]:
+        assert not _TEXT_KEYS & set(ref), ref
+    assert "moved launch" not in json.dumps(blob["refs"])
+    assert blob["args"]["top_k"] == 5 and "reply_chars" not in blob["args"]
+
+
+async def test_a_conversation_search_page_reads_its_turns_again_with_no_search(
+    monkeypatch: pytest.MonkeyPatch, parked_blobs: list[dict[str, Any]]
+) -> None:
+    """A page serves the parked turns read again by ref, in parked order; one no longer
+    found is counted `changed_since_page`. A handle with no page answers no hits."""
+    from server.knowledge.api.models_conversations import (
+        ConversationGetOutput,
+        ConversationSearchInput,
+        _SessionTurn,
+    )
+    from server.knowledge.app import conversations
+
+    _, handle = await _park_turns(parked_blobs)
+    blob_key = search_pages.page_blob_key(parked_blobs[0]["content"])
+    found: Any = (blob_key, 0, parked_blobs[0]["blob"])
+
+    async def read_page(op: str, org: str, namespace: str, asked: str) -> Any:
+        assert (op, asked) == ("conversation.search", handle)
+        return found
+
+    async def read(org: str, namespace: str, refs: list[Any], **_: Any) -> list[Any]:
+        turn = _SessionTurn(ref="session:s2#2", said="user", ts=T0, content="moved to May")
+        return [
+            ConversationGetOutput(found=True, thread_id="s2", namespace=NS, turns=[turn]),
+            ConversationGetOutput(found=False, thread_id="s3"),
+        ][: len(refs)]
+
+    async def no_search(*_: Any, **__: Any) -> Any:
+        raise AssertionError("a page runs no search")
+
+    monkeypatch.setattr(parked, "read_page", read_page)
+    monkeypatch.setattr(parked, "read_turns_around", read)
+    monkeypatch.setattr(conversations, "namespaces_to_search", no_search)
+    input = ConversationSearchInput(org=ORG, namespace=NS, agent="*", query="launch", page=handle)
+    answer = await conversations.handle_conversation_search(input)
+    assert [(hit.ref, hit.msg_id, hit.match) for hit in answer.hits] == [
+        ("session:s2#2", "m-2", "both")
+    ]
+    assert answer.coverage is not None and answer.coverage.withheld == {"changed_since_page": 1}
+    assert answer._parked_page is not None and answer._parked_page[1] == [0]
+    found = None
+    expired = await conversations.handle_conversation_search(input)
+    assert expired.hits == [] and expired.empty_note == search_pages.PAGE_EXPIRED_REASON

@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 LearningStatus = Literal["pending", "promoted", "rejected"]
 ReviewDecision = Literal["promote", "reject", "rewrite"]
@@ -19,7 +19,7 @@ ReviewDecision = Literal["promote", "reject", "rewrite"]
 ListedDecision = Literal["", "promoted", "rejected", "rewritten"]
 
 
-class LearningsListInput(ReplyChars):
+class LearningsListInput(ReplyResume):
     org: str
     namespace: str
     status: LearningStatus | None = None  # None = pending
@@ -146,7 +146,7 @@ class LearningsReviewOutput(BaseModel):
 
 # Per-namespace pending/promoted/rejected counts + approve-ratio for the
 # Health view's Extraction Quality panel.
-class LearningsQualityInput(ReplyChars):
+class LearningsQualityInput(ReplyResume):
     org: str
     namespace: str | None = None  # None = org-wide rollup
     # Only candidates from this producer; None counts every producer. The default

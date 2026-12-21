@@ -770,6 +770,61 @@ def test_the_model_reads_the_rest_of_a_cut_document_search_by_its_cut_next(
     assert [r.result for r in state.receipts if r.op == "knowledge.search"][-2:] == [first, rest]
 
 
+def test_the_model_reads_the_rest_of_any_cut_reply_by_its_position(
+    offline: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when a `cut.next` that names where the rest of a cut reply starts, a clipped
+    item's characters included, is refused as an input outside the tool's schema or as a
+    repeat of the search it continues."""
+    bound = settings.assistant_max_tool_result_chars
+    follow = {
+        "query": "rotate a token",
+        "reply_chars": bound,
+        "reply_offset": 1,
+        "reply_item_offset": 4000,
+        "reply_set": "a" * 32,
+    }
+    first = {
+        "hits": [{"slug": "tokens", "body": "first"}],
+        "cut": {
+            "reason": "reply_budget",
+            "clipped": 1,
+            "next": {"tool": "loom_help_search", "arguments": follow},
+        },
+    }
+    rest = {"hits": [{"slug": "tokens", "body": "rest"}]}
+    asked: list[dict[str, Any]] = []
+
+    async def request(self: tools.Tools, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name != "loom_help_search":
+            return {"results": []}
+        asked.append(args)
+        return rest if "reply_offset" in args else first
+
+    class Replay:
+        async def stream(self, messages: list, descriptors: list, maximum: int, turn: model.Turn):
+            turn.sent = turn.usage_complete = True
+            turn.usage, turn.stop = model.Usage(100, 10), "tool_calls"
+            offered = {t["function"]["name"]: t["function"] for t in descriptors}
+            properties = offered["loom_help_search"]["parameters"]["properties"]
+            assert not {"reply_offset", "reply_item_offset", "reply_set"} & properties.keys()
+            if not asked:
+                call = '{"query":"rotate a token"}'
+                turn.calls = [model.ToolCall("a", "loom_help_search", call)]
+            elif len(asked) == 1:
+                nxt = json.loads(messages[-1]["content"])["cut"]["next"]
+                turn.calls = [model.ToolCall("b", nxt["tool"], json.dumps(nxt["arguments"]))]
+            else:
+                turn.stop, turn.text = "stop", "Rotate it, then revoke the old one."
+                yield turn.text
+
+    monkeypatch.setattr(tools.Tools, "_request", request)
+    monkeypatch.setattr(model, "model_for", lambda *_: Replay())
+    state, _ = run()
+    assert state.turns == 3 and len(asked) == 2
+    assert {k: asked[1][k] for k in follow} == follow
+
+
 @pytest.mark.parametrize("name", ["loom_assistant_ask", "loom_memory_set", "loom_token_mint"])
 def test_model_cannot_expand_the_tool_roster(
     offline: list, monkeypatch: pytest.MonkeyPatch, name: str

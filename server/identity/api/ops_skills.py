@@ -27,6 +27,7 @@ from server.identity.app.skill_save import handle_skill_save, save_audit_subject
 from server.identity.app.skill_usage import handle_skill_usage
 from server.identity.app.skills import handle_skill_check, handle_skill_get, handle_skill_list
 from server.operations.base import Operation, Role
+from server.operations.reply_shape import OFFSET, ReplyShape
 
 skill_check = Operation(
     name="skill.check",
@@ -59,6 +60,14 @@ skill_get = Operation(
     idempotent=True,
     required_role=Role.VIEWER,
     audit=False,
+    # `SKILL.md` is served first, then the files; a cut continues by replay.
+    reply_shape=ReplyShape(
+        kind="items",
+        paths=("files",),
+        lead="content",
+        narrow=("include_files", "path", "history", "include_evidence"),
+        resume=OFFSET,
+    ),
 )
 
 skill_save = Operation(

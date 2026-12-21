@@ -670,6 +670,14 @@ ingestion by its number and is not combined with a time
   then, with today's title, description, tags and metadata, since the full text and the
   row of an earlier ingestion are not stored. A mirrored copy keeps no history: it
   answers `found: false` with the kind at `none`.
+- **Ranges and pages.** On an exact answer `lines` and `chars` serve that span of the
+  text, and a reply budget pages it as it pages a read of today, each `cut.next`
+  carrying the same `known_as_of` or `revision`. An identified answer holds passages, not
+  one text: `lines` or `chars` is refused with `PAST_TIME_UNSUPPORTED`, and a reply budget
+  serves the passages a whole passage at a time, `cut.next` naming the passages served.
+  A document written again between two pages can turn an exact answer identified: a
+  `lines` or `chars` continuation is then refused, and the read starts again without
+  them.
 - **What is today's.** `todays` names `access` on every answer; `title`, `description`
   and `tags` on a `knowledge.get` of passages of an earlier ingestion of a document live
   now; `title`, `tags`, `ranking` and `vectors` on a search, which ranks with the model,
@@ -887,6 +895,7 @@ sets "As recorded at" to the start of the history.
 | `PAST_TIME_UNSUPPORTED` | `known_as_of` on `skill.get` with `kind: "builtin"`.                                                                                                                                                                                                                                                                                         |
 | `AS_OF_AMBIGUOUS`       | `known_as_of` with a non-zero `revision` on `skill.get` or `namespace.guide_get`.                                                                                                                                                                                                                                                            |
 | `PAST_TIME_UNSUPPORTED` | `known_as_of` on `knowledge.search` with `namespaces`, `namespace_scope: "all_mine"`, `order: "recent"`, a `cursor` or `live_sources`.                                                                                                                                                                                                       |
+| `PAST_TIME_UNSUPPORTED` | `lines` or `chars` on a `knowledge.get` at a past time that answers the passages of an earlier ingestion (`as_recorded: "identified"`).                                                                                                                                                                                                      |
 | `AS_OF_AMBIGUOUS`       | `known_as_of` with `revision` on `knowledge.get`.                                                                                                                                                                                                                                                                                            |
 | `AS_OF_AMBIGUOUS`       | `version` with `known_as_of` or `as_of`.                                                                                                                                                                                                                                                                                                     |
 | `KNOWN_AS_OF_IN_FUTURE` | A record time after now, `since` and `until` of `memory.changes` and of `namespace.history_coverage` included.                                                                                                                                                                                                                               |

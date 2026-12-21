@@ -11,7 +11,9 @@ field was not applied (Python and TypeScript raise `OlderReplicaError` for
 `expected_revision`). A field of each item of a list is written `entries[].<name>` and
 must name a proof. A row of an op that echoes the audience it read for names
 `"audience": "audience"`: an SDK then counts an `X-Loom-Audience` request header as an
-audience sent, and an answer without the echo as not applied."""
+audience sent, and an answer without the echo as not applied. The generators' table
+(`scripts/codegen/common.py` `applied_fields()`) adds `reply_offset` to every op whose input
+takes `ReplyResume`: a server a release behind serves a continuation from the start."""
 
 APPLIED_FIELDS: dict[str, dict[str, str]] = {
     # A server a release behind answers every row of the namespace, unfiltered, as though
@@ -40,6 +42,9 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
         "attribution_opt_out_remove": "",
         "dry_run": "",
     },
+    # A server a release behind runs a fresh search for a `page` and names it in
+    # `ignored_args`: the answer is the first page again.
+    "conversation.search": {"page": ""},
     # A server a release behind answers the ledger sums without the measures, and names
     # `measures` in `ignored_args`.
     "cost.summary": {"measures": ""},
@@ -145,8 +150,7 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     # `line_count` null whether or not `lines` was applied, a document without hidden
     # passages answers alike with or without `include_hidden`, and a document that is no
     # meeting or chat answers no turns with or without `include_turns`. A server a
-    # release behind serves the whole text for `chars`, and the first page again for a
-    # continuation's `reply_offset`.
+    # release behind serves the whole text for `chars`.
     "knowledge.get": {
         "chars": "",
         "draft": "",
@@ -154,7 +158,6 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
         "include_hidden": "",
         "include_turns": "",
         "lines": "",
-        "reply_offset": "",
         "turns_cursor": "",
     },
     "knowledge.citations.check": {"include_turns": ""},

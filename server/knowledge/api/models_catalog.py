@@ -31,7 +31,7 @@ from server.knowledge.domain.catalog_card import (
 )
 from server.knowledge.domain.lifecycle import PREFERRED_MAX
 from server.knowledge.domain.modes import ClockState, QualityTier, RungName
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
 def _key(key: str, shape: re.Pattern[str], form: str) -> str:
@@ -431,7 +431,7 @@ class CatalogCard(BaseModel):
     rate: KnowledgeSourceRate | None = None
 
 
-class KnowledgeCatalogInput(ReplyChars):
+class KnowledgeCatalogInput(ReplyResume):
     """Each source's card in the namespaces you read: what it holds, its items, how it is
     read and how current it is. A mirrored item shows only to readers its copies admit."""
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from server.code.api.models_common import _CodeIdentity
 from server.code.domain.index.path_snapshot import PathsHeader
+from server.operations.reply_shape import ReplyResume
 
 # ============================================================
 # code.paths_ingest / code.paths_status (an index another instance ships)
@@ -57,7 +58,7 @@ class CodePathsIngestOutput(BaseModel):
     complete: bool
 
 
-class CodePathsStatusInput(_CodeIdentity):
+class CodePathsStatusInput(_CodeIdentity, ReplyResume):
     # The UUID the parts were uploaded under; '' asks for the entry and its newest batch.
     batch_id: str = ""
 

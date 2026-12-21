@@ -8,7 +8,7 @@ from typing import Any, Final, Literal, get_args
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from server.core.naming import declared_id
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 # `memory_key` and `user_id` live only on loom.agent_events, not the MV grain —
 # grouping or filtering by either switches cost.summary to a direct
@@ -59,7 +59,7 @@ def _default_group_by() -> list[GroupDim]:
     return ["operation"]
 
 
-class CostSummaryInput(ReplyChars):
+class CostSummaryInput(ReplyResume):
     """Cost rollup over a date window.
 
     Set `namespace=None` (or omit) to aggregate across all the org's
@@ -260,7 +260,7 @@ class CostSummaryOutput(BaseModel):
 
 
 # namespace=None returns an org-wide rollup across every namespace in the org.
-class BudgetStatusInput(ReplyChars):
+class BudgetStatusInput(ReplyResume):
     org: str
     namespace: str | None = None
     # Named end user's daily budget within namespace; omitted returns namespace totals.
@@ -369,7 +369,7 @@ class CostRecordTurnsOutput(BaseModel):
 AgentGroupDim = Literal["namespace", "agent", "day", "model", "consumer", "session_id", "prompt_id"]
 
 
-class CostAgentSummaryInput(ReplyChars):
+class CostAgentSummaryInput(ReplyResume):
     """The coding agent's own spend (loom.agent_turn_usage)
     over a date window — the series `cost.summary` does not cover, which
     prices what LOOM spends upstream. `namespace=None` aggregates the

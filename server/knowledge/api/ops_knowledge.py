@@ -83,7 +83,7 @@ from server.knowledge.app.writes import (
     handle_knowledge_upsert,
 )
 from server.operations.base import PUBLISHER_WAIT_TIMEOUT_S, Operation, Role
-from server.operations.reply_shape import ReplyShape
+from server.operations.reply_shape import OFFSET, ReplyShape
 
 knowledge_add = Operation(
     name="knowledge.add",
@@ -270,6 +270,14 @@ knowledge_outline = Operation(
     idempotent=True,
     required_role=Role.VIEWER,
     audit=False,
+    # The section's text is served first, then the outline; a cut continues by replay.
+    reply_shape=ReplyShape(
+        kind="items",
+        paths=("sections",),
+        lead="section_content",
+        narrow=("section_path", "include_children"),
+        resume=OFFSET,
+    ),
 )
 
 knowledge_dedup_resolve = Operation(

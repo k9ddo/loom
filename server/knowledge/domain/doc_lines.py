@@ -11,10 +11,12 @@ from collections.abc import Sequence
 
 from server.core.errors import ValidationError
 
-# The refusal of a range of the text, `lines` or `chars`, at a past time.
-RANGE_PAST_TIME = (
-    "knowledge.get reads lines and chars of the document as it is now: send them without "
-    "revision or known_as_of"
+# The refusal of a range of the text, `lines` or `chars`, at a past time the document is
+# held at as passages of an earlier ingestion, not as one text.
+PASSAGES_PAST_TIME = (
+    "knowledge.get holds this document at that time as passages of an earlier ingestion, "
+    "not as text: send it without lines or chars, and follow cut.next for the remaining "
+    "passages"
 )
 
 
@@ -122,7 +124,7 @@ def check_range(start: int, end: int) -> None:
 
 
 __all__ = [
-    "RANGE_PAST_TIME",
+    "PASSAGES_PAST_TIME",
     "LineIndex",
     "check_range",
     "line_at",

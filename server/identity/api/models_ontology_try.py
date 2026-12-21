@@ -18,7 +18,7 @@ from server.identity.api.models_namespace_catalog import (
 from server.identity.domain.code_refs import REF_TEXT_MAX
 from server.identity.domain.relations import ALIASES_MAX
 from server.identity.domain.vocabulary import CODE_REFS_MAX, USAGE_NOTES_MAX
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
 class TryEntry(ClosedModel):
@@ -37,7 +37,7 @@ class TryEntry(ClosedModel):
     aliases: list[_Spelling] | None = Field(default=None, max_length=ALIASES_MAX)
 
 
-class NamespaceTryOntologyInput(ReplyChars):
+class NamespaceTryOntologyInput(ReplyResume):
     """Show which team vocabulary terms a prompt, or a read of a file, would give an
     agent, with the exact text, as the coding-agent plugins and context.pack deliver
     them. Reads no memory, so a governed definition that would replace a term without

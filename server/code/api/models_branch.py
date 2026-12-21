@@ -8,10 +8,10 @@ from pydantic import BaseModel, Field
 
 from server.code.api.models_common import _CodeIdentity
 from server.core.content_tag import CONTENT
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 
-class CodeBranchDiffInput(_CodeIdentity, ReplyChars):
+class CodeBranchDiffInput(_CodeIdentity, ReplyResume):
     """The files, then the definitions, that `namespace` has and `against` lacks or holds
     differently: both branches' indexed heads compared tip to tip, files by blob. Both
     namespaces must be readable; an unreadable one refuses the call."""

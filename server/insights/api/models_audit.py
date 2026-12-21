@@ -18,7 +18,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from server.operations.read_projection import ProjectedRow
-from server.operations.reply_shape import ReplyChars
+from server.operations.reply_shape import ReplyResume
 
 _MAX_LIMIT = 500
 _DEFAULT_LIMIT = 50
@@ -27,7 +27,7 @@ _DEFAULT_LIMIT = 50
 _MAX_ACTORS = 20  # not a setting: the bound of one bound array of exact values
 
 
-class AuditListInput(ReplyChars):
+class AuditListInput(ReplyResume):
     org: str
     # None: every namespace the caller may read; naming one it cannot read gives an empty page.
     namespace: str | None = None
