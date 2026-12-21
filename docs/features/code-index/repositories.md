@@ -350,11 +350,10 @@ nothing of what the disk holds
   checkouts whose folders have one name are two repositories that ask for one
   namespace on one branch: the add of the second answers `REPO_EXISTS`, naming the
   namespace, where the first holds it, and is added on a branch whose namespace is
-  free. The stored remote is
-  the resolved path, the provider is `git`, and the join policy is `approval` whatever
-  the call sends: an `open` namespace admits every member of the org at once, which
-  matters once sign-in is turned on. A path takes no `access_token` and no
-  `git_proxy_identity`.
+  free. The stored remote is the resolved path, the provider is `git`, and the join
+  policy is `approval` whatever the call sends: an `open` namespace admits every
+  member of the org at once, which matters once sign-in is turned on. A path takes no
+  `access_token` and no `git_proxy_identity`.
 - **Which branch.** A blank `branch` is the branch the checkout is on. A checkout whose
   `HEAD` names a commit and no branch answers `BAD_BRANCH`: pass `branch`. A repository
   with no commit has no branch, and answers `REMOTE_REFUSED`. The index holds what the

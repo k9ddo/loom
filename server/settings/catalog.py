@@ -1230,7 +1230,7 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 def _local_roots(raw: str) -> tuple[str, ...]:
     """`code_local_roots` as directories: each entry with `~/` expanded and its links
     resolved, once per value. The validator calls it at load, so no clone, fetch or gate
-    resolves a listed directory on the event loop."""
+    expands or resolves the list again."""
     entries = (e.strip() for e in raw.split(","))
     resolved = (os.path.realpath(os.path.expanduser(e)) for e in entries if e)
     return tuple(dict.fromkeys(resolved))

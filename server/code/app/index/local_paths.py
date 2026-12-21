@@ -143,19 +143,27 @@ def _link_refusal(path: str, resolved: str) -> str:
     )
 
 
+def _mode(path: str) -> int | None:
+    """The mode of what is at `path`, links not followed, None where nothing is. Only
+    an error that says the name is not there gives None: a name the server may not look
+    at is no missing one, and that error is raised."""
+    try:
+        return os.lstat(path).st_mode
+    except _NOT_THERE:
+        return None
+
+
 def _place_refusal(path: str, resolved: str, root: str) -> str:
     """Why a job that mounts `root` cannot read a directory at `resolved`, '' when it
     can: inside Loom's data, under the `var/` every job hides in a directory it mounts
-    read-only (`sandbox._protected_paths`), not there, or no directory. Only an error
-    that says the path is not there gives that sentence: any other is raised."""
+    read-only (`sandbox._protected_paths`), not there, or no directory."""
     if sandbox.in_data(Path(resolved)):
         return f"{path} is inside Loom's data directory"
     var = root.rstrip("/") + "/var"
     if resolved == var or resolved.startswith(var + "/"):
         return f"{path} is under {var}, which repository jobs cannot read"
-    try:
-        mode = os.lstat(resolved).st_mode
-    except _NOT_THERE:
+    mode = _mode(resolved)
+    if mode is None:
         return f"{path} does not exist"
     if not stat.S_ISDIR(mode):
         return f"{path} is not a directory"
@@ -168,11 +176,9 @@ def _git_refusal(path: str, resolved: str) -> str:
     `objects` directory). A `.git` that is a file keeps the git directory elsewhere,
     which a job that mounts the listed directory may not see: a linked worktree is told
     its main repository, any other is refused. A `.git` that is a link is not
-    followed. A name the server may not look at is no missing one: that error is
-    raised."""
-    try:
-        mode = os.lstat(os.path.join(resolved, ".git")).st_mode
-    except _NOT_THERE:
+    followed."""
+    mode = _mode(os.path.join(resolved, ".git"))
+    if mode is None:
         bare = _is(stat.S_ISREG, resolved, "HEAD") and _is(stat.S_ISDIR, resolved, "objects")
         return "" if bare else f"{path} is not a git repository"
     if stat.S_ISDIR(mode):
@@ -187,10 +193,8 @@ def _git_refusal(path: str, resolved: str) -> str:
 def _is(kind: Any, directory: str, name: str) -> bool:
     """Whether `name` in `directory` is of `kind` (a `stat.S_IS*` test), links not
     followed. False for a name that is not there."""
-    try:
-        return bool(kind(os.lstat(os.path.join(directory, name)).st_mode))
-    except _NOT_THERE:
-        return False
+    mode = _mode(os.path.join(directory, name))
+    return mode is not None and bool(kind(mode))
 
 
 def _git_file_refusal(path: str, resolved: str) -> str:
