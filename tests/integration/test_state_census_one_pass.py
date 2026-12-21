@@ -28,7 +28,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from server.core.schema.vector_codec_ddl import CODED_TABLES  # noqa: E402
 from server.settings import settings  # noqa: E402
+from tests.integration._resources import vector_copy_settings  # noqa: E402
 
 TABLES = (
     "memory",
@@ -316,8 +318,12 @@ def _walk(copies: _Copies) -> dict[str, int]:
 def _create_copies(ch: Any, prefix: str) -> None:
     """Empty copies of the census tables, with granules of 16 rows so the query log's
     read_rows follows what a statement's range holds."""
+    codec = vector_copy_settings(ch)
     for t in TABLES:
-        ch.command(f"CREATE TABLE loom.{prefix}{t} AS loom.{t} SETTINGS index_granularity = 16")
+        ch.command(
+            f"CREATE TABLE loom.{prefix}{t} AS loom.{t} SETTINGS index_granularity = 16",
+            settings=codec if t in CODED_TABLES else {},
+        )
         if t == "worker_status":
             continue  # the walk's own rows: one part a step
         try:

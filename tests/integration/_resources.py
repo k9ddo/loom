@@ -222,6 +222,14 @@ def ch_client_from_env(**kwargs: Any) -> Any:
     return clickhouse_connect.get_client(**{**ch_target(), **kwargs})
 
 
+def vector_copy_settings(ch_client: Any) -> dict[str, int]:
+    """CREATE TABLE AS checks the inherited Quantized codec on the copy too."""
+    from server.core.schema.vector_codec_ddl import CODEC_SETTING, CODEC_SETTINGS_SQL, CodecSettings
+
+    codec = CodecSettings.from_rows(ch_client.query(CODEC_SETTINGS_SQL).result_rows)
+    return {CODEC_SETTING: 1} if codec.settable(CODEC_SETTING) else {}
+
+
 async def register_rows(ch: Any, rows: list[dict[str, Any]]) -> None:
     """Namespace registry rows as a server stores them: under the Postgres authority in
     the head, landed in the mirror before this returns, by one pass of the mirror's sender

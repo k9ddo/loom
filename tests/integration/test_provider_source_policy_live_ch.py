@@ -10,12 +10,15 @@ from server.core.repo_base import _default_client
 from server.core.vectors.placeholders import placeholder
 from server.insights.store.provider_staging import StagingNames, _source_selection, source_schema
 from server.settings import settings
+from tests.integration._resources import vector_copy_settings
 
 
+@pytest.mark.skipif(
+    os.environ.get("LOOM_PROVIDER_STAGING_LIVE_TEST") != "1",
+    reason="Set LOOM_PROVIDER_STAGING_LIVE_TEST=1 for a disposable migrated database",
+)
 @pytest.mark.asyncio
-async def test_latest_full_row_and_equal_revision_deletion_win_across_models():
-    if os.environ.get("LOOM_PROVIDER_STAGING_LIVE_TEST") != "1":
-        pytest.skip("Set LOOM_PROVIDER_STAGING_LIVE_TEST=1 for a disposable migrated database")
+async def test_latest_full_row_and_equal_revision_deletion_win_across_models(ch_client):
     client = _default_client()
     await client.connect()
     names = StagingNames(uuid4(), "memory_embeddings")
@@ -23,7 +26,10 @@ async def test_latest_full_row_and_equal_revision_deletion_win_across_models():
     identity = None
     try:
         schema = await source_schema(names, ch=client)
-        await client.execute(f"CREATE TABLE loom.{table} AS loom.memory_embeddings")
+        await client.execute(
+            f"CREATE TABLE loom.{table} AS loom.memory_embeddings",
+            settings=vector_copy_settings(ch_client),
+        )
         created = await client.query_one(
             "SELECT uuid FROM system.tables WHERE database='loom' AND name={table:String}",
             {"table": table},
