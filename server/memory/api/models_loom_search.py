@@ -47,6 +47,7 @@ from server.knowledge.domain.documents import SEARCH_TOP_K_WIRE_MAX
 from server.knowledge.domain.lifecycle import LifecycleOption
 from server.live.domain.model import LegResult
 from server.memory.domain.quote_turns import LinkKind
+from server.memory.domain.search_types import RecentNote
 from server.memory.domain.use_guidance import UseGuidance
 from server.operations.base import MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
@@ -337,9 +338,9 @@ class SearchOutput(BaseModel):
     # section ("" for none): a cut parks it, and its pages read those documents' refs
     # as that leg searched them (`parked.park`). Private, never on the wire.
     _repo_namespace: str = PrivateAttr(default="")
-    # Under `order: "recent"`, where the listing continues (`parked.RecentNote`): a cut
-    # parks the hits it left out with it. Private, never on the wire.
-    _recent: Any = PrivateAttr(default=None)
+    # Under `order: "recent"`, where the listing continues: a cut parks the hits it left
+    # out with it (`parked.parker`). Private, never on the wire.
+    _recent: RecentNote | None = PrivateAttr(default=None)
 
     @model_serializer(mode="wrap")
     def _drop_absent_sections(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:

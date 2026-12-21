@@ -86,6 +86,7 @@ from server.knowledge.domain.search_order import (
     copy_position,
     listing_filters,
     newest_first,
+    recent_words,
 )
 from server.knowledge.store.documents import PageDocument
 from server.llm import endpoint_posture
@@ -576,7 +577,7 @@ class SearchRequest:
     def selects_nothing(self) -> bool:
         """Whether the source filter leaves no document to read: no source selected, or
         none in a namespace the search reads."""
-        return self.sources is not None and not (self.sources.tags and self.namespaces)
+        return self.sources is not None and not (self.sources.homes and self.namespaces)
 
 
 async def handle_knowledge_search(input: KnowledgeSearchInput) -> KnowledgeSearchOutput:
@@ -822,18 +823,26 @@ async def _collection_and_inside(org: str, collection: str) -> tuple[list[str], 
     return read[: cap + 1], read[cap + 1 :]
 
 
-async def resolve_search(input: KnowledgeSearchInput) -> SearchRequest:
+@dataclasses.dataclass(frozen=True)
+class SearchScope:
+    """What a search reads (`resolve_scope`): its namespaces, the readable ones its
+    namespace limit left unread, and the sources its filter selected, if any."""
+
+    namespaces: tuple[str, ...]
+    skipped: tuple[str, ...]
+    sources: SourceSelection | None = None
+
+
+async def resolve_search(
+    input: KnowledgeSearchInput, *, scope: SearchScope | None = None
+) -> SearchRequest:
     """The request `input` searches with: its checks run, its namespaces resolved under
-    the caller's reach, and under `order: "recent"` the options a search by date serves
-    otherwise (`search_order.clamp_recent`). `sources` and `kinds` narrow the namespaces
-    to those of the sources they select (`input._selection`, resolved here when unset),
-    the namespace limit's unread ones included."""
+    the caller's reach (`scope`, resolved here when not given), and under `order:
+    "recent"` the options a search by date serves otherwise (`search_order.clamp_recent`)."""
     date_range(input.since, input.until)  # refuses `until` earlier than `since`
     if input.cursor is not None:
         search_cursor.check_order(input.order)
-    from server.knowledge.app import bm25 as knowledge_bm25
-
-    tokens = knowledge_bm25.tokenize(input.query)
+    tokens = query_words(input)
     if input.match == "all":
         check_every_token(tokens)
     clamp = None
@@ -852,29 +861,41 @@ async def resolve_search(input: KnowledgeSearchInput) -> SearchRequest:
     after = None
     if input.cursor is not None:
         after = search_cursor.decode(input.cursor, _cursor_digest(input))
+    if scope is None:
+        scope = await resolve_scope(input)
+    return SearchRequest(
+        input, scope.namespaces, scope.skipped, after=after, sources=scope.sources, clamp=clamp
+    )
+
+
+def query_words(input: KnowledgeSearchInput) -> list[str]:
+    """The query's words as a search of `input` matches them: under `order: "recent"` its
+    `search_order.recent_words`, else the lexical leg's (`bm25.tokenize`)."""
+    from server.knowledge.app import bm25 as knowledge_bm25
+
+    if input.order == "recent":
+        return recent_words(input.query)
+    return knowledge_bm25.tokenize(input.query)
+
+
+async def resolve_scope(input: KnowledgeSearchInput, *, refuse: bool = True) -> SearchScope:
+    """The namespaces a search of `input` reads under the caller's reach, and the readable
+    ones its namespace limit left unread. `sources` and `kinds` select sources among those
+    of all of them (`source_filter.resolve`, which refuses a name it does not find unless
+    `refuse` is off), and narrow both lists to the selected sources' namespaces."""
+    input = _scoped_for_caller(input)
     namespaces, skipped = await _search_scope(input)
-    selection: SourceSelection | None = input._selection
-    if selection is None:
-        selection = await source_filter.resolve(
-            input.org, [*namespaces, *skipped], sources=input.sources, kinds=input.kinds
-        )
+    selection = await source_filter.resolve(
+        input.org,
+        [*namespaces, *skipped],
+        sources=input.sources,
+        kinds=input.kinds,
+        refuse=refuse,
+    )
     if selection is not None:
         namespaces = [ns for ns in namespaces if ns in selection.namespaces]
         skipped = [ns for ns in skipped if ns in selection.namespaces]
-    return SearchRequest(
-        input, tuple(namespaces), tuple(skipped), after=after, sources=selection, clamp=clamp
-    )
-
-
-async def resolve_selection(input: KnowledgeSearchInput) -> SourceSelection | None:
-    """The sources `input`'s `sources` and `kinds` select among those of the namespaces
-    its search reads (`source_filter.resolve`); None when it sends neither."""
-    if not input.sources and not input.kinds:
-        return None
-    namespaces, skipped = await _search_scope(_scoped_for_caller(input))
-    return await source_filter.resolve(
-        input.org, [*namespaces, *skipped], sources=input.sources, kinds=input.kinds
-    )
+    return SearchScope(tuple(namespaces), tuple(skipped), selection)
 
 
 def _scoped_for_caller(input: KnowledgeSearchInput) -> KnowledgeSearchInput:
@@ -968,7 +989,7 @@ async def _run_search(request: SearchRequest, plan: ReadPlan) -> CheckedSearch:
         checked=checked,
         after=request.after,
         literals=literals,
-        source_tags=request.sources.tags if request.sources is not None else (),
+        source_homes=request.sources.homes if request.sources is not None else (),
     )
     proofs: SearchProofs | None = None
     with vector_index_read.reporting() as vector, lexical_leg.reporting() as lexical:
@@ -1394,8 +1415,8 @@ def scoped_query(
     **legs: Any,
 ) -> HybridSearchQuery:
     """The query a search of `input` over `namespaces` reads with: its scope and every
-    filter it asks for, `words` being the query's words (`bm25.tokenize`), and the legs'
-    inputs `legs`, a source filter's tags among them (`source_tags`)."""
+    filter it asks for, `words` being the query's words (`query_words`), and the legs'
+    inputs `legs`, a source filter's homes among them (`source_homes`)."""
     from server.knowledge.app.search import HybridSearchQuery
 
     window = date_range(input.since, input.until)
@@ -1438,7 +1459,7 @@ def _namespaces_search(
     checked: SearchPasses | None = None,
     after: Position | None = None,
     literals: tuple[str, ...] = (),
-    source_tags: tuple[str, ...] = (),
+    source_homes: tuple[tuple[str, str], ...] = (),
 ) -> Callable[[list[str]], Awaitable[list[tuple[str, list[ChunkHit]]]]]:
     """A search over several namespaces in the requested mode, one statement per leg
     whatever their number: the vector leg alone (semantic), the lexical leg alone
@@ -1449,13 +1470,12 @@ def _namespaces_search(
     search reads the rows of its lexical hits after that check, for the hits of the page
     alone (`LegPools.read`). A search ordered by date reads after the position `after`,
     the one its cursor names, and records in `dropped` where its order statement
-    stopped. `source_tags` keeps the documents of the sources a source filter selected."""
-    from server.knowledge.app import bm25 as knowledge_bm25
+    stopped. `source_homes` keeps the documents of the sources a source filter selected."""
     from server.knowledge.app import pg_serving
     from server.knowledge.app.search_legs import collect
     from server.knowledge.domain.exact_keys import query_keys
 
-    words = knowledge_bm25.tokenize(input.query)
+    words = query_words(input)
     tokens = words if input.search_mode != "semantic" else []
     # The exact-key leg runs in hybrid mode, fused with the other two.
     keys = query_keys(input.query) if input.search_mode == "hybrid" else []
@@ -1476,7 +1496,7 @@ def _namespaces_search(
             keys=keys,
             recent=recent,
             after=after if recent else None,
-            source_tags=source_tags,
+            source_homes=source_homes,
         )
         return await collect(
             base,

@@ -34,6 +34,7 @@ from server.memory.app.loom_search.sections import BudgetDeadline, SearchPlan
 from server.memory.app.search import date_window
 from server.memory.app.search.output import page_expired_output
 from server.memory.app.search_pages import PAGE_VERSION
+from server.memory.domain.search_types import RecentNote
 from server.observability import degradations, metrics
 
 # The kinds the search returns with no time field and not with one.
@@ -105,7 +106,9 @@ async def handle_search(input: SearchInput) -> SearchOutput:
     date_window.window(input)  # refuses `until` earlier than `since`
     if input.match == "all":
         check_every_token(knowledge_bm25.tokenize(input.query))
-    order, _ = served_order(input)  # refuses a query with no word and no filter
+    # A page continues the call that parked it, in the order that call was served in: its
+    # own arguments may name no word and no filter. Any other call with neither is refused.
+    served = None if input.page.strip() else served_order(input)
     # A time field reads the version history of the addressed namespace by its own
     # short path: nothing below serves a request that carries one.
     instants = past_time.instants_of(
@@ -130,7 +133,7 @@ async def handle_search(input: SearchInput) -> SearchOutput:
             "sources": bool(input.sources),
             "kinds": bool(input.kinds),
             "date": input.date == "created",
-            "order": order == "recent",
+            "order": served is not None and served.order == "recent",
         },
     )
     if instants is not None:
@@ -151,7 +154,7 @@ async def handle_search(input: SearchInput) -> SearchOutput:
             return page if page is not None else _page_expired(input)
         memory_page = found
     listed_at = datetime.now(UTC)
-    plan = await build_plan(input, parked=memory_page)
+    plan = await build_plan(input, parked=memory_page, served=served)
     payload, cov = await search_sections(plan, BudgetDeadline())
     recent = await _listing(input, plan, payload, listed_at) if plan.order == "recent" else None
     with private_work() if mirror_marked() else nullcontext():
@@ -178,7 +181,7 @@ _PAGE_VERSIONS = frozenset({PAGE_VERSION, parked.PAGE_VERSION_REFS, parked.PAGE_
 
 async def _listing(
     input: SearchInput, plan: SearchPlan, payload: dict[str, Any], listed_at: datetime
-) -> parked.RecentNote | None:
+) -> RecentNote | None:
     """Where the listing of `input`, ordered by date and read at `listed_at`, continues:
     its knowledge section's `knowledge.search` cursor, taken off the section, which
     instead names the page of the next documents (`cut`) when any follow. None when the
@@ -191,7 +194,7 @@ async def _listing(
     if not isinstance(knowledge, dict) or not isinstance(prepared, RepoSearchRequest):
         return None
     cursor = knowledge.pop("next_cursor", None)
-    note = parked.RecentNote(
+    note = RecentNote(
         cursor,
         parked_reads.scope_digest(prepared.base),
         listed_at,

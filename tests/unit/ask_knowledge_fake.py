@@ -12,7 +12,7 @@ from server.memory.app.ask.source_context import prepare_knowledge
 
 @pytest.fixture
 def ordinary_knowledge_scope(monkeypatch):
-    async def resolve(input):
+    async def resolve(input, *, scope=None):
         return SearchRequest(input.model_copy(deep=True), (input.namespace,), ())
 
     async def prepare(org, namespaces):

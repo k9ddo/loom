@@ -34,7 +34,7 @@ def legs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
     page it was asked for and the parked page it was handed."""
     ran: list[tuple[str, Any]] = []
 
-    async def plan(input: SearchInput, *, parked: Any = None) -> Any:
+    async def plan(input: SearchInput, *, parked: Any = None, served: Any = None) -> Any:
         ran.append((input.page, parked))
         raise _Ran
 

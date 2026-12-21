@@ -28,13 +28,12 @@ SECTIONS = {
     "tracker": fanout._TrackerSection(),
     "live": fanout._LiveSection(),
 }
-SOURCED = SourceSelection((), ("source:team-wiki",), frozenset({"home"}))
+SOURCED = SourceSelection((), (("home", "source:team-wiki"),), frozenset({"home"}))
 
 
 def _plan(query: str = "deploy day", *, selection: bool = False, **fields: Any) -> SearchPlan:
     input = SearchInput(org="acme", namespace="home", query=query, **fields)
-    order, applied = plan.served_order(input)
-    listing = not any(ch.isalnum() for ch in query)
+    order, applied, listing = plan.served_order(input)
     return dataclasses.replace(
         plan_of(input),
         order=order,
@@ -146,6 +145,25 @@ def test_a_query_with_no_word_is_ordered_by_date_and_says_so() -> None:
     assert _plan("UI").order == "relevance"
 
 
+@pytest.mark.parametrize("filters", [{"sources": ["team-wiki"]}, {}])
+def test_a_short_word_is_a_word_the_knowledge_section_matches(filters: dict[str, Any]) -> None:
+    """`UI` in date order, with a filter and without. Fails when the order rule reads it
+    as a word and the knowledge section does not, so the section lists every document of
+    the filter without the word, or refuses the query as one with no word."""
+    from server.knowledge.app import knowledge_search
+
+    input = SearchInput(org="acme", namespace="home", query="UI", order="recent", **filters)
+    served = plan.served_order(input)
+    assert (served.order, served.applied, served.listing) == ("recent", None, False)
+    know = plan.knowledge_input(input, "this", order=served.order)
+    words = knowledge_search.query_words(know)
+    assert words == ["ui"]
+    query = knowledge_search.scoped_query(
+        know, ["home"], model="m", query_vec=[], top_k=5, words=words, tokens=words
+    )
+    assert query.tokens == ["ui"] and not query.list_all
+
+
 def test_the_conversation_leg_lists_newest_first_within_its_bound() -> None:
     """Fails when the conversation search is asked for more than it answers, or a
     search ordered by date ranks its turns by relevance."""
@@ -212,18 +230,19 @@ def test_the_knowledge_section_searches_the_sources_the_plan_resolved(
     from server.knowledge.app import knowledge_search
     from server.knowledge.app.source_access import ReadPlan
 
-    resolved: list[list[str]] = []
+    resolved: list[tuple[list[str], bool]] = []
     searched: list[Any] = []
+    scope = knowledge_search.SearchScope(("home",), (), SOURCED)
 
-    async def resolve(input: Any) -> SourceSelection:
-        resolved.append(list(input.sources))
-        return SOURCED
+    async def resolve(input: Any, *, refuse: bool = True) -> knowledge_search.SearchScope:
+        resolved.append((list(input.sources), refuse))
+        return scope
 
-    async def prepare(input: Any, _repo_namespace: str) -> tuple[str, ReadPlan]:
-        searched.append(input._selection)
+    async def prepare(input: Any, _repo_namespace: str, given: Any) -> tuple[str, ReadPlan]:
+        searched.append(given)
         return "scope", ReadPlan(input.org)
 
-    monkeypatch.setattr(knowledge_search, "resolve_selection", resolve)
+    monkeypatch.setattr(knowledge_search, "resolve_scope", resolve)
     monkeypatch.setattr(plan, "_prepare_knowledge", prepare)
     built = asyncio.run(
         search_plan(
@@ -234,5 +253,5 @@ def test_the_knowledge_section_searches_the_sources_the_plan_resolved(
             sources=["team-wiki"],
         )
     )
-    assert resolved == [["team-wiki"]]
-    assert searched == [SOURCED] and built.selection == SOURCED
+    assert resolved == [(["team-wiki"], True)]
+    assert searched == [scope] and built.selection == SOURCED

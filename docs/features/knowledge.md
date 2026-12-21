@@ -4179,8 +4179,10 @@ loom call search.query query="" kinds:='["notion"]' since=2024-03-01T00:00:00Z
   which the message lists too. A kind no readable source has is not refused: the search
   reads nothing and answers an empty page.
 - **How it reads.** The filter is a term of every leg's statement and of the pass over a
-  mirrored source's copies, on the tag a source's documents carry (`source:<name>`, or
-  `source-id:<id>` on a mirrored copy), so a filtered page fills from the sources'
+  mirrored source's copies, on where a source's documents live and the tag they carry
+  there: `source:<name>` in the source's namespace, or `source-id:<id>` on a copy in its
+  mirror. A source name is unique only in its namespace, so a row is kept when its own
+  namespace and one of its tags make such a pair. A filtered page fills from the sources'
   documents and no source name reaches a statement. The namespaces searched narrow to
   those the selected sources are registered on. The repository documents a
   [code scope](#how-do-agents-search-documents-beside-their-code) adds are left out: they
@@ -4256,7 +4258,9 @@ write time ([rolling upgrades](../architecture/rolling-upgrades.md)).
 
 `order: "recent"` on `knowledge.search` answers "the latest documents that mention this
 word": the documents with a chunk whose text or context holds at least one word of the
-query, newest first, one hit per document. Ranking by relevance and sorting that page by
+query, newest first, one hit per document. A word is a run of letters or digits: the
+search matches those of three bytes or more, as the lexical leg does, and the shorter
+ones only when the query holds no longer one, so `UI` matches `ui`. Ranking by relevance and sorting that page by
 date returns the newest of the most relevant documents, which is another answer.
 
 ```bash
@@ -4312,10 +4316,14 @@ reranker is not applied either, and the answer's `coverage` leg names its rerank
 ClickHouse pushes the top-k into the vector scan only when the distance is the one sort
 key ([query shape](../architecture/clickhouse.md#vector-storage)).
 
-A request whose query holds no word the lexical leg matches (a run of letters or digits
-of three bytes or more), with no `contains` and no filter, is refused with 422
+A request whose query holds no word, with no `contains` and no filter, is refused with 422
 `ORDER_RECENT_NEEDS_A_WORD`: `detail.admits` names the filters that let it list and
 `detail.list_op` names `knowledge.list`, which lists by date with none.
+
+On `search.query` under a [code scope](#how-do-agents-search-documents-beside-their-code),
+the scoped repository's documents do not join a search ordered by date: their search
+ranks by relevance and reads no cursor, so they would break the order and come back on
+every page.
 
 ### Paging a search ordered by date
 

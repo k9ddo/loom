@@ -347,7 +347,7 @@ def indexed(monkeypatch):
         out._settled_input = inp
         return out
 
-    async def knowledge_scope(input, repo_namespace):
+    async def knowledge_scope(input, repo_namespace, _scope=None):
         return "knowledge", ReadPlan(input.org)
 
     async def knowledge(*args):

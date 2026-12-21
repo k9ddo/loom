@@ -65,10 +65,10 @@ class HybridSearchQuery:
     # document's metadata), and those that record no creation time, which the render
     # leaves out and counts once the caller's access admitted them; None = any time.
     created: DateRange | None = None
-    # Only chunks of documents of the sources a source filter selected: those carrying
-    # one of these tags (`source:<name>`, or `source-id:<id>` in a mirror); empty = no
-    # such filter.
-    source_tags: tuple[str, ...] = ()
+    # Only chunks of documents of the sources a source filter selected: those in one of
+    # these namespaces carrying its tag, (namespace, `source:<name>`) or in a mirror
+    # (mirror, `source-id:<id>`); empty = no such filter.
+    source_homes: tuple[tuple[str, str], ...] = ()
     # Directory scope: keep chunks whose source_uri starts with any of these prefixes.
     # `source_uri` is the sort-key column after embedding_model, so each prefix is a
     # primary-key range, not a scan.
@@ -523,9 +523,11 @@ _CREATED = (
 
 
 def _source_filters(q: HybridSearchQuery) -> tuple[list[str], dict[str, Any]]:
-    """The creation range and the source filter's tags of `q`, with their parameters. A
+    """The creation range and the source filter's homes of `q`, with their parameters. A
     document with no creation time passes on purpose: the render leaves it out after the
-    access check and counts it, so the count holds only what the caller may read."""
+    access check and counts it, so the count holds only what the caller may read. The
+    source term names the tags alone first, which the tags bloom index skips granules
+    by, then binds each to its namespace: a source name is unique only there."""
     where: list[str] = []
     params: dict[str, Any] = {}
     for side, op in (("since", ">="), ("until", "<=")):
@@ -533,9 +535,13 @@ def _source_filters(q: HybridSearchQuery) -> tuple[list[str], dict[str, Any]]:
         if bound is not None:
             where.append(f"({_CREATED} IS NULL OR {_CREATED} {op} {{created_{side}:DateTime}})")
             params[f"created_{side}"] = bound
-    if q.source_tags:
-        where.append("hasAny(tags, {src_tags:Array(String)})")
-        params["src_tags"] = list(q.source_tags)
+    if q.source_homes:
+        where.append(
+            "hasAny(tags, {src_tags:Array(String)}) AND hasAny(arrayMap(t -> (namespace, t), "
+            "tags), {src_homes:Array(Tuple(String, String))})"
+        )
+        params["src_tags"] = sorted({tag for _, tag in q.source_homes})
+        params["src_homes"] = list(q.source_homes)
     return where, params
 
 

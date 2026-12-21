@@ -42,7 +42,7 @@ def install(monkeypatch, *, revoke=False, extra_error=False, base_error=False):
     expired = False
     base_ready = asyncio.Event()
 
-    async def resolve(inp):
+    async def resolve(inp, *, scope=None):
         events.append("resolve:" + inp.namespace)
         return search.SearchRequest(inp.model_copy(deep=True), (inp.namespace,), ())
 
@@ -151,7 +151,7 @@ async def test_additive_scope_failure_keeps_the_base_and_drops_its_discovery_sco
     original = search.resolve_search
     cleanup = []
 
-    async def resolve(inp):
+    async def resolve(inp, *, scope=None):
         if inp.namespace == "repo":
             if failure == "error":
                 raise RuntimeError("PRIVATE-SCOPE-DETAIL")
@@ -173,7 +173,7 @@ async def test_additive_scope_failure_keeps_the_base_and_drops_its_discovery_sco
 async def test_base_scope_failure_never_starts_discovery_or_providers(monkeypatch):
     events, _ = install(monkeypatch)
 
-    async def fail(inp):
+    async def fail(inp, *, scope=None):
         raise RuntimeError("base scope refused")
 
     monkeypatch.setattr(search, "resolve_search", fail)

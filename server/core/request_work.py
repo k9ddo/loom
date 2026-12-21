@@ -32,9 +32,12 @@ import time
 from collections.abc import Iterable, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from server.core.diagnostics import codes_only
+
+if TYPE_CHECKING:
+    from server.core.read_envelope import Applied
 
 _MAX_SKIPPED = 16
 _MAX_MARKED = 10  # not a setting: marked sections one ledger row names
@@ -126,7 +129,7 @@ class RequestWork:
     connection_agent: str | None = None
     # The arguments the transport clamped before validation, each as the `applied` entry
     # the reply names it with (`note_argument_clamp`).
-    argument_clamps: list[Any] = field(default_factory=list)
+    argument_clamps: list[Applied] = field(default_factory=list)
     # The agent the transports' gate counts this call under for a `breadth_within` leaf
     # keyed by agent (`note_exposed_agent`): the agent the call's exposure rows are filed
     # under, whatever agent its handler hands the read it makes. None where no gate
@@ -451,7 +454,7 @@ def connection_agent() -> str | None:
     return bag.connection_agent if bag is not None else None
 
 
-def note_argument_clamp(entry: Any) -> None:
+def note_argument_clamp(entry: Applied) -> None:
     """Note an argument the transport served otherwise than sent, as the `applied` entry
     the reply names it with; nothing outside a request."""
     bag = _current.get()
@@ -459,7 +462,7 @@ def note_argument_clamp(entry: Any) -> None:
         bag.argument_clamps.append(entry)
 
 
-def argument_clamps() -> list[Any]:
+def argument_clamps() -> list[Applied]:
     """What `note_argument_clamp` kept for this request, in order; empty outside one."""
     bag = _current.get()
     return list(bag.argument_clamps) if bag is not None else []

@@ -486,7 +486,7 @@ async def test_search_query_passes_the_window_to_memory_knowledge_and_repo_decis
         await repo_decisions.search_repo_decisions(mem_input, "repo-ns")
         raise _Stop
 
-    async def knowledge(know_input: Any, repo_namespace: str) -> Any:
+    async def knowledge(know_input: Any, repo_namespace: str, _scope: Any = None) -> Any:
         seen["knowledge"] = know_input
         return None, ReadPlan(know_input.org)
 
@@ -547,7 +547,7 @@ async def test_search_query_passes_the_window_to_the_scoped_repositorys_document
 
     asked: list[KnowledgeSearchInput] = []
 
-    async def resolve_search(inp: KnowledgeSearchInput) -> Any:
+    async def resolve_search(inp: KnowledgeSearchInput, *, scope: Any = None) -> Any:
         asked.append(inp)
         return SimpleNamespace(namespaces=(inp.namespace,))
 

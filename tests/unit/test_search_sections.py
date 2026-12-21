@@ -358,7 +358,9 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> _Reads:
     async def nothing(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def knowledge_scope(input: Any, repo_namespace: str) -> tuple[str, ReadPlan]:
+    async def knowledge_scope(
+        input: Any, repo_namespace: str, _scope: Any = None
+    ) -> tuple[str, ReadPlan]:
         return "knowledge", ReadPlan(input.org)
 
     async def knowledge(*_args: Any) -> str:
@@ -842,7 +844,9 @@ async def test_the_knowledge_section_hands_its_lifecycle_to_the_answer(
     searched = KnowledgeSearchOutput(results=[_hit("a")], embedding_model="m", applied=applied)
     searched._archived_trimmed = archived
 
-    async def knowledge_scope(input: Any, repo_namespace: str) -> tuple[str, ReadPlan]:
+    async def knowledge_scope(
+        input: Any, repo_namespace: str, _scope: Any = None
+    ) -> tuple[str, ReadPlan]:
         sent.append(input.lifecycle)
         return "knowledge", ReadPlan(input.org)
 
@@ -922,7 +926,7 @@ async def test_the_repository_search_applies_the_lifecycle_and_counts_what_it_le
 
     sent: list[tuple[str, str]] = []
 
-    async def resolve(input: KnowledgeSearchInput) -> Any:
+    async def resolve(input: KnowledgeSearchInput, *, scope: Any = None) -> Any:
         sent.append((input.namespace, input.lifecycle))
         return knowledge_search.SearchRequest(input, (input.namespace,), ())
 

@@ -1,8 +1,8 @@
 """`order: "recent"` on knowledge.search without a ClickHouse server: what it serves
-otherwise than sent and what it refuses, that it embeds nothing and reads no statistics, the columns its order statement names,
-the keyed read that fetches the hit columns, the head check before the one-per-document
-cut, the mirrored pass, and what the statement keeps when it runs on clickhouse-local
-against the real `loom.chunks`.
+otherwise than sent and what it refuses, that it embeds nothing and reads no statistics,
+the columns its order statement names, the keyed read that fetches the hit columns, the
+head check before the one-per-document cut, the mirrored pass, and what the statement
+keeps when it runs on clickhouse-local against the real `loom.chunks`.
 """
 
 from __future__ import annotations
@@ -392,11 +392,11 @@ async def test_the_fetch_runs_through_source_candidates_chunks(
 async def test_recent_without_a_token_or_a_filter_points_to_list(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A query with no word the lexical leg can match and no filter is refused, not
+    """A query with no word (no run of letters or digits) and no filter is refused, not
     answered with an empty page that reads as "no document": the message and `detail`
     name what to send instead."""
     ch = _world(monkeypatch, [])
-    for query in ("", "? !", "a"):
+    for query in ("", "? !", "- / -"):
         with pytest.raises(errors.OrderRecentNeedsAWordError) as refused:
             await ks.handle_knowledge_search(_input(query=query))
         assert refused.value.code == "ORDER_RECENT_NEEDS_A_WORD"
@@ -407,6 +407,23 @@ async def test_recent_without_a_token_or_a_filter_points_to_list(
         assert detail["list_op"] == "knowledge.list"
         assert detail["admits"] == list(LISTING_FILTERS)
     assert ch.calls == []
+
+
+@pytest.mark.parametrize(
+    ("query", "words"), [("UI", ["ui"]), ("a", ["a"]), ("UI design", ["design"])]
+)
+async def test_a_short_word_is_matched_when_the_query_holds_no_longer_one(
+    monkeypatch: pytest.MonkeyPatch, query: str, words: list[str]
+) -> None:
+    """Fails when a query whose words are all shorter than the lexical leg's is refused as
+    one with no word, or read as a listing, or when its short words are matched beside a
+    longer one the lexical leg matches alone."""
+    ch = _world(monkeypatch, [_page_row("ui-guide", 9)])
+    out = await ks.handle_knowledge_search(_input(query=query))
+    assert [h.source_uri for h in out.results] == ["ui-guide"]
+    [order] = ch.statements(CUT)
+    assert order.params["toks"] == words
+    assert "hasAnyTokens(content_lc, {toks:Array(String)})" in order.sql
 
 
 async def test_a_listing_with_a_filter_reads_every_document_it_keeps(

@@ -12,7 +12,7 @@ from server.knowledge.app.source_access import ReadPlan
 
 
 def install_ordinary_pack(monkeypatch: Any) -> None:
-    async def resolve(input: Any) -> SearchRequest:
+    async def resolve(input: Any, *, scope: Any = None) -> SearchRequest:
         return SearchRequest(input.model_copy(deep=True), (input.namespace,), ())
 
     async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False) -> ReadPlan:

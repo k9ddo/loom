@@ -596,10 +596,6 @@ class KnowledgeSearchInput(ReplyChars):
     # Keep only documents from sources of these kinds (a source's `kind`); with `sources`,
     # both must hold. At most `search_sources_max` kinds. Empty = every kind.
     kinds: list[SourceName] = Field(default_factory=list, max_length=SOURCE_FILTER_WIRE_MAX)
-    # The sources `sources` and `kinds` select (`source_filter.SourceSelection`), set in
-    # process by a caller that resolved them first to refuse a name before any section
-    # reads; the search then reads the source registry no second time. Never on the wire.
-    _selection: Any = PrivateAttr(default=None)
     # At most this many hits are returned (1 to `search_top_k_max`, 100 by default).
     top_k: int = Field(default=5, ge=1, le=SEARCH_TOP_K_WIRE_MAX)
     # "this" → input.namespace only, and for a collection the collections inside it the

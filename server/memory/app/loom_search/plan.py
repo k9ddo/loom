@@ -19,16 +19,15 @@ name the caller cannot read is refused before any section runs.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Final, Literal, get_args
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, get_args
 
 from server.code.app.repo_scope import repo_namespace_in_scope
-from server.core.bm25 import query_tokens
 from server.core.errors import ValidationError
 from server.core.read_envelope import Applied
 from server.identity.app.request_scope import request_scope
 from server.knowledge.app import repo_docs, source_filter
 from server.knowledge.app.source_access import ReadPlan, prepare
-from server.knowledge.domain.search_order import Order, listing_filters, order_for
+from server.knowledge.domain.search_order import Order, listing_filters, order_for, recent_words
 from server.memory.api.models_loom_search import SearchInput, SectionName
 from server.memory.app.loom_search.sections import SearchPlan, plan_filters
 from server.memory.app.loom_search.tracker_leg import TrackerSearchPlan, prepare_tracker_search
@@ -38,6 +37,7 @@ from server.settings import settings
 
 if TYPE_CHECKING:
     from server.knowledge.api.models_knowledge import KnowledgeSearchInput
+    from server.knowledge.app.knowledge_search import SearchScope
     from server.memory.app.search_pages import ParkedPage
 
 log = logging.getLogger(__name__)
@@ -52,24 +52,39 @@ SOURCES_WITHOUT_SECTION: Final = (
 )
 
 
-def served_order(input: SearchInput) -> tuple[Order, Applied | None]:
-    """The order `input` is served in and, when the rule served it otherwise than sent,
-    its `applied` entry (`search_order.order_for`): a word is any run of letters or digits
-    of the query."""
-    return order_for(
-        tokens=query_tokens(input.query, min_len=1),
-        filters=listing_filters(input),
-        requested=input.order,
-    )
+class ServedOrder(NamedTuple):
+    """The order a `search.query` is served in (`served_order`)."""
+
+    order: Order
+    # Its `applied` entry when the rule served it otherwise than sent.
+    applied: Applied | None
+    # Whether the query holds no word, so the knowledge section lists what the filters keep.
+    listing: bool
+
+
+def served_order(input: SearchInput) -> ServedOrder:
+    """The order `input` is served in (`search_order.order_for`), a word being any run of
+    letters or digits of the query, as a search by date matches it
+    (`search_order.recent_words`)."""
+    words = recent_words(input.query)
+    order, applied = order_for(tokens=words, filters=listing_filters(input), requested=input.order)
+    return ServedOrder(order, applied, not words)
 
 
 async def build_plan(
-    input: SearchInput, *, parked: ParkedPage | None = None, cursor: str | None = None
+    input: SearchInput,
+    *,
+    parked: ParkedPage | None = None,
+    cursor: str | None = None,
+    continued: bool = False,
+    served: ServedOrder | None = None,
 ) -> SearchPlan:
     """The plan of `input`, addressed to the namespace the transport authorized, with the
-    page its `page` names as the handler read it (`parked`), its knowledge search
-    continuing from the `knowledge.search` cursor `cursor` when given (a later page of a
-    listing ordered by date). An
+    page its `page` names as the handler read it (`parked`), in the order `served` (the
+    handler's, computed here when not given). A later page of a listing ordered by date
+    (`continued`) continues its knowledge search from the `knowledge.search` cursor
+    `cursor`, and selects what is left of its sources: a source gone since its first page
+    selects nothing instead of being refused. An
     `all_mine` search also reads the caller's memory-kind namespaces; when they cannot
     be resolved it narrows to `namespace`, never widens.
 
@@ -82,12 +97,11 @@ async def build_plan(
     are prepared after the consent is narrowed, unless the knowledge section does not
     run."""
     from server.auth.fanout import namespaces_to_search
-    from server.knowledge.app.knowledge_search import resolve_selection
+    from server.knowledge.app.knowledge_search import resolve_scope
     from server.observability.capture_consent import narrow_to
 
     source_filter.check_limits(top_k=input.top_k, sources=input.sources, kinds=input.kinds)
-    order, order_applied = served_order(input)
-    listing = not query_tokens(input.query, min_len=1)
+    order, order_applied, listing = served or served_order(input)
     sections = set(input.sections or SECTION_NAMES)
     # A live hit is undated and carries no tag: under a window, required or excluded tags
     # or a later page the live sources are not asked, nor under `reviewed_only`.
@@ -119,11 +133,10 @@ async def build_plan(
     narrowed = request_scope().narrowed
     filters = plan_filters(input)
     # Refused here, before any section reads, alike for a name that does not exist and
-    # one the caller cannot read.
-    know_input = knowledge_input(input, namespace_scope, cursor=cursor)
-    selection = await resolve_selection(know_input) if sourced else None
-    # The knowledge section searches the sources resolved here.
-    know_input._selection = selection
+    # one the caller cannot read; the knowledge section searches the scope resolved here.
+    know_input = knowledge_input(input, namespace_scope, order=order, cursor=cursor)
+    scope = await resolve_scope(know_input, refuse=not continued) if sourced else None
+    selection = scope.sources if scope is not None else None
     # Under a literal or source filter, or an order by date, the tracker section is
     # skipped (`filter_skip`, `order_skip`): no discovery.
     skips_tracker = filters or sourced or order == "recent"
@@ -140,7 +153,7 @@ async def build_plan(
     # The knowledge plane records no review by another person: under `reviewed_only` its
     # section is skipped, and no scope is resolved for it.
     knowledge = (
-        await _prepare_knowledge(know_input, repo_namespace)
+        await _prepare_knowledge(know_input, repo_namespace, scope)
         if "knowledge" in sections and not input.reviewed_only
         else None
     )
@@ -209,11 +222,12 @@ def knowledge_input(
     input: SearchInput,
     namespace_scope: Literal["this", "all_mine"],
     *,
+    order: Order | None = None,
     cursor: str | None = None,
 ) -> KnowledgeSearchInput:
     """The `knowledge.search` input the knowledge section of `input` searches with, over
-    `namespace_scope`, in the order `input` is served in, from `cursor` when given; a
-    parked page reads its document refs under the same filters."""
+    `namespace_scope`, in `order` (the one `input` is served in when not given), from
+    `cursor` when given; a parked page reads its document refs under the same filters."""
     from server.knowledge.api.models_knowledge import KnowledgeSearchInput
 
     return KnowledgeSearchInput(
@@ -237,19 +251,21 @@ def knowledge_input(
         sources=list(input.sources),
         kinds=list(input.kinds),
         date=input.date,
-        order=served_order(input)[0],
+        order=order or served_order(input).order,
         cursor=cursor,
     )
 
 
 async def _prepare_knowledge(
-    input: KnowledgeSearchInput, repo_namespace: str
+    input: KnowledgeSearchInput, repo_namespace: str, scope: SearchScope | None
 ) -> tuple[repo_docs.RepoSearchRequest | Exception, ReadPlan]:
-    """The knowledge scope (with the repository's documents) and its source access, or
-    the error resolving it raised with an empty access, which the knowledge section
-    reports."""
+    """The knowledge scope (with the repository's documents), over `scope` when the plan
+    resolved it, and its source access, or the error resolving it raised with an empty
+    access, which the knowledge section reports."""
     try:
-        request = await repo_docs.resolve_repo_search(input, repo_namespace=repo_namespace)
+        request = await repo_docs.resolve_repo_search(
+            input, repo_namespace=repo_namespace, scope=scope
+        )
         return request, await prepare(input.org, request.namespaces, keeps_stale=True)
     except Exception as error:  # noqa: BLE001 — a failed knowledge scope leaves other sections available
         return error, ReadPlan(input.org)

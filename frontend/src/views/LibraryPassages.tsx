@@ -57,6 +57,7 @@ import {
   errorLine,
   humanizeError,
   refusedSearchControl,
+  topKLimit,
 } from "../lib/errorWords";
 import { citation } from "../lib/locator";
 import { isCollectionName } from "../lib/namespace";
@@ -70,7 +71,8 @@ import { LiveSourcePicker, LiveSourceResults } from "./LiveSourcePicker";
 
 // The passages a search lists first, and how many more each "Show more" adds.
 const TOP_K = 10;
-// The most knowledge.search lists by default (the `search_top_k_max` setting).
+// The most a Show more asks for: what knowledge.search lists by default (the
+// `search_top_k_max` setting), unless the server refuses it as past a lower setting.
 const MAX_TOP_K = 100;
 
 // A change to the filter row is sent this long after the last one, so typing an exact text
@@ -310,6 +312,8 @@ export function LibraryPassages({
   const sentKey = JSON.stringify(passageFilterFields(sent));
   // The server's words for a refused search, and the control its code names.
   const [refused, setRefused] = useState<{ control: RefusedSearchControl; text: string } | null>(null);
+  // The most hits a search asks for: MAX_TOP_K, or the server's lower setting once it named it.
+  const [mostTopK, setMostTopK] = useState(MAX_TOP_K);
   const [busy, setBusy] = useState(false);
   // The search running names live sources.
   const [liveBusy, setLiveBusy] = useState(false);
@@ -480,6 +484,14 @@ export function LibraryPassages({
         void search(q, TOP_K);
         return;
       }
+      // A Show more past the server's setting: its most is asked for instead, if the hits on
+      // screen are fewer, and no more is offered after it.
+      const most = topKLimit(e);
+      if (most !== null && most < topK) {
+        setMostTopK(most);
+        if (most > asked.topK) void search(q, most);
+        return;
+      }
       // A report names a response, and the last one failed.
       dropUnfound();
       // The hits it would have replaced stay (a failed Show more, say).
@@ -520,7 +532,7 @@ export function LibraryPassages({
   // asking for more adds none, up to the most the op lists. An answer that left a filter
   // out offers no more of itself.
   const nextCursor = asked.recent ? (answer?.next_cursor ?? null) : null;
-  const more = !asked.stale && (asked.recent ? !!nextCursor : !!hits?.length && !asked.done && asked.topK < MAX_TOP_K);
+  const more = !asked.stale && (asked.recent ? !!nextCursor : !!hits?.length && !asked.done && asked.topK < mostTopK);
   // The last Show more removes the button that held the focus: it goes to the first hit
   // that read added, else the last hit, else the field.
   const markShown = useLastPageFocus({
@@ -806,7 +818,7 @@ export function LibraryPassages({
             onClick={() => {
               markShown(hits.map(hitKey));
               if (nextCursor) void search(asked.query, TOP_K, nextCursor);
-              else void search(asked.query, Math.min(asked.topK + TOP_K, MAX_TOP_K));
+              else void search(asked.query, Math.min(asked.topK + TOP_K, mostTopK));
             }}
           >
             Show more

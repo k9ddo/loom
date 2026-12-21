@@ -2183,7 +2183,7 @@ async def test_search_query_drops_its_memory_leg_on_a_refusal_and_names_it(
     from server.memory.api.models_search import MemorySearchOutput
     from server.memory.app.loom_search import fanout
 
-    async def resolve(inp: Any) -> knowledge_search.SearchRequest:
+    async def resolve(inp: Any, *, scope: Any = None) -> knowledge_search.SearchRequest:
         return knowledge_search.SearchRequest(inp.model_copy(deep=True), (inp.namespace,), ())
 
     kept: list[bool] = []

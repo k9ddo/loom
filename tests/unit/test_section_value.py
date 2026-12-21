@@ -710,7 +710,7 @@ def test_a_reranked_page_keeps_noise_below_an_admitted_repository_hit(
         hits = [_hit("kb://sync", 0.95, noise=True), _hit("kb://design", 0.6)]
         return KnowledgeSearchOutput(results=hits, embedding_model="m", reranked_by="builtin:x")
 
-    async def resolve(inp):
+    async def resolve(inp, *, scope=None):
         return knowledge_search.SearchRequest(inp, (inp.namespace,), ())
 
     async def run(request, plan):

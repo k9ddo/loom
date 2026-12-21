@@ -376,7 +376,7 @@ _FILTERS: dict[str, Any] = {
     "since_seconds": 3600,
     "dated": DateRange(datetime(2020, 1, 1, tzinfo=UTC), None),
     "created": DateRange(datetime(2020, 1, 1, tzinfo=UTC), None),
-    "source_tags": ("source:wiki",),
+    "source_homes": (("team", "source:wiki"),),
     "uri_prefixes": ["doc://a"],
     "session_ids": ["s-1"],
     "source_classes": ["asserted"],

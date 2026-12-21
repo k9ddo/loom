@@ -63,7 +63,9 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> _Asked:
     async def narrow_to(org: str, namespaces: list[str]) -> None:
         got.consent.append((org, list(namespaces)))
 
-    async def knowledge(input: Any, repo_namespace: str) -> tuple[str, ReadPlan]:
+    async def knowledge(
+        input: Any, repo_namespace: str, _scope: Any = None
+    ) -> tuple[str, ReadPlan]:
         # Recorded with the consent narrowed before it, which the scope must follow.
         got.knowledge.append((input.namespace_scope, repo_namespace, len(got.consent)))
         return "scope", ReadPlan(input.org)

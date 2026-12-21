@@ -63,7 +63,7 @@ def _hit(uri: str, score: float, ns: str = "", chunk: int = 0) -> _SearchHit:
 def _resolved_searches(monkeypatch):
     from server.knowledge.app import knowledge_search, source_access
 
-    async def resolve(inp):
+    async def resolve(inp, *, scope=None):
         return knowledge_search.SearchRequest(inp.model_copy(deep=True), (inp.namespace,), ())
 
     async def prepare(org, namespaces):
@@ -282,7 +282,7 @@ async def test_the_orientation_pack_appends_the_docs_and_caches_the_listing(monk
 
     listed: list[str] = []
 
-    async def resolve(inp):
+    async def resolve(inp, *, scope=None):
         return document_reads.ListRequest(inp, (inp.namespace,), None)
 
     async def prepare(org, namespaces):
@@ -395,7 +395,7 @@ async def test_the_repositorys_document_list_leaves_file_documents_out(monkeypat
     ]
     asked: list[list[str]] = []
 
-    async def resolve(inp):
+    async def resolve(inp, *, scope=None):
         return document_reads.ListRequest(inp, (inp.namespace,), None)
 
     async def prepare(org, namespaces):

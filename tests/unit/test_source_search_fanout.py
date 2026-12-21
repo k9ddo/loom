@@ -34,7 +34,7 @@ def install(monkeypatch, *, ordinary_needs_widen=False, fail_ordinary_wider=Fals
     ready = asyncio.Event()
     state = {"revoked": False}
 
-    async def resolve(inp):
+    async def resolve(inp, *, scope=None):
         return knowledge_search.SearchRequest(inp.model_copy(deep=True), (inp.namespace,), ())
 
     async def prepare(org, namespaces, *, keeps_stale=False):
@@ -184,7 +184,7 @@ async def test_failed_ordinary_widen_keeps_ordinary_first_rows_and_metadata(monk
 async def test_base_scope_failure_leaves_other_search_sections_available(monkeypatch):
     install(monkeypatch)
 
-    async def fail(inp):
+    async def fail(inp, *, scope=None):
         raise ValueError("knowledge scope refused")
 
     async def memory(*_args, **_kwargs):

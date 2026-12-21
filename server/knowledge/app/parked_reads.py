@@ -44,17 +44,18 @@ from server.core.read_envelope import Applied
 from server.embedding import get_embedder
 from server.identity.app.namespace_lifecycle import reach_of
 from server.knowledge.api.models_knowledge import KnowledgeSearchInput, _SearchHit
-from server.knowledge.app import bm25, document_rules, hit_marks, lifecycle, search, source_access
+from server.knowledge.app import document_rules, hit_marks, lifecycle, search, source_access
 from server.knowledge.app.knowledge_search import (
     SearchRequest,
     _as_search_hits,
     dressed_hits,
+    query_words,
     scoped_query,
 )
 from server.knowledge.app.readable import readable_subset
 from server.knowledge.app.repo_docs import repo_input
 from server.knowledge.app.search import ChunkHit
-from server.knowledge.app.source_search import hydrate
+from server.knowledge.app.source_search import collect_leg, hydrate
 from server.knowledge.domain import lifecycle as lifecycle_domain
 from server.knowledge.domain import mark_notes
 from server.knowledge.domain.document_access import public_tags
@@ -186,7 +187,7 @@ async def _own_chunks(
         model=model,
         query_vec=[],
         top_k=len(refs),
-        words=bm25.tokenize(input.query),
+        words=query_words(input),
     )
     # A chunk at its parked version keeps its write time, which met `since_seconds` when
     # the search ran: counted back from now again, the window could leave out only hits
@@ -274,13 +275,14 @@ async def _mirrored_chunks(
 
 def scope_digest(request: SearchRequest) -> str:
     """The digest of what the search `request` lists: the namespaces it reads, the sources
-    its filter selected (their ids and tags), and the kinds, date basis and window it
-    keeps. A later page whose scope digests otherwise lists another set."""
+    its filter selected (their ids, and where their documents live with the tag that
+    marks them), and the kinds, date basis and window it keeps. A later page whose scope
+    digests otherwise lists another set."""
     input, selection = request.input, request.sources
     scope = {
         "namespaces": sorted(request.namespaces),
         "sources": None if selection is None else sorted(s.source_id for s in selection.sources),
-        "tags": None if selection is None else list(selection.tags),
+        "homes": None if selection is None else [list(h) for h in selection.homes],
         "kinds": sorted(input.kinds),
         "date": input.date,
         "since": input.since.isoformat() if input.since is not None else None,
@@ -290,15 +292,19 @@ def scope_digest(request: SearchRequest) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()[:_SCOPE_DIGEST_CHARS]
 
 
-async def written_since(request: SearchRequest, listed_at: datetime) -> bool:
+async def written_since(
+    request: SearchRequest, plan: source_access.ReadPlan, listed_at: datetime
+) -> bool | None:
     """Whether a document the search by date `request` lists was written after
     `listed_at`, when its first page was read: one read of its order statement over its
     namespaces' own documents, ended at the first row (`recent_statement`'s
-    `written_after`). A mirror's copies are not read."""
+    `written_after`), and when none, the same statement over the copies in their
+    mirrors that `plan` reads, ended at the first copy the caller's access admits
+    (`source_search.collect_leg`). None when a mirror could not be read."""
     input = request.input
     if request.selects_nothing() or not request.namespaces:
         return False
-    words = bm25.tokenize(input.query)
+    words = query_words(input)
     query = scoped_query(
         input,
         list(request.namespaces),
@@ -307,7 +313,7 @@ async def written_since(request: SearchRequest, listed_at: datetime) -> bool:
         top_k=1,
         words=words,
         tokens=words,
-        source_tags=request.sources.tags if request.sources is not None else (),
+        source_homes=request.sources.homes if request.sources is not None else (),
     )
     if not query.tokens and query.docset.contains is None and not query.list_all:
         return False
@@ -320,7 +326,10 @@ async def written_since(request: SearchRequest, listed_at: datetime) -> bool:
         written_after=listed_at,
         list_all=query.list_all,
     )
-    return bool(await ch.query_all(sql, params=bound))
+    if await ch.query_all(sql, params=bound):
+        return True
+    copies = await collect_leg(plan, query, "recent", limit=1, written_after=listed_at)
+    return None if plan.failed or plan.unread else bool(copies)
 
 
 __all__ = ["scope_digest", "serve_parked_chunks", "served_note", "written_since"]

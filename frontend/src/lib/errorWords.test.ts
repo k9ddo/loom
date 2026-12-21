@@ -8,6 +8,7 @@ import {
   isRolloutIncomplete,
   refusalLine,
   ROLLOUT_LINE,
+  topKLimit,
 } from "./errorWords";
 
 // What the dashboard says for a failure (lib/errorWords.ts): one line that says what
@@ -651,5 +652,20 @@ describe("refusalLine", () => {
     const unworded = new ApiError({ status: 403, code: "AUTH_INSUFFICIENT" });
     expect(refusalLine(unworded)).toBe(humanizeError(unworded));
     expect(refusalLine(new TypeError("Failed to fetch"))).toMatch(/may still have committed/);
+  });
+});
+
+describe("topKLimit", () => {
+  // Fails if a refusal of another field or reason, or one without a usable limit, reads as
+  // the most hits a search takes.
+  it("reads the limit of a top_k refused past its setting, and nothing else", () => {
+    const past = (detail: Record<string, unknown>) =>
+      new ApiError({ status: 422, code: "VALIDATION_FAILED", message: "top_k: 60 sent, at most 50.", detail });
+    const refused = { reason: "limit_exceeded", field: "top_k", setting: "search_top_k_max", limit: 50, sent: 60 };
+    expect(topKLimit(past(refused))).toBe(50);
+    expect(topKLimit(past({ ...refused, field: "sources", setting: "search_sources_max" }))).toBeNull();
+    expect(topKLimit(past({ ...refused, reason: "unknown_source" }))).toBeNull();
+    expect(topKLimit(past({ ...refused, limit: "50" }))).toBeNull();
+    expect(topKLimit(new TypeError("Failed to fetch"))).toBeNull();
   });
 });

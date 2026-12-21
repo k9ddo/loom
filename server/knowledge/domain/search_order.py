@@ -4,8 +4,9 @@ Pure: no I/O.
 
 A search ordered by date reads by words alone, newest first, so it serves `search_mode`
 as lexical, with no reranker and no span narrowing, and names each clamp in `applied`.
-Without a word in its query it lists what a literal or a filter names (`LISTING_FILTERS`),
-and with none of them it is refused, naming `knowledge.list`.
+A word is any run of letters or digits (`recent_words`). Without a word in its query it
+lists what a literal or a filter names (`LISTING_FILTERS`), and with none of them it is
+refused, naming `knowledge.list`.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol
 
+from server.core.bm25 import MIN_TERM_LEN, query_tokens
 from server.core.errors import (
     GlossaryNeedsLexicalError,
     GlossaryOrderRecentError,
@@ -66,6 +68,13 @@ class Listing(Protocol):
     def since(self) -> datetime | None: ...
     @property
     def until(self) -> datetime | None: ...
+
+
+def recent_words(query: str) -> list[str]:
+    """The words of `query` a search ordered by date matches, any one of them: those of
+    `MIN_TERM_LEN` bytes or more, as the lexical leg's, or, when it holds none, its
+    shorter ones, so a query such as `UI` is matched and not read as one with no word."""
+    return query_tokens(query, min_len=MIN_TERM_LEN) or query_tokens(query, min_len=1)
 
 
 def listing_filters(request: Listing) -> tuple[str, ...]:
@@ -191,4 +200,5 @@ __all__ = [
     "needs_a_word",
     "newest_first",
     "order_for",
+    "recent_words",
 ]

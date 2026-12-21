@@ -93,7 +93,7 @@ async def test_the_scoped_repositorys_documents_leave_out_the_excluded_tags(
     join a search whatever tags it requires, so they take no `tags` or `tags_every`."""
     asked: list[KnowledgeSearchInput] = []
 
-    async def resolve_search(inp: KnowledgeSearchInput) -> Any:
+    async def resolve_search(inp: KnowledgeSearchInput, *, scope: Any = None) -> Any:
         asked.append(inp)
         return SimpleNamespace(namespaces=(inp.namespace,))
 

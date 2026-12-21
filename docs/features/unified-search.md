@@ -303,8 +303,9 @@ An answer names the call that reads more in a `next`, which a client makes as it
 - `knowledge.cut.next`: a search [ordered by date](#an-empty-query-and-the-order-by-date) found more documents than
   `top_k`. Its page lists the next ones, newest first, past `top_k` to the end. A reply cut to its budget names one
   `cut.next` instead, which reads the hits it left out and then the next documents. A later page answers
-  `set_changed: true` when a document it lists was written, or the sources and namespaces it reads changed, since the
-  first page: the pages may then miss or repeat a document.
+  `set_changed: true` when a document it lists was written, a mirrored copy among them, or the sources and namespaces it
+  reads changed, since the first page: the pages may then miss or repeat a document. A source removed since the first
+  page is no longer listed, and its name is not refused.
 
 A page is readable for `LOOM_SEARCH_PAGE_TTL_S` seconds (1,800 by default), and only by the caller who made it. A page
 that is unknown, expired or made by another caller answers no hits with `abstain_code: "page_expired"` and runs no
@@ -474,8 +475,10 @@ time is left out and counted in `coverage.trimmed.no_created_at`
 them, and the live section asks only the selected sources. Memory, profile, conversations
 and tracker hold no source's documents, so under `sources` or `kinds` they are `skipped`
 with `filtered_out`, which leaves the answer `complete` and its summary with no absence
-sentence. A request whose `sections` leaves out `knowledge` and does not ask for `live` is
-refused with 422 `VALIDATION_FAILED`, `reason` `sources_without_section`.
+sentence. Under a code scope the scoped repository's documents, which belong to no source,
+are left out of the knowledge section. A request whose `sections` leaves out `knowledge`
+and does not ask for `live` is refused with 422 `VALIDATION_FAILED`, `reason`
+`sources_without_section`.
 
 Each list holds at most `search_sources_max` names (32 by default) and `top_k` is at most
 `search_top_k_max` (100 by default): a larger value is refused with `reason`
@@ -511,8 +514,9 @@ with 422 `ORDER_RECENT_NEEDS_A_WORD`, whose `detail.admits` names those filters 
 
 Ordered by date, the knowledge section reads by words alone, as `knowledge.search` does
 ([ordering by date](./knowledge.md#ordering-by-date)): no vector, no reranker, no
-similarity floor, and its leg names the reranker `skipped` with `order_recent`. Each
-skipped leg leaves the answer `complete`. The knowledge section pages past `top_k` by its
+similarity floor, and its leg names the reranker `skipped` with `order_recent`. Under a
+code scope the scoped repository's documents do not join it: their search ranks by
+relevance and reads no cursor. Each skipped leg leaves the answer `complete`. The knowledge section pages past `top_k` by its
 `cut.next` ([paging](#paging)), and such a search records no
 [knowledge gap](../architecture/knowledge-gaps.md). Neither the order nor the filters of
 this section apply at another time: beside `known_as_of` or `as_of` they are refused with

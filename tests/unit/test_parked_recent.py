@@ -19,6 +19,7 @@ from server.knowledge.api.models_knowledge import KnowledgeSearchInput
 from server.knowledge.app import parked_reads
 from server.knowledge.app.knowledge_search import SearchRequest
 from server.knowledge.app.repo_docs import RepoSearchRequest
+from server.knowledge.app.source_access import ReadPlan
 from server.knowledge.app.source_filter import SourceSelection
 from server.knowledge.domain.sources import KnowledgeSource
 from server.knowledge.store import source_candidates
@@ -26,6 +27,7 @@ from server.memory.api.models_loom_search import SearchInput, SearchOutput
 from server.memory.app import search_pages
 from server.memory.app.loom_search import fanout, handler, parked, plan
 from server.memory.app.search_pages import PAGE_VERSION
+from server.memory.domain.search_types import RecentNote
 from server.operations.base import Role
 
 ORG, NS = "acme", "team"
@@ -64,9 +66,9 @@ def blobs(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return stored
 
 
-def _note(cursor: str | None = CURSOR, scope: str = "scope-1") -> parked.RecentNote:
+def _note(cursor: str | None = CURSOR, scope: str = "scope-1") -> RecentNote:
     args = {"org": ORG, "namespace": NS, "query": "", "kinds": ["wiki"], "top_k": 3}
-    return parked.RecentNote(cursor, scope, LISTED, args)
+    return RecentNote(cursor, scope, LISTED, args)
 
 
 def _call(**fields: Any) -> SearchInput:
@@ -171,7 +173,7 @@ def _scoped(namespaces: tuple[str, ...] = (NS,), **fields: Any) -> SearchRequest
         source_id="s-1",
         access="namespace",
     )
-    selection = SourceSelection((source,), ("source:team-wiki",), frozenset({NS}))
+    selection = SourceSelection((source,), ((NS, "source:team-wiki"),), frozenset({NS}))
     return SearchRequest(input, namespaces, (), sources=selection)
 
 
@@ -221,9 +223,12 @@ class _Listing:
         self.searched = 0
         self.request = RepoSearchRequest(_scoped(), None, "", 0.0)
 
-        async def build(input: SearchInput, *, cursor: str | None = None, **_k: Any) -> Any:
+        async def build(
+            input: SearchInput, *, cursor: str | None = None, continued: bool = False, **_k: Any
+        ) -> Any:
+            assert continued, "a page selects what is left of its sources, never refused"
             self.asked.append((input, cursor))
-            return SimpleNamespace(knowledge=(self.request, None))
+            return SimpleNamespace(knowledge=(self.request, ReadPlan(ORG)))
 
         async def search(plan_: Any, deadline: Any) -> tuple[dict[str, Any], Coverage]:
             self.searched += 1
@@ -233,8 +238,8 @@ class _Listing:
             section = {"results": [_document("r9", "doc://z")], "next_cursor": "cursor-two"}
             return {"knowledge": section, fanout.SERVED_APPLIED: []}, cov
 
-        async def written_since(request: Any, listed_at: datetime) -> bool:
-            assert listed_at == LISTED
+        async def written_since(request: Any, read: ReadPlan, listed_at: datetime) -> bool:
+            assert listed_at == LISTED and read.org == ORG
             return written
 
         async def serve(section: str, asked: Any, blob: Any, refs: Any) -> Any:
@@ -342,3 +347,127 @@ def test_a_page_of_a_listing_drops_set_changed_when_unknown() -> None:
     `set_changed: null`."""
     assert "set_changed" not in SearchOutput().model_dump(mode="json")
     assert SearchOutput(set_changed=False).model_dump(mode="json")["set_changed"] is False
+
+
+async def test_a_listing_s_next_call_reads_its_next_documents(
+    monkeypatch: pytest.MonkeyPatch, blobs: list[dict[str, Any]]
+) -> None:
+    """The call a listing with no query word names in `knowledge.cut.next`, sent back as
+    it stands. Fails when the search refuses it for naming no word and no filter (the
+    filters are the parked call's), or answers anything but the documents after the
+    cursor."""
+    listing = _Listing(monkeypatch)
+    knowledge: dict[str, Any] = {"results": [_document("r1", "doc://a")]}
+    await parked.continue_listing(_call(), knowledge, _note())
+    stored = {search_pages.page_blob_key(row["content"]): row["blob"] for row in blobs}
+
+    async def read(_ch: Any, org: str, namespace: str, handle: str, **_k: Any) -> Any:
+        assert (org, namespace) == (ORG, NS)
+        parsed = search_pages.parse_handle(handle)
+        return None if parsed is None else (parsed[0], parsed[1], stored[parsed[0]])
+
+    monkeypatch.setattr(search_pages, "read_page", read)
+    arguments = knowledge["cut"]["next"]["arguments"]
+    assert arguments["query"] == "" and "kinds" not in arguments
+    page = await handler.handle_search(SearchInput.model_validate(arguments))
+    assert "abstain_code" not in page.model_dump(mode="json")
+    assert [h["source_uri"] for h in page.knowledge["results"]] == ["doc://z"]
+    [(leg, cursor)] = listing.asked
+    assert cursor == CURSOR and leg.kinds == ["wiki"] and leg.query == ""
+
+
+async def test_a_cut_reply_of_a_listing_names_one_continuation(
+    blobs: list[dict[str, Any]],
+) -> None:
+    """A listing's reply cut to a budget. Fails when the reply keeps the knowledge
+    section's `cut` beside the top-level one, which would skip the dropped hit, or the
+    top-level `cut.next` does not read a version 4 list holding the dropped hit's ref
+    and the listing's cursor."""
+    from server.operations.registry import OPERATIONS_BY_NAME
+    from server.transport.reply_budget import HTTP_MEASURE, fit_reply
+
+    op = OPERATIONS_BY_NAME["search.query"]
+    assert op.reply_shape is not None
+    answer = _listing_answer()
+    # Passages long beside the reply's other fields, so the budget keeps one and no more.
+    for hit in answer.knowledge["results"]:
+        hit["content"] = "harbour pilot " * 200
+    payload = answer.model_dump(mode="json")
+    chars = len(json.dumps(payload)) - len(json.dumps(payload["knowledge"]["results"][1])) // 2
+    call = _call(reply_chars=chars)
+    with parked.ref_book(), bind_budget(ReplyBudget(chars, "call")):
+        parked.note("knowledge", "r2", parked.chunk_ref(NS, "doc://b", 0, 4, 6, None))
+        fitted = await fit_reply(
+            payload,
+            ReplyBudget(chars, "call"),
+            op=op.name,
+            args=call.model_dump(mode="json", exclude_unset=True),
+            shape=op.reply_shape,
+            measure=HTTP_MEASURE,
+            park=parked.parker(op.name)(answer, _auth(), call),
+            result=answer,
+        )
+    out = fitted.payload
+    assert [h["source_uri"] for h in out["knowledge"]["results"]] == ["doc://a"]
+    assert "cut" not in out["knowledge"]
+    page = out["cut"]["next"]["arguments"]["page"]
+    [row] = blobs
+    assert search_pages.parse_handle(page) == (search_pages.page_blob_key(row["content"]), 0)
+    assert row["blob"]["v"] == parked.PAGE_VERSION_RECENT and row["blob"]["cursor"] == CURSOR
+    assert [ref["uri"] for ref in row["blob"]["refs"]] == ["doc://b"]
+
+
+async def test_a_copy_written_since_the_first_page_changes_the_listing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A listing whose namespace wrote nothing since its first page, and whose mirror
+    took one copy. Fails when only the namespace's own documents are read, so the
+    listing reads as unchanged while a copy enters it; when the mirror's read is not
+    bounded by the write time or not ended at the first copy the caller is admitted to;
+    or when a mirror that could not be read answers unchanged instead of unknown."""
+    statements: list[str] = []
+    seen: list[tuple[str, int, datetime | None, tuple[tuple[str, str], ...]]] = []
+    copies: list[list[object]] = [[object()]]
+
+    class _CH:
+        async def query_all(self, sql: str, params: Any = None) -> list[Any]:
+            statements.append(sql)
+            return []
+
+    async def where(query: Any, ch: Any) -> tuple[list[str], dict[str, Any]]:
+        return ["org = {org:String}"], {"org": ORG}
+
+    async def collect(
+        plan_: Any, query: Any, leg: str, *, limit: int, written_after: Any = None, **_k: Any
+    ) -> list[object]:
+        seen.append((leg, limit, written_after, query.source_homes))
+        return copies[0]
+
+    monkeypatch.setattr(parked_reads, "get_client", _CH)
+    monkeypatch.setattr(parked_reads.search, "_where", where)
+    monkeypatch.setattr(parked_reads, "collect_leg", collect)
+    monkeypatch.setattr(parked_reads, "get_embedder", lambda: SimpleNamespace(model_name="m"))
+    request, read = _scoped(), ReadPlan(ORG)
+    assert await parked_reads.written_since(request, read, LISTED) is True
+    assert seen == [("recent", 1, LISTED, ((NS, "source:team-wiki"),))]
+    assert "created_at > {written:DateTime}" in statements[0]
+    copies[0] = []
+    assert await parked_reads.written_since(request, read, LISTED) is False
+    read.failed = True
+    assert await parked_reads.written_since(request, read, LISTED) is None
+
+
+def test_the_mirror_pass_reads_only_copies_written_after_the_listing() -> None:
+    """Fails when the mirror pass's statement for the change check reads copies written
+    before the listing."""
+    sql, params = source_candidates.statement(
+        ["org = {org:String}"],
+        {"org": ORG},
+        leg="recent",
+        access_keys=None,
+        list_all=True,
+        written_after=LISTED,
+    )
+    prewhere = sql.split("PREWHERE", 1)[1].split("WHERE", 1)[0]
+    assert prewhere.strip().startswith("created_at > {written:DateTime}")
+    assert params["written"] == LISTED

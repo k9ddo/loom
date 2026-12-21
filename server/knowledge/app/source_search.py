@@ -38,6 +38,7 @@ async def collect_leg(
     limit: int,
     ordinary: set[tuple[str, str]] | None = None,
     filled: dict[store.Leg, Admitted] | None = None,
+    written_after: datetime | None = None,
 ) -> list[Admitted]:
     """Close one ranked discovery stream when its admitted pool fills or it ends. A pool
     that fills names its last copy in `filled`: the stream was closed there, so copies
@@ -45,6 +46,8 @@ async def collect_leg(
     counts only when the date and the address it is served under sort after the
     position (`search_order.copy_position`): a copy at the position's own address and
     second is left out whatever its version, as one answered or shadowed there.
+    `written_after` keeps the recent leg's copies written after that time
+    (`recent_statement`), for whether a listing changed since it was read.
 
     With a tally open, the leg also counts the copies of the sources whose listing is
     past the bound (`ReadPlan.stale_sources`) from a statement of its own, closed at
@@ -85,7 +88,7 @@ async def collect_leg(
             # deadlock when selected legs exceed the available stream slots.
             if sources:
                 async with store.candidates(
-                    *_statement(plan, query, leg, sources, after=after)
+                    *_statement(plan, query, leg, sources, after=after, written_after=written_after)
                 ) as stream:
                     batch = []
                     async for row in stream:
@@ -130,10 +133,12 @@ def _statement(
     *,
     after: tuple[datetime, str, str, int] | None,
     limit: int | None = None,
+    written_after: datetime | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The discovery statement of `leg` over the copies of `sources` in their mirrors,
-    ended at `limit` rows when one is given. The literal leg's keeps the copies holding
-    one of the query's literal terms."""
+    ended at `limit` rows when one is given, of copies written after `written_after`
+    when one is given. The literal leg's keeps the copies holding one of the query's
+    literal terms."""
     # served: hidden_text.served
     mirrors = tuple(sorted({ns for ns, _sid in sources}))
     # A mirror copy of a source assigned to a worker subject is judged by its own list's
@@ -165,6 +170,7 @@ def _statement(
         after=after,
         limit=limit,
         list_all=query.list_all,
+        written_after=written_after,
     )
 
 

@@ -148,7 +148,7 @@ async def _repo_docs_scope(mp: pytest.MonkeyPatch) -> Any:
 
     calls: list[str] = []
 
-    async def _resolve(inp: Any) -> Any:
+    async def _resolve(inp: Any, *, scope: Any = None) -> Any:
         calls.append(inp.namespace)
         if len(calls) > 1:
             raise RuntimeError("scope unreadable")

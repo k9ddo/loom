@@ -13,7 +13,7 @@ from server.settings import settings
 
 
 def install_repo_search(monkeypatch, handler):
-    async def resolve(input, *, repo_namespace):
+    async def resolve(input, *, repo_namespace, scope=None):
         return repo_docs.RepoSearchRequest(
             SearchRequest(input.model_copy(deep=True), (input.namespace,), ()),
             None,

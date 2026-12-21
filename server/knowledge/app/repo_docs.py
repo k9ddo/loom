@@ -37,7 +37,7 @@ log = logging.getLogger("loom.repo_docs")
 
 
 if TYPE_CHECKING:
-    from server.knowledge.app.knowledge_search import CheckedSearch, SearchRequest
+    from server.knowledge.app.knowledge_search import CheckedSearch, SearchRequest, SearchScope
     from server.knowledge.app.source_access import ReadPlan
     from server.knowledge.app.source_list_proofs import ListProofs
     from server.knowledge.app.source_search_proofs import SearchProofs
@@ -247,17 +247,19 @@ def repo_input(input: KnowledgeSearchInput, repo_namespace: str) -> KnowledgeSea
 
 
 async def resolve_repo_search(
-    input: KnowledgeSearchInput, *, repo_namespace: str
+    input: KnowledgeSearchInput, *, repo_namespace: str, scope: SearchScope | None = None
 ) -> RepoSearchRequest:
+    """The search `input` asks for, over `scope` when given (`resolve_search`), and the
+    search of `repo_namespace`'s documents that joins it. They do not join a search with
+    a source filter, since they belong to no source, nor one ordered by date: ranked by
+    relevance and past its cursor, they would break its order and come back on every
+    page."""
     from server.knowledge.app.knowledge_search import resolve_search
 
     input = input.model_copy(deep=True)
-    base = await resolve_search(input)
+    base = await resolve_search(input, scope=scope)
     extra = None
     deadline = asyncio.get_running_loop().time() + settings.knowledge_repo_docs_timeout_s
-    # The repository's documents belong to no source, so a source filter leaves them out,
-    # and a search ordered by date continues by its own cursor alone, which they do not
-    # follow.
     joins = not (input.sources or input.kinds) and input.order != "recent"
     if repo_namespace and input.query.strip() and joins:
         try:

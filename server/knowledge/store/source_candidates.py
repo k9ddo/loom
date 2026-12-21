@@ -315,11 +315,13 @@ def statement(
     after: tuple[datetime, str, str, int] | None = None,
     limit: int | None = None,
     list_all: bool = False,
+    written_after: datetime | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Use trusted shared chunk filters; a Postgres head never depends on CH ACL keys.
-    `after` is the position a later page of the `recent` leg continues from, and
-    `list_all` makes that leg a listing. `limit` ends the stream at that many rows,
-    which ClickHouse then sorts as a top N; None streams every candidate."""
+    `after` is the position a later page of the `recent` leg continues from, `list_all`
+    makes that leg a listing, and `written_after` keeps its rows written after that time
+    (`recent_statement`). `limit` ends the stream at that many rows, which ClickHouse
+    then sorts as a top N; None streams every candidate."""
     where, params = list(where), dict(params)
     if access_keys is not None:
         params["acl_keys"] = access_keys
@@ -331,7 +333,13 @@ def statement(
         )
     if leg == "recent":
         return recent_statement(
-            where, params, page_k=None, after=after, stream_k=limit, list_all=list_all
+            where,
+            params,
+            page_k=None,
+            after=after,
+            stream_k=limit,
+            list_all=list_all,
+            written_after=written_after,
         )
     cut = ""
     if limit is not None:

@@ -329,16 +329,21 @@ def test_a_search_without_the_filters_carries_none_of_their_terms() -> None:
 
 
 def test_a_source_filter_and_a_creation_range_are_terms_of_every_leg() -> None:
-    """The sources a filter selected are one any-tag term over their tags, beside the
-    request's own tag term, and each creation bound passes a document with no creation
-    time, which the render counts after the access check: fails when the source term
-    replaces the tag term, or a bound drops an undated document before it is counted."""
-    where, params = _common_where(
-        _q(tags=["billing"], source_tags=("source:team-wiki", "source-id:s1"), created=RANGE)
-    )
-    assert "hasAny(tags, {src_tags:Array(String)})" in where
+    """The sources a filter selected are one term: an any-tag test over their tags, which
+    the bloom index reads, then each tag bound to the namespace it marks documents in,
+    beside the request's own tag term; and each creation bound passes a document with no
+    creation time, which the render counts after the access check: fails when the source
+    term replaces the tag term, or a bound drops an undated document before it is
+    counted."""
+    homes = (("mirror-1", "source-id:s1"), ("team", "source:team-wiki"))
+    where, params = _common_where(_q(tags=["billing"], source_homes=homes, created=RANGE))
+    assert (
+        "hasAny(tags, {src_tags:Array(String)}) AND hasAny(arrayMap(t -> (namespace, t), "
+        "tags), {src_homes:Array(Tuple(String, String))})"
+    ) in where
     assert "hasAny(tags, {tags:Array(String)})" in where
-    assert params["src_tags"] == ["source:team-wiki", "source-id:s1"]
+    assert params["src_tags"] == ["source-id:s1", "source:team-wiki"]
+    assert params["src_homes"] == list(homes)
     created = [term for term in where if "created_" in term]
     assert len(created) == 2
     assert all(term.startswith("(parseDateTime64BestEffortOrNull(") for term in created)
@@ -346,11 +351,11 @@ def test_a_source_filter_and_a_creation_range_are_terms_of_every_leg() -> None:
     assert ">= {created_since:DateTime}" in created[0]
     assert "<= {created_until:DateTime}" in created[1]
     assert (params["created_since"], params["created_until"]) == (SINCE, UNTIL)
-    assert filtered(_q(source_tags=("source:team-wiki",)))
+    assert filtered(_q(source_homes=(("team", "source:team-wiki"),)))
     assert filtered(_q(created=DateRange(SINCE, None)))
     where, params = _common_where(_q(created=DateRange(None, UNTIL)))
     assert [term for term in where if "created_" in term] == [created[1]]
-    assert "created_since" not in params and "src_tags" not in params
+    assert "created_since" not in params and "src_homes" not in params
 
 
 @needs_clickhouse

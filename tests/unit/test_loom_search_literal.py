@@ -72,7 +72,7 @@ def legs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
         return leg
 
-    async def resolve(inp: Any) -> knowledge_search.SearchRequest:
+    async def resolve(inp: Any, *, scope: Any = None) -> knowledge_search.SearchRequest:
         legs["knowledge"].append(inp)
         return knowledge_search.SearchRequest(inp.model_copy(deep=True), (inp.namespace,), ())
 
@@ -163,7 +163,7 @@ async def test_the_repository_documents_take_every_literal_field(
     knowledge section."""
     asked: list[KnowledgeSearchInput] = []
 
-    async def resolve_search(inp: KnowledgeSearchInput) -> Any:
+    async def resolve_search(inp: KnowledgeSearchInput, *, scope: Any = None) -> Any:
         asked.append(inp)
         return SimpleNamespace(namespaces=(inp.namespace,))
 

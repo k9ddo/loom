@@ -49,7 +49,7 @@ from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Any, Final, TypedDict
 
 from pydantic import BaseModel
 
@@ -85,6 +85,7 @@ from server.memory.app.search.output import (
     parked_rows_output,
     serve_parked_rows,
 )
+from server.memory.domain.search_types import RecentNote
 from server.observability import degradations, metrics
 from server.observability.capture_consent import narrow_to
 from server.settings import settings
@@ -92,6 +93,8 @@ from server.tracker.app import parked_reads as tracker_reads
 
 if TYPE_CHECKING:
     from server.auth.jwt import AuthInfo
+    from server.knowledge.app.knowledge_search import SearchRequest
+    from server.knowledge.app.source_access import ReadPlan
 
 PAGE_VERSION_REFS: Final = 3
 # A listing of a search ordered by date: parked refs and the cursor of the next documents.
@@ -453,20 +456,6 @@ async def _store(auth: AuthInfo | None, input: BaseModel, blob: dict[str, Any]) 
         summary="search parked references",
     )
     return search_pages.make_handle(key, 0)
-
-
-class RecentNote(NamedTuple):
-    """Where a `search.query` ordered by date continues: the `knowledge.search` cursor of
-    its next documents (None at the end), the digest of the scope its first page read
-    (`parked_reads.scope_digest`), when that page was read, the first call's arguments as
-    sent, which every page reads with, and the repository namespace its documents were
-    searched beside."""
-
-    cursor: str | None
-    scope: str
-    listed_at: datetime
-    args: dict[str, Any]
-    repo: str = ""
 
 
 async def park_recent(
@@ -881,10 +870,11 @@ async def search_query_recent_page(
     cursor and the refs left room in the knowledge section's `top_k`, the knowledge
     section runs from the cursor under the first call's arguments, over the scope the
     caller reads now; the documents it lists follow the refs' and its cursor is the next
-    page's. When it does not run, or fails, the listing keeps its cursor. `set_changed`
-    says whether the scope digests otherwise than on the first page or a document it
-    lists was written since (`parked_reads.written_since`); absent when that cannot be
-    told."""
+    page's. When it does not run, or fails, the listing keeps its cursor. A source the
+    first call named that is gone selects nothing (`build_plan`'s `continued`) and changes
+    the scope's digest. `set_changed` says whether the scope digests otherwise than on the
+    first page or a document it lists was written since (`parked_reads.written_since`);
+    absent when that cannot be told."""
     from server.knowledge.app.repo_docs import RepoSearchRequest
     from server.memory.app.loom_search.fanout import SERVED_APPLIED, search_sections
     from server.memory.app.loom_search.plan import build_plan
@@ -923,8 +913,7 @@ async def search_query_recent_page(
         leg = asked.model_copy(
             update={"top_k": max(room, 1), "sections": ["knowledge"], "live": False}
         )
-        plan = await build_plan(leg, cursor=note.cursor)
-        prepared = plan.knowledge[0] if plan.knowledge is not None else None
+        plan = await build_plan(leg, cursor=note.cursor, continued=True)
         if note.cursor is not None and room > 0:
             payload, fresh = await search_sections(plan, BudgetDeadline())
             listed = payload["knowledge"]
@@ -932,8 +921,8 @@ async def search_query_recent_page(
                 note = note._replace(cursor=listed.pop("next_cursor"))
             sections["knowledge"] = _joined(sections["knowledge"], listed)
             applied += [a for a in payload.get(SERVED_APPLIED, []) if a not in applied]
-        if isinstance(prepared, RepoSearchRequest):
-            changed = await _changed(prepared.base, note)
+        if plan.knowledge is not None and isinstance(plan.knowledge[0], RepoSearchRequest):
+            changed = await _changed(plan.knowledge[0].base, plan.knowledge[1], note)
     coverage = _listing_coverage(answer, fresh, view=input.coverage)
     metrics.record_coverage("search.query", coverage)
     if note.cursor is not None:
@@ -955,17 +944,17 @@ def _joined(served: dict[str, Any], listed: dict[str, Any]) -> dict[str, Any]:
     return joined
 
 
-async def _changed(request: Any, note: RecentNote) -> bool | None:
+async def _changed(request: SearchRequest, read: ReadPlan, note: RecentNote) -> bool | None:
     """Whether the listing `note` continues changed since its first page, as the search
-    `request` reads it now: its scope digests otherwise, or a document it lists was
-    written since; None when the check could not read."""
+    `request` reads it now under the source access `read`: its scope digests otherwise,
+    or a document it lists was written since; None when the check could not read."""
     from server.knowledge.app import parked_reads
 
     if parked_reads.scope_digest(request) != note.scope:
         return True
     try:
         with _page_tag():
-            return await parked_reads.written_since(request, note.listed_at)
+            return await parked_reads.written_since(request, read, note.listed_at)
     except Exception as error:  # noqa: BLE001 — the page is served without the check
         degradations.partial("search.query", "set_changed_unread", error)
         return None
@@ -1001,7 +990,6 @@ __all__ = [
     "PARKABLE",
     "PageAnswer",
     "ParkedRef",
-    "RecentNote",
     "RefBook",
     "chunk_ref",
     "continue_listing",
