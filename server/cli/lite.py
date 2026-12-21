@@ -1311,7 +1311,8 @@ def _jobs_root(live: Any | None, url: str) -> str | None:
     server at `url` reports, for a local server saved in Models & keys or the environment's.
     The live settings' base URL is taken only for an environment root the report leaves out
     because it carries a credential; `_held_assistant` gives that credential where it is
-    this start's. None when the server does not say, or did not list its live settings."""
+    this start's. None when the server does not say, or when that environment root is
+    needed and the server did not list its live settings."""
     import urllib.request
 
     try:

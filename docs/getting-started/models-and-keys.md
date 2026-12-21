@@ -436,7 +436,9 @@ The container reaches the server over plain HTTP with no key, so the preset also
 `host.docker.internal` to receive restricted content
 ([model endpoint posture](../architecture/security.md#model-endpoint-posture)); an
 upgrade adds the same line to a `.env` whose local model is there and that holds no
-allowance, and keeps one it holds.
+allowance, and keeps one it holds. An Admin → Settings override of
+`LOOM_MODEL_ENDPOINT_INSECURE_ALLOWED` wins over that line, so restricted content reaches
+the local model only while the override names that host too.
 
 Pull the model first (`ollama pull qwen3:4b-instruct-2507-q4_K_M`, about 2.5 GB). It is
 Qwen3 4B Instruct, under Apache-2.0, pinned to its full tag: Ollama's bare `qwen3:4b` is a
