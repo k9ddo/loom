@@ -177,15 +177,16 @@ async def test_similar_by_number_searches_the_others_by_that_items_text(wired, m
     monkeypatch.setattr(tsim, "_similar_one", _one)
     monkeypatch.setattr(tsrc, "tracker_source", lambda org, ns: _Src())
     out = await tsim.handle_tracker_similar(
-        TrackerSimilarInput(org=ORG, namespace=CODE, issue_number=101)
+        TrackerSimilarInput(org=ORG, namespace=CODE, issue_number=101, text="after an upgrade")
     )
-    assert calls[0] == (QA, 101, "")
-    assert calls[1] == (DESK, 0, "Too many parts\nmerge wedged"), (
+    item = "Too many parts\nmerge wedged"
+    assert calls[0] == (QA, 101, "after an upgrade")
+    assert calls[1] == (DESK, 0, f"{item}\nafter an upgrade"), (
         "#101 is the repository's, not the desk's"
     )
     shared, linked = vectors
     assert shared is not None and shared is linked, "one vector for both legs"
-    assert shared.text == "Too many parts\nmerge wedged"
+    assert shared.text == item, "the vector legs compare the item, not the caller's text"
     assert out.namespaces == [QA, DESK]
     assert [(it["namespace"], it["score"]) for it in out.items] == [(DESK, 0.95), (QA, 0.9)]
     assert out.query == {"number": 101}
