@@ -2642,6 +2642,32 @@ jobs:
             uv pip install --python "$PWD/.venv/bin/python" "$engine"
           fi
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      # pg_repack's client, which a boot under the Postgres authority checks against the
+      # extension the gate installs in each Postgres: the build and major the image ships
+      # (the Dockerfile's pg-repack-builder), from the PGDG archive, as the integration jobs
+      # take it. Its package needs a server package, so the binary alone is taken.
+      - name: Install pg_repack's client
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ARG PG_REPACK_VERSION=//p' Dockerfile)
+          major=$(sed -n 's/.*apt-get download "postgresql-\([0-9]*\)-repack=.*/\1/p' Dockerfile)
+          keys=/usr/share/postgresql-common/pgdg
+          sudo install -d "$keys"
+          # The PGDG signing key, fingerprint B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8, pinned by hash.
+          sudo curl -fsSL -o "$keys/apt.postgresql.org.asc" https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  $keys/apt.postgresql.org.asc" | sha256sum -c -
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          echo "deb [signed-by=$keys/apt.postgresql.org.asc] https://apt-archive.postgresql.org/pub/repos/apt $codename-pgdg-archive main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg-archive.list >/dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libpq5
+          release=$(. /etc/os-release && echo "$VERSION_ID")
+          repack=$(mktemp -d)
+          (cd "$repack" \
+            && apt-get download "postgresql-$major-repack=$version.pgdg$release+1" \
+            && dpkg-deb -x ./*.deb .)
+          sudo install -m 0755 "$repack/usr/lib/postgresql/$major/bin/pg_repack" /usr/local/bin/pg_repack
+          pg_repack --version
       # The ladder's moves each carry 3000 memories and 200000 agent events; Loom Lite's
       # move runs beside them once the chdb check is on.
       - name: The ${{ matrix.stage }} stage
