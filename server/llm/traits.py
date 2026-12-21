@@ -191,9 +191,9 @@ def note_reply(model: str, hidden: int, *, starved: bool, reasoned: bool) -> Non
 def starved_cap(model: str, cap: int, sent: int) -> int | None:
     """The cap to re-send a reply that hit `sent`, the cap its request carried, with
     no visible text: `cap`, the caller's own, plus the full reserve ceiling, whatever
-    reserve `sent` carried; None when `sent` already had that much, as a re-send's
-    request does (`note_hidden` keeps the reserve within the ceiling), so a cut reply is
-    re-sent once."""
+    reserve `sent` carried, within the model's learned output limit; None when `sent`
+    already had that much, as a re-send's request does (`note_hidden` keeps the reserve
+    within the ceiling), so a cut reply is re-sent once."""
     t = traits(model)
     want = cap + max(_reserve_max(), t.reserve)
     room = min(want, t.max_output) if t.max_output else want
