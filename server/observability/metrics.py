@@ -430,7 +430,7 @@ def _init_memory_instruments(meter: Any) -> None:
     )
     _links_deferred = meter.create_counter(
         name="loom.links.derive_deferred",
-        description="Stored documents whose links, aliases and record were deferred",
+        description="Documents and copies whose links, aliases and record were deferred",
         unit="1",
     )
 
@@ -2063,7 +2063,8 @@ def record_links_written(written: Mapping[tuple[str, str], int]) -> None:
 
 @public_only
 def record_links_deferred(n: int) -> None:
-    """Count `n` stored documents whose links were deferred. Never raises."""
+    """Count `n` documents of a write, or copies of a sync's catch-up, whose links were
+    deferred. Never raises."""
     if _links_deferred is None:
         return
     try:

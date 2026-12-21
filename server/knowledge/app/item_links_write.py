@@ -10,8 +10,9 @@ settled in one place (`plan`). Deleting an owner, or removing the source that wr
 tombstones every link and alias it owned. Every stored item owns one `lookup_form` alias
 from its canonical address to its stored one. Refusals, invalid assertions and the
 per-item cap are counted on the item's derivation record and the source's sync state,
-never stored as text. Nothing is written until every live replica runs these writers
-(`links_open`).
+never stored as text. No row is stated until every live replica runs these writers
+(`links_open`); a retraction and a move's carry, which touch only rows that exist, run
+whenever a row may exist (`may_hold_rows`).
 """
 
 from __future__ import annotations
@@ -27,8 +28,8 @@ from datetime import datetime
 from itertools import batched, groupby
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from server.auth.machines import ROLLOUT_INCOMPLETE, fleet_at_cached
-from server.core.ch import query_tag, sequential_reads
+from server.auth.machines import ROLLOUT_INCOMPLETE, fleet_at_cached, fleet_state
+from server.core.ch import get_client, query_tag, sequential_reads
 from server.core.datetimes import naive_utc_now_ms
 from server.core.errors import OverloadedError
 from server.identity.app.namespace_ontology import load_relations
@@ -56,6 +57,7 @@ from server.knowledge.domain.item_links import (
     LinkAssertion,
     LinkDiff,
     LinkTally,
+    LiveAlias,
     LiveRow,
     WriteCounts,
     Writer,
@@ -107,7 +109,7 @@ EVERY_ASSERTER: Final = (*SOURCE_ASSERTERS, "board:", "person:", "agent:")
 WRITE_PATH_CLASSES: tuple[str, ...] = ()
 # The writers a derive runs over each stored source item, in rule order.
 _CONTRIBUTORS: tuple[Contributor, ...] = ()
-# not a setting: the owners one retraction or catch-up step writes
+# not a setting: the copies one catch-up wave derives
 WAVE_MAX: Final = 100
 # Every metric label of a namespace's own relation, so the labels stay bounded.
 _OTHER_RELATION: Final = "other"
@@ -141,6 +143,17 @@ async def links_open() -> bool:
     most once per `machines.FLEET_CACHE_S` per process; False on any read error
     (`fleet_at` fails closed)."""
     return await fleet_at_cached(LINK_WRITE_MIGRATION)
+
+
+async def may_hold_rows() -> bool:
+    """Whether a row may exist for a deletion, a source's removal or a move to reach:
+    the gate reads open, or its cached answer reads closed and a fresh fleet read does
+    not show a replica behind (an unread fleet counts as open). A replica whose cache
+    still reads closed then never leaves live a row another wrote once the gate opened;
+    before the gate, when no row can exist, they read no link table."""
+    if await links_open():
+        return True
+    return await fleet_state(get_client(), LINK_WRITE_MIGRATION) is not False
 
 
 def _not_ready() -> OverloadedError:
@@ -216,9 +229,7 @@ def _end_kind(address: str) -> str:
     return f"entity:{ref.kind}" if ref is not None else "item"
 
 
-def _retired(index: RelationIndex | None) -> frozenset[str]:
-    if index is None:
-        return frozenset()
+def _retired(index: RelationIndex) -> frozenset[str]:
     return frozenset(n for n, d in index.relations.items() if d.status == "tombstoned")
 
 
@@ -342,10 +353,12 @@ async def plan(
         live_aliases = await store.live_aliases(org, namespace, owners) if aliases else {}
         stored = await store.derivation_records(org, namespace, owners) if records else {}
         indexes = {} if retract else await _indexes(org, entries, live, asserters)
+    retired = {ns: _retired(index) for ns, index in indexes.items()}
     planned = []
     for e in entries:
         uri = e.item.owner_uri
-        index = indexes.get(e.item.registry_namespace or e.item.namespace)
+        registry = e.item.registry_namespace or e.item.namespace
+        index = indexes.get(registry)
         counts: Counter[str] = Counter(e.counts)
         kept = _checked(org, e.links, index, asserters, counts) if index is not None else []
         owned = live.get(uri, {})
@@ -359,7 +372,7 @@ async def plan(
             org=org,
             writer=e.writer,
             asserters=asserters,
-            retired=_retired(index),
+            retired=retired.get(registry, frozenset()),
             rewrite=rewrite,
             now=now,
             now_ns=now_ns,
@@ -727,7 +740,6 @@ async def unsourced(
     namespace: str,
     rows: Sequence[DocumentRow],
     *,
-    actor: str | None = None,
     records: bool = False,
 ) -> None:
     """The alias-only route for items no source wrote: each row owns one lookup alias
@@ -738,7 +750,7 @@ async def unsourced(
     entries = [
         Entry(
             ItemRef(org, namespace, r.source_uri, r.revision),
-            _writer(r, actor or r.actor),
+            _writer(r, r.actor),
             aliases=(_lookup(r),),
             content_sha256=r.content_sha256,
         )
@@ -813,16 +825,18 @@ async def _wave(org: str, ctxs: Sequence[WriteContext]) -> None:
 
 async def on_wave(ctxs: Sequence[WriteContext]) -> None:
     """Derive the wave's stored source documents, give its other stored documents their
-    lookup alias, and retract its deleted documents. Never raises: the documents are
-    stored, and links come from stored text a later derive reads again."""
-    if not ctxs or not await links_open():
-        return  # nothing is written before every replica runs these writers
+    lookup alias, and retract its deleted documents. While the gate reads closed only the
+    deletions run, and only when a row may exist (`may_hold_rows`). Never raises: the
+    documents are stored, and links come from stored text a later derive reads again."""
+    if ctxs and not await links_open():
+        gone = [c for c in ctxs if c.row is None]
+        ctxs = gone if gone and await may_hold_rows() else []
+    if not ctxs:
+        return
     org = ctxs[0].org
     with query_tag("knowledge.links.derive"):
         try:
             await _wave(org, ctxs)
-        except ClaimNested:
-            raise
         except Exception as e:  # noqa: BLE001 — a stored document must not fail on its links; the skip check derives it again
             record_links_deferred(len(ctxs))
             log.warning(
@@ -852,16 +866,6 @@ async def _mark_pending(org: str, ctxs: Sequence[WriteContext]) -> None:
         log.warning("links of documents in %s not marked pending: %s", org, type(e).__name__)
 
 
-async def derive(ctx: WriteContext) -> None:
-    """`on_wave` of one stored document."""
-    await on_wave([ctx])
-
-
-async def retract(ctx: WriteContext) -> None:
-    """`on_wave` of one deleted document."""
-    await on_wave([ctx])
-
-
 # ---- a source's removal, the sync's catch-up and a move ----
 
 
@@ -879,36 +883,29 @@ async def _home_of(src: KnowledgeSource) -> str:
 
 
 async def retract_source(src: KnowledgeSource) -> int:
-    """Tombstone every live link and alias the source's items own and mark their records
-    `retracted`, a page of owners at a time, the records last, so a retry after a failure
-    finds the owners left. The owners retracted; 0 before the gate (no row can exist).
-    Raises on a store error."""
-    if not await links_open():
+    """Tombstone every live link of the source classes and every alias the source's items
+    own, and mark their records `retracted`, in three statements, the records last
+    (`store.retract_source_rows`), so a retry after a failure selects the items left and
+    a second call writes nothing. 0 when no row may exist (`may_hold_rows`). The rows
+    written; raises on a store error."""
+    if not await may_hold_rows():
         return 0
     namespace = await _home_of(src)
     if not namespace:
         return 0
     source_key = src.source_id if src.access == MIRRORED_ACCESS else src.name
-    writer = Writer(actor=writer_actor(), source_class="")
-    retracted, after = 0, ""
     with query_tag("knowledge.links.retract_source"):
-        while page := await store.source_records(
-            src.org, namespace, source_key, after=after, limit=WAVE_MAX
-        ):
-            entries = [
-                Entry(
-                    ItemRef(src.org, namespace, r.source_uri, r.revision, r.source_name),
-                    replace(writer, agent=r.agent, user_id=r.user_id, session_id=r.session_id),
-                    content_sha256=r.content_sha256,
-                )
-                for r in page
-            ]
-            await _retract(src.org, namespace, entries, SOURCE_ASSERTERS)
-            retracted += len(page)
-            after = page[-1].source_uri
-            if len(page) < WAVE_MAX:
-                break
-    return retracted
+        written = await store.retract_source_rows(
+            src.org,
+            namespace,
+            source_key,
+            SOURCE_ASSERTERS,
+            actor=writer_actor(),
+            now_ns=time.time_ns(),
+        )
+    if written:
+        log.info("links of a removed source in %s retracted: %d rows", src.org, written)
+    return written
 
 
 async def behind(src: KnowledgeSource, copies: list[dict[str, str]]) -> None:
@@ -979,36 +976,45 @@ async def _caught_up(org: str, namespace: str, uris: list[str]) -> int:
 async def carry_on_move(doc: DocumentRow, dst: DocumentRow, *, actor: str) -> None:
     """`doc`'s live links and aliases, written again as `dst`'s where it moved, at new
     versions with the same `asserted_at`: an explicit declarer's links survive a move.
-    The tombstone of `doc` then retracts the old rows."""
-    if not await links_open():
+    The tombstone of `doc` then retracts the old rows, so this runs whenever that
+    retraction does (`may_hold_rows`): it copies only rows that exist. Never raises: the
+    move is made, and a failure is logged."""
+    if not await may_hold_rows():
         return
-    with query_tag("knowledge.links.move"), sequential_reads():
-        links = (await store.live_owned(doc.org, doc.namespace, [doc.source_uri])).get(
-            doc.source_uri, {}
+    try:
+        with query_tag("knowledge.links.move"):
+            await _carried(doc, dst, actor)
+    except Exception as e:  # noqa: BLE001 — a made move must not fail on the links it carries
+        log.warning("links of a moved document in %s not carried: %s", doc.org, type(e).__name__)
+
+
+async def _carried(doc: DocumentRow, dst: DocumentRow, actor: str) -> None:
+    uri, there_uri = doc.source_uri, dst.source_uri
+    with sequential_reads():
+        owned = (await store.live_owned(doc.org, doc.namespace, [uri])).get(uri, {})
+        aliased = (await store.live_aliases(doc.org, doc.namespace, [uri])).get(uri, {})
+        links = {k: r for k, r in owned.items() if not r.removed}
+        aliases = {k: r for k, r in aliased.items() if not r.removed}
+        # where it went: read only to pass the versions of the keys it carries
+        there = (
+            (await store.live_owned(dst.org, dst.namespace, [there_uri])).get(there_uri, {})
+            if links
+            else {}
         )
-        aliases = (await store.live_aliases(doc.org, doc.namespace, [doc.source_uri])).get(
-            doc.source_uri, {}
-        )
-        there = (await store.live_owned(dst.org, dst.namespace, [dst.source_uri])).get(
-            dst.source_uri, {}
-        )
-        their = (await store.live_aliases(dst.org, dst.namespace, [dst.source_uri])).get(
-            dst.source_uri, {}
+        their = (
+            (await store.live_aliases(dst.org, dst.namespace, [there_uri])).get(there_uri, {})
+            if aliases
+            else {}
         )
     now_ns = time.time_ns()
 
-    def moved(row: Any, past: Any) -> dict[str, Any]:
+    def moved(row: LiveRow | LiveAlias, past: LiveRow | LiveAlias | None) -> dict[str, Any]:
         version = passing(now_ns, max(row.version, past.version if past is not None else 0))
         out = row._replace(actor=actor, version=version)
-        return {
-            "org": dst.org,
-            "namespace": dst.namespace,
-            "owner_uri": dst.source_uri,
-            **out._asdict(),
-        }
+        return {"org": dst.org, "namespace": dst.namespace, "owner_uri": there_uri, **out._asdict()}
 
-    link_rows = [moved(r, there.get(k)) for k, r in links.items() if not r.removed]
-    alias_rows = [moved(r, their.get(k)) for k, r in aliases.items() if not r.removed]
+    link_rows = [moved(r, there.get(k)) for k, r in links.items()]
+    alias_rows = [moved(r, their.get(k)) for k, r in aliases.items()]
     for rows, insert in ((link_rows, store.insert_links), (alias_rows, store.insert_aliases)):
         for statement in statements(
             [(rows, [])], rows_max=STATEMENT_ROWS_MAX, bytes_max=STATEMENT_BYTES_MAX

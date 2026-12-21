@@ -511,13 +511,18 @@ versions before tombstones, and at most 100,000 rows and 64 MiB. A write cut bet
 statements leaves its records `pending`, so the next write states the item's whole set
 again; a reader in between sees more links than the item states, never fewer.
 
-A source's removal tombstones the source classes of every item the source wrote, 100
-items at a time (`retract_source`), before the removal is recorded; when that fails, the
-removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) and nothing is removed. A
+A source's removal retracts what the source's items own before the removal is recorded
+(`retract_source`), in three `INSERT … SELECT` statements over the items whose
+derivation record the source wrote and that is `pending` or `current`: a tombstone for
+each live link of the source classes, then for each alias, then the records, marked
+`retracted` last. A failed statement leaves the records as they were, so the retry
+selects the same items, and a removal that already ran writes no row. When it fails,
+the removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) and nothing is removed. A
 second pass after the removal tombstones what a write racing it stored. A declarer's
 links survive the removal; only their item's deletion removes them. A moved item's live
 links and aliases are written again under its new address at new versions with their
-`asserted_at` kept, before the old address's tombstone retracts them (`carry_on_move`).
+`asserted_at` kept, before the old address's tombstone retracts them (`carry_on_move`);
+a failed carry is logged and the move stands.
 
 A sync turn reads the derivation records of the stored copies it compares. A copy whose
 record is missing, not `current`, or at another revision is behind: when it is unchanged
@@ -532,8 +537,9 @@ outside the seed vocabulary counts as `other`) and `loom.links.refused` by reaso
 sync turn sums its writes into the source's sync state (`links_written`,
 `links_retracted`, `links_invalid`, `links_capped`, `links_refused`), which
 `knowledge.source.list`, `knowledge.source.inspect` and `loom knowledge source list`
-show, and the dashboard's source page shows to the namespace's administrators; a
-mirrored source shows none.
+show, and the dashboard's source page shows to the namespace's administrators. A
+mirrored, worker or connected source's answer leaves its counts at their zero defaults
+(`sync_shown`), and the dashboard shows no block for it.
 
 ## Erasure
 
@@ -585,11 +591,14 @@ of the item they sample.
 A build that writes links must know that every live process can retract and alias what
 it stores, so link writes wait for migration 318 (`LINK_WRITE_MIGRATION`), which holds no
 statement: every live replica reports it before the first row is written
-(`item_links_write.links_open`). Until then a derive, a retraction and a move write
-nothing, and `assert_links` and `assert_aliases` refuse `rollout_incomplete` (503,
-retryable). A build that
-has only migration 317 reads no row and writes none; the census, the erasure steps and the
-purge already cover the tables, so a row a later build writes is erased by this one.
+(`item_links_write.links_open`, whose answer each process keeps 30 seconds). Until then a
+derive writes nothing, and `assert_links` and `assert_aliases` refuse
+`rollout_incomplete` (503, retryable). A deletion, a source's removal and a move touch
+only rows that exist, so they run whenever a row may: while the kept answer reads closed
+they read the fleet again (`may_hold_rows`), and a replica whose answer lags the gate's
+opening never leaves live a row another replica wrote. A build that has only migration
+317 reads no row and writes none; the census, the erasure steps and the purge already
+cover the tables, so a row a later build writes is erased by this one.
 
 ## Source entry points
 
@@ -617,10 +626,11 @@ purge already cover the tables, so a row a later build writes is erased by this 
   keys; `diff`, `alias_diff`, `cap`, `statements`, `WriteCounts`, `LinkTally`,
   `Contributor`.
 - `server/knowledge/store/item_links.py`: `link_row`, `alias_row`, `derivation_row`,
-  `tombstone_row`, `live_owned`, `live_aliases`, `derivation_records`, `source_records`
-  and the inserts.
-- `server/knowledge/app/item_links_write.py`: `plan`, `assert_links`, `assert_aliases`,
-  `on_wave`, `unsourced`, `retract_source`, `behind`, `catch_up`, `carry_on_move`.
+  `tombstone_row`, `live_owned`, `live_aliases`, `derivation_records`,
+  `retract_source_rows` and the inserts.
+- `server/knowledge/app/item_links_write.py`: `links_open`, `may_hold_rows`, `plan`,
+  `assert_links`, `assert_aliases`, `on_wave`, `unsourced`, `retract_source`, `behind`,
+  `catch_up`, `carry_on_move`.
 - `server/erasure/store/steps_item_links.py`: the namespace and user erasure steps.
 - `schemas/migrations/317_item_links.sql`: the tables and their views.
 - `schemas/migrations/318_item_link_writers.sql`: the link writers' marker.

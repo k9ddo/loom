@@ -402,31 +402,78 @@ async def derivation_records(
     return out
 
 
-async def source_records(
+# The items a removal of a source retracts: those whose record the source wrote and that
+# are not retracted yet. The record statement runs last, so a retry after a failure
+# selects the items left.
+_SOURCE_RECORDS: Final = (
+    f"FROM {DERIVATION_TABLE} FINAL WHERE org = {{org:String}} AND namespace = {{ns:String}} "
+    "AND source_name = {src:String} AND state IN ('pending', 'current')"
+)
+_SOURCE_OWNERS: Final = f"SELECT source_uri {_SOURCE_RECORDS}"
+# Each tombstone copies the newest version of a live row and passes its version; the
+# filter reads that version in its own query, since beside the REPLACE `removed` would
+# be the replacement's.
+_RETRACT_LINKS: Final = f"""INSERT INTO {LINK_TABLE}
+SELECT * REPLACE (1 AS removed, now64(3, 'UTC') AS removed_at, {{actor:String}} AS actor,
+                  greatest(version + 1, {{now_ns:UInt64}}) AS version)
+FROM (
+    SELECT * FROM (
+        SELECT * FROM {LINK_TABLE}
+        WHERE org = {{org:String}} AND namespace = {{ns:String}} AND owner_uri IN ({_SOURCE_OWNERS})
+        ORDER BY owner_uri, asserter, relation, to_key, from_key, version DESC
+        LIMIT 1 BY owner_uri, asserter, relation, to_key, from_key)
+    WHERE removed = 0
+      AND arrayExists(p -> if(match(p, '[:/@]$'), startsWith(asserter, p), asserter = p),
+                      {{prefixes:Array(String)}}))"""
+# Every alias the items own, read by owner and written to the alias-keyed table, whose
+# view copies the tombstones back; named column by column, as the two tables differ.
+_ALIAS_COLUMNS: Final = (
+    "org, namespace, owner_uri, alias_key, canonical_address, alias_address, reason, "
+    "source_name, asserted_revision, asserted_at, removed, removed_at, agent, user_id, "
+    "session_id, actor, source_class, version"
+)
+_RETRACT_ALIASES: Final = f"""INSERT INTO {ALIAS_TABLE} ({_ALIAS_COLUMNS})
+SELECT org, namespace, owner_uri, alias_key, canonical_address, alias_address, reason,
+       source_name, asserted_revision, asserted_at, 1, now64(3, 'UTC'), agent, user_id,
+       session_id, {{actor:String}}, source_class, greatest(version + 1, {{now_ns:UInt64}})
+FROM (
+    SELECT * FROM {ALIAS_OWNERS_TABLE}
+    WHERE org = {{org:String}} AND namespace = {{ns:String}} AND owner_uri IN ({_SOURCE_OWNERS})
+    ORDER BY owner_uri, alias_key, canonical_address, version DESC
+    LIMIT 1 BY owner_uri, alias_key, canonical_address)
+WHERE removed = 0"""
+_RETRACT_RECORDS: Final = f"""INSERT INTO {DERIVATION_TABLE}
+SELECT * REPLACE ('retracted' AS state, {{actor:String}} AS actor,
+                  greatest(version + 1, {{now_ns:UInt64}}) AS version)
+FROM (SELECT * {_SOURCE_RECORDS})"""
+
+
+async def retract_source_rows(
     org: str,
     namespace: str,
     source_name: str,
+    prefixes: Sequence[str],
     *,
-    after: str,
-    limit: int,
+    actor: str,
+    now_ns: int,
     ch: _CHClient | None = None,
-) -> list[DerivationRecord]:
-    """The next `limit` items past `after`, in address order, whose record a source wrote
-    and is `pending` or `current`: the items whose links and aliases a removal of the
-    source retracts. A retraction marks them `retracted` last, so a retry after a failure
-    finds the ones it left."""
-    with sequential_reads():
-        rows = await (ch or _default_client()).query_all(
-            f"SELECT {_RECORD_COLUMNS} FROM {DERIVATION_TABLE} FINAL "
-            "WHERE org = {org:String} AND namespace = {ns:String} "
-            "AND source_uri > {after:String} AND source_name = {src:String} "
-            "AND state IN ('pending', 'current') ORDER BY source_uri LIMIT {limit:UInt32}",
-            params={
-                "org": org,
-                "ns": namespace,
-                "src": source_name,
-                "after": after,
-                "limit": limit,
-            },
-        )
-    return [_record(r) for r in rows]
+) -> int:
+    """Tombstone the live links of `prefixes` and every alias owned by the items whose
+    pending or current record `source_name` wrote, then mark those records `retracted`,
+    in three statements, the records last: a failure leaves the records as they were,
+    so a retry selects the same items, and a call after a whole one writes no row. Each
+    tombstone keeps its owner's identity columns, so it goes with the owner's user, and
+    takes `actor`. The rows written, the views' copies included."""
+    client = ch or _default_client()
+    params = {
+        "org": org,
+        "ns": namespace,
+        "src": source_name,
+        "prefixes": list(prefixes),
+        "actor": actor,
+        "now_ns": now_ns,
+    }
+    written = 0
+    for sql in (_RETRACT_LINKS, _RETRACT_ALIASES, _RETRACT_RECORDS):
+        written += await client.execute(sql, params)
+    return written

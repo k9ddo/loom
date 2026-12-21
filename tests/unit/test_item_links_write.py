@@ -32,6 +32,7 @@ from server.knowledge.app.item_links_write import (
     unsourced,
 )
 from server.knowledge.app.item_links_write import links_open as gate_of_the_build
+from server.knowledge.app.item_links_write import may_hold_rows as rows_of_the_build
 from server.knowledge.domain.addresses import key
 from server.knowledge.domain.item_links import (
     LINK_STORE_MIGRATION,
@@ -48,6 +49,7 @@ from server.knowledge.domain.item_links import (
     LiveAlias,
     LiveRow,
     Writer,
+    owns,
 )
 from server.knowledge.domain.sources import SYNC_WORKER_ACTOR, KnowledgeSource
 from server.knowledge.store import item_links as store
@@ -78,7 +80,7 @@ class Store:
             "live_owned",
             "live_aliases",
             "derivation_records",
-            "source_records",
+            "retract_source_rows",
             "insert_links",
             "insert_aliases",
             "insert_derivations",
@@ -164,22 +166,70 @@ class Store:
             if (r["org"], r["namespace"]) == (org, namespace) and r["source_uri"] in uris
         }
 
-    async def source_records(
-        self, org: str, namespace: str, source_name: str, *, after: str, limit: int, **_: Any
-    ) -> list[DerivationRecord]:
-        found = sorted(
+    async def retract_source_rows(
+        self,
+        org: str,
+        namespace: str,
+        source_name: str,
+        prefixes: Sequence[str],
+        *,
+        actor: str,
+        now_ns: int,
+        **_: Any,
+    ) -> int:
+        """The three statements as the store runs them (their SQL is checked on
+        clickhouse-local in test_item_links_store_sql.py); one writing no row is not
+        recorded."""
+        owners = {
+            r["source_uri"]
+            for r in self.newest_records().values()
+            if (r["org"], r["namespace"], r["source_name"]) == (org, namespace, source_name)
+            and r["state"] in ("pending", "current")
+        }
+
+        def held(r: dict[str, Any]) -> bool:
+            return (r["org"], r["namespace"]) == (org, namespace) and r["owner_uri"] in owners
+
+        def gone(r: dict[str, Any]) -> dict[str, Any]:
+            passed = max(r["version"] + 1, now_ns)
+            return {**r, "removed": 1, "removed_at": NOW, "actor": actor, "version": passed}
+
+        statements = (
             (
-                r
-                for r in self.newest_records().values()
-                if (r["org"], r["namespace"], r["source_name"]) == (org, namespace, source_name)
-                and r["state"] in ("pending", "current")
-                and r["source_uri"] > after
+                "links",
+                self.links,
+                [
+                    gone(r)
+                    for r in self.newest_links().values()
+                    if held(r) and not r["removed"] and owns(r["asserter"], tuple(prefixes))
+                ],
             ),
-            key=lambda r: r["source_uri"],
+            (
+                "aliases",
+                self.aliases,
+                [gone(r) for r in self.newest_aliases().values() if held(r) and not r["removed"]],
+            ),
+            (
+                "records",
+                self.records,
+                [
+                    {
+                        **r,
+                        "state": "retracted",
+                        "actor": actor,
+                        "version": max(r["version"] + 1, now_ns),
+                    }
+                    for r in self.newest_records().values()
+                    if (r["org"], r["namespace"]) == (org, namespace) and r["source_uri"] in owners
+                ],
+            ),
         )
-        return [
-            DerivationRecord(**{f: r[f] for f in DerivationRecord._fields}) for r in found[:limit]
-        ]
+        written = 0
+        for table, into, rows in statements:
+            if rows:
+                self._insert(table, into, rows)
+                written += len(rows)
+        return written
 
     # What a reader sees.
 
@@ -226,6 +276,7 @@ def links(monkeypatch: pytest.MonkeyPatch) -> Store:
         return object()
 
     monkeypatch.setattr(item_links_write, "links_open", opened)
+    monkeypatch.setattr(item_links_write, "may_hold_rows", opened)
     monkeypatch.setattr(item_links_write, "load_relations", registry)
     monkeypatch.setattr(item_links_write.sources_store, "get_source", active)
     monkeypatch.setattr(item_links_write, "writer_actor", lambda: "ops@example.com")
@@ -495,7 +546,9 @@ async def test_before_the_gate_derive_writes_nothing_and_assert_refuses(
         return False
 
     monkeypatch.setattr(item_links_write, "links_open", closed)
+    monkeypatch.setattr(item_links_write, "may_hold_rows", closed)
     await on_wave([stored(doc("kb://docs/d.md", refs=["kb://docs/b.md"]))])
+    await on_wave([deleted(doc("kb://docs/e.md"))])
     with pytest.raises(OverloadedError) as refused:
         await declare(A, assertion("kb://docs/b.md"))
     assert refused.value.extra == {"retry_after_s": 30, "reason": "rollout_incomplete"}
@@ -539,6 +592,57 @@ async def test_gate_read_error_counts_as_closed(monkeypatch: pytest.MonkeyPatch)
     machines._fleet.clear()
     monkeypatch.setattr(machines, "fleet_state", unread)
     assert await gate_of_the_build() is False
+
+
+@pytest.mark.parametrize(
+    ("cached", "fresh", "expected"),
+    [(True, False, True), (False, True, True), (False, None, True), (False, False, False)],
+)
+async def test_rows_may_exist_unless_a_fresh_read_shows_the_fleet_behind(
+    monkeypatch: pytest.MonkeyPatch, cached: bool, fresh: bool | None, expected: bool
+) -> None:
+    """A cached closed gate is read again uncached; an unread fleet counts as open, so a
+    removal never skips rows another replica may have written."""
+    asked: list[int] = []
+
+    async def gate() -> bool:
+        return cached
+
+    async def fleet(ch: Any, migration: int) -> bool | None:
+        asked.append(migration)
+        return fresh
+
+    monkeypatch.setattr(item_links_write, "links_open", gate)
+    monkeypatch.setattr(item_links_write, "fleet_state", fleet)
+    monkeypatch.setattr(item_links_write, "get_client", lambda: None)
+    assert await rows_of_the_build() is expected
+    assert asked == ([] if cached else [LINK_WRITE_MIGRATION])
+
+
+async def test_with_the_gate_read_closed_rows_written_still_retract_and_move(
+    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A replica whose cached gate still reads closed after another opened it and wrote:
+    a deletion, a source's removal and a move reach the rows; a new item states none."""
+    d, e = (doc(f"kb://docs/{n}.md", refs=[f"kb://docs/{n}x.md"]) for n in "de")
+    await on_wave([stored(d), stored(e)])
+    await declare(A, assertion("kb://docs/b.md"))
+
+    async def closed() -> bool:
+        return False
+
+    monkeypatch.setattr(item_links_write, "links_open", closed)
+    await on_wave([deleted(d), stored(doc("kb://docs/f.md", refs=["kb://docs/fx.md"]))])
+    assert (links.live(d.source_uri), links.live_alias_reasons(d.source_uri)) == ({}, {})
+    assert links.record(d.source_uri)["state"] == "retracted"
+    assert links.record("kb://docs/f.md") is None
+    assert await retract_source(_source()) > 0
+    assert (links.live(e.source_uri), links.record(e.source_uri)["state"]) == ({}, "retracted")
+    here, there = (
+        doc(A.owner_uri, namespace=ns, actor="agent:bot", tags=()) for ns in (NS, "team")
+    )
+    await carry_on_move(here, there, actor="ops@example.com")
+    assert list(links.live(A.owner_uri, "team")) == [("person:ada", "references", "kb://docs/b.md")]
 
 
 # ---- the derive ----
@@ -723,6 +827,28 @@ async def test_off_loop_moves_a_long_text_step_to_a_thread() -> None:
     assert await anchoring.off_loop(1_000, threading.get_ident) == here
 
 
+async def test_parse_uses_off_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    from server.knowledge.app.document_rules import NamespaceAnchorRules
+    from server.knowledge.domain.anchor_grammar import AnchorRules
+    from server.knowledge.domain.frontmatter import read_frontmatter
+
+    ran_on: list[int] = []
+    real = anchoring.grammar.parse_document
+
+    def spy(**kw: Any) -> Any:
+        ran_on.append(threading.get_ident())
+        return real(**kw)
+
+    monkeypatch.setattr(anchoring.grammar, "parse_document", spy)
+    inputs = anchoring._ScopeInputs("", "", NamespaceAnchorRules())
+    for chars in (20_000, 1_000):
+        row = doc("kb://docs/p.md", actor="agent:bot", tags=(), content="# Title\n" + "x" * chars)
+        fm = read_frontmatter(row.content)
+        await anchoring._parse(row, fm, inputs, AnchorRules(), None, None)
+    loop_thread = threading.get_ident()
+    assert ran_on[0] != loop_thread and ran_on[1] == loop_thread
+
+
 async def test_pushed_documents_are_not_derived(
     links: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -887,7 +1013,7 @@ def _source() -> KnowledgeSource:
     return KnowledgeSource(org=ORG, namespace=NS, name="docs", kind="web", source_id=SID)
 
 
-async def test_retract_source_runs_the_record_statement_last(
+async def test_retract_source_tombstones_the_source_items_once(
     links: Store, contributing: None
 ) -> None:
     rows = [doc(f"kb://docs/{n}.md", refs=["kb://docs/x.md"]) for n in "de"]
@@ -895,15 +1021,18 @@ async def test_retract_source_runs_the_record_statement_last(
     links.fail["aliases"] = 1
     with pytest.raises(ConnectionError):
         await retract_source(_source())
-    # the records still read unfinished, so the retry selects the same owners
-    assert {links.record(r.source_uri)["state"] for r in rows} == {"pending"}
+    # the records still read current, so the retry selects the same items
+    assert {links.record(r.source_uri)["state"] for r in rows} == {"current"}
     mark = links.mark()
-    assert await retract_source(_source()) == 2
-    assert links.since(mark) == ["records", "links", "aliases", "records"]
+    assert await retract_source(_source()) == 4  # two aliases and two records
+    assert links.since(mark) == ["aliases", "records"]
     assert all(
         links.live(r.source_uri) == {} == links.live_alias_reasons(r.source_uri) for r in rows
     )
     assert {links.record(r.source_uri)["state"] for r in rows} == {"retracted"}
+    assert {r["actor"] for r in [*links.links, *links.aliases] if r["removed"]} == {
+        "ops@example.com"
+    }
     mark = links.mark()
     assert await retract_source(_source()) == 0
     assert links.since(mark) == []
@@ -1031,6 +1160,20 @@ async def test_a_move_carries_the_owned_rows(links: Store) -> None:
     )
     assert links.live_alias_reasons(owner, "team") == {owner: "lookup_form"}
     assert (links.live(owner), links.live_alias_reasons(owner)) == ({}, {})
+
+
+async def test_a_failed_carry_is_logged_and_never_raises(
+    links: Store, caplog: pytest.LogCaptureFixture
+) -> None:
+    await declare(A, assertion("kb://docs/b.md"))
+    links.fail["links"] = 1
+    here, there = (
+        doc(A.owner_uri, namespace=ns, actor="agent:bot", tags=()) for ns in (NS, "team")
+    )
+    with caplog.at_level("WARNING", logger="loom.knowledge.item_links_write"):
+        await carry_on_move(here, there, actor="ops@example.com")
+    assert links.live(A.owner_uri, "team") == {}
+    assert "not carried: ConnectionError" in caplog.text
 
 
 def test_source_asserters_are_the_derive_owned_prefixes() -> None:

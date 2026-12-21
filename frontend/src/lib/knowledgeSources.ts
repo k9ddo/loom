@@ -139,8 +139,8 @@ export interface KnowledgeSourceSync {
    *  a document that holds a credential-shaped value. */
   documents_refused?: number;
   /** Links the last turn stored, tombstoned, refused for an attribute, address or validity
-   *  not of its type, and cut at the per-item cap. Absent from an older server and for a
-   *  source whose copies are in a mirror. */
+   *  not of its type, and cut at the per-item cap. Absent from an older server; 0 for a
+   *  source the server shows no counts of (one that does not take controls). */
   links_written?: number;
   links_retracted?: number;
   links_invalid?: number;
@@ -150,11 +150,14 @@ export interface KnowledgeSourceSync {
 }
 
 /** The link counts of a source's last turn as Coverage lists them, the registry's
- *  refusals by reason in name order; null for an answer without them. */
+ *  refusals by reason in name order. Null for an answer without them, and for a source
+ *  that does not take controls (mirrored, worker or connected): the server shows it no
+ *  counts, so its zeros are defaults, not a pass that wrote nothing. */
 export function linkCounts(
-  sync: KnowledgeSourceSync,
+  s: Pick<KnowledgeSource, "kind" | "credential_mode" | "access" | "sync">,
 ): { counts: [label: string, n: number][]; refused: [reason: string, n: number][] } | null {
-  if (sync.links_written === undefined) return null;
+  const sync = s.sync;
+  if (sync.links_written === undefined || !takesControls(s)) return null;
   return {
     counts: [
       ["Written", sync.links_written ?? 0],

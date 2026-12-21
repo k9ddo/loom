@@ -995,6 +995,28 @@ def test_a_removed_worker_source_keeps_its_name_from_an_add(fake: _Store) -> Non
     assert _code(app.handle_knowledge_source_add(_add())) == "SOURCE_EXISTS"
 
 
+def test_remove_fails_closed_when_its_links_are_not_retracted(
+    fake: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store failure while the source's links are retracted answers a retryable 503
+    and removes nothing: the registry row stays active."""
+    from server.core.errors import BackendUnavailableError
+
+    async def down(src: Any) -> int:
+        raise ConnectionError("store unavailable")
+
+    asyncio.run(app.handle_knowledge_source_add(_add()))
+    monkeypatch.setattr(app.item_links_write, "retract_source", down)
+    body = KnowledgeSourceRemoveInput(
+        org=ORG, namespace=NS, name="design-decks", confirm="design-decks"
+    )
+    with pytest.raises(BackendUnavailableError) as refused:
+        asyncio.run(app.handle_knowledge_source_remove(body))
+    assert refused.value.extra.get("retry_after_s") == 5
+    assert "nothing was removed" in str(refused.value)
+    assert fake.rows[(ORG, NS, "design-decks")].active is True
+
+
 def test_remove_with_documents_marks_them_for_the_worker(fake: _Store) -> None:
     asyncio.run(app.handle_knowledge_source_add(_add()))
     fake.states["design-decks"] = {"state_value": "stamp", "detail": json.dumps({"status": "ok"})}

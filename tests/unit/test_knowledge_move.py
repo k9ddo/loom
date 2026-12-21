@@ -228,7 +228,7 @@ async def test_the_arrival_ends_the_edges_there_unless_the_carry_ended_them(
     """A carry that ran copied the page's edges and ended those a deleted document left
     where it went, so the arrival's effects keep the live ones (`ended`). A carry that
     failed copied none: the arrival ends them (`end`), so the page inherits no deleted
-    document's sources."""
+    document's sources. A failed carry of its owned links changes neither."""
     handed: list[list[WriteContext]] = []
 
     async def deleted(doc: DocumentRow) -> bool:
@@ -244,8 +244,21 @@ async def test_the_arrival_ends_the_edges_there_unless_the_carry_ended_them(
     async def fails(doc: DocumentRow, dst: DocumentRow) -> None:
         raise RuntimeError("ClickHouse is down")
 
+    links_carried: list[tuple[str, str]] = []
+
+    async def links_down(doc: DocumentRow, dst: DocumentRow, actor: str) -> None:
+        links_carried.append((doc.namespace, dst.namespace))
+        raise RuntimeError("ClickHouse is down")
+
     monkeypatch.setattr(move, "_delete_source", deleted)
     monkeypatch.setattr(move.document_effects, "after_publish_many", effects)
+
+    async def rows_may_exist() -> bool:
+        return True
+
+    # The owned links' carry fails each time: it never reads as a failed carry of the edges.
+    monkeypatch.setattr(move.item_links_write, "may_hold_rows", rows_may_exist)
+    monkeypatch.setattr(move.item_links_write, "_carried", links_down)
     src, there = _doc("src"), _doc("dst", version=99)
     for carry in (carried, fails):
         monkeypatch.setattr(move, "_carry", carry)
@@ -255,6 +268,7 @@ async def test_the_arrival_ends_the_edges_there_unless_the_carry_ended_them(
         [("dst", False, "ended"), ("src", True, "end")],
         [("dst", False, "end"), ("src", True, "end")],
     ]
+    assert links_carried == [("src", "dst"), ("src", "dst")]
 
 
 async def test_a_place_the_caller_cannot_write_moves_nothing_and_says_found_false(

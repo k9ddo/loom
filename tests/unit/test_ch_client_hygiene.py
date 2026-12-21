@@ -334,6 +334,28 @@ async def test_execute_insert_gets_a_token_and_a_mutation_does_not(
     assert "insert_deduplication_token" not in alt
 
 
+async def test_execute_answers_the_rows_its_summary_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails when an `INSERT … SELECT` caller cannot read what the statement wrote: the
+    summary's `written_rows`, and 0 for an answer without one or with form parameters."""
+    from types import SimpleNamespace
+
+    fake = _FakeAsync()
+    answers = iter([SimpleNamespace(summary={"written_rows": "12"}), None])
+
+    async def command(sql: str, parameters: Any = None, settings: Any = None) -> Any:
+        await fake._act("command", sql, settings)
+        return next(answers)
+
+    monkeypatch.setattr(fake, "command", command)
+    c = _client(monkeypatch, fake)
+    assert await c.execute("INSERT INTO loom.t (a) SELECT 1") == 12
+    assert await c.execute("INSERT INTO loom.t (a) SELECT 1") == 0
+    alter = "ALTER TABLE loom.t UPDATE a = {a:String} WHERE 1"
+    assert await c.execute(alter, {"a": "x"}, form_params=True) == 0
+
+
 async def test_form_params_send_long_parameters_in_the_body_under_the_class_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

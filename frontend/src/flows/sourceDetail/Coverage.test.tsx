@@ -95,8 +95,8 @@ describe("Coverage: links of the last pass", () => {
     expect(linksBlock()).toBeNull();
   });
 
-  // Fails when an answer without the counts (an older server's, or a mirrored source's)
-  // renders an empty block, or a source whose details are withheld shows one.
+  // Fails when an answer without the counts (an older server's) renders an empty block,
+  // or a source whose details are withheld shows one.
   it("an answer without the counts, or a withheld source, shows no block", () => {
     const older = { ...DETAIL.sync };
     for (const name of ["links_written", "links_retracted", "links_invalid", "links_capped", "links_refused"] as const)
@@ -105,6 +105,26 @@ describe("Coverage: links of the last pass", () => {
     expect(linksBlock()).toBeNull();
     first.unmount();
     show(DETAIL, ADMIN, true);
+    expect(linksBlock()).toBeNull();
+  });
+
+  // Fails when a source the server shows no counts of reads its default zeros as a pass
+  // that wrote nothing: a mirrored, a worker or a connected source's sync carries them.
+  it.each([
+    ["mirrored", { access: "mirrored" }],
+    ["worker", { kind: "mcp" }],
+    ["connected", { credential_mode: "connected" }],
+  ])("a %s source shows no block", (_name, over) => {
+    const zeros = {
+      ...DETAIL.sync,
+      links_written: 0,
+      links_retracted: 0,
+      links_invalid: 0,
+      links_capped: 0,
+      links_refused: {},
+    };
+    show({ ...DETAIL, ...over, sync: zeros }, ADMIN);
+    expect(screen.getByText("Progress")).toBeInTheDocument();
     expect(linksBlock()).toBeNull();
   });
 

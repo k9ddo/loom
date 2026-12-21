@@ -175,9 +175,10 @@ def derivation(
     revision: int = 1,
     state: str = "current",
     version: int = 1,
+    source_name: str = "",
 ) -> dict[str, Any]:
     return derivation_row(
-        ItemRef(ORG, ns, uri, revision),
+        ItemRef(ORG, ns, uri, revision, source_name),
         writer(user),
         content_sha256="ab" * 32,
         profile_version=1,
