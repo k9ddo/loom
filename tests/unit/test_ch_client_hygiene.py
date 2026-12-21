@@ -334,6 +334,21 @@ async def test_execute_insert_gets_a_token_and_a_mutation_does_not(
     assert "insert_deduplication_token" not in alt
 
 
+async def test_an_insert_sent_without_dedup_gets_no_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails when an `INSERT … SELECT` that selects only what it has not written carries
+    a token: ClickHouse names each block of it by its index, so a retry after a cut
+    attempt would drop its first blocks as the attempt's, whatever they hold."""
+    fake = _FakeAsync()
+    c = _client(monkeypatch, fake)
+    bounds = {"min_insert_block_size_rows": 10}
+    await c.execute("INSERT INTO loom.t (a) SELECT 1", settings=bounds, dedup=False)
+    [sent] = (s for k, _t, s in fake.calls if k == "command")
+    assert "insert_deduplication_token" not in sent and "insert_deduplicate" not in sent
+    assert sent["min_insert_block_size_rows"] == 10
+
+
 async def test_execute_answers_the_rows_its_summary_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

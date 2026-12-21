@@ -455,10 +455,12 @@ _RETRACT_BLOCKS: Final = {
     "min_insert_block_size_rows": RETRACT_BLOCK_ROWS,
     "min_insert_block_size_bytes": RETRACT_BLOCK_BYTES,
 }
+# Only the records still `pending`: one a wave wrote `current` since the first statement
+# may hold rows the tombstones above did not read, so the next pass selects it again.
 _RETRACT_RECORDS: Final = f"""INSERT INTO {DERIVATION_TABLE}
 SELECT * REPLACE ('retracted' AS state, {{actor:String}} AS actor,
                   greatest(version + 1, {{now_ns:UInt64}}) AS version)
-FROM (SELECT * {_SOURCE_RECORDS})"""
+FROM (SELECT * {_OF_SOURCE} AND state = 'pending')"""
 
 
 async def retract_source_rows(
@@ -473,13 +475,17 @@ async def retract_source_rows(
 ) -> int:
     """Tombstone the live links of `prefixes` and every alias owned by the items whose
     pending or current record `source_name` wrote, in four statements: their records
-    marked `pending`, the link tombstones, the alias tombstones, then the records marked
-    `retracted`. A failure leaves the records `pending`, so a retry selects the same
-    items; while the source stays active, a sync that marks copies behind derives them
-    again at its next turn, and any other sync an item that changes upstream. A call
-    after a whole one writes no row. Each tombstone keeps its owner's identity columns,
-    so it goes with the owner's user, and takes `actor`. Decision statements: they
-    choose what a removal retracts. The rows written, the views' copies included."""
+    marked `pending`, the link tombstones, the alias tombstones, then the records still
+    `pending` marked `retracted`. A failure leaves the records `pending`, so a retry
+    selects the same items; while the source stays active, a sync that marks copies
+    behind derives them again at its next turn, and any other sync an item that changes
+    upstream. A record a wave wrote `current` meanwhile stays `current`, so the next call
+    tombstones what the wave wrote after these statements read. A call after a whole one
+    with no wave between writes no row. Each tombstone keeps its owner's identity
+    columns, so it goes with the owner's user, and takes `actor`. Decision statements:
+    they choose what a removal retracts. Sent with no deduplication token
+    (`dedup=False`): each selects only what is still live, so its retry after a cut
+    attempt writes the rest. The rows written, the views' copies included."""
     client = ch or _default_client()
     params = {
         "org": org,
@@ -492,5 +498,5 @@ async def retract_source_rows(
     written = 0
     with decision_reads():
         for sql in (_PENDING_RECORDS, _RETRACT_LINKS, _RETRACT_ALIASES, _RETRACT_RECORDS):
-            written += await client.execute(sql, params, settings=_RETRACT_BLOCKS)
+            written += await client.execute(sql, params, settings=_RETRACT_BLOCKS, dedup=False)
     return written

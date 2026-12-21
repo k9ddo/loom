@@ -225,7 +225,7 @@ class Store:
                     gone(r) for r in self.newest_aliases().values() if held(r) and not r["removed"]
                 ],
             ),
-            ("records", self.records, lambda: records("retracted", of=("pending", "current"))),
+            ("records", self.records, lambda: records("retracted", of=("pending",))),
         )
         written = 0
         for table, into, rows_of in statements:
@@ -1195,6 +1195,72 @@ async def test_a_late_retraction_is_cut_inside_its_claims_block(
     assert await item_links_write.retract_late(_source(), share=0.001) == 4
 
 
+async def test_a_wave_writing_after_a_removals_first_pass_is_left_to_its_second(
+    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wave that read its item before the removal's first pass and wrote its rows after
+    it ends `current`, its record versioned when written, so the second pass selects the
+    item and tombstones the rows the first one never read."""
+    uri = "kb://docs/d.md"
+    await on_wave([stored(doc(uri, refs=["kb://docs/x.md"]))])
+    write_links = store.insert_links
+
+    async def after_the_first_pass(rows: list[dict[str, Any]], **kw: Any) -> None:
+        monkeypatch.setattr(store, "insert_links", write_links)
+        await retract_source(_source())  # the removal's first pass runs whole meanwhile
+        await write_links(rows, **kw)
+
+    monkeypatch.setattr(store, "insert_links", after_the_first_pass)
+    await on_wave([stored(doc(uri, refs=["kb://docs/y.md"], revision=2))])
+    assert list(links.live(uri)) == [("field:refs", "references", "kb://docs/y.md")]
+    assert links.record(uri)["state"] == "current"
+    await retract_source(_source())  # the second pass, under the lease
+    assert (links.live(uri), links.live_alias_reasons(uri)) == ({}, {})
+    assert links.record(uri)["state"] == "retracted"
+
+
+def _retired_past_any_block(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source `docs` retired, and a retraction of it that outlasts any claim's block,
+    which a wave cuts at a share of 5 ms of a 5 s block."""
+
+    async def registry_row(org: str, namespace: str, name: str, **_: Any) -> Any:
+        return None
+
+    async def latest(org: str, namespace: str, name: str, **_: Any) -> KnowledgeSource:
+        return _source()
+
+    async def slow(src: KnowledgeSource) -> int:
+        await asyncio.sleep(3600)
+        return 0
+
+    monkeypatch.setattr(item_links_write.sources_store, "get_source", registry_row)
+    monkeypatch.setattr(item_links_write.sources_store, "latest_source", latest)
+    monkeypatch.setattr(item_links_write, "retract_source", slow)
+    monkeypatch.setattr(item_links_write, "WAVE_RETRACT_SHARE", 0.001)
+
+
+async def test_a_waves_cut_late_retraction_runs_after_its_other_documents(
+    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wave's retraction of a source removed meanwhile is its last step: cut inside its
+    claim's block, it leaves the wave's deleted document retracted and its pushed one
+    aliased, and every record of the wave reads pending."""
+    old = doc("kb://docs/old.md", refs=["kb://docs/x.md"])
+    await on_wave([stored(old)])
+    _retired_past_any_block(monkeypatch)
+    deferred: list[int] = []
+    monkeypatch.setattr(item_links_write, "record_links_deferred", deferred.append)
+    new = doc("kb://docs/new.md", refs=["kb://docs/x.md"])
+    pushed = doc("kb://docs/p.md", actor="agent:bot", tags=())
+    async with asyncio.timeout(5):  # the claim's block
+        with rmt_carry.under_lease(time.monotonic() + 5):
+            await on_wave([stored(new), stored(pushed), deleted(old)])
+    assert (links.live(old.source_uri), links.live_alias_reasons(old.source_uri)) == ({}, {})
+    assert links.live_alias_reasons(pushed.source_uri) == {pushed.source_uri: "lookup_form"}
+    assert deferred == [3]
+    assert {links.record(r.source_uri)["state"] for r in (new, pushed, old)} == {"pending"}
+
+
 # ---- the sync's catch-up ----
 
 
@@ -1237,6 +1303,28 @@ async def test_catch_up_derives_live_copies_and_retracts_a_gone_head(
     mark = links.mark()
     await catch_up(src, [live.source_uri, gone.source_uri], lambda: False)
     assert links.since(mark) == []
+
+
+async def test_a_catch_ups_cut_late_retraction_runs_after_its_gone_heads(
+    links: Store, contributing: None, heads: dict[str, DocumentRow], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live, gone = (
+        doc("kb://docs/d.md", refs=["kb://docs/x.md"]),
+        doc("kb://docs/e.md", refs=["kb://docs/y.md"]),
+    )
+    await on_wave([stored(gone)])
+    _retired_past_any_block(monkeypatch)
+    deferred: list[int] = []
+    monkeypatch.setattr(item_links_write, "record_links_deferred", deferred.append)
+    heads.update({live.source_uri: live, gone.source_uri: doc(gone.source_uri, deleted=True)})
+    async with asyncio.timeout(5):  # the claim's block
+        with rmt_carry.under_lease(time.monotonic() + 5):
+            assert await catch_up(_source(), list(heads), lambda: False) == 0
+    assert (links.live(gone.source_uri), links.record(gone.source_uri)["state"]) == (
+        {},
+        "retracted",
+    )
+    assert deferred == [2]
 
 
 async def test_catch_up_stops_once_the_pass_is_spent(

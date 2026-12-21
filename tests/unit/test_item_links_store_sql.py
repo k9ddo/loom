@@ -4,19 +4,22 @@ key, tombstones included, for the owners asked in the org and namespace asked; t
 derivation records read their newest version. A source's retraction marks the pending or
 current records it wrote `pending`, tombstones the live rows of its asserter classes and
 every alias of those items, the end rows and the owner-keyed aliases with them, then
-marks the records retracted, last: a declarer's rows, another source's items and another
-org's or namespace's rows stay, a failed statement leaves the records pending for the
-retry, and a second run writes nothing.
+marks the records still pending retracted, last: a declarer's rows, another source's
+items and another org's or namespace's rows stay, a failed statement leaves the records
+pending for the retry, a record a wave wrote `current` meanwhile stays for the next run,
+and a second run writes nothing.
 
 A defect these fail on: a read that keeps an older version of a key or another owner's
 rows; a tombstone that skips its end rows or loses its owner's identity; a filter that
 reads a replacement's column (`SELECT * REPLACE`); a class term that owns `board:o/70`
 for `board:o/7`; a record statement that runs before the rows it selects owners for; a
-failure that leaves a record `current` over tombstoned links.
+failure that leaves a record `current` over tombstoned links; a record statement that
+retracts an item whose rows landed after the tombstones read.
 Skips without the clickhouse binary."""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -314,3 +317,46 @@ async def test_the_records_go_last_so_a_retry_finds_the_items_left(tmp_path: Pat
     assert {a.removed for a in aliases[D].values()} == {1}
     records = await derivation_records(ORG, "pub", [D, E], ch=ch)
     assert {r.state for r in records.values()} == {"retracted"}
+
+
+class _WaveAfter:
+    """`ch`, where a sync wave writes once the statement into `table` ran, before the
+    statements after it."""
+
+    def __init__(self, ch: KeptCH, table: str, wave: Callable[[], Awaitable[None]]) -> None:
+        self.ch, self.table, self.wave = ch, table, wave
+
+    async def execute(self, sql: str, params: dict[str, Any] | None = None, **kw: Any) -> int:
+        written = await self.ch.execute(sql, params)
+        if sql.split()[2] == self.table:
+            await self.wave()
+        return written
+
+
+async def test_a_record_a_wave_wrote_current_meanwhile_is_left_to_the_next_run(
+    tmp_path: Path,
+) -> None:
+    """A wave whose rows and `current` record land after the link and alias statements
+    read keeps its record `current`, so the removal's next run tombstones its rows."""
+    ch = item_link_rows.kept(tmp_path)
+    await _source_world(ch)
+    late = NOW_NS + 10
+
+    async def wave() -> None:
+        await _seed(
+            ch, "item_links", [link(D, "kb://docs/w.md", asserter="field:refs", version=late)]
+        )
+        await _seed(ch, "address_aliases", [alias(D, "kb://docs/W.md", D, version=late)])
+        await _seed(ch, "item_derivations", [derivation(D, version=late, source_name="docs")])
+
+    await _retract(_WaveAfter(ch, "loom.address_aliases", wave))
+    records = await derivation_records(ORG, "pub", [D, E], ch=ch)
+    assert (records[D].state, records[E].state) == ("current", "retracted")
+    live = (await live_owned(ORG, "pub", [D], ch=ch))[D].values()
+    assert {r.to_address for r in live if not r.removed} == {"kb://docs/w.md", "kb://docs/y.md"}
+    await _retract(ch)  # the removal's next run
+    live = (await live_owned(ORG, "pub", [D], ch=ch))[D].values()
+    assert {r.to_address for r in live if not r.removed} == {"kb://docs/y.md"}  # a declarer's
+    aliases = await live_aliases(ORG, "pub", [D], ch=ch)
+    assert {a.removed for a in aliases[D].values()} == {1}
+    assert (await derivation_records(ORG, "pub", [D], ch=ch))[D].state == "retracted"

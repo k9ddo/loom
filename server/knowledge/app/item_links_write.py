@@ -119,8 +119,8 @@ WAVE_MAX: Final = 100
 # and one source's backlog is bounded per turn
 CATCH_UP_WAVES: Final = 20
 # not a setting: the share of what is left of its claim's block a wave's retraction of a
-# source removed meanwhile takes; the wave's other steps and the claim's next waves keep
-# the rest
+# source removed meanwhile takes; it is the wave's last step, so the claim's next waves and
+# its exit keep the rest
 WAVE_RETRACT_SHARE: Final = 0.5
 # Every metric label of a namespace's own relation, so the labels stay bounded.
 _OTHER_RELATION: Final = "other"
@@ -492,10 +492,12 @@ def _settled(o: Owned, state: RecordState) -> bool:
 async def _write(p: Plan, *, records: RecordState | None, recorded_only: bool = False) -> None:
     """Store `p`: with `records`, first a `pending` record for each owner with rows to
     write, then the link rows and the alias rows in statements of whole owners (each
-    owner's new versions before its tombstones), then the final records. With
-    `recorded_only`, an owner with no record gets none. A failed statement raises: the
-    owners before it are on their new set, those after it on their old one, and each
-    keeps its pending record, which the next write of it reads as a rewrite."""
+    owner's new versions before its tombstones), then the final records, versioned when
+    they are written, so a record a source's removal wrote while the rows went in never
+    hides one that follows them. With `recorded_only`, an owner with no record gets none.
+    A failed statement raises: the owners before it are on their new set, those after it
+    on their old one, and each keeps its pending record, which the next write of it reads
+    as a rewrite."""
     changed = [o for o in p.owners if o.writes]
     recorded = [o for o in p.owners if o.record is not None] if recorded_only else p.owners
     base = {
@@ -520,9 +522,12 @@ async def _write(p: Plan, *, records: RecordState | None, recorded_only: bool = 
     if records:
         final = [o for o in recorded if o.writes or not _settled(o, records)]
         if final:
+            now_ns = time.time_ns()
             await store.insert_derivations(
                 [
-                    _record_row(o.entry, o.counts, records, base[o.entry.item.owner_uri] + 1)
+                    _record_row(
+                        o.entry, o.counts, records, passing(now_ns, base[o.entry.item.owner_uri])
+                    )
                     for o in final
                 ]
             )
@@ -733,10 +738,10 @@ def _derive_input(d: _Derived) -> DeriveInput:
     )
 
 
-async def _derive(org: str, pairs: Sequence[tuple[DocumentRow, str]]) -> None:
+async def _derive(org: str, pairs: Sequence[tuple[DocumentRow, str]]) -> frozenset[tuple[str, str]]:
     """Derive the source items of `pairs` (row, actor) from their stored text, a
-    namespace at a time, with `current` records; then retract what a source removed
-    meanwhile wrote (`_after_removal`)."""
+    namespace at a time, with `current` records. The sources derived, (registration
+    namespace, name), for the caller's `_after_removal` once its other steps ran."""
     items = await _derived_items(org, pairs)
     for ns, derived in _by_namespace(items).items():
         # an input is built only for a registered contributor to read
@@ -760,14 +765,16 @@ async def _derive(org: str, pairs: Sequence[tuple[DocumentRow, str]]) -> None:
             org, ns, entries, asserters=owned_classes(), aliases=DERIVE_ALIAS_REASONS, records=True
         )
         await _write(p, records="current")
-    await _after_removal(org, {d.source for d in items})
+    return frozenset(d.source for d in items)
 
 
 async def _after_removal(org: str, sources: Iterable[tuple[str, str]]) -> None:
     """Retract the rows of each source that is no longer active: a removal that ran
     while this wave derived found none of what it wrote after its own retraction. The
     registry is read again, uncached; each retraction is cut at `WAVE_RETRACT_SHARE` of
-    what is left of the claim's block (`retract_late`)."""
+    what is left of the claim's block (`retract_late`). A wave's last step, once its
+    other documents are written and its deleted ones retracted: a cut or failed
+    retraction raises, as any failed step of the wave does."""
     for namespace, name in sorted(sources):
         if await sources_store.get_source(org, namespace, name) is not None:
             continue
@@ -864,17 +871,19 @@ async def _wave(org: str, ctxs: Sequence[WriteContext]) -> None:
             sourced.append((c.row, c.actor))
         else:
             others.append(c.row)
-    await _derive(org, sourced)
+    derived = await _derive(org, sourced)
     for ns, rows in _by_namespace(others).items():
         await unsourced(org, ns, rows)
     for ns, group in _by_namespace(gone).items():
         entries = [_entry_of(org, ns, c.source_uri, c.prior, c.actor) for c in group]
         await _retract(org, ns, entries, EVERY_ASSERTER)
+    await _after_removal(org, derived)
 
 
 async def on_wave(ctxs: Sequence[WriteContext]) -> None:
     """Derive the wave's stored source documents, give its other stored documents their
-    lookup alias, and retract its deleted documents. While the gate reads closed only the
+    lookup alias, retract its deleted documents, and last retract what a source removed
+    while it derived wrote (`_after_removal`). While the gate reads closed only the
     deletions run, and only when a row may exist (`may_hold_rows`). Never raises: the
     documents are stored, and links come from stored text a later derive reads again."""
     if ctxs and not await links_open():
@@ -1026,13 +1035,14 @@ async def _caught_up(org: str, namespace: str, uris: list[str]) -> int:
             org, namespace, uris, include_superseded=True, own_write=True
         )
         live = {r.source_uri: r for r in heads if r.superseded_at is None}
-        await _derive(org, [(r, r.actor) for r in live.values() if _sourced(r)])
+        derived = await _derive(org, [(r, r.actor) for r in live.values() if _sourced(r)])
         if rows := [r for r in live.values() if not _sourced(r)]:
             await unsourced(org, namespace, rows)
         prior = {r.source_uri: r for r in heads}
         if gone := [u for u in uris if u not in live]:
             entries = [_entry_of(org, namespace, u, prior.get(u), SYNC_WORKER_ACTOR) for u in gone]
             await _retract(org, namespace, entries, EVERY_ASSERTER)
+        await _after_removal(org, derived)
     return len(live)
 
 

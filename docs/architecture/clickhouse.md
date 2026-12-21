@@ -114,7 +114,7 @@ overview](system-overview.md#deployment-topology).
   client and the migration runner pin `session_timezone = 'UTC'` and bind aware params
   in UTC: a server whose `<timezone>` is something else reads and writes the same
   instants.
-- **Retries never duplicate.** Every insert carries an `insert_deduplication_token` from
+- **Retries never duplicate.** An insert carries an `insert_deduplication_token` from
   the batch and a per-batch nonce (`insert_dedup_token`), so a retry after a dropped socket
   lands the batch once. An async insert is deduplicated by that token only, never by
   content, so two identical rows in one flush window both land. The token takes the
@@ -122,7 +122,12 @@ overview](system-overview.md#deployment-topology).
   given batched settings under a lease, or into a table whose writes carry unknown
   columns, is sent synchronously and deduplicated as a synchronous one. A caller that
   passes its own token names the row's identity instead, so two writers of one row land it
-  once: `conversation.save_message` writes a new transcript row this way.
+  once: `conversation.save_message` writes a new transcript row this way. An
+  `INSERT … SELECT` that selects only the rows it has not written, such as a source's link
+  retraction, is sent with no token (`execute(dedup=False)`): ClickHouse names each block
+  of a tokened insert by its index, so a retry after an attempt that committed some blocks
+  would drop as many of its own, whatever they hold, while the untokened retry writes just
+  what the attempt left.
 
 ### Batched inserts
 

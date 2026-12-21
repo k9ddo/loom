@@ -222,9 +222,15 @@ class KeptCH:
         self.tables |= {m.group(1) for s in statements for m in _CREATED.finditer(s)}
 
     async def execute(
-        self, sql: str, params: dict[str, Any] | None = None, *, settings: Any = None
+        self,
+        sql: str,
+        params: dict[str, Any] | None = None,
+        *,
+        settings: Any = None,
+        dedup: bool = True,
     ) -> int:
-        """Run `sql`; 0 rows written, as clickhouse-local answers no summary."""
+        """Run `sql`; 0 rows written, as clickhouse-local answers no summary. Each run is
+        one attempt, so `dedup` changes nothing here."""
         # A local process cannot keep mutating after it exits. Await the mutation here;
         # the store's next poll still reads its real system.mutations receipt.
         sql = re.sub(

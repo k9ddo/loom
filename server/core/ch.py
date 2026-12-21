@@ -1836,9 +1836,10 @@ class CHClient:
     ):
         """Run `fn` under the slot gate and the class deadline, with the
         retry ladder: a transient network failure is retried exactly once on
-        a fresh connection (every INSERT carries a deduplication token, so a
-        retried batch lands once); a replica-bound server error gets up to two
-        more connections; a class deadline and every other error raise at once."""
+        a fresh connection (an INSERT carries a deduplication token, so a
+        retried batch lands once, unless it selects only rows it has not
+        written, `execute(dedup=False)`); a replica-bound server error gets up
+        to two more connections; a class deadline and every other error raise at once."""
         self._ensure_state()
         key = current_key()
         claim = await self._hold_best_effort(op_name, key)
@@ -2110,13 +2111,18 @@ class CHClient:
         settings: dict[str, Any] | None = None,
         external_data: ExternalData | None = None,
         form_params: bool = False,
+        dedup: bool = True,
     ) -> int:
         """Execute a non-returning statement (INSERT, ALTER, DDL) and return the rows it
         wrote as the server's summary counts them, its materialized views' rows included
         (0 for an answer without a summary). The class deadline follows the leading
         keyword. A raw INSERT
         gets a deduplication token from its text and parameters, so the
-        driver's retry after a peer close cannot land it twice. `settings` are
+        driver's retry after a peer close cannot land it twice. With `dedup=False` it
+        gets none, for an `INSERT … SELECT` that selects only rows it has not written
+        yet: its retry writes what a cut attempt left, where a token, which names each
+        block by its index, would drop the retry's first blocks as the cut attempt's
+        whatever they hold. `settings` are
         this statement's own ClickHouse settings. Large typed batches can use
         `external_data` instead of oversized HTTP parameter fields. Each attempt of an
         INSERT starts only before the request's write deadline (`write_deadline`), and
@@ -2140,6 +2146,7 @@ class CHClient:
         if inserts:
             # Refused before the schema guard and the pool slot; each attempt checks again.
             write_deadline.check("a ClickHouse insert")
+        if inserts and dedup:
             token = insert_dedup_token(
                 "sql", [sql], [{sql: sorted((params or {}).items())}], uuid.uuid4().hex
             )

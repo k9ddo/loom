@@ -516,31 +516,37 @@ aliases live. A document with no record gets none.
 
 Each write takes its statements in this order: a `pending` derivation record for every
 item whose rows change, the link rows, the alias rows, then the items' final records
-(`current`, or `retracted` after a retraction). A statement holds whole items, new
-versions before tombstones, and at most 100,000 rows and 64 MiB. A write cut between two
-statements leaves its records `pending`, so the next write states the item's whole set
-again; a reader in between sees more links than the item states, never fewer.
+(`current`, or `retracted` after a retraction), versioned when they are written, so a
+record a source's removal wrote meanwhile never hides them. A statement holds whole
+items, new versions before tombstones, and at most 100,000 rows and 64 MiB. A write cut
+between two statements leaves its records `pending`, so the next write states the item's
+whole set again; a reader in between sees more links than the item states, never fewer.
 
 A source's removal retracts what the source's items own before the removal is recorded
 (`retract_source`), in four `INSERT … SELECT` statements over the items whose
 derivation record the source wrote and that is `pending` or `current`: the records
 marked `pending`, a tombstone for each live link of the source classes, then for each
-alias, then the records, marked `retracted` last. A failed statement leaves the records
-`pending`, so the retry selects the same items, and a removal that already ran writes no
-row; while the source stays, its syncs derive those items again as they do a failed
-wave's. These statements and a deletion's reads of the rows it tombstones are decision
-statements: they run with the query condition cache off, and each forms its parts at
-about 100,000 rows rather than the server's million, which bounds its memory. When a
-statement fails, the removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) and the
-source stays. The retraction runs before the removal takes the namespace's sources
+alias, then the records still `pending`, marked `retracted` last. A failed statement
+leaves the records `pending`, so the retry selects the same items, and a removal that
+already ran writes no row; while the source stays, its syncs derive those items again as
+they do a failed wave's. A record a wave wrote `current` while the statements ran stays
+`current`, since the wave's rows may have landed after the tombstones read, so the next
+pass selects it. Each statement selects only the rows still live, so it goes with no
+deduplication token and its retry writes what a cut attempt left. These statements and a
+deletion's reads of the rows it tombstones are decision statements: they run with the
+query condition cache off, and each forms its parts at about 100,000 rows rather than the
+server's million, which bounds its memory. When a statement fails, the removal is refused
+(`BACKEND_UNAVAILABLE`, 503, retryable) and the source stays. The retraction runs before the removal takes the namespace's sources
 lease, whose bound on one write a large source's retraction outlasts, so a removal
 refused after it, for a busy lease among others, also leaves the items to the source's
 next syncs. A second pass, the last step under the lease, tombstones what a write
 racing the removal stored, and a wave that derives after the removal reads the source
-retired and retracts the source's rows itself. Both read every derivation record of the
-namespace, so each is cut within its lease or claim: the second pass at nine tenths of
-what is left of the lease's block, a wave's at half of what is left of its claim's. A
-cut pass ends as a failed one does, logged, and leaves the rest of the block its time.
+retired and retracts the source's rows itself, as its last step, once its other
+documents are written and its deleted ones retracted. Both read every derivation record
+of the namespace, so each is cut within its lease or claim: the second pass at nine
+tenths of what is left of the lease's block, a wave's at half of what is left of its
+claim's. A cut pass ends as a failed one does and leaves the rest of the block its time:
+the removal's is logged, and a wave's fails the wave as any of its failed steps does.
 A declarer's links survive the removal; only their item's deletion removes them. A
 moved item's live links and aliases are written again under its new address at new
 versions with their `asserted_at` kept, before the old address's tombstone retracts
@@ -666,8 +672,8 @@ the set its writer owns, and a privacy purge of the address removes every row it
   `owned_row`, `live_owned`, `live_aliases`, `derivation_records`,
   `retract_source_rows` and the inserts.
 - `server/knowledge/app/item_links_write.py`: `links_open`, `may_hold_rows`, `plan`,
-  `assert_links`, `assert_aliases`, `on_wave`, `unsourced`, `retract_source`, `behind`,
-  `catch_up`, `carry_on_move`.
+  `assert_links`, `assert_aliases`, `on_wave`, `unsourced`, `retract_source`,
+  `retract_late`, `behind`, `catch_up`, `carry_on_move`.
 - `server/erasure/store/steps_item_links.py`: the namespace and user erasure steps.
 - `schemas/migrations/317_item_links.sql`: the tables and their views.
 - `schemas/migrations/318_item_link_writers.sql`: the link writers' marker.

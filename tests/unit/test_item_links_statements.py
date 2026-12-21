@@ -73,12 +73,16 @@ def test_items_with_nothing_to_write_send_nothing() -> None:
     assert statements([item("a", 0, 0)], rows_max=5, bytes_max=1 << 30) == []
 
 
-async def test_a_source_retraction_forms_parts_at_its_block_bounds() -> None:
+async def test_a_source_retraction_forms_parts_at_its_block_bounds_with_no_token() -> None:
+    """Each statement selects only what is still live, so it is sent with no
+    deduplication token: a retry after a cut attempt writes the rest."""
     sent: list[Any] = []
 
     class Client:
-        async def execute(self, sql: str, params: Any = None, *, settings: Any = None) -> int:
-            sent.append(settings)
+        async def execute(
+            self, sql: str, params: Any = None, *, settings: Any = None, dedup: bool = True
+        ) -> int:
+            sent.append((settings, dedup))
             return 0
 
     await retract_source_rows(
@@ -88,4 +92,4 @@ async def test_a_source_retraction_forms_parts_at_its_block_bounds() -> None:
         "min_insert_block_size_rows": RETRACT_BLOCK_ROWS,
         "min_insert_block_size_bytes": RETRACT_BLOCK_BYTES,
     }
-    assert sent == [bounds] * 4
+    assert sent == [(bounds, False)] * 4

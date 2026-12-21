@@ -43,6 +43,7 @@ class _CHClient(Protocol):
         settings: dict[str, Any] | None = ...,
         external_data: ExternalData | None = ...,
         form_params: bool = ...,
+        dedup: bool = ...,
     ) -> int: ...
     async def insert(
         self,
