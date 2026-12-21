@@ -5,6 +5,7 @@ calls a server up, and how it stops."""
 from __future__ import annotations
 
 import argparse
+import io
 import itertools
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -94,8 +96,9 @@ def _lite(
     7781` on `data`, `--local-llm` as `local_llm`). Ollama answers the first-start probe
     when `ollama`, and the model server lists `models` (None: none answers), so no test
     reaches a real one; the base URL of each model-server probe is added to `probed`.
-    The started children, what the running file said while the banner printed, and the
-    exit code."""
+    The server's admin routes, which the banner reads, hold no override and report no
+    model setup. The started children, what the running file said while the banner
+    printed, and the exit code."""
     started: list[_Proc] = []
     shown: list[str] = []
     ready = ready or [(True, [])]
@@ -131,6 +134,12 @@ def _lite(
         return models
 
     monkeypatch.setattr(lite.local_llm_preset, "served_models", served)
+
+    def admin(request: Any, timeout: float) -> Any:
+        listed = isinstance(request, urllib.request.Request)  # settings.list is a POST
+        return io.BytesIO(json.dumps({"settings": []} if listed else {}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", admin)
     for name in (
         "LOOM_LOCAL_MODELS",
         "LOOM_INSTANCE_LABEL",
@@ -1033,10 +1042,7 @@ def test_the_banner_names_ask_ais_model_as_the_server_holds_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A model changed in the dashboard outlives a restart in the server, not in the
-    settings this start read."""
-    import io
-    import urllib.request
-
+    settings this start read, so with no answer there is no model to name."""
     rows: Any = {
         "assistant_": [{"name": "assistant_model", "value": "qwen3:4b", "live": True}],
         "local_llm_": [{"name": "local_llm_base_url", "value": "http://h:1/v1", "live": True}],
@@ -1053,7 +1059,7 @@ def test_the_banner_names_ask_ais_model_as_the_server_holds_it(
     held = lite._held_assistant(start, "http://127.0.0.1:7781")
     assert (held.assistant_model, held.local_llm_base_url) == ("qwen3:4b", "http://h:1/v1")
     rows = None
-    assert lite._held_assistant(start, "http://127.0.0.1:7781") is start
+    assert lite._held_assistant(start, "http://127.0.0.1:7781") is None
 
 
 def _restored(tmp_path: Path) -> Path:

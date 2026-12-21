@@ -1224,8 +1224,9 @@ def _banner(settings: Any, url: str, health: dict[str, Any], *, ephemeral: bool 
             print(f"\n! {problem.get('message')}: {problem.get('fix')}")
     # A change in Admin → Settings or Models & keys outlives a restart in the server, not in
     # this start's settings. With sign-in on, this start holds no token to ask the server
-    # for it, so neither model-server line prints, rather than name a server or model that
-    # Ask AI or the jobs no longer use.
+    # for it, so neither model-server line prints; with sign-in off, a line the server does
+    # not answer for is left out (`_held_assistant`, `_jobs_root`). Either way the banner
+    # names no server or model that Ask AI or the jobs may no longer use.
     if not settings.auth_actually_required():
         for line in _local_models(_held_assistant(settings, url), health, url):
             print(line)
@@ -1241,13 +1242,14 @@ def _banner(settings: Any, url: str, health: dict[str, Any], *, ephemeral: bool 
     print("\n  Press Ctrl-C to stop.", flush=True)
 
 
-def _held_assistant(settings: Any, url: str) -> Any:
+def _held_assistant(settings: Any, url: str) -> Any | None:
     """`settings` with Ask AI's live settings as the server at `url` holds them, which this
-    process never reads; `settings` as they are when the server does not say. The server
-    lists a URL with its credential as `***` (`settings_overrides.shown`), so a held value
-    equal to this start's as the server lists it is taken as this start's own, credential
-    included; a masked one that differs hides a credential this start does not know, and
-    `_local_models` leaves it out."""
+    process never reads; None when the server does not say, since an override in Admin →
+    Settings may have moved them from `settings` (a model change in progress answers 503).
+    The server lists a URL with its credential as `***` (`settings_overrides.shown`), so a
+    held value equal to this start's as the server lists it is taken as this start's own,
+    credential included; a masked one that differs hides a credential this start does not
+    know, and `_local_models` leaves it out."""
     import urllib.request
 
     from server.core import settings_overrides
@@ -1263,7 +1265,7 @@ def _held_assistant(settings: Any, url: str) -> Any:
             with urllib.request.urlopen(request, timeout=5) as response:
                 rows = json.loads(response.read()).get("settings", [])
         except (OSError, ValueError, AttributeError):
-            return settings
+            return None
         held |= {
             r["name"]: r["value"]
             for r in rows
@@ -1275,16 +1277,17 @@ def _held_assistant(settings: Any, url: str) -> Any:
     return settings.model_copy(update=held)
 
 
-def _local_models(live: Any, health: dict[str, Any], url: str) -> list[str]:
+def _local_models(live: Any | None, health: dict[str, Any], url: str) -> list[str]:
     """The banner's lines on the models a local model server runs: Ask AI's, on the live
     settings' base URL, and the model jobs', from the server's health, on the root the
-    server at `url` says they call (`_jobs_root`). A setup saved in Models & keys changes
-    the jobs' model and root, and this start's settings do not, so with no answer the
-    jobs' line is left out rather than name a server they may not call."""
+    server at `url` says they call (`_jobs_root`). Admin → Settings changes Ask AI's
+    settings and a setup saved in Models & keys the jobs' model and root, and this start's
+    settings follow neither, so a line the server does not answer for (`live` None, for
+    Ask AI's) is left out rather than name a server or model no longer used."""
     from server.core import settings_overrides
 
     runs: list[tuple[str, str, str]] = []
-    if live.assistant_enabled and live.assistant_provider == "local":
+    if live is not None and live.assistant_enabled and live.assistant_provider == "local":
         runs.append(("Ask AI runs", live.assistant_model, live.local_llm_base_url))
     jobs = str(health.get("llm_model") or "") if health.get("llm_provider") == "local" else ""
     if jobs and (root := _jobs_root(live, url)):
@@ -1303,13 +1306,12 @@ def _local_models(live: Any, health: dict[str, Any], url: str) -> list[str]:
     return lines
 
 
-def _jobs_root(live: Any, url: str) -> str | None:
+def _jobs_root(live: Any | None, url: str) -> str | None:
     """The API root the model jobs call, as `settings.local_llm_root()` picks it: the root the
     server at `url` reports, for a local server saved in Models & keys or the environment's.
-    The live settings' base URL, which is this start's when the server would not list its
-    own, is taken only for an environment root the report leaves out because it carries a
-    credential; `_held_assistant` gives that credential where it is this start's. None when
-    the server does not say."""
+    The live settings' base URL is taken only for an environment root the report leaves out
+    because it carries a credential; `_held_assistant` gives that credential where it is
+    this start's. None when the server does not say, or did not list its live settings."""
     import urllib.request
 
     try:
@@ -1321,7 +1323,9 @@ def _jobs_root(live: Any, url: str) -> str | None:
         return None
     if provider != "local" or source not in ("dashboard", "environment"):
         return None
-    return saved or (str(live.local_llm_base_url) if source == "environment" else None)
+    if saved or source != "environment" or live is None:
+        return saved or None
+    return str(live.local_llm_base_url)
 
 
 def _served(runs: str, model: str, root: str, listed: set[str] | None) -> str:

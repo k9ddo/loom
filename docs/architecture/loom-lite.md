@@ -193,17 +193,20 @@ can stop both when it receives Ctrl-C.
   `LOOM_LOCAL_LLM_BASE_URL` that `/v1/admin/settings.list` lists, and the model jobs'
   (`llm_provider` and `llm_model` from `/v1/health`). The jobs' line probes the API root
   that `GET /v1/admin/models` says the jobs call, for a setup saved in Models & keys or
-  the environment's, and that base URL only for an environment root the report leaves
-  out because it carries a credential; it is left out when the server does not answer.
-  Ask AI's base URL, model and provider are live settings, which Admin → Settings
-  changes in the server and not in the start's settings, as Models & keys changes the
-  jobs' model and root. With sign-in on the start holds no token to read them, so both
-  lines are left out rather than name a server or model that Ask AI or the jobs no
-  longer use. `/v1/admin/settings.list` shows a credential as `***`: a value the server
-  shows as it would show the start's own is probed with the start's credential, and a
-  line whose masked root differs is left out, since the start does not know that
-  credential. Another process holding the directory stops that start at the preflight:
-  "another process has `<path>` open: Loom Lite is already running there".
+  the environment's, and that live base URL only for an environment root the report
+  leaves out because it carries a credential. Ask AI's base URL, model and provider are
+  live settings, which Admin → Settings changes in the server and not in the start's
+  settings, as Models & keys changes the jobs' model and root. So a line whose read gets
+  no answer is left out: Ask AI's, and the jobs' on a credentialed environment root, when
+  `/v1/admin/settings.list` does not answer (a 503 while a model change is in progress,
+  which lets `/v1/admin/models` through); the jobs' when `/v1/admin/models` does not.
+  With sign-in on the start holds no token to read either, so both lines are left out.
+  Either way the banner names no server or model that Ask AI or the jobs may no longer
+  use. `/v1/admin/settings.list` shows a credential as `***`: a value the server shows as
+  it would show the start's own is probed with the start's credential, and a line whose
+  masked root differs is left out, since the start does not know that credential.
+  Another process holding the directory stops that start at the preflight: "another
+  process has `<path>` open: Loom Lite is already running there".
 - Once the server is ready it writes `lite.json` (`{"pid", "server_pid", "port", "url"}`,
   `0600`, replaced whole) for a second start and for `loom.lite.start` in the Python SDK,
   and removes it on the way out. An extractor that exits is started again, after 2 s,

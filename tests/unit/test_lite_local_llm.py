@@ -1448,9 +1448,8 @@ def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The jobs' line probes the root the server says they call: a setup saved in Models
-    & keys changes their model and root, and these settings do not; nor do they hold an
-    environment root changed in Admin → Settings when the server would not list its
-    settings. With no answer it is left out."""
+    & keys changes their model and root, and these settings do not. With no answer it is
+    left out."""
     live = Settings(storage="chdb", assistant_enabled=False)  # type: ignore[call-arg]
     root = "http://localhost:11434/v1"
     listed: dict[str, set[str] | None] = {root: {MODEL}}
@@ -1516,7 +1515,12 @@ def test_the_banner_names_the_model_servers_only_with_sign_in_off(
     """Ask AI's base URL, model and provider are live settings, and a setup saved in Models
     & keys moves the jobs' model and root, none of which this start's settings follow.
     With sign-in on the start holds no token to read them from the server it started, so
-    neither line prints, and nothing is asked or probed."""
+    neither line prints, and nothing is asked or probed. With sign-in off, a line the
+    server does not answer for is left out, its root not probed."""
+    import urllib.error
+    import urllib.request
+    from email.message import Message
+
     probed: list[str] = []
     monkeypatch.setattr(
         lite.local_llm_preset,
@@ -1540,8 +1544,29 @@ def test_the_banner_names_the_model_servers_only_with_sign_in_off(
     assert f"  Ask AI runs qwen3:8b at {root}\n" in out
     assert f"  The model jobs run {MODEL} at {root}\n" in out
     assert f"{LITE_URL}/v1/admin/models" in asked and probed == [root]
-    asked.clear()
+    # A model change in progress: settings.list answers 503 and `/v1/admin/models` is let
+    # through. This start's base URL is not the one Admin → Settings holds.
+    report = dict(environment)
+
+    def held(request: Any, timeout: float) -> Any:
+        if isinstance(request, urllib.request.Request):  # settings.list
+            raise urllib.error.HTTPError(request.full_url, 503, "Unavailable", Message(), None)
+        return io.BytesIO(json.dumps(report).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", held)
     probed.clear()
+    start = settings.model_copy(update={"local_llm_base_url": "http://127.0.0.1:8080/v1"})
+    lite._banner(start, LITE_URL, health)
+    out = capsys.readouterr().out
+    assert "Ask AI runs" not in out and f"  The model jobs run {MODEL} at {root}\n" in out
+    assert probed == [root]
+    # The report leaves out a credentialed environment root, and the live one is unknown.
+    report["llm_base_url"] = ""
+    probed.clear()
+    lite._banner(start, LITE_URL, health)
+    out = capsys.readouterr().out
+    assert "Ask AI runs" not in out and "The model jobs" not in out and probed == []
+    asked = _reports(monkeypatch, environment)
     monkeypatch.setattr(Settings, "auth_actually_required", lambda self: True)
     lite._banner(settings, LITE_URL, health)
     out = capsys.readouterr().out
