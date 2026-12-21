@@ -2,30 +2,15 @@
 reply is read, and their sum on the call's span. The OpenAI client (and so
 `LocalLLMClient`) and the Anthropic client may send a call more than once, a starved reply
 re-sent with room or a retried failure. The Vertex client books each request through a
-`Billed` of its own, on that request's span. Each client maps its replies into a `Usage`."""
+`Billed` of its own, on that request's span. Each client maps its replies into a `Usage`,
+the split the assistant's turns report too."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import Any
 
-
-class Usage(NamedTuple):
-    """One request's billed tokens, split as the ledger prices them: the prompt's uncached
-    share, the output, the prompt's share read from the provider's prompt cache, and the
-    shares written to it (Anthropic's 5-minute and 1-hour writes)."""
-
-    uncached_in: int
-    tokens_out: int
-    cache_read: int = 0
-    cache_write_5m: int = 0
-    cache_write_1h: int = 0
-
-    @property
-    def tokens_in(self) -> int:
-        """The whole prompt with its cache reads and writes inside, as the OpenAI wire
-        reports it; the dollars are priced from the split."""
-        return self.uncached_in + self.cache_read + self.cache_write_5m + self.cache_write_1h
+from server.llm.agent import Usage
 
 
 @dataclass
@@ -48,8 +33,8 @@ class Billed:
 
             self.cost_usd += report_llm(
                 self.price_model,
-                u.uncached_in,
-                u.tokens_out,
+                u.input,
+                u.output,
                 cache_read=u.cache_read,
                 cache_write_5m=u.cache_write_5m,
                 cache_write_1h=u.cache_write_1h,
@@ -59,7 +44,13 @@ class Billed:
 
     def total(self) -> Usage:
         """The tokens of every request the call sent; at least one was."""
-        return Usage(*map(sum, zip(*self.sent, strict=True)))
+        return Usage(
+            input=sum(u.input for u in self.sent),
+            output=sum(u.output for u in self.sent),
+            cache_read=sum(u.cache_read for u in self.sent),
+            cache_write_5m=sum(u.cache_write_5m for u in self.sent),
+            cache_write_1h=sum(u.cache_write_1h for u in self.sent),
+        )
 
     def record(self, gen: Any) -> None:
         """The requests' summed usage, and the cost of their ledger entries, to the call's
@@ -72,8 +63,8 @@ class Billed:
 
         total = self.total()
         gen.record_usage(
-            total.tokens_in,
-            total.tokens_out,
+            total.total_input,
+            total.output,
             priced=is_priced(self.price_model),
             cached_input_tokens=total.cache_read,
             cache_write_5m_tokens=total.cache_write_5m,

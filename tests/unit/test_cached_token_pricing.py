@@ -510,7 +510,8 @@ def test_a_reply_whose_ledger_entry_failed_costs_the_span_nothing(
 ) -> None:
     """`report_llm` books the ledger last, so one that raises booked nothing, and the span's
     cost leaves that reply out too: the two agree."""
-    from server.llm.billing import Billed, Usage
+    from server.llm.agent import Usage
+    from server.llm.billing import Billed
     from server.observability import provider_budget
 
     observed = provider_budget.observed

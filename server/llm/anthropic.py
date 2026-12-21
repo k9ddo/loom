@@ -26,7 +26,8 @@ from server.clients._retry import unavailable_after_retries
 from server.core.provider_keys import provider_key
 from server.llm import customer, gateway, traits
 from server.llm._retry import retrying
-from server.llm.billing import Billed, Usage
+from server.llm.agent import Usage
+from server.llm.billing import Billed
 from server.llm.client import LLMResult
 from server.llm.json_text import strip_code_fence
 
@@ -125,8 +126,8 @@ def _usage(data: dict[str, Any], asked_one_hour: bool) -> Usage:
     cache_write = max(0, int(usage.get("cache_creation_input_tokens", 0) or 0))
     cache_write_1h, cache_write_5m = _split_cache_writes(usage, cache_write, asked_one_hour)
     return Usage(
-        uncached_in=int(usage.get("input_tokens", 0)),
-        tokens_out=int(usage.get("output_tokens", 0)),
+        input=int(usage.get("input_tokens", 0)),
+        output=int(usage.get("output_tokens", 0)),
         cache_read=max(0, int(usage.get("cache_read_input_tokens", 0) or 0)),
         cache_write_5m=cache_write_5m,
         cache_write_1h=cache_write_1h,
@@ -331,7 +332,7 @@ class AnthropicLLMClient:
             )
             if json_mode:
                 text = strip_code_fence(text)
-            total = billed.total()  # tokens_in counts the cache shares in: Usage.tokens_in
+            total = billed.total()  # tokens_in counts the cache shares in: Usage.total_input
             # Bounded prompt + completion, and the prompt-version link. Here
             # rather than at the call sites because this is the only place
             # that holds the system prompt, the user prompt AND the model's
@@ -339,8 +340,8 @@ class AnthropicLLMClient:
             gen.record_content(system=system, user=user, output=text or "")
         return LLMResult(
             text=text or "",
-            tokens_in=total.tokens_in,
-            tokens_out=total.tokens_out,
+            tokens_in=total.total_input,
+            tokens_out=total.output,
             provider=self.provider,
             model=self.model,
             cached_input_tokens=total.cache_read,

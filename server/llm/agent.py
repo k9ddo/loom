@@ -15,6 +15,11 @@ from server.core.errors import AssistantUpstreamError
 
 @dataclass
 class Usage:
+    """One request's tokens, split as the ledger prices them: the prompt's uncached share,
+    the output, the prompt's share read from the provider's prompt cache, and the shares
+    written to it (Anthropic's 5-minute and 1-hour writes). `reasoning` is the output's
+    reasoning share, where the provider reports it."""
+
     input: int
     output: int
     cache_read: int = 0
@@ -24,6 +29,8 @@ class Usage:
 
     @property
     def total_input(self) -> int:
+        """The whole prompt with its cache reads and writes inside, as the OpenAI wire
+        reports it; the dollars are priced from the split."""
         return self.input + self.cache_read + self.cache_write_5m + self.cache_write_1h
 
 

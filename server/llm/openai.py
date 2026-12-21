@@ -24,7 +24,8 @@ from server.clients._retry import unavailable_after_retries
 from server.core.provider_keys import provider_key
 from server.llm import customer, gateway, traits
 from server.llm._retry import retrying
-from server.llm.billing import Billed, Usage
+from server.llm.agent import Usage
+from server.llm.billing import Billed
 from server.llm.client import LLMResult
 
 
@@ -405,8 +406,8 @@ class OpenAILLMClient:
         total = billed.total()
         return LLMResult(
             text=reply.text,
-            tokens_in=total.tokens_in,
-            tokens_out=total.tokens_out,
+            tokens_in=total.total_input,
+            tokens_out=total.output,
             provider=self.provider,
             model=self.model,
             cached_input_tokens=total.cache_read,
