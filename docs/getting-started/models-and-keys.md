@@ -426,8 +426,11 @@ which retires an older row it judges replaced. A small model's misjudgment there
 lose facts. Writes still flag conflicts for the Review queue; set
 `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=true` with the key for
 `LOOM_CONFLICT_RESOLVER_MODEL` (`gpt-6.1-sol`, OpenAI) to judge them. On an existing
-install, a configuration saved in Models & keys wins over `.env`: after the restart,
-choose **Use environment configuration** there for the preset to apply.
+install, a configuration saved in Models & keys wins over `.env`, and so does an Admin →
+Settings override of `LOOM_LOCAL_LLM_BASE_URL`,
+`LOOM_EXTRACTION_QUEUE_MAX_BATCHES_PER_PASS` or `LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS`:
+after the restart, choose **Use environment configuration** in Models & keys and reset
+each such override in Admin → Settings for the preset to apply.
 
 The container reaches the server over plain HTTP with no key, so the preset also allows
 `host.docker.internal` to receive restricted content
@@ -591,7 +594,12 @@ Ollama needs no `OLLAMA_HOST`. Each preset key replaces that key's line in `loom
 every other line, keys and comments included, stays as it is. A preset key that Lite's
 environment sets to another value wins over `loom.env`, and Lite names it when it writes
 the preset. On a directory Lite has served, a configuration saved in Models & keys
-wins over `loom.env`; Lite says so when it writes the preset.
+wins over `loom.env`, and so does an Admin → Settings override of
+`LOOM_LOCAL_LLM_BASE_URL`, `LOOM_EXTRACTION_QUEUE_MAX_BATCHES_PER_PASS` or
+`LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS`, which the directory's store keeps across restarts.
+Lite says so when it writes the preset: once Lite runs with the new `loom.env`, choose
+**Use environment configuration** in Models & keys and reset each such override in
+Admin → Settings.
 
 The user service reads `loom.env` when it starts. With the service running, run Lite
 once more with `--local-llm ollama` and `--path` set to the `Data:` directory that

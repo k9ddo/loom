@@ -505,7 +505,7 @@ main() {
     printf 'Loom will run its model jobs on Ollama (%s)\n' "$local_model"
     printf 'The capture verifier and the conflict resolver are off (their thresholds were set on hosted models), and entity tagging too (its pass would run out of time on a local model)\n'
     [ -z "${had_env:-}" ] \
-      || printf 'A configuration saved in Models & keys wins over .env: choose Use environment configuration there after the restart\n'
+      || printf 'A configuration saved in Models & keys wins over .env, and so does an Admin → Settings override of LOOM_LOCAL_LLM_BASE_URL, LOOM_EXTRACTION_QUEUE_MAX_BATCHES_PER_PASS or LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS: after the restart, choose Use environment configuration in Models & keys and reset each override in Admin → Settings\n'
     curl -fsS --noproxy '*' --max-time 3 http://localhost:11434/api/tags 2>/dev/null \
       | grep -q "\"$local_model\"" \
       || printf 'Pull the model before the first extraction: `ollama pull %s`\n' "$local_model"

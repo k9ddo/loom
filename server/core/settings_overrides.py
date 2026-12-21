@@ -65,10 +65,20 @@ _assigned: dict[str, Callable[[], Iterable[str]]] = {}
 _SPANS = (re.compile(r"(//)(\S*)"), re.compile(r"(//)([^/]*)"))
 
 
+# What a display puts in place of a URL's text after its `//`, up to its last `@`.
+_MASK = "***"
+
+
 def _masked(m: re.Match[str]) -> str:
     slashes, span = m.group(1), m.group(2)
     at = span.rfind("@")
-    return m.group(0) if at < 0 else f"{slashes}***{span[at:]}"
+    return m.group(0) if at < 0 else f"{slashes}{_MASK}{span[at:]}"
+
+
+def holds_masked_url(value: Any) -> bool:
+    """Whether `value`, as `shown` gives it, hides a URL's text up to an `@`. No override
+    holds such an `@` (`check_field`), so the hidden text is a started-with value's."""
+    return f"{_MASK}@" in str(value)
 
 
 def _has_url_at(value: Any) -> bool:
@@ -223,8 +233,8 @@ async def change(
             # override, so its value in force cannot change here.
             matches = wanted == current or (
                 not is_secret_field(name)
-                and "***@" in str(expected)
-                and _shown(name, wanted) == _shown(name, current)
+                and holds_masked_url(expected)
+                and shown(name, wanted) == shown(name, current)
             )
         except PydanticValidationError:
             matches = False
@@ -436,7 +446,7 @@ def _sources() -> dict[str, str]:
     return out
 
 
-def _shown(name: str, value: Any) -> Any:
+def shown(name: str, value: Any) -> Any:
     """JSON for the listing and the audit; a set secret shows only its length
     (`Settings._mask`), a URL at least up to its last `@` as `***` (`_redacted`)."""
     if is_secret_field(name):
@@ -464,8 +474,8 @@ def rows(*, prefix: str = "", changed: bool = False) -> list[dict[str, Any]]:
             {
                 "name": name,
                 "env": f"LOOM_{name.upper()}",
-                "value": _shown(name, value),
-                "default": _shown(name, default),
+                "value": shown(name, value),
+                "default": shown(name, default),
                 "source": sources[name],
                 "live": is_live(field),
                 "description": about.get(name, ""),

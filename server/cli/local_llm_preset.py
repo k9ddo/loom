@@ -3,7 +3,7 @@ this machine, and the sentences said with them. `loom lite` writes them into its
 directory's `loom.env` (`server.cli.lite`); install.sh keeps a POSIX copy of the same
 lines and sentences, which `tests/unit/test_install_script.py` holds to this one. It
 also holds the model-server probes (`_get_json`, `ollama_answers`, `served_models`),
-which the banner's Ask AI line uses too, with no preset involved.
+which the banner's lines use too, with no preset involved.
 """
 
 from __future__ import annotations
@@ -36,9 +36,13 @@ JOBS_OFF = (
     "The capture verifier and the conflict resolver are off (their thresholds were set on "
     "hosted models), and entity tagging too (its pass would run out of time on a local model)"
 )
+# Models & keys saves its setup in the deployment's store, and Admin → Settings keeps an
+# override of a LIVE preset key there too: both outlive a restart and beat the file.
 SAVED_WINS = (
-    "A configuration saved in Models & keys wins over {file}: choose Use environment "
-    "configuration there after the restart"
+    "A configuration saved in Models & keys wins over {file}, and so does an Admin → "
+    "Settings override of LOOM_LOCAL_LLM_BASE_URL, LOOM_EXTRACTION_QUEUE_MAX_BATCHES_PER_PASS "
+    "or LOOM_EXTRACTION_QUEUE_MAX_ATTEMPTS: after the restart, choose Use environment "
+    "configuration in Models & keys and reset each override in Admin → Settings"
 )
 PULL = "Pull the model before the first extraction: `ollama pull {model}`"
 CONTEXT = (

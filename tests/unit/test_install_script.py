@@ -2496,11 +2496,13 @@ def test_local_models_ollama_sets_every_model_job_on_it(install) -> None:
     ]
     lines = out.stdout.splitlines()
     assert [line for line in lines if line in said] == said, out.stdout
-    assert "Models & keys wins over .env" not in out.stdout
-    # A rerun over that .env is told a dashboard configuration still wins.
+    saved_wins = local_llm_preset.SAVED_WINS.format(file=".env")
+    assert saved_wins not in lines
+    # A rerun over that .env is told a configuration saved in Models & keys, or an
+    # Admin → Settings override of a preset key, still wins.
     again = run(LOOM_LOCAL_MODELS="ollama")
     assert again.returncode == 0, again.stderr
-    assert local_llm_preset.SAVED_WINS.format(file=".env") in again.stdout.splitlines()
+    assert saved_wins in again.stdout.splitlines()
 
 
 def test_the_local_preset_changes_no_other_setting(install) -> None:

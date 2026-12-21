@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -79,6 +80,19 @@ def test_the_preset_names_settings_and_follows_the_default_local_model(
     monkeypatch.setitem(DEFAULT_MODEL_BY_PROVIDER, "local", "another:1b")
     assert local_llm_preset.preset("http://h/v1")["LOOM_LLM_MODEL"] == "another:1b"
     assert local_llm_preset.lite_preset()["LOOM_LLM_MODEL"] == "another:1b"
+
+
+def test_the_saved_configuration_note_names_each_preset_key_an_override_can_hold() -> None:
+    """An Admin → Settings override of a LIVE key is kept in the deployment's store and
+    beats the settings file, so the note said over a served directory names each one."""
+    from server.settings._live import is_live
+
+    live = {
+        key
+        for key in LITE_PRESET
+        if is_live(Settings.model_fields[key.removeprefix("LOOM_").lower()])
+    }
+    assert live and set(re.findall(r"LOOM_[A-Z_]+", local_llm_preset.SAVED_WINS)) == live
 
 
 def test_lite_loads_the_preset_from_its_settings_file(
@@ -1244,7 +1258,8 @@ def test_a_lite_holding_the_directory_gets_the_preset_and_a_restart_note(
     restart = "the `service restart` subcommand restarts the user service"
     assert f"loom.env changed: restart that Lite to read it ({restart})" in out
     assert "`loom" not in out
-    # A directory that has served may hold a setup saved in Models & keys.
+    # A directory that has served may hold a setup saved in Models & keys, or an
+    # Admin → Settings override of a preset key.
     assert local_llm_preset.SAVED_WINS.format(file="loom.env") in out.splitlines()
 
 
@@ -1435,7 +1450,7 @@ def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
     """The jobs' line probes the root the server says they call: a setup saved in Models
     & keys changes their model and root, and these settings do not; nor do they hold an
     environment root changed in Admin → Settings when the server would not list its
-    settings. With no answer, or no URL to ask (sign-in on), it is left out."""
+    settings. With no answer it is left out."""
     live = Settings(storage="chdb", assistant_enabled=False)  # type: ignore[call-arg]
     root = "http://localhost:11434/v1"
     listed: dict[str, set[str] | None] = {root: {MODEL}}
@@ -1488,34 +1503,50 @@ def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
         f"  The model jobs run gemma3 at {saved}",
     ]
     assert probed == [saved]
-    # The server does not say, says the jobs run no local provider, or is not asked.
+    # The server does not say, or says the jobs run no local provider.
     asked = _reports(monkeypatch, None)
     assert lite._local_models(live, jobs, LITE_URL) == [] and len(asked) == 1
     _reports(monkeypatch, {"llm_provider": "openai", "llm_source": "environment"})
     assert lite._local_models(live, jobs, LITE_URL) == []
-    asked = _reports(monkeypatch, environment)
-    assert lite._local_models(live, jobs, None) == [] and asked == []
 
 
-def test_the_banner_asks_the_server_it_started_for_the_jobs_root_only_with_sign_in_off(
+def test_the_banner_names_the_model_servers_only_with_sign_in_off(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """With sign-in on the start holds no token to ask, so the jobs' line is left out."""
-    monkeypatch.setattr(lite.local_llm_preset, "served_models", lambda base_url: {MODEL})
+    """Ask AI's base URL, model and provider are live settings, and a setup saved in Models
+    & keys moves the jobs' model and root, none of which this start's settings follow.
+    With sign-in on the start holds no token to read them from the server it started, so
+    neither line prints, and nothing is asked or probed."""
+    probed: list[str] = []
+    monkeypatch.setattr(
+        lite.local_llm_preset,
+        "served_models",
+        lambda base_url: probed.append(base_url) or {MODEL, "qwen3:8b"},
+    )
     root = "http://localhost:11434/v1"
     environment = {"llm_provider": "local", "llm_source": "environment", "llm_base_url": root}
     asked = _reports(monkeypatch, environment)
     settings = Settings(  # type: ignore[call-arg]
-        storage="chdb", assistant_enabled=False, chdb_path=str(tmp_path / "lite")
+        storage="chdb",
+        assistant_enabled=True,
+        assistant_provider="local",
+        assistant_model="qwen3:8b",
+        local_llm_base_url=root,
+        chdb_path=str(tmp_path / "lite"),
     )
     health = {"llm_provider": "local", "llm_model": MODEL, "build_commit": "x"}
-    jobs = f"  The model jobs run {MODEL} at {root}\n"
     lite._banner(settings, LITE_URL, health)
-    assert jobs in capsys.readouterr().out and f"{LITE_URL}/v1/admin/models" in asked
+    out = capsys.readouterr().out
+    assert f"  Ask AI runs qwen3:8b at {root}\n" in out
+    assert f"  The model jobs run {MODEL} at {root}\n" in out
+    assert f"{LITE_URL}/v1/admin/models" in asked and probed == [root]
     asked.clear()
+    probed.clear()
     monkeypatch.setattr(Settings, "auth_actually_required", lambda self: True)
     lite._banner(settings, LITE_URL, health)
-    assert "The model jobs" not in capsys.readouterr().out and asked == []
+    out = capsys.readouterr().out
+    assert "Ask AI runs" not in out and "The model jobs" not in out
+    assert asked == [] and probed == []
 
 
 def test_the_banner_prints_no_credential_a_base_url_carries(

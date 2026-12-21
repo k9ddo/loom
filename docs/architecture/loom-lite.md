@@ -188,20 +188,22 @@ can stop both when it receives Ctrl-C.
   `LOOM_STORAGE=chdb`, and waits until its own server (by `instance`) answers
   `/v1/health/ready` with 200, the criterion a load balancer reads; every 10 s it says
   which required checks still fail. A server whose `status` is `degraded` but ready
-  serves, and the banner lists its error problems with their fixes and, for a local model
-  server, whether it serves Ask AI's model, on the live `LOOM_LOCAL_LLM_BASE_URL`, and
-  the model jobs' (`llm_provider` and `llm_model` from `/v1/health`). The jobs' line
-  probes the API root that `GET /v1/admin/models` says the jobs call, for a setup saved
-  in Models & keys or the environment's, and that base URL only for an environment root
-  the report leaves out because it carries a credential. With sign-in on, the start
-  holds no token to ask, so that line is left out, as it is when the server does not
-  answer, rather than name a server the jobs may not call. With sign-in off the start
-  reads the live base URL from `/v1/admin/settings.list`, which shows a credential as
-  `***`: a value the server shows as it would show the start's own is probed with the
-  start's credential, and a line whose masked root differs is left out, since the start
-  does not know that credential. Another process holding the directory stops that
-  start at the preflight: "another process has `<path>` open: Loom Lite is already
-  running there".
+  serves, and the banner lists its error problems with their fixes. With sign-in off it
+  also says, for a local model server, whether it serves Ask AI's model, on the live
+  `LOOM_LOCAL_LLM_BASE_URL` that `/v1/admin/settings.list` lists, and the model jobs'
+  (`llm_provider` and `llm_model` from `/v1/health`). The jobs' line probes the API root
+  that `GET /v1/admin/models` says the jobs call, for a setup saved in Models & keys or
+  the environment's, and that base URL only for an environment root the report leaves
+  out because it carries a credential; it is left out when the server does not answer.
+  Ask AI's base URL, model and provider are live settings, which Admin → Settings
+  changes in the server and not in the start's settings, as Models & keys changes the
+  jobs' model and root. With sign-in on the start holds no token to read them, so both
+  lines are left out rather than name a server or model that Ask AI or the jobs no
+  longer use. `/v1/admin/settings.list` shows a credential as `***`: a value the server
+  shows as it would show the start's own is probed with the start's credential, and a
+  line whose masked root differs is left out, since the start does not know that
+  credential. Another process holding the directory stops that start at the preflight:
+  "another process has `<path>` open: Loom Lite is already running there".
 - Once the server is ready it writes `lite.json` (`{"pid", "server_pid", "port", "url"}`,
   `0600`, replaced whole) for a second start and for `loom.lite.start` in the Python SDK,
   and removes it on the way out. An extractor that exits is started again, after 2 s,
@@ -254,9 +256,9 @@ can stop both when it receives Ctrl-C.
   - So a child that was starting as the signal came is stopped with the other, and
     two signals at once make one stop.
   - Before it serves, between two looks the supervisor waits on its requests: up to
-    three health requests as the server starts, and behind the banner two settings
-    requests, one model-setup request and one to each local model server it names,
-    two when Ask AI's and the jobs' differ. An ephemeral start with `--port` makes one
+    three health requests as the server starts, and behind the banner, with sign-in
+    off, two settings requests, one model-setup request and one to each local model
+    server it names, two when Ask AI's and the jobs' differ. An ephemeral start with `--port` makes one
     health request to that port before its first look. A health request waits 2
     seconds for the connection and for each read of the answer, one to a model server
     3, and a settings or model-setup request 5, so a peer that keeps sending holds the
