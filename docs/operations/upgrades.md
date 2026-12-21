@@ -616,6 +616,37 @@ A client that builds the `speaker` request itself, and the SDK and CLI of an ear
 the old form, which that release refuses; the SDK's `speaker_request_from_preview`, the CLI and the
 dashboard of that release send the new one.
 
+## Sync concurrency
+
+Document source sync turns run side by side on every workers pod, and the document bound
+is a turn's own:
+
+- Under the Postgres authority every workers pod runs the `knowledge_source_sync` worker,
+  whether or not it leads; under ClickHouse-only the leader alone runs it. Each runs up to
+  `knowledge_source_sync_concurrency` turns at once (4 by default, 1 to 64), the sources
+  with a sync request first. A source never runs two turns at once: a turn takes its
+  source's lease without waiting, and a pod leaves a source another pod turned within
+  half the sync interval. A leader of the previous release runs its own pass beside the
+  new pods during the rollout and takes the same leases
+  ([rolling upgrades](../architecture/rolling-upgrades.md#the-rules)).
+- The Slack token lanes are gone. A Slack source's turns share
+  `knowledge_source_sync_concurrency` with every other kind, and the upstream budget
+  paces each token. A deployment whose Slack sources turned in up to 16 lanes side by side
+  now runs 4 turns at once on each workers pod;
+  `loom settings set knowledge_source_sync_concurrency 16` restores 16.
+- `knowledge_source_sync_documents_per_turn` (500 by default) replaces
+  `knowledge_source_sync_documents_per_pass` (40 by default). It bounds each turn's own
+  fetches, writes and retirements, where the old setting bounded the whole pass; the
+  pass's retirement of removed sources and its decision mining share one more budget of
+  that size, and the sync requests' turns of a process share one per sync interval. A
+  value under the old name, stored with `loom settings set` or given in the environment
+  or the settings file, is ignored, and each process logs it once. The previous release
+  reads only the old name: a deployment that changed the bound gives both names in its
+  environment or settings file until every replica runs this release, then removes the
+  old one.
+- A turn writes its listed items newest first, so a backfill's newest documents are
+  searchable first and an item edited during it is stored at its new revision.
+
 ## Upgrade procedure
 
 Upgrading to the first release after 1.4 does not roll: it is

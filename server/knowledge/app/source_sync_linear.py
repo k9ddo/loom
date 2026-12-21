@@ -121,7 +121,7 @@ async def turn(src: KnowledgeSource, state: dict[str, str], run: sync.Pass) -> s
     if trusted:
         result.waits = {k: v for k, v in result.waits.items() if k in files}
     stored = await _stored_copies(src, files, result, whole=trusted)
-    for f in files.values():
+    for f in sync.newest_first(files.values()):
         fetch_and_write = functools.partial(_fetch_and_write, src, key, f, result)
         prior = stored.get(f["id"])
         if not await sync.sync_item(src, f, f["uri"], prior, run, result, fetch_and_write):

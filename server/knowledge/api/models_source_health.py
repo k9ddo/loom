@@ -91,3 +91,6 @@ class SourceListOrgOutput(Envelope):
     live: list[OrgLiveRow] = Field(default_factory=list)
     # The call that reads the next page; null on the last.
     next: NextCall | None = None
+    # Sync turns run at once on each pod that runs sync turns
+    # (knowledge_source_sync_concurrency); null when this server does not report it.
+    sync_concurrency: int | None = None

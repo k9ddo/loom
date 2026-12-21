@@ -22899,6 +22899,7 @@ type SourceListOrgOutput struct {
 	Sources               *[]OrgSourceRow    `json:"sources,omitempty"`
 	Live                  *[]OrgLiveRow      `json:"live,omitempty"`
 	Next                  Optional[NextCall] `json:"next,omitempty"`
+	SyncConcurrency       Optional[int64]    `json:"sync_concurrency,omitempty"`
 }
 
 // SourceNote is a model used by Loom operations.

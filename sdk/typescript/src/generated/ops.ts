@@ -11111,6 +11111,7 @@ export interface KnowledgeSourceListOrgOutput {
   sources?: OrgSourceRow[];
   live?: OrgLiveRow[];
   next?: NextCall | null;
+  sync_concurrency?: number | null;
 }
 
 export interface KnowledgeSourceLiveInput {

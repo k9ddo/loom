@@ -61,6 +61,13 @@ const LIVE_UNREAD = "Live sources could not be read; this table may be missing r
 const RATE_UNREAD = "Upstream rates could not be read; the Rate column shows none.";
 const LATER_REFRESH = `Rows after the first ${NS_PAGE} namespaces refresh when you open this tab again.`;
 
+/** The caption over the synced table: the sync turns each pod that runs them runs at once, a
+ *  per-pod value and not a row's; none when the server does not report it. */
+function concurrencyCaption(n: number | null | undefined): string | undefined {
+  if (n == null) return undefined;
+  return `Up to ${n} sync ${n === 1 ? "turn" : "turns"} at once on each pod that runs sync turns.`;
+}
+
 /** A synced row as the table draws it, from either path. A cell the answer lacks is null. */
 interface SyncedRow {
   namespace: string;
@@ -200,7 +207,7 @@ function OrgSources({ org, onRefused }: { org: string; onRefused: () => void }) 
   const liveRows = live.answer?.live ?? [];
   return (
     <div className="space-y-8">
-      <TableSection title="Synced sources">
+      <TableSection title="Synced sources" caption={concurrencyCaption(synced.answer?.sync_concurrency)}>
         {unread("rate_unread", synced) && <Warning text={RATE_UNREAD} />}
         <StaleLine page={synced} what="the sources" />
         <SyncedTable

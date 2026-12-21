@@ -1127,7 +1127,7 @@ async def test_five_pages_under_a_document_bound_of_two(
     client = _drive_of(files)
     monkeypatch.setattr(gdrive, "access_token", _token)
     monkeypatch.setattr(gdrive, "get_client", lambda: client)
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 2)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 2)
     named = {"org": org, "namespace": ns, "name": name}
 
     def shown() -> tuple[dict[str, Any], list[str]]:

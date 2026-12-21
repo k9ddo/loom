@@ -1389,15 +1389,6 @@ def test_a_day_whose_name_lookup_failed_stores_no_listing_key_and_is_written_aga
     assert [p.name for p in again.turn_map.participants] == ["Ana Lima"]
 
 
-def test_sources_of_one_token_share_a_lane(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
-    src = _added(world)
-    other = dataclasses.replace(src, name="other-slack")
-    monkeypatch.setattr(source_sync_slack.source_ops, "credential_of", lambda s, **kw: TOKEN)
-    assert source_sync_slack.lane_of(src) == source_sync_slack.lane_of(other)
-    monkeypatch.setattr(source_sync_slack.source_ops, "credential_of", lambda s, **kw: "")
-    assert source_sync_slack.lane_of(src).startswith("src:")
-
-
 def test_a_turn_with_its_share_spent_lists_nothing(
     world: _World, docs: _Docs, monkeypatch: pytest.MonkeyPatch
 ) -> None:

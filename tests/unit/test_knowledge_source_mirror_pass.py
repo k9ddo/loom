@@ -37,7 +37,7 @@ def _files(n: int, **kw: Any) -> list[dict[str, Any]]:
 def test_the_mirrored_sources_run_first_under_their_own_document_bound(
     world: Any, mirror: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 3)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 3)
     monkeypatch.setattr(settings, "knowledge_source_mirror_documents_per_pass", 1)
     world.files = _files(3, permissions=READERS)
     result = _pass(world, _source(name="notes"), _mirrored())
@@ -45,7 +45,8 @@ def test_the_mirrored_sources_run_first_under_their_own_document_bound(
     # The mirror's one document first, then every namespace document: the mirror's size
     # takes nothing from the namespace sources' bound.
     assert homes == [MIRROR, *[_source().namespace] * 3]
-    assert result.sources == 2 and result.cut
+    # The namespace turn wrote its three within a bound of its own.
+    assert result.sources == 2 and not result.cut
 
 
 def test_the_list_reads_leave_time_for_the_new_files(
@@ -210,10 +211,10 @@ def test_the_namespace_sources_keep_the_pass_s_own_budget_after_the_mirrors(
     deadlines: dict[str, float] = {}
     real = source_sync._sync_one
 
-    async def _seen(src: Any, run: Any, result: Any) -> Any:
+    async def _seen(src: Any, run: Any, result: Any, **kw: Any) -> Any:
         budgets[src.name] = run.budget
         deadlines[src.name] = source_sync._read_deadline(run)
-        return await real(src, run, result)
+        return await real(src, run, result, **kw)
 
     monkeypatch.setattr(source_sync, "_sync_one", _seen)
     whole = source_sync._budget()

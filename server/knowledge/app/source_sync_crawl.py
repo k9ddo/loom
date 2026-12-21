@@ -247,8 +247,10 @@ async def _publish(
         copies = await store.every_copy(source.org, *home(source))
     stored = sync.index_with_room(result, copies)
     people = {person.id: person for person in expansion.people}
+    # Newest first, as a folder turn writes: a turn cut at its bound leaves the oldest.
+    newest = sorted(files, key=lambda f: str(f.metadata.get("modifiedTime") or ""), reverse=True)
     listed = {
-        mirror_uri(sync.source_uri_of(file.metadata), source.source_id): file for file in files
+        mirror_uri(sync.source_uri_of(file.metadata), source.source_id): file for file in newest
     }
     # Narrow every old ACL before fresh content or a complete-listing proof can land,
     # against the list the storage authority holds, a commit not yet published included.

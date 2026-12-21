@@ -54776,6 +54776,8 @@ pub struct SourceListOrgOutput {
     pub live: Vec<OrgLiveRow>,
     #[serde(default = "default_source_list_org_output_next")]
     pub next: Option<NextCall>,
+    #[serde(default = "default_source_list_org_output_sync_concurrency")]
+    pub sync_concurrency: Option<Integer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124390,6 +124392,9 @@ fn default_source_list_org_output_live() -> Vec<OrgLiveRow> {
     serde_json::from_str("[]").expect("schema default")
 }
 fn default_source_list_org_output_next() -> Option<NextCall> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_source_list_org_output_sync_concurrency() -> Option<Integer> {
     serde_json::from_str("null").expect("schema default")
 }
 fn default_knowledge_source_live_output_document() -> Option<KnowledgeSourceLiveDocument> {

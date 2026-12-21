@@ -461,6 +461,8 @@ async def turn(src: KnowledgeSource, state: dict[str, str], run: sync.Pass) -> s
         listed_ids = {f["id"] for f in items}
         result.waits = {k: v for k, v in result.waits.items() if k in listed_ids}
     stored = await sync.stored_copies_with_room(src, result, listed=[f["uri"] for f in items])
+    # Newest first: a turn cut at its document bound leaves the oldest for the next.
+    metas = sorted(metas, key=lambda m: source.listed[m.item_id]["modifiedTime"], reverse=True)
     for meta in metas:
         f = source.listed[meta.item_id]
         prior = stored.get(f["id"])

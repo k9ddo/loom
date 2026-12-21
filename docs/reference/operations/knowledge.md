@@ -1731,6 +1731,7 @@ Every source of the org, a page at a time, for an org admin.
 | `sources` | `list[OrgSourceRow]` | The document sources, by namespace and name (rows=synced). |
 | `live` | `list[OrgLiveRow]` | The live registrations, by namespace and name (rows=live). |
 | `next` | `NextCall \| None` | The call that reads the next page; null on the last. |
+| `sync_concurrency` | `int \| None` | Sync turns run at once on each pod that runs sync turns (knowledge_source_sync_concurrency); null when this server does not report it. |
 
 ## `knowledge.source.live`
 

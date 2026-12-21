@@ -55,11 +55,12 @@ A process whose workers cannot start gives the lease up (`give_up`) and
 contends again GIVE_UP_COOLDOWN_S later.
 
 In Postgres mode a workers pod (`runs_shards`, set by its lifespan) also runs the sharded
-workers (`WorkerSpec.sharded`), the code workers whose work is per entry and reads the
-entry's mirror, whether or not it holds the lease: each runs over the code entries the pod
-owns (`server.code.app.index.shards`), under each entry's or repository's lease or with
-writes a second run repeats harmlessly, not under this one, and stops only while the pod
-stands aside (`stand_aside_reason`). Every other worker stays with the holder.
+workers (`WorkerSpec.sharded`), whether or not it holds the lease: the code workers whose
+work is per entry and reads the entry's mirror, each over the code entries the pod owns
+(`server.code.app.index.shards`), and the document source sync, each turn under its
+source's lease. They run under each entry's, repository's or source's lease or with writes
+a second run repeats harmlessly, not under this one, and stop only while the pod stands
+aside (`stand_aside_reason`). Every other worker stays with the holder.
 
 Modes (`LOOM_BACKGROUND_WORKERS`, as `settings.workers_mode()` resolves it):
   auto  — contend for the lease (default); `off` outside the deployment
@@ -383,10 +384,10 @@ def serve_shards() -> None:
 
 
 def runs_shards() -> bool:
-    """Whether this process runs the sharded workers (`WorkerSpec.sharded`) over the code
-    entries it owns whether or not it leads: a workers pod in Postgres mode whose lifespan
-    called `serve_shards`. Never ClickHouse-only, where the leader runs every entry, and
-    never in a CLI process."""
+    """Whether this process runs the sharded workers (`WorkerSpec.sharded`) whether or not
+    it leads: a workers pod in Postgres mode whose lifespan called `serve_shards`. Never
+    ClickHouse-only, where the leader runs every entry and every source, and never in a CLI
+    process."""
     return _SHARDS
 
 

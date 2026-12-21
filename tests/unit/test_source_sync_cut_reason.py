@@ -65,7 +65,7 @@ def _shown(world: _World, name: str = "decks") -> dict[str, Any]:
 
 def _cut_by_documents(world: _World, monkeypatch: pytest.MonkeyPatch) -> source_sync.PassResult:
     """A first pass with room for one of the source's two documents."""
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 1)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 1)
     _two_docs(world)
     return asyncio.run(source_sync.run_sync())
 
@@ -271,7 +271,7 @@ def test_a_private_pass_holds_no_reason_and_the_source_does(
 ) -> None:
     """Fails when a pass that did private work records more than its code, or the served
     source it cut loses its reason with it."""
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 1)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 1)
     world.sources = [_mirrored(name="private"), _source("decks")]
     _two_docs(world)
     get_registry().reset()
@@ -290,12 +290,21 @@ def test_a_pass_the_supervisor_cancels_keeps_the_last_written_reason(
     _cut_by_documents(world, monkeypatch)
     before = dict(world.states["decks"])
 
-    async def _cancelled(*a: Any, **kw: Any) -> Any:
-        raise asyncio.CancelledError
+    async def _cancelled_inside_the_turn() -> None:
+        inside = asyncio.Event()
 
-    monkeypatch.setattr(source_sync, "_turn", _cancelled)
+        async def _turn(*a: Any, **kw: Any) -> Any:
+            inside.set()
+            await asyncio.Event().wait()  # until the supervisor cancels the pass
+
+        monkeypatch.setattr(source_sync, "_turn", _turn)
+        sync_pass = asyncio.create_task(source_sync.run_sync())
+        await inside.wait()
+        sync_pass.cancel()
+        await sync_pass
+
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(source_sync.run_sync())
+        asyncio.run(_cancelled_inside_the_turn())
     assert world.states["decks"] == before
     assert _shown(world)["cut_reason"] == CUT_DOCUMENTS
 

@@ -1,8 +1,8 @@
-"""A bounded set of sync tasks in flight: a worker copy turn's requests, and the mirrored
-phase's worker copy turns. The caller starts each task once `room` returns and its own
-checks (the budget, a stop, the first error) allow it; `run` then waits for those still in
-flight, or cancels them when it is cancelled, and raises the first error a task raised, a
-stop before any other."""
+"""A bounded set of sync tasks in flight: a worker copy turn's requests, the mirrored
+phase's worker copy turns, and a pass's namespace source turns. The caller starts each task
+once `room` returns and its own checks (the budget, a stop, the first error) allow it; `run`
+then waits for those still in flight, or cancels them when it is cancelled, and raises the
+first error a task raised, a stop before any other."""
 
 from __future__ import annotations
 

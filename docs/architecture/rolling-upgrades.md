@@ -12935,6 +12935,27 @@ in ClickHouse as before.
      that a version 2 reader answers a version 3 list as missing, and the mixed-version
      gate checks both directions on both ops.
 
+593. **Sync turns on every workers pod** (no migration, no stored form; a setting
+     renamed). Under the Postgres authority N runs `knowledge_source_sync` on every
+     workers pod, up to `knowledge_source_sync_concurrency` turns at once on each, while
+     an N-1 leader runs its own pass. Every turn of either build takes its source's turn
+     lease (`turn_lease_name`) without waiting and skips a source another process holds,
+     so the fleet never runs two turns of one source at once. An N pod also leaves a
+     source whose last turn, by the `last_synced_at` both builds write, ended within half
+     the sync interval, unless a sync was asked for or that turn ended
+     `dependency_hold`. Under ClickHouse-only N runs the sync on the leader alone, as N-1
+     does. The retirements of removed sources and the mirrored sources run only in the
+     process that holds the deployment lease (or where the sync is not sharded), so N
+     pods that do not lead run neither beside an N-1 leader. N reads
+     `knowledge_source_sync_documents_per_turn` and N-1
+     `knowledge_source_sync_documents_per_pass`, each its own name alone, and each logs
+     the other as unknown, so a deployment that changed the bound sets both names until
+     every replica runs N. N adds `changes_from` and `first_full_at` to a source's sync
+     state, times N-1 keeps as they are and does not read. No gate holds the rollout.
+     `tests/unit/test_knowledge_source_sync_order.py` checks that a leader-mode pass and
+     a workers pod never turn one source at once and that two pods turn each source
+     once; the mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

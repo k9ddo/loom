@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from server.code.app.index.pass_budget import PassBudget
 from server.knowledge.app import source_sync
 from server.knowledge.domain.sources import KnowledgeSource
 from server.workers import pass_context
@@ -310,12 +311,13 @@ def test_a_pass_cut_inside_one_orgs_failing_sources_is_not_the_others_failure(
     ran: list[str] = []
     sync_one = source_sync._sync_one
 
-    async def counted(src: KnowledgeSource, *args: Any) -> Any:
+    async def counted(src: KnowledgeSource, *args: Any, **kw: Any) -> Any:
         ran.append(src.name)
-        return await sync_one(src, *args)
+        return await sync_one(src, *args, **kw)
 
     monkeypatch.setattr(source_sync, "_sync_one", counted)
-    monkeypatch.setattr(source_sync.Pass, "cut_by", lambda self: "time" if len(ran) >= 2 else "")
+    # The pass's time runs out once two turns started.
+    monkeypatch.setattr(PassBudget, "exhausted", lambda self: len(ran) >= 2)
 
     result, ctx = asyncio.run(_supervised())
 

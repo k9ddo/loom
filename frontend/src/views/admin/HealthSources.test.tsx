@@ -411,6 +411,27 @@ describe("HealthSources for an org admin", () => {
     expect(screen.queryByText(/No live source ran/)).toBeNull();
   });
 
+  // Fails when a concurrency raised with `loom settings set` waits past one refresh to show.
+  it("captions the synced table with the sync turns each pod runs at once, read again on each refresh", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let concurrency = 4;
+    answer(() => page({ sources: [synced({ name: "handbook" })], sync_concurrency: concurrency }));
+    render(<HealthSources />);
+    await rowOf("Synced sources", "handbook");
+    expect(await screen.findByText("Up to 4 sync turns at once on each pod that runs sync turns.")).toBeInTheDocument();
+    concurrency = 8;
+    await tick();
+    expect(await screen.findByText("Up to 8 sync turns at once on each pod that runs sync turns.")).toBeInTheDocument();
+    expect(screen.queryByText(/Up to 4 sync turns/)).toBeNull();
+  });
+
+  it("shows no concurrency caption for an answer without the field", async () => {
+    answer(() => page({ sources: [synced({ name: "handbook" })] }));
+    render(<HealthSources />);
+    await rowOf("Synced sources", "handbook");
+    expect(screen.queryByText(/sync turns? at once/)).toBeNull();
+  });
+
   it("says a server without the op does not serve the list", async () => {
     vi.mocked(listOrgSources).mockRejectedValue(new ApiError({ status: 404, code: "UNKNOWN_OP", message: "" }));
     render(<HealthSources />);
@@ -429,6 +450,8 @@ describe("HealthSources for an org admin", () => {
     // The namespace's own list holds every live source registered in it, so no window is named.
     expect(await screen.findByText("No live sources in the namespaces you administer.")).toBeInTheDocument();
     expect(screen.queryByText(/in the last 24 hours/)).toBeNull();
+    // Nor the sync concurrency, which only the org-wide list carries.
+    expect(screen.queryByText(/sync turns? at once/)).toBeNull();
   });
 });
 

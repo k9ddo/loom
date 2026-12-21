@@ -1344,15 +1344,13 @@ def test_the_sync_command_opens_the_source_worker_directory(monkeypatch, capsys)
     assert (
         capsys.readouterr()
         .out.rstrip()
-        .endswith("; stopped at the per-pass document limit, run again to go on")
+        .endswith("; stopped at the document limit, run again to go on")
     )
     result = source_sync.PassResult()
     result.cut_on("time")
     assert cli._cmd_sync(args) == 0
     assert (
-        capsys.readouterr()
-        .out.rstrip()
-        .endswith("; stopped at the per-pass time limit, run again to go on")
+        capsys.readouterr().out.rstrip().endswith("; stopped at the time limit, run again to go on")
     )
 
 

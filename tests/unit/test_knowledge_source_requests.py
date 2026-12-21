@@ -324,7 +324,7 @@ def test_prompt_turns_share_one_document_allowance_per_sync_interval(
     setup: _Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # An allowance counted per pass would let 15 passes an interval each spend it.
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 3)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 3)
     monkeypatch.setattr(settings, "knowledge_source_sync_interval_seconds", 900)
     setup.world.sources = []
     for name in ("a", "b", "c"):

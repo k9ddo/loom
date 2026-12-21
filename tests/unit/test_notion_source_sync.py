@@ -198,7 +198,7 @@ def _source(**kw: Any) -> KnowledgeSource:
 def world(monkeypatch: pytest.MonkeyPatch) -> _Store:
     w = _Store()
     monkeypatch.setattr(settings, "jwt_secret", "unit-test-root-secret")
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 40)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 40)
     for name in (
         "all_active_sources",
         "pending_delete_sources",
@@ -821,8 +821,9 @@ def test_a_refused_or_rate_limited_lookup_stops_the_retiring(
 ) -> None:
     _run()
     world.rows = []
-    world.answers[f"/pages/{ROW1}"] = httpx.Response(status)
-    world.answers[f"/pages/{ROW2}"] = httpx.Response(404)
+    # The newer row's copy, written first, is looked up first.
+    world.answers[f"/pages/{ROW2}"] = httpx.Response(status)
+    world.answers[f"/pages/{ROW1}"] = httpx.Response(404)
     _run(full=True)
     assert len(world.docs) == 3 and _detail(world)["status"] == state
 
@@ -982,12 +983,12 @@ def test_a_child_missing_during_a_cut_turn_is_kept_and_still_known(
     child = world.pages.pop(CHILD)
     for row in (ROW1, ROW2):
         world.pages[row] = _page(row, "2026-02-01T00:00:00.000Z")
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 1)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 1)
     out = _run(full=True)
     assert out.cut and _detail(world)["child_pages"] == {CHILD: PAGE}
     # A later full turn finds it live again: kept, still known, nothing retired.
     world.pages[CHILD] = child
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 40)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 40)
     _run(full=True)
     assert child_uri in world.docs and world.audits == []
     assert _detail(world)["child_pages"] == {CHILD: PAGE}
@@ -1113,7 +1114,7 @@ def test_an_edited_page_goes_before_re_reads_that_only_settle(
         )
     world.now = datetime(2026, 3, 1, 0, 0, 30, tzinfo=UTC)
     _run(full=True)  # all three written 30 s after their revision: none settled
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 1)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 1)
     world.pages[ROW1] = _page(ROW1, "2026-03-01T00:04:00.000Z", parent=DB)
     world.blocks[ROW1] = [_para("Edited in the database.")]
     world.now = datetime(2026, 3, 1, 0, 5, tzinfo=UTC)
@@ -1168,7 +1169,7 @@ def test_more_unsettled_pages_than_the_pass_bound_settle_and_the_turn_completes(
     world.now = datetime(2026, 3, 1, 0, 0, 30, tzinfo=UTC)
     _run(full=True)  # all five written 30 s after their revision: none settled
     stamp = world.states["wiki"]["state_value"]
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 2)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 2)
     world.now = datetime(2026, 3, 1, 0, 5, tzinfo=UTC)
     for _ in range(2):  # ceil(5 / 2) = 3 passes: the first two are cut
         assert _run().cut

@@ -4193,11 +4193,17 @@ settings:
   # interval. [restart]
   # knowledge_store_check_behind_interval_seconds: 15
 
-  # Documents one pass fetches, writes, retires or mines for decisions across the
-  # namespace sources; the rest wait for the next pass. Also the documents the turns a
-  # sync request starts may fetch, write or retire in one sync interval, all of them
-  # together. [live]
-  # knowledge_source_sync_documents_per_pass: 40
+  # Documents one sync turn fetches, writes or retires, at most (unchanged listed
+  # documents do not count); the turn then ends with cut_reason `documents` and its next
+  # turn goes on. Every turn has its own, and so has a pass's retirement of removed
+  # sources and its decision mining. Also the documents the turns sync requests start
+  # may handle in one sync interval, all of them together. [live]
+  # knowledge_source_sync_documents_per_turn: 500
+
+  # Sync turns one process runs at once. The sync worker runs on every workers pod under
+  # the Postgres authority, and on the leader alone otherwise; a source never runs two.
+  # [live]
+  # knowledge_source_sync_concurrency: 4
 
   # Seconds after a source's turn finished before a sync request may start its next one;
   # a request made sooner starts when they have passed. A change notification's request
@@ -4205,7 +4211,7 @@ settings:
   # knowledge_source_sync_request_gap_seconds: 120
 
   # Documents one pass fetches, writes and retires for the mirrored sources, apart from
-  # the namespace sources' per-pass bound, so a mirror's size never takes their share.
+  # the namespace sources' per-turn bound, so a mirror's size never takes their share.
   # [live]
   # knowledge_source_mirror_documents_per_pass: 40
 

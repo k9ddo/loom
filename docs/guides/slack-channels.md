@@ -561,16 +561,21 @@ deletion has begun, a rotation stops it and lets Loom read the source again, and
 
 ## Sizing
 
-A Slack turn's calls take at most a quarter of a sync pass's 450-second start window, and
-the sources on one Slack app token turn one after another, up to 16 tokens side by side.
-At the default settings that is about 5 typical sources (20 channels, about 500 messages
-a day) per token, and about 80 in all. Past that, each source turns less often than once
-a pass, its follow times fall behind, and the alert `LoomSlackFollowBehind` fires:
+A Slack turn's calls take at most a quarter of a sync pass's 450-second start window.
+Each workers pod runs up to `knowledge_source_sync_concurrency` sync turns at once (4 by
+default), Slack sources and every other kind alike, and the upstream budget paces each
+token's requests across them ([upstream budgets](../architecture/upstream-budgets.md)).
+At the default settings a pod turns about 5 typical sources (20 channels, about 500
+messages a day) one after another in each of its turns at once, about 20 a pass. Past
+that, each source turns less often than once a pass, its follow times fall behind, and
+the alert `LoomSlackFollowBehind` fires:
 
-- split the sources over more Slack apps, each with its own token and its own Slack
-  limits;
+- raise `knowledge_source_sync_concurrency`, or add a workers pod: under the Postgres
+  authority every workers pod runs sync turns;
+- split the sources over more Slack apps when one token's turns end `rate_limited`: each
+  app has its own token and its own Slack limits;
 - raise `knowledge_source_sync_max_pass_seconds`: each 600 seconds more turns about 5
-  more sources per token;
+  more sources per turn at once;
 - lower `knowledge_source_sync_full_interval_seconds`, so each channel's daily read
   starts sooner;
 - set a retention period: a channel's daily read lists no day before its cut-off,
@@ -587,10 +592,9 @@ day and a 3,650-day window without retention lists about 91,000 messages every d
 does not finish within `knowledge_source_sync_full_interval_seconds` goes on in later
 turns, so the next one starts late, `slack_changes_reflected_at` falls behind, and the
 Sources row warns once it is more than 26 hours old. Set a retention period to bound such
-a source's daily reads. Writes count against `knowledge_source_sync_documents_per_pass`
-(40 by default) with every other source's: a busy thread is rewritten at most once an
-hour, and the first reading of a channel's earlier threads writes them all, as does the
-reading a wider window starts. Set it to what the other sources need plus about 20 for
-each busy Slack source, and about N / 60 more while the first reading of N earlier
-threads and days runs. When sources stop at the per-pass document limit (`cut_reason`
-`documents`), raise it.
+a source's daily reads. Writes count against the turn's own
+`knowledge_source_sync_documents_per_turn` (500 by default): a busy thread is rewritten
+at most once an hour, and the first reading of a channel's earlier threads writes them
+all, as does the reading a wider window starts, over as many turns as that takes. When a
+source's turns stop at the document limit (`cut_reason` `documents`) and its follow
+times fall behind, raise it.

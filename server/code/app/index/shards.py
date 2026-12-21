@@ -107,13 +107,14 @@ def _mine[T](entries: Sequence[T], namespace: Callable[[T], str]) -> list[T]:
     return [e for e in entries if listed.get(namespace(e), "") == settings.code_shard_group]
 
 
+def rank(member: str, key: str) -> bytes:
+    """`member`'s rendezvous hash for `key`: the highest among the members wins it."""
+    return hashlib.sha256(f"{member}\n{key}".encode()).digest()
+
+
 def owner(key: str, members: Iterable[str]) -> str | None:
     """The rendezvous-hash winner of `key` among `members`; None with no member."""
-    return max(
-        members,
-        key=lambda m: hashlib.sha256(f"{m}\n{key}".encode()).digest(),
-        default=None,
-    )
+    return max(members, key=lambda m: rank(m, key), default=None)
 
 
 async def _member_rows() -> dict[str, float]:

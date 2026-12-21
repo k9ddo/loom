@@ -150,7 +150,9 @@ async def turn(src: KnowledgeSource, state: dict[str, str], run: sync.Pass) -> s
     # so a database page read within the margin is listed again by the next turn.
     newest = max((f["modifiedTime"] for f in t.items), default="")
     result.newest = sync.capped(newest, listed_at - timedelta(seconds=_SETTLE_S))
-    # Changed pages first: a pass bound spent on settling re-reads delays no edit.
+    # Changed pages first, newest first among them: a pass bound spent on settling
+    # re-reads delays no edit, and a cut turn leaves the oldest pages for the next.
+    t.items.sort(key=lambda f: f["modifiedTime"], reverse=True)
     t.items.sort(key=lambda f: not _changed(f, stored.get(f["id"]), src))
     for f in t.items:  # a child found while syncing is appended and handled too
         if not await _sync_page(t, f, stored.get(f["id"]), run):

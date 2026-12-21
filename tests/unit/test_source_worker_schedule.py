@@ -116,6 +116,22 @@ def test_full_turn_by_age_and_by_a_changed_registration() -> None:
         assert full(schedule.turn_state(after))
 
 
+def test_the_first_full_listing_s_times_are_set_once() -> None:
+    """Fails when a later full listing moves when the source's first one was claimed or
+    when its first complete one ended, or a listing that lists only changes sets them."""
+    first = NOW - timedelta(hours=2)
+    cut = _ended({}, listing="partial", claimed_at=first, now=first + timedelta(minutes=5))
+    assert cut["changes_from"] == _iso(first) and "first_full_at" not in cut
+    done_at = NOW - timedelta(hours=1)
+    done = _ended(cut, claimed_at=done_at - timedelta(minutes=5), now=done_at)
+    assert (done["changes_from"], done["first_full_at"]) == (_iso(first), _iso(done_at))
+    again = _ended({**done, "turn_version": VERSION - 1})  # a changed registration: full
+    assert (again["last_full_at"], again["changes_from"]) == (_iso(NOW), _iso(first))
+    assert again["first_full_at"] == _iso(done_at)
+    changes_only = _ended({"last_full_at": _iso(NOW), "turn_version": VERSION})
+    assert "changes_from" not in changes_only and "first_full_at" not in changes_only
+
+
 _TABLE = [
     ("", "complete", "ok", ""),
     ("", "partial", "importing", ""),

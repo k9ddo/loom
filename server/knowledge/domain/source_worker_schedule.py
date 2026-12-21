@@ -425,12 +425,14 @@ def ended(
     time cut the absence check of its complete listing, `absence_checked` that every
     copy the listing did not name was judged, by an absence check that ran to its end or
     for a source whose listing names each document it holds, and `absent_held` that the
-    share guard holds the retirement of the copies it found absent. A full listing that
-    completes sweeps the record of the puts a required suite holds, and revoked access
-    clears it (`source_worker_held`). One read under a changed field profile clears the
-    mark when none of its turns noted a document unsent (`profile_noted`), every copy it
-    did not name was judged and its absence check retired every copy it found absent,
-    and otherwise clears the note, so the next listing is judged on its own."""
+    share guard holds the retirement of the copies it found absent. A source's first full
+    listing records when it was claimed (`changes_from`) and its first complete one when it
+    ended (`first_full_at`), each once. A full listing that completes sweeps the record of
+    the puts a required suite holds, and revoked access clears it (`source_worker_held`).
+    One read under a changed field profile clears the mark when none of its turns noted a
+    document unsent (`profile_noted`), every copy it did not name was judged and its
+    absence check retired every copy it found absent, and otherwise clears the note, so
+    the next listing is judged on its own."""
     state = turn_state(detail)
     own = own_request(state, claimed_at)
     was_full = claimed_full(
@@ -477,7 +479,11 @@ def ended(
         # A full listing that has not completed leaves none recorded, so every later
         # turn is full until one completes.
         after["last_full_at"] = stamp if complete else ""
+        # Set once: the first full listing's claim.
+        after.setdefault("changes_from", claimed_at.replace(microsecond=0).isoformat())
         if complete:
+            # Set once: the end of the first full listing that completed.
+            after.setdefault("first_full_at", stamp)
             # The listing named every document: a held put it did not repeat is of a
             # document that left the source or whose text is the stored copy's again.
             after = holds.swept(after)

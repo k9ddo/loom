@@ -565,9 +565,9 @@ entries, so each other entry of the namespace costs only its id, state and
 
 A sync turn reads the list once, the writes it runs at once (a worker copy turn's visits)
 waiting for that read, and drops it when the turn ends (`discussion_writes.turn_reads`),
-so a pass holds one list per turn in flight: one turn
-at a time, apart from Slack lanes (up to 16 at once) and worker copy turns
-(`knowledge_source_worker_turn_concurrency`). Measured against a local ClickHouse with
+so a pass holds one list per turn in flight: up to
+`knowledge_source_sync_concurrency` namespace source turns at once (4 by default) and the
+mirrored sources' worker copy turns (`knowledge_source_worker_turn_concurrency`). Measured against a local ClickHouse with
 `PYTHONPATH=$PWD .venv/bin/python bench/keep_out_memory.py --entries <n>`, one process a
 size, with entries of about 40 hashes each (the address read is for an address no entry
 erased):

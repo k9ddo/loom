@@ -36,6 +36,7 @@ from server.live.app import broker
 from server.live.app.broker import LiveLegState
 from server.observability import degradations
 from server.operations.base import Role
+from server.settings import settings
 
 ORG = "acme"
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -471,6 +472,15 @@ async def test_the_answer_is_an_envelope_with_no_unread_count(world: World) -> N
     out = await _list()
     assert isinstance(out, Envelope) and out.namespaces_unread_count is None
     assert out.coverage is None and out.cut is None
+
+
+@pytest.mark.parametrize("rows", ["synced", "live"])
+async def test_each_page_names_the_sync_turns_a_pod_runs_at_once(
+    world: World, monkeypatch: pytest.MonkeyPatch, rows: str
+) -> None:
+    # The value in force on the answering replica, a runtime override included.
+    monkeypatch.setattr(settings, "knowledge_source_sync_concurrency", 8)
+    assert (await _list(rows=rows)).sync_concurrency == 8
 
 
 async def test_only_an_org_wide_admin_lists_the_org(world: World) -> None:

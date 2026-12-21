@@ -422,9 +422,10 @@ def test_an_item_written_after_a_failure_charges_it_without_a_check(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked = _down(monkeypatch, "upstream")
+    # The failing file is the newer, handled first.
     world.files = [
-        _file("bad1", DOCS, "2026-01-01T00:00:00.000Z"),
-        _file("doc2", DOCS, "2026-01-02T00:00:00.000Z"),
+        _file("bad1", DOCS, "2026-01-02T00:00:00.000Z"),
+        _file("doc2", DOCS, "2026-01-01T00:00:00.000Z"),
     ]
     world.file_answers["bad1"] = httpx.Response(503)
     asyncio.run(source_sync.run_sync())
@@ -439,7 +440,8 @@ def test_failures_in_a_row_stop_the_turn_before_it_fetches_more(
 ) -> None:
     _down(monkeypatch)
     ids = [f"bad{i}" for i in range(failures.STREAK + 1)]
-    world.files = [_file(i, DOCS, f"2026-01-0{n + 1}T00:00:00.000Z") for n, i in enumerate(ids)]
+    # Newest first: the files in the order of `ids`.
+    world.files = [_file(i, DOCS, f"2026-01-0{9 - n}T00:00:00.000Z") for n, i in enumerate(ids)]
     for i in ids:
         world.file_answers[i] = httpx.Response(503)
     asyncio.run(source_sync.run_sync())

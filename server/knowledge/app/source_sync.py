@@ -9,17 +9,24 @@ a mirrored folder source and an owner's worker copy have their own turn module
 state keeps.
 
 A pass reads the active sources and drops those whose namespace is inactive. The
-mirrored sources go first, starting work during the first quarter of the pass under
-their own document bound (`_sync_mirrored`), up to
+retirements of removed sources and the mirrored sources are deployment-wide: they run on
+the workers pod that holds the deployment's lease, and in every process where the sync is
+not sharded (`leader.runs_shards`). The mirrored sources go first, starting work during
+the first quarter of the pass under their own document bound (`_sync_mirrored`), up to
 `knowledge_source_worker_turn_concurrency` worker copy turns at once and each native one
-alone; the namespace sources then have the rest of the pass. Among the namespace sources,
-those a namespace's admin asked to sync (`sync_now`) go first, the rest from where the
-previous pass stopped. Each source's turn holds the source's own lease, so two copies of
-the worker never sync it at once.
+alone; the namespace sources then have the rest of the pass. Each workers pod (the leader
+alone without Postgres) runs up to `knowledge_source_sync_concurrency` namespace source
+turns at once: those a namespace's admin asked to sync (`sync_now`) first, then the
+sources it ranks highest (`_rank`), from where its previous pass stopped. Each turn takes
+its source's lease without waiting, so no source runs two turns at once, and on a workers
+pod a source turned within half the sync interval is left to the pod that turned it
+(`NotDue`).
 
 A turn lists the source's files: every file on its first turn, when asked (`full`) and
 once `knowledge_source_sync_full_interval_seconds` have passed since the last full
-listing; otherwise those changed after the stored stamp. A file whose stored copy has
+listing; otherwise those changed after the stored stamp. The files are handled newest
+first, so a turn cut at its document bound leaves the oldest for the next, which lists
+again: an edit moves its file to the front. A file whose stored copy has
 the listed revision, and whose chunks are those of its version or of its revision, is
 skipped without a fetch, unless a full listing finds a native document whose stored text
 still holds its pictures' bytes and that the sync state has not recorded as checked at
@@ -88,9 +95,10 @@ given up on at once). Each decision's writes run whole with their audit row, and
 stops writing before the next one once the pass is stopped or the source's lease is
 lost.
 
-`knowledge_source_sync_documents_per_pass` bounds the files fetched, documents
-retired and documents mined for namespace sources in one pass. Mirrored sources
-have the separate `knowledge_source_mirror_documents_per_pass` bound.
+`knowledge_source_sync_documents_per_turn` bounds the files one turn of a namespace
+source fetches and the documents it retires; every turn has its own. The pass's
+retirement of removed sources and its mining share one more of the same size. Mirrored
+sources have the separate `knowledge_source_mirror_documents_per_pass` bound.
 
 A sync request for a namespace source also leaves a marker
 (`store.source_requests`), from which the `knowledge_source_requests` worker starts
@@ -135,7 +143,7 @@ from uuid import UUID
 
 from server.clients import gdrive, upstream_draw
 from server.clients._checked_access import CheckedAccess, Credential
-from server.code.app.index import repo_registry
+from server.code.app.index import repo_registry, shards
 from server.code.app.index.pass_budget import PassBudget, rotate_to
 from server.code.domain.index.repos import require_registry_read
 from server.core import leases, org_quota, org_registry, source_context, upstream_budget
@@ -239,7 +247,7 @@ from server.llm import customer
 from server.memory.domain.provenance import pipeline_actor
 from server.observability import audit, cost_accumulator
 from server.settings import settings
-from server.workers import pass_context
+from server.workers import leader, pass_context
 from server.workers.holds import Held, hold_seconds
 from server.workers.status import set_worker_identity
 
@@ -279,13 +287,13 @@ _MIN_MINE_S = 60.0  # not a setting: a small document's read and support check
 # finish in any pass: the sync before the leg rarely takes more than a quarter of the
 # read time.
 _FULL_READ_SHARE = 0.75  # not a setting: a bound on how much of a pass one document may need
-# not a setting: the Slack token lanes of one pass in flight at once (`_slack_block`).
-SLACK_TOKEN_LANES = 16
-# How long a lane turn waits for the namespace's sources lease, at its start and its
-# state write: up to 16 lanes of one namespace start together, and their turns' budgets
-# all end at the pass's start window, so their state writes queue together.
-# not a setting: sized to SLACK_TOKEN_LANES turns queueing on one lease
-SLACK_LANE_LEASE_WAIT_S = 30.0
+# Seconds a concurrent turn's start and its state write wait for the namespace's sources
+# lease: up to knowledge_source_sync_concurrency turns of one namespace start together,
+# and their state writes queue on it.
+TURN_STATE_LEASE_WAIT_S = 30.0  # not a setting: sized to the turns queueing on one lease
+# On a workers pod, a source turned less than this share of the sync interval ago is
+# skipped: another pod (or a leader of the previous build) ran it.
+_DUE_SHARE = 0.5  # not a setting: the pods' passes interleave within one interval
 # Uploaded files the extractor reads from their bytes, by the store's type.
 _FORMAT_OF_MIME = {
     GDRIVE_MIME_TYPES["pdf"]: "pdf",
@@ -309,6 +317,10 @@ _HELD: Held[tuple[str, str]] = Held()
 
 class SourceGone(Exception):
     """The source was removed or replaced during its turn: the turn stops."""
+
+
+class NotDue(Exception):
+    """The source's last turn is younger than half the sync interval: no turn starts."""
 
 
 class NoPromptTurn(Exception):
@@ -517,6 +529,8 @@ class TurnResult:
     dependency_hold: dict[str, Any] | None = None
     # The files a retry request's class grant gave one more try (`start_waits`).
     requeued: int = 0
+    # When the turn started, ISO UTC: a first full listing's start (`changes_from`).
+    started_at: str = ""
 
     def fail(self, status: str, error: str) -> None:
         """The turn ends `status` with `error`, as a pair: the first plain failure
@@ -663,9 +677,10 @@ class PassResult:
 
 @dataclass
 class Pass:
-    """What every turn of one pass shares: the time and document budget, per
-    uploaded format whether an extractor serves it (None: its service could not be
-    read this pass), and the source workers that gave a watch call no answer."""
+    """What every turn of one pass shares: the time budget, per uploaded format whether an
+    extractor serves it (None: its service could not be read this pass), and the source
+    workers that gave a watch call no answer. `left` is a turn's own document budget
+    (`_turn_pass`), or the pass's for its retirements and mining."""
 
     budget: PassBudget
     left: int
@@ -712,9 +727,13 @@ async def run_sync(
     for each (`source_ops.request_full_sync`), as `sync_now(full=true)` does. While an
     embedder, extractor or store outage holds this process (`dependency_holds`), no turn,
     mirrored leg or mining starts (`_held`); a source whose upstream its last turn held
-    waits out the hold unless a sync was asked for since (`_upstream_held`)."""
+    waits out the hold unless a sync was asked for since (`_upstream_held`). The mining
+    leg reads only the sources whose turn ran on this process."""
     result = PassResult()
-    run = Pass(budget=_budget(), left=int(settings.knowledge_source_sync_documents_per_pass))
+    run = Pass(budget=_budget(), left=int(settings.knowledge_source_sync_documents_per_turn))
+    # Retirements and the mirrored leg are deployment-wide: one pod runs them, the one that
+    # holds the deployment lease, and every process where the sync is not sharded.
+    whole = not leader.runs_shards() or leader.leads_deployment()
     found = await store.all_active_sources()
     # A source of an org that is not active on this cell waits; a shut cell gate takes
     # none. Retirements below delete, and run either way.
@@ -724,15 +743,17 @@ async def run_sync(
         found = [s for s in found if (s.org, s.namespace) == (org, namespace)]
     if only:
         found = [s for s in found if s.name == only]
-    # An admin's delete request goes first, before the backlog of changed files and
-    # before anything that reads the code registry.
-    await _retire_removed_sources(run, result, org=org, namespace=namespace, only=only)
+    if whole:
+        # An admin's delete request goes first, before the backlog of changed files and
+        # before anything that reads the code registry.
+        await _retire_removed_sources(run, result, org=org, namespace=namespace, only=only)
     if found:
-        # The repository tags come from the registry: refresh it once per pass, and
-        # stop the pass (RegistryUnread) while it has never been read.
+        # The repository tags come from the registry: refresh it once per pass (cached per
+        # code_repos_refresh_seconds, on every pod whose turns read it), and stop the pass
+        # (RegistryUnread) while it has never been read.
         await repo_registry.refresh_db_repos()
         require_registry_read()
-    usable = await _usable(found)
+    usable = [s for s in await _usable(found) if whole or not _mirrored(s)]
     # The orgs the pass serves: the sync and mining notes count against them.
     orgs = {s.org for s in usable}
     if full:
@@ -754,10 +775,10 @@ async def run_sync(
         (s for s in usable if _requested(states, s)),
         key=lambda s: _requested(states, s),
     )
-    rest = [s for s in usable if not _requested(states, s)]
+    rest = sorted((s for s in usable if not _requested(states, s)), key=_rank, reverse=True)
     order = asked + rotate_to(rest, pass_context.resume_cursor(), key=_cursor_of)
     result.sources = len(order) + len(mirrored)
-    await _sync_order(order, len(asked), rest, run, result)
+    turned = await _sync_order(order, rest, run, result)
     orgs -= result.refused_orgs - set(result.turns.ran)  # see `PassResult.refused_orgs`
     # Nothing a tenant does fails a retirement (it deletes Loom's own copies, with no
     # credential), so it is judged against the orgs it retired for alone.
@@ -765,7 +786,8 @@ async def run_sync(
     result.turns.note("sync", orgs)
     if (hold := dependency_holds.held_shared()) is not None:
         return _held(result, hold)
-    await _extract_pending(order, run, result)
+    # Only what this process turned: another pod mines the sources it turned.
+    await _extract_pending(turned, run, result)
     result.mining.note("mining", orgs, unit="documents", least=_LEAST_TRIES)
     # A source an upstream hold kept out turns again at the next pass, not the idle one.
     if not order and not mirrored and not result.retired and not held_back:
@@ -799,112 +821,57 @@ def _upstream_held(states: dict[str, dict[str, str]], src: KnowledgeSource, now:
 
 
 async def _sync_order(
-    order: list[KnowledgeSource],
-    asked: int,
-    rest: list[KnowledgeSource],
-    run: Pass,
-    result: PassResult,
-) -> None:
-    """Each namespace source's turn in `order`, its first `asked` requested, one at a
-    time, except that each run of consecutive Slack sources of the rest turns in token
-    lanes (`_slack_block`). Once a bound is reached nothing more starts, and the cursor
-    names the first source of `order` that did not start, so every source turns once
-    per sweep of the rotation. Once a turn set a shared dependency's hold, nothing more
-    starts either, and the cursor names the next source."""
-    i = 0
-    while i < len(order):
-        src = order[i]
-        if dependency_holds.held_shared() is not None:
-            pass_context.set_cursor(_cursor_of(src))
-            return
-        if bound := run.cut_by():
-            pass_context.set_cursor(_cursor_of(src))
-            result.cut_on(bound)
-            return
-        if i >= asked and src.kind == "slack":
-            end = _slack_run_end(order, i)
-            if await _slack_block(order[i:end], _after(order, end, rest), run, result):
+    order: list[KnowledgeSource], rest: list[KnowledgeSource], run: Pass, result: PassResult
+) -> list[KnowledgeSource]:
+    """Each source's turn in `order`, up to knowledge_source_sync_concurrency at once, each
+    with its own document budget (`_turn_pass`). Once the pass's time is spent nothing more
+    starts, and the cursor names the first source that did not start, so every source
+    turns once per sweep of the rotation. Once a turn set a shared dependency's hold,
+    nothing more starts either, and the cursor names the next source. The sources whose
+    turn ran to an end on this process, for the mining leg."""
+    turned: list[KnowledgeSource] = []
+
+    async def one(src: KnowledgeSource) -> None:
+        turn = await _sync_one(src, _turn_pass(run), result, lease_wait_s=TURN_STATE_LEASE_WAIT_S)
+        if turn is not None:
+            turned.append(src)
+
+    async def starts(turns: InFlight) -> None:
+        for i, src in enumerate(order):
+            await turns.room()
+            if turns.error is not None or dependency_holds.held_shared() is not None:
+                pass_context.set_cursor(_cursor_of(src))
                 return
-            i = end
-            continue
-        # A pass cancelled inside this source resumes at the next one.
-        pass_context.set_cursor(_cursor_of(_after(order, i + 1, rest)))
-        turn = await _sync_one(src, run, result)
-        if turn is not None and turn.cut and not turn.documents_seen and i > asked:
-            # Out of time before any file, on what earlier sources left: the next pass
-            # starts here. The first of the rest moves on instead, so one slow source never
-            # holds the others back; a requested source goes first anyway.
-            pass_context.set_cursor(_cursor_of(src))
-            return
-        i += 1
+            if run.budget.exhausted():  # which checks for a stop
+                pass_context.set_cursor(_cursor_of(src))
+                result.cut_on(CUT_TIME)
+                return
+            # A source in flight counts as started: a pass cancelled inside it resumes at
+            # the next one.
+            pass_context.set_cursor(_cursor_of(_after(order, i + 1, rest)))
+            turns.start(one(src))
+
+    await InFlight(int(settings.knowledge_source_sync_concurrency)).run(starts)
+    return turned
+
+
+def _turn_pass(run: Pass) -> Pass:
+    """A turn's own document budget over the pass's shared time budget, formats,
+    pass id and unwatched workers: `replace` is shallow, so those are the same objects,
+    and a number on `Pass` is the turn's own."""
+    return dataclasses.replace(run, left=int(settings.knowledge_source_sync_documents_per_turn))
+
+
+def _rank(src: KnowledgeSource) -> bytes:
+    """The source's rendezvous rank on this pod (`shards.rank` of this pod's member name and
+    the source id). Each pod starts the sources it ranks highest first, so pods rarely
+    reach for the same source's lease."""
+    return shards.rank(shards.host(), src.source_id)
 
 
 def _after(order: list[KnowledgeSource], i: int, rest: list[KnowledgeSource]) -> KnowledgeSource:
     """The source the pass resumes at once every source of `order` before `i` started."""
     return order[i] if i < len(order) else (rest or order)[0]
-
-
-def _slack_run_end(order: list[KnowledgeSource], i: int) -> int:
-    """The first index after `i` whose source is not a Slack source."""
-    end = i + 1
-    while end < len(order) and order[end].kind == "slack":
-        end += 1
-    return end
-
-
-async def _slack_block(
-    block: list[KnowledgeSource], after: KnowledgeSource, run: Pass, result: PassResult
-) -> bool:
-    """Turn a run of Slack sources in lanes, one per token, at most `SLACK_TOKEN_LANES`
-    at once: a lane turns its token's sources one after another (they share its pacing
-    and its Retry-After), lanes of other tokens side by side. Every lane finished before
-    it returns, so no other kind's turn runs beside one. True when a bound stopped the
-    pass, or a shared dependency's hold stopped it, before a source of the block started;
-    the cursor then names the first of them."""
-    from server.knowledge.app.source_sync_slack import lane_of
-
-    lanes: dict[str, list[KnowledgeSource]] = {}
-    for src in block:
-        lanes.setdefault(lane_of(src), []).append(src)
-    started: set[str] = set()
-
-    def mark() -> None:
-        # A source in flight counts as started, as the sequential loop sets the cursor
-        # past a source before its turn.
-        first = next((s for s in block if _cursor_of(s) not in started), after)
-        pass_context.set_cursor(_cursor_of(first))
-
-    async def starts(turns: InFlight) -> None:
-        for lane in lanes.values():
-            await turns.room()
-            if turns.error is not None or run.cut_by() or dependency_holds.held_shared():
-                return
-            turns.start(_slack_lane(lane, run, result, started, mark))
-
-    mark()
-    await InFlight(SLACK_TOKEN_LANES).run(starts)
-    if all(_cursor_of(s) in started for s in block):
-        return False
-    if bound := run.cut_by():
-        result.cut_on(bound)
-        return True
-    return dependency_holds.held_shared() is not None
-
-
-async def _slack_lane(
-    lane: list[KnowledgeSource],
-    run: Pass,
-    result: PassResult,
-    started: set[str],
-    mark: Callable[[], None],
-) -> None:
-    """One token's Slack turns, one after another, until a bound is reached."""
-    for src in lane:
-        if run.cut_by() or dependency_holds.held_shared() is not None:
-            return
-        started.add(_cursor_of(src))
-        mark()
-        await _sync_one(src, run, result, lease_wait_s=SLACK_LANE_LEASE_WAIT_S)
 
 
 async def _sync_mirrored(
@@ -1070,7 +1037,7 @@ class _TurnOutcome:
 @contextlib.contextmanager
 def _turn_row(src: KnowledgeSource, worker: str) -> Iterator[_TurnOutcome]:
     """The sync turn's source turn and its one ledger row, written at its end whatever it
-    spent, with the turn's own spend alone (a Slack lane's turn runs beside others) under
+    spent, with the turn's own spend alone (a concurrent turn runs beside others) under
     its source and turn id, and with how it ended: the caller sets the outcome it yields
     from the turn's result, and a raise sets the exception's name. Entered once
     `_turn_start` read the registration, for a pass's turn and a prompt turn alike, so
@@ -1133,9 +1100,11 @@ async def _turn_start(
     order the turns: another copy's turn, a request or an update may have written
     since, and a turn run on the older copy would write its waits and bookkeeping
     back over them. SourceGone when the source was removed or replaced since the pass
-    read it; OverloadedError when the sources lease stays busy past its wait. A pass's
-    turn of a source the request worker serves clears the source's pending marker: the
-    turn serves the request, which then starts no second one."""
+    read it; NotDue when a namespace source was turned within half the interval
+    (`_turned_lately`, judged on this fresh read); OverloadedError when the sources lease
+    stays busy past its wait. A pass's turn of a source the request worker serves clears
+    the source's pending marker: the turn serves the request, which then starts no second
+    one."""
     async with source_ops.sources_lease(src.org, src.namespace, wait_s=wait_s):
         with sequential_reads():
             if prompt:
@@ -1146,10 +1115,27 @@ async def _turn_start(
             states = await store.read_states(
                 src.org, src.namespace, {src.name: fresh.source_id}, maps=True
             )
+            detail = json_object((states.get(src.name) or {}).get("detail", ""))
+            if not _mirrored(fresh) and _turned_lately(detail):
+                raise NotDue(_cursor_of(src))
             marked = served(fresh) and await request_markers.read(src.org, src.namespace, src.name)
             if marked and not await source_ops.erasure_open(src.org, src.namespace):
                 await request_markers.write(src.org, src.namespace, src.name, pending=False)
     return fresh, states.get(src.name) or {}
+
+
+def _turned_lately(detail: Mapping[str, Any]) -> bool:
+    """Whether a pass's turn leaves the source to the pod that turned it: on a workers pod
+    that runs sync turns (`leader.runs_shards`), the source's last turn ended within half
+    the sync interval, no sync was asked for and its last turn was not held by a
+    dependency (a held source turns once its hold ends). Elsewhere one process syncs,
+    whose passes reach a source an interval apart, and `loom knowledge sync` turns it
+    whatever its last turn. A last turn whose time cannot be read is not recent."""
+    if not leader.runs_shards() or detail.get("requested_at") or "dependency_hold" in detail:
+        return False
+    at = parse_iso_aware(detail.get("last_synced_at"))  # every build's turn writes it
+    within_s = _DUE_SHARE * float(settings.knowledge_source_sync_interval_seconds)
+    return at is not None and (datetime.now(UTC) - at).total_seconds() < within_s
 
 
 async def _prompt_start(src: KnowledgeSource) -> tuple[KnowledgeSource, dict[str, str]]:
@@ -1202,6 +1188,7 @@ async def _sync_turn(
             # A start that fails (a busy sources lease) ends the turn here: no turn
             # runs on the pass's older copy, and nothing is written.
             src, state = await _turn_start(src, prompt=prompt, wait_s=lease_wait_s)
+            started_at = _now_iso()
             with _turn_row(src, worker) as outcome:
                 # Every upstream call of the turn draws from the source's budget, waiting
                 # out a refusal until the pass's end: a turn runs past the pass's start
@@ -1216,6 +1203,7 @@ async def _sync_turn(
                         )
                         return None
                     await resolve_uncharged(src, json_object(state.get("detail", "")), turn)
+                turn.started_at = started_at
                 _budget_ending(src, turn, draws)
                 await _end_turn(src, state, gate, turn, wait_s=lease_wait_s)
                 if _mirrored(src) and turn.mirror:
@@ -1229,6 +1217,9 @@ async def _sync_turn(
         return None
     except SourceGone:
         log.info("knowledge_source_sync: %s was removed before its turn", _cursor_of(src))
+        return None
+    except NotDue:
+        log.debug("knowledge_source_sync: %s was turned within the interval", _cursor_of(src))
         return None
     except NoPromptTurn:
         raise  # the request worker's to read: its marker waits, or is no longer pending
@@ -1646,10 +1637,10 @@ async def open_listing(
     fields: str = gdrive.LISTED,
     check_items: bool = True,
 ) -> tuple[Credential, gdrive_items.Listing, list[dict[str, Any]]] | None:
-    """A folder turn's token, listing and listed files with valid ids, after checking
-    (with `check_items`) that the account still sees every item; None when the turn
-    must write nothing (a credential that does not open, a failed listing, the pass
-    running out), with the reason on `turn`."""
+    """A folder turn's token, listing and listed files with valid ids, newest first
+    (`newest_first`), after checking (with `check_items`) that the account still sees every
+    item; None when the turn must write nothing (a credential that does not open, a failed
+    listing, the pass running out), with the reason on `turn`."""
     try:
         credential = await source_ops.credential_for(
             src,
@@ -1684,7 +1675,14 @@ async def open_listing(
         return None
     files = [f for f in listing.files if gdrive.valid_file_id(str(f.get("id") or ""))]
     turn.documents_seen = len(files)
-    return token, listing, files
+    return token, listing, newest_first(files)
+
+
+def newest_first[T: Mapping[str, Any]](items: Iterable[T]) -> list[T]:
+    """Listed items by `modifiedTime`, newest first, ties in listing order. A turn cut at
+    its document bound has written the newest, and its next turn, which lists again,
+    starts at the newest it did not write: an item edited meanwhile moves to the front."""
+    return sorted(items, key=lambda f: str(f.get("modifiedTime") or ""), reverse=True)
 
 
 def vendor_failure(turn: TurnResult, e: gdrive.VendorError) -> None:
@@ -3212,6 +3210,10 @@ def _record_turn(detail: dict[str, Any], turn: TurnResult, now: str) -> None:
         # When every copy was last confirmed current, for a kind without a finer clock; a
         # turn that fails or stops short keeps the last one.
         detail["last_complete_at"] = now
+    if turn.full and turn.started_at and "changes_from" not in detail:
+        detail["changes_from"] = turn.started_at  # set once: the first full listing's start
+    if turn.full and turn.complete and "first_full_at" not in detail:
+        detail["first_full_at"] = now  # set once: the first full listing that completed
     if turn.dependency_hold is not None:
         detail["dependency_hold"] = turn.dependency_hold
     else:
@@ -3938,6 +3940,7 @@ __all__ = [
     "hold_for_checks",
     "index_with_room",
     "mirror_state",
+    "newest_first",
     "open_listing",
     "ours",
     "require_current",

@@ -205,6 +205,9 @@ export interface OrgSourcePage {
   next: { op: string; arguments: Record<string, unknown> } | null;
   /** `<op>: <effect> (<reason>)` notes of what the answer left unread. */
   degraded?: string[];
+  /** Sync turns run at once on each pod that runs sync turns; null or absent when the
+   *  server does not report it. */
+  sync_concurrency?: number | null;
 }
 
 /** A page of the org's document sources (`rows: "synced"`) or live registrations

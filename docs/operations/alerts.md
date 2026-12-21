@@ -289,16 +289,18 @@ Causes and remedies:
   window; a source with many busy channels needs more turns for one walk. Raise
   `knowledge_source_sync_max_pass_seconds`, or lower
   `knowledge_source_sync_full_interval_seconds` so each walk starts sooner (every source
-  then lists in full more often). A spent `knowledge_source_sync_documents_per_pass`
-  holds writes back too.
-- **More Slack sources than one pass turns.** One Slack app token's sources turn one
-  after another, and up to 16 tokens turn side by side: about 5 typical sources per token
-  and 80 in all at the defaults. Past that, each pass starts the sources it has time for
-  and the next pass resumes at the first that did not start, so `last_synced_at` of the
-  Slack sources falls further behind than one pass plus the sync interval. Split a
-  token's sources over more Slack apps (each app is its own lane and its own Slack
-  limits), or raise `knowledge_source_sync_max_pass_seconds`: each 600 s more turns about
-  5 more sources per token.
+  then lists in full more often). A spent `knowledge_source_sync_documents_per_turn`
+  holds a turn's writes back too.
+- **More sources than the passes turn.** Each workers pod runs up to
+  `knowledge_source_sync_concurrency` sync turns at once (4 by default), Slack and every
+  other kind alike: about 20 typical Slack sources a pass on each pod at the defaults.
+  Past that, each pass starts the sources it has time for and the next pass resumes at
+  the first that did not start, so `last_synced_at` of the Slack sources falls further
+  behind than one pass plus the sync interval. Raise `knowledge_source_sync_concurrency`,
+  add a workers pod, or raise `knowledge_source_sync_max_pass_seconds`: each 600 s more
+  turns about 5 more sources per turn at once. When one token's turns end
+  `rate_limited`, split its sources over more Slack apps, each with its own Slack
+  limits.
 - **A walk that grows with the source's age.** The walk lists every message since each
   channel was added, so an old, busy source's walk needs more turns each month
   ([sizing](../guides/slack-channels.md#sizing)).

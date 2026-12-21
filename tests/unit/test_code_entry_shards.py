@@ -201,10 +201,11 @@ async def test_an_operator_tier_run_in_a_workers_pod_runs_every_entry(
     assert rows.sent == []
 
 
-def test_the_code_workers_that_read_an_entrys_mirror_are_sharded() -> None:
+def test_the_code_workers_that_read_an_entrys_mirror_and_the_source_sync_are_sharded() -> None:
     from server.workers.registry import _WORKERS
 
     assert {w.name for w in _WORKERS if w.sharded} == {
+        "knowledge_source_sync",
         "code_ingest",
         "code_scip_delta",
         "code_scip_ts_delta",
@@ -217,6 +218,7 @@ def test_the_code_workers_that_read_an_entrys_mirror_are_sharded() -> None:
         "code_pr_history",
         "code_backport_gaps",
         "code_coverage_notify",
+        "ontology_code_refs",
     }
 
 

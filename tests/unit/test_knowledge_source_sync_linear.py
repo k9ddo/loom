@@ -164,7 +164,10 @@ def test_a_turn_writes_every_project_s_documents_across_pages(
     assert [r["variables"].get("after") for r in listings] == [None, "2", None]
     # The key goes as it is, never as a bearer token.
     assert set(tracker.headers) == {KEY}
-    inp, actor = world.upserts[0]
+    # Newest first: the oldest document is written last.
+    written = [inp.metadata["ingested_from"] for inp, _ in world.upserts]
+    assert written == [_doc_id(n) for n in (4, 3, 2, 1)]
+    inp, actor = world.upserts[-1]
     assert actor == SYNC_WORKER_ACTOR and inp.source_class == "imported"
     assert inp.source_uri == "https://tracker.example.com/acme/document/design-1-1"
     assert inp.title == "Design 1" and inp.description == "We keep the hash join."
@@ -289,9 +292,10 @@ def test_a_rate_limit_in_any_shape_ends_the_turn(
 
 def test_a_rate_limit_on_a_fetch_stops_the_turn(world: _World, tracker: _Tracker) -> None:
     tracker.projects[PROJECT] = [_node(n, f"2026-01-0{n}T00:00:00.000Z") for n in (1, 2)]
-    tracker.answers[_doc_id(1)] = _graphql_error(400, "RATELIMITED")
+    # The newer document is fetched first.
+    tracker.answers[_doc_id(2)] = _graphql_error(400, "RATELIMITED")
     result = _sync()
-    assert result.changed == 0 and tracker.fetches(_doc_id(2)) == 0
+    assert result.changed == 0 and tracker.fetches(_doc_id(1)) == 0
     assert _detail(world)["status"] == "rate_limited"
     assert world.states["decks"]["state_value"] == ""
 
@@ -395,7 +399,7 @@ def test_a_document_another_writer_holds_is_not_fetched(world: _World, tracker: 
 def test_the_document_bound_cuts_the_turn(
     world: _World, tracker: _Tracker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_pass", 2)
+    monkeypatch.setattr(settings, "knowledge_source_sync_documents_per_turn", 2)
     tracker.projects[PROJECT] = [_node(n, f"2026-01-0{n}T00:00:00.000Z") for n in (1, 2, 3)]
     first = _sync()
     assert first.changed == 2 and first.cut
@@ -522,7 +526,8 @@ def test_a_refused_fetch_is_given_up_at_once_and_an_internal_error_waits(
     detail = _detail(world)
     assert detail["unconverted_reasons"] == {"graphql_forbidden": 2}
     assert detail["status"] == "failed"
-    assert detail["error"] == f"document {_doc_id(2)}: graphql_internal_error"
+    # Newest first: the turn's first plain failure is the newer internal error.
+    assert detail["error"] == f"document {_doc_id(3)}: graphql_internal_error"
     tracker.requests.clear()
     _sync()
     assert tracker.fetches(_doc_id(1)) == 0 and tracker.fetches(_doc_id(4)) == 0

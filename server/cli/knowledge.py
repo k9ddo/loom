@@ -42,10 +42,10 @@ def register_knowledge_cli(sub: Any) -> None:
         "each source's changed files (every file with --full), write the changed ones as "
         "documents and retire those a full listing no longer has, then mine each document "
         "written since it was last mined for decisions (model calls, within "
-        "LOOM_KNOWLEDGE_SOURCE_SYNC_CAP_SHARE of the namespace's cost cap), bounded like a "
-        "worker pass by LOOM_KNOWLEDGE_SOURCE_SYNC_DOCUMENTS_PER_PASS; run it again to go "
-        "on. Leaves a manual knowledge_source_sync row in loom.worker_status. Exits 1 when a "
-        "source's turn or a document's extraction failed.",
+        "LOOM_KNOWLEDGE_SOURCE_SYNC_CAP_SHARE of the namespace's cost cap), each source's turn "
+        "bounded like a worker pass's by LOOM_KNOWLEDGE_SOURCE_SYNC_DOCUMENTS_PER_TURN; run it "
+        "again to go on. Leaves a manual knowledge_source_sync row in loom.worker_status. Exits "
+        "1 when a source's turn or a document's extraction failed.",
     )
     p_sync.add_argument("--org", required=True, help="The org of the namespace the sources live in")
     p_sync.add_argument("--namespace", required=True, help="The namespace the sources live in")
@@ -107,7 +107,7 @@ def _cmd_sync(args: argparse.Namespace) -> int:
             f"{result.changed} written, {result.removed + result.retired} retired, "
             f"{result.unconverted} unconverted, {result.skipped} skipped, {held}"
             f"{result.extracted} mined for decisions"
-            + (f"; stopped at the per-pass {limit} limit, run again to go on" if result.cut else "")
+            + (f"; stopped at the {limit} limit, run again to go on" if result.cut else "")
         )
         if held:
             # The source list names each held file with the hash results are recorded under.

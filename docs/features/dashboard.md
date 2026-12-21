@@ -2926,7 +2926,9 @@ good**. It holds two tables. **Synced sources** lists each document source with 
 namespace, kind, state, last sync, bound (the age its copies may reach before it reads as
 behind) and, in a namespace you administer, upstream rate, with the last error under the
 state. **Live sources** lists live sources with their engine, breaker and outcomes of the
-last 24 hours, the three largest first.
+last 24 hours, the three largest first. For an org or platform admin a line above the
+synced table says how many sync turns each pod that runs them runs at once
+(`knowledge_source_sync_concurrency`), read again with the rows.
 
 An org or platform admin reads the org's sources a page at a time with **Previous** and
 **Next**, and the live table lists each live source that ran in the last 24 hours or
