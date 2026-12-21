@@ -784,14 +784,16 @@ Upgrading to the first release after 1.4 does not roll: it is
    When a delete or update reached one table alone or still runs on the new layout, or a
    listing may be cut, the rollback's first check refuses (exit 3), on a `--since` resume
    too, and a later one stops it (exit 6). After a stop past its exchange keep the rollback
-   copy, which alone holds the rows written since the swap. Its `next:` line names the
-   `ALTER TABLE` statements to run (once it has exchanged, a delete on the live table again
-   too, for the rows a copy back wrote after it), the wait for the new layout's mutations,
-   and the command to run then. A statement on the old layout's copy is accepted while its
-   merges are stopped and runs once the rollback starts them; a rollback that could not
-   start them exits 7 and names the `SYSTEM START MERGES` to run before its `--since`, as a
-   later stop's `next:` line does first. A delete run again removes every row its condition
-   matches then, so run it before the application writes to that scope again.
+   copy, which alone holds the rows written since the swap. For a delete or update its
+   `next:` line names the `ALTER TABLE` statements to run (once it has exchanged, a delete
+   on the live table again too, for the rows a copy back wrote after it), the wait for the
+   new layout's mutations, and the command to run then; for a cut listing, the check by
+   hand above and the command with `--history-checked`. A statement on the old layout's
+   copy is accepted while its merges are stopped and runs once the rollback starts them;
+   a rollback that could not start them exits 7 and names the `SYSTEM START MERGES` to
+   run before its `--since`, as a later stop's `next:` line does first. A delete run again
+   removes every row its condition matches then, so run it before the application writes to
+   that scope again.
 
    A rebuild stops after the swap (exit 6) when its old table took a delete after the
    run's last check that the live table did not, or when the live table took one from the
