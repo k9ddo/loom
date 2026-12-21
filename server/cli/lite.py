@@ -657,26 +657,22 @@ def _file_values(env_file: str | None) -> dict[str, str | None]:
     return dotenv_values(env_file) if env_file and os.path.isfile(env_file) else {}
 
 
-def _local_chosen(settings: Any, env_file: str | None) -> bool:
+def _local_chosen(settings: Any) -> bool:
     """Whether Lite's settings run the local provider with the preset's lines, edits made
-    since included: every preset key set, whatever its value, in Lite's environment, in
-    `env_file`, Lite's settings file, or in the YAML file LOOM_SETTINGS_FILE names. The
-    preset written into the file sets them all, and so does the environment once the
-    lines are set where the LOOM_ENV_FILE refusal puts them when that is empty and Lite
-    reads no file. A bare LOOM_LLM_PROVIDER=local, in any of them, runs without the
+    since included: every preset key set, whatever its value, in Lite's environment, the
+    dotenv file it reads or the YAML file LOOM_SETTINGS_FILE names, as the settings' load
+    recorded them. A bare LOOM_LLM_PROVIDER=local, in any of them, runs without the
     preset's other lines."""
     if settings.llm_provider != "local":
         return False
-    keys = local_llm_preset.lite_preset()
-    # The settings read a key in any letter case, the later spelling winning, and the
-    # environment's over the file's.
-    read = {key.upper(): value for key, value in _file_values(env_file).items()}
-    read |= {key: found[1] for key in keys if (found := _environ(key))}
-    # The YAML file's keys as the settings loaded them, below the other two.
-    in_yaml = {f"LOOM_{name.upper()}" for name in settings.loaded_from("settings_file")}
+    supplied = frozenset().union(
+        *(settings.loaded_from(source) for source in ("env", "env_file", "settings_file"))
+    )
     # A key present, whatever its value: the user's edits to the lines count as theirs.
     # The provider those keys set is the one the settings resolved to `local` above.
-    return all(read.get(key) is not None or key in in_yaml for key in keys)
+    return all(
+        key.removeprefix("LOOM_").lower() in supplied for key in local_llm_preset.lite_preset()
+    )
 
 
 def _environ(key: str) -> tuple[str, str] | None:
@@ -697,10 +693,9 @@ def _reads_as_preset(key: str, value: str) -> bool:
     count as the server resolves the pair: an empty provider is another LLM, while an
     empty model or `Local` is the preset's own. Any other key is validated as its settings
     field is, so `False` or `0` reads as false and `1800.0` as 1800."""
-    from pydantic import TypeAdapter
-
     from server.core.llm_provider import resolve_llm_provider
     from server.settings import Settings
+    from server.settings._live import coerce
 
     values = local_llm_preset.lite_preset()
 
@@ -710,10 +705,9 @@ def _reads_as_preset(key: str, value: str) -> bool:
 
     if key in ("LOOM_LLM_PROVIDER", "LOOM_LLM_MODEL"):
         return runs({**values, key: value}) == runs(values)
-    field = Settings.model_fields[key.removeprefix("LOOM_").lower()]
-    parse = TypeAdapter(field.rebuild_annotation()).validate_python
+    name = key.removeprefix("LOOM_").lower()
     # Lite's start has loaded its settings from this environment, so `value` parses.
-    return bool(parse(value) == parse(values[key]))
+    return bool(coerce(Settings, name, value) == coerce(Settings, name, values[key]))
 
 
 def _llm_shadowing() -> list[str]:
@@ -888,7 +882,7 @@ def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | No
     if not flag and (said := _llm_kept(settings, named, data, elsewhere, ephemeral)) is not None:
         # Quiet once the environment and the settings file hold every preset line, as
         # after the preset's write: a bare local provider runs without the others.
-        if choice and not _local_chosen(settings, named):
+        if choice and not _local_chosen(settings):
             print(f"! LOOM_LOCAL_MODELS=ollama writes nothing: {'; '.join(said)}")
         return False
     if elsewhere:

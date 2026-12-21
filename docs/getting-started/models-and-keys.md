@@ -557,7 +557,8 @@ write it:
 
 No LLM is chosen while neither Lite's environment nor the settings file it reads
 (`loom.env`, or the file `LOOM_ENV_FILE` names) sets `LOOM_LLM_PROVIDER`, a non-empty
-`LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. A key counts as choosing its
+`LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and the YAML file
+`LOOM_SETTINGS_FILE` names, if any, sets no provider or model. A key counts as choosing its
 provider, but the server Lite starts chooses its provider before it copies the settings
 file's keys into its environment, so with a key only in that file it runs the fake LLM
 unless an LLM is saved in Models & keys: export the key, or set
