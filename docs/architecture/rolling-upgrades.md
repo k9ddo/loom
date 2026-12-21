@@ -349,6 +349,11 @@ in ClickHouse as before.
     or `confidence_after`: a client reads the row as not stating them, and
     `loom memory apply` prints no confidence on it. Nothing is stored, so a rollback
     leaves nothing behind.
+    `ops.capabilities`'s `cursor` does not hold on an N-1 replica, which lists the ops from
+    the first again, with no `next_cursor`, and names the field in `ignored_args`:
+    `APPLIED_FIELDS` names it, so the SDKs raise `NotAppliedError` rather than read the
+    first ops again. N-1 cuts the catalogue over MCP with no `cut.next`. Nothing is
+    stored.
     The Python, TypeScript, Ruby, Rust and Go SDKs check every 2xx answer against the
     fields `server/operations/applied_fields.py` names for the op: a field the request
     sent that the answer names in `ignored_args`, or answers without its proof field,
@@ -9371,15 +9376,16 @@ in ClickHouse as before.
      checks that N serves a decision's record as `memory.chain`'s seed
      (`decision_schema_across`).
 
-450. **The Review queue's badge and tab counts read one `namespace.worklist` answer** (no
-     migration): N's dashboard counts the rail's badge and each Review queue tab but
-     Suggestions from one `count_only` `namespace.worklist` answer, where N-1's read a
-     count per tab. N takes a new input, `fresh`, which reads the count with sequential
-     consistency; the dashboard sends it on the first count it reads after a decision
-     taken in the Review queue, a draft review or a skill's page. That read leaves the
-     suggestions out: the page counts them in a second `count_only` `namespace.worklist`
-     read, of the `link_suggestion` kind alone, each time a worklist answer arrives,
-     sending `fresh` on the first count after a decision. While both builds serve:
+450. **The Review queue's badge and tab counts read `count_only` `namespace.worklist` calls**
+     (no migration): N's dashboard counts the rail's badge and each Review queue tab but
+     Suggestions from `count_only` `namespace.worklist` calls, each naming at most 20 kinds,
+     the bound on `kinds` that N-1 holds too, where N-1's read a count per tab. N takes a
+     new input, `fresh`, which reads the count with sequential consistency; the dashboard
+     sends it on the first count it reads after a decision taken in the Review queue, a
+     draft review or a skill's page. Those calls leave the suggestions out: the page counts
+     them in another `count_only` `namespace.worklist` read, of the `link_suggestion` kind
+     alone, each time a worklist answer arrives, sending `fresh` on the first count after a
+     decision. While both builds serve:
      - N-1 ignores `fresh` and names it in `ignored_args`: a count it answers right after
        a decision can miss that decision until the next read.
      - N-1 does not know the `link_suggestion` kind (rule 531) and names it in
@@ -12861,15 +12867,65 @@ in ClickHouse as before.
      `source_worker/tests/test_main.py` that a resource profile without one keeps the
      digest a build without field profiles computes.
 
-590. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+590. **Team vocabulary delivered to agents** (no migration: N reads the columns of
+     entry 582 and the ref rows of entry 588): N serves `context.pack`'s `vocabulary` section, the op
+     `namespace.try_ontology`, and `delivered` and `delivery` on
+     `namespace.list_ontology`. N-1 answers none of them. It names the pack's
+     `include_vocabulary`, `vocabulary_seen`, `vocabulary_query` and
+     `vocabulary_manifest` in `ignored_args` and serves the pack without the section or
+     its meta, refuses `only_sections` naming `vocabulary` with 422 `VALIDATION_FAILED`,
+     and answers `namespace.try_ontology` with the 404 of a route it does not have,
+     which `loom ontology try` prints as "this server cannot try a prompt yet" (a dry
+     run of `loom ontology set` prints no line then); `loom ontology list` prints `-`
+     under DELIVERED for an answer without the field. Each replica compiles a
+     namespace's vocabulary in its own process memory, keyed by a generation only its
+     own register or confirm of the namespace moves, so after a register on one replica
+     another serves the terms it compiled before for up to
+     `namespace_ontology_cardinality_ttl_s`, whatever its build. Nothing is stored, so a
+     rollback leaves nothing behind. `tests/unit/test_context_pack_vocabulary.py`,
+     `tests/unit/test_vocabulary_cache.py` and `tests/unit/test_namespace_try_ontology.py`
+     check N's side; the mixed-version gate does not check this rule.
+
+591. **Pages of cut live results** (`loom.live_handles`, migration `318_live_handles.sql`;
+     `handles.HANDLES_MIGRATION`; wire change on `live.query`): N stores the rows of a
+     call cut to its reply budget as a handle that `cut.next` pages, with the call that
+     made them on the first page. N-1 does not know the table: its namespace and user
+     erasures have no `live_handles.delete` step, and its residue census does not count
+     it. So `handles.store` writes nothing until `machines.fleet_at_cached` says every
+     live replica runs migration 318; until then, or while no heartbeat has been read, a
+     cut call answers its preview and `cut` with no `handle` and no `next`, and
+     `loom.live.handle_refusals` counts it under `reason: fleet`. No row exists while N-1
+     serves a roll forward, so its erasures miss none. N-1 serves `handle`, `offset`,
+     `limit`, `format` and `handle_ttl_s` sent beside `calls` as unknown fields, named in
+     `ignored_args`, and runs the calls; it refuses a page read, which sends `handle` and
+     no `calls`, with a validation error for the missing `calls`, and a call's `max_rows`
+     or `format` as an unknown key of the call. N refuses `offset`, `limit` and `format`
+     beside `calls`, and `handle_ttl_s`, `deadline_ms` and `max_age_s` beside `handle`.
+     On a rollback an N replica reads the fleet up to `FLEET_CACHE_S` (30 s) late, so it
+     may store a handle for that long after the first N-1 replica starts, and a `next` it
+     gave that N-1 serves is refused as above; the client runs the call again. The rows
+     stay until their TTL drops them: a row expires at most `live_handle_ttl_s` (86,400 s
+     at most, 900 s by default) after it was written, is kept 900 s past that, and is
+     dropped within 75 minutes more: its partition holds one hour of expiries and takes
+     a TTL drop at most every 900 s (`merge_with_ttl_timeout`).
+     Nothing reads them meanwhile, but a namespace or user erasure N-1 completes in that
+     time leaves the pages it should have deleted, upstream rows and the calls that made
+     them, and reports no residue: request it again once N serves alone, whose erasure
+     deletes them ([live broker](live-broker.md#rolling-upgrades), the
+     [rollback note](../operations/upgrades.md#rollback)). An org deletion N-1 runs
+     reaches the table through its `org` column (`org_scope.org_tables`).
+     `tests/unit/test_live_handles.py` checks the gate and the refusals; the
+     mixed-version gate does not check this rule.
+
+592. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
-     `318_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `139_absorb_copies.sql`; the transfer kind `absorb`; the op
+     `319_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
+     Postgres migration `140_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
      `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
-     replica, in every deployment sharing the database, has a schema version below 318, or
+     replica, in every deployment sharing the database, has a schema version below 319, or
      no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
      absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
      not serve. `loom deployment move` and `loom instance absorb` are N's commands: each
