@@ -38,7 +38,7 @@ from server.core.ch import get_client, own_write_reads
 from server.core.datetimes import naive_utc_now
 from server.core.error_summary import error_summary
 from server.core.errors import NotFoundError
-from server.core.seal import SEALED, SealedTable, seal, unseal
+from server.core.seal import SEALED, SealedTable, ciphertext, seal, unseal
 
 log = logging.getLogger(__name__)
 
@@ -316,11 +316,6 @@ async def answer_keys_for(conn: Any, orgs: Iterable[str]) -> dict[str, bytes]:
     return keys
 
 
-def _sealed(body: Any) -> bool:
-    """Whether a stored answer is sealed: an object holding `enc`, which no op answers."""
-    return isinstance(body, dict) and SEALED in body
-
-
 def _seal_answer(body: Any, key: bytes) -> dict[str, str]:
     return {SEALED: seal(body, key)}
 
@@ -330,7 +325,6 @@ ANSWERS = SealedTable(
     table="idempotency",
     key=(("org", "text"), ("key_hash", "text")),
     column="response_body",
-    sealed_sql=f"jsonb_typeof(response_body) = 'object' AND response_body ? '{SEALED}'",
     key_ref=lambda row: str(row["org"]),
     keys_for=answer_keys_for,
     seal=_seal_answer,
@@ -447,19 +441,18 @@ async def _pg_renew(org: str, key: str, token: int) -> None:
 
 
 async def _done_hit(conn: Any, org: str, row: Any) -> CacheHit | None:
-    """The stored answer, a sealed one opened with the org's answer key, read in a
-    statement of its own: the row lock may have waited on the store that made the key.
-    None for a sealed answer the org's key does not open, or with no key: an erasure's
-    fence deleted the key it was sealed under."""
-    body = row["response_body"]
-    if _sealed(body):
-        key = await conn.fetchval("SELECT key FROM loom.answer_keys WHERE org = $1", org)
-        if key is None:
-            return None
-        try:
-            body = unseal(body[SEALED], bytes(key))
-        except InvalidTag:
-            return None
+    """The stored answer, opened with the org's answer key, read in a statement of its own:
+    the row lock may have waited on the store that made the key. None for an answer the
+    org's key does not open, or with no key: an erasure's fence deleted the key it was
+    sealed under."""
+    sealed = ciphertext(row["response_body"])
+    key = await conn.fetchval("SELECT key FROM loom.answer_keys WHERE org = $1", org)
+    if key is None:
+        return None
+    try:
+        body = unseal(sealed, bytes(key))
+    except InvalidTag:
+        return None
     return CacheHit(
         status_code=int(row["status_code"] or 200),
         body=body,

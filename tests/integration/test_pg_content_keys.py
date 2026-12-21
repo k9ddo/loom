@@ -1,19 +1,19 @@
 """Under the Postgres authority a stored memory row is sealed under its memory's content key
 (storage-authority.md, "Content keys"): a commit stores its rows sealed under a key
-Postgres made, every reader serves the same answer from a sealed head or revision as from
-a plain one, an erasure page deletes the key of each memory it leaves no row of, in its
-transaction, and the rewrite after it leaves no page holding the key; the boot seals the
-rows stored plain once and leaves no page holding their content."""
+Postgres made, every reader serves the content sealed in a head or revision, a redaction
+stores the cleared values sealed, an erasure page deletes the key of each memory it leaves
+no row of, in its transaction, and the rewrite after it leaves no page holding the key; the
+boot seals the rows stored plain once and leaves no page holding their content."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
+import dataclasses
 import logging
 import os
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -29,6 +29,7 @@ from server.memory.store import pg_memory
 from server.memory.store.reads import _GUIDANCE_COLUMNS
 from tests.integration._eventually import eventually
 from tests.integration._pg_database import own_database
+from tests.integration._stored_memory import seal_as_boot, stored_rows
 from tests.integration.test_pg_head_readers import _READERS
 
 pytestmark = pytest.mark.asyncio
@@ -43,6 +44,7 @@ HIGH_ID = uuid.UUID("00000000-0000-4000-8000-000000000003")
 PROCEDURE_ID = uuid.UUID("00000000-0000-4000-8000-000000000004")
 CREATED = datetime(2026, 1, 2, 3, 4, 5)
 SHA = "c" * 64
+PROCEDURE_BODY = '{"run_stats": {"total": 3}, "template": false}'
 
 
 @pytest.fixture
@@ -53,7 +55,9 @@ async def dsn() -> AsyncIterator[str]:
 
 
 @pytest.fixture
-async def conn(dsn: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Any]:
+async def plain(dsn: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Any]:
+    """A session with four memories stored plain, as a build before content keys stored
+    them, which no reader opens until the boot seals them."""
     import asyncpg
 
     c = await asyncpg.connect(dsn)
@@ -79,11 +83,18 @@ async def conn(dsn: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Any]:
             PROCEDURE_ID,
             seq=4,
             memory_type="procedural",
-            value_json='{"run_stats": {"total": 3}, "template": false}',
+            value_json=PROCEDURE_BODY,
         )
         yield c
     finally:
         await c.close()
+
+
+@pytest.fixture
+async def conn(plain: Any) -> Any:
+    """The four memories sealed as the boot seals them, each under a key Postgres made."""
+    assert await seal_as_boot(plain) == 8
+    return plain
 
 
 async def _memory(
@@ -147,50 +158,72 @@ async def _memory(
     )
 
 
-async def _seal(conn: Any) -> None:
-    """Every head's and revision's row sealed under a new key of its memory; a cleared
-    revision holds none."""
-    memories = await conn.fetch(
-        "SELECT org, namespace, memory_id FROM loom.memory_current "
-        "UNION SELECT org, namespace, memory_id FROM loom.memory_revisions"
-    )
-    for m in memories:
-        key = os.urandom(32)
-        await conn.execute(
-            "INSERT INTO loom.content_keys (org, namespace, key_id, key) VALUES ($1, $2, $3, $4)",
-            m["org"],
-            m["namespace"],
-            m["memory_id"],
-            key,
-        )
-        for table, pk in (("memory_current", "memory_key"), ("memory_revisions", "seq")):
-            for r in await conn.fetch(
-                f"SELECT {pk} AS pk, row FROM loom.{table} "
-                "WHERE org = $1 AND namespace = $2 AND memory_id = $3 AND row IS NOT NULL",
-                m["org"],
-                m["namespace"],
-                m["memory_id"],
-            ):
-                await conn.execute(
-                    f"UPDATE loom.{table} SET row = $4 "
-                    f"WHERE org = $1 AND namespace = $2 AND {pk} = $3",
-                    m["org"],
-                    m["namespace"],
-                    r["pk"],
-                    seal_row(r["row"], key),
-                )
-    plain = await conn.fetchval(
-        f"SELECT count(*) FROM loom.memory_current WHERE NOT row ? '{SEALED}' OR row ? 'value'"
-    )
-    assert plain == 0
+# Text of the four memories, which no stored row holds plain once they are sealed.
+_TEXT = ("value of k", "seen in the logs", "value of h", "Alice", "xxxxxxxxxx", "run_stats")
+# The content each memory's rows hold sealed, by memory id: the fields the fixture set, and
+# the rest at their defaults, which a sparse row leaves out.
+_DEFAULTS = {"value_json": "{}", "evidence": "", "entities": [], "concepts": []}
+_CONTENT = {
+    str(MEMORY_ID): {"value": "value of k", "evidence": "seen in the logs"},
+    str(OTHER_ID): {"value": "x" * 50, "concepts": ["c"]},
+    str(HIGH_ID): {"value": "value of h", "entities": ["Alice"]},
+    str(PROCEDURE_ID): {"value": "value of p", "value_json": PROCEDURE_BODY},
+}
+# The content fields a reader serves where it serves fewer than a row's (a value read as
+# `value_text`); the others serve every one.
+_SERVED = {
+    "parked_heads": ("value_text",),
+    "export_memory_heads": ("value",),
+    "heads_at_values": ("entities",),
+    "head reader guidance_heads": (),
+}
+# The whole answer of a reader whose rows name no memory id.
+_ANSWERS = {
+    "chunk_heads": {
+        ("n", "a", "u1", "k"): [("value of k", "semantic")],
+        ("n", "a", "u2", "h"): [("value of h", "semantic")],
+    },
+    "high_entities_by_ids": {str(HIGH_ID): ["Alice"]},
+    # A procedure's whole body, opened; another head's row is not.
+    "guidance_heads of a procedure": {KEY: None, PROCEDURE: PROCEDURE_BODY},
+}
 
 
-async def _same_when_sealed(conn: Any, read: Callable[[], Awaitable[Any]]) -> Any:
-    plain = await read()
-    assert plain
-    await _seal(conn)
-    assert await read() == plain
-    return plain
+def _rows(answer: Any) -> Iterator[Mapping[str, Any]]:
+    """Every row of a read's answer that names a memory id: a mapping, a model, a dataclass
+    or a named tuple, at any depth."""
+    if hasattr(answer, "model_dump"):
+        answer = answer.model_dump()
+    elif dataclasses.is_dataclass(answer) and not isinstance(answer, type):
+        answer = dataclasses.asdict(answer)
+    elif hasattr(answer, "_asdict"):
+        answer = answer._asdict()
+    if isinstance(answer, Mapping):
+        if "memory_id" in answer:
+            yield answer
+        for value in answer.values():
+            yield from _rows(value)
+    elif isinstance(answer, list | tuple):
+        for value in answer:
+            yield from _rows(value)
+
+
+def _assert_opened(reader: str, answer: Any) -> None:
+    """A read's answer serves each memory's content as its rows hold it sealed, field by
+    field: a field the fixture set is served at its value, and one at its default may be
+    left out."""
+    if reader in _ANSWERS:
+        assert answer == _ANSWERS[reader], (reader, answer)
+        return
+    rows = list(_rows(answer))
+    assert rows, (reader, answer)
+    for row in rows:
+        written = _CONTENT[str(row["memory_id"])]
+        content = {**_DEFAULTS, **written}
+        for field in _SERVED.get(reader, ("value", *_DEFAULTS)):
+            name = "value" if field == "value_text" else field
+            if name in written or field in row:
+                assert row[field] == content[name], (reader, row["memory_id"], field, row)
 
 
 async def _claimed(conn: Any) -> list[dict[str, Any]]:
@@ -212,6 +245,11 @@ async def _claimed_from_head(conn: Any) -> list[dict[str, Any]]:
     )
     claimed = await pg_memory.claim_due(10, refused=[], scope=("o", "n"), seqs=[1])
     return [c.row for c in claimed]
+
+
+async def _procedure_fields() -> dict[Any, Any]:
+    heads = await pg_memory.guidance_heads([KEY, PROCEDURE], _GUIDANCE_COLUMNS)
+    return {key: head.get("procedure_fields") for key, head in heads.items()}
 
 
 async def _locked(conn: Any) -> dict[Any, dict[str, Any]]:
@@ -262,6 +300,7 @@ _CONTENT_READERS: dict[str, Callable[[Any, pytest.MonkeyPatch], Awaitable[Any]]]
         "o", [("n", "a", "u1", "k"), ("n", "a", "u2", "h")], servable=False
     ),
     "revisions_since": lambda c, _m: pg_memory.revisions_since("o", "n", 0, 10),
+    "guidance_heads of a procedure": lambda c, _m: _procedure_fields(),
     "claim_due": lambda c, _m: _claimed(c),
     "claim_due of a cleared revision": lambda c, _m: _claimed_from_head(c),
     "the commit's locked heads": lambda c, _m: _locked(c),
@@ -273,42 +312,39 @@ _CONTENT_READERS: dict[str, Callable[[Any, pytest.MonkeyPatch], Awaitable[Any]]]
 
 
 @pytest.mark.parametrize("reader", sorted(_CONTENT_READERS))
-async def test_a_reader_serves_the_same_answer_from_a_sealed_row(
+async def test_a_reader_serves_the_content_sealed_in_its_rows(
     conn: Any, monkeypatch: pytest.MonkeyPatch, reader: str
 ) -> None:
-    await _same_when_sealed(conn, lambda: _CONTENT_READERS[reader](conn, monkeypatch))
+    stored = await conn.fetch("SELECT row::text FROM loom.memory_current")
+    assert not any(c in r["row"] for r in stored for c in _TEXT)
+    _assert_opened(reader, await _CONTENT_READERS[reader](conn, monkeypatch))
+
+
+async def test_a_reader_refuses_a_row_stored_plain(plain: Any) -> None:
+    """The boot seals every row stored plain before anything serves; a read of one fails."""
+    with pytest.raises(RuntimeError, match="a row stored plain was read; the boot seal"):
+        await pg_memory.head_by_key(KEY, scope=WHOLE_NAMESPACE)
 
 
 async def test_a_value_length_filter_reads_a_sealed_heads_value_len(conn: Any) -> None:
-    async def within() -> set[str]:
-        heads = await pg_memory.heads_by_keys([KEY, OTHER], max_value_chars=20)
-        return {h["memory_key"] for h in heads.values()}
-
-    assert await _same_when_sealed(conn, within) == {"k"}
+    heads = await pg_memory.heads_by_keys([KEY, OTHER], max_value_chars=20)
+    assert {h["memory_key"] for h in heads.values()} == {"k"}
 
 
 async def test_a_revision_read_from_history_opens_its_sealed_row(conn: Any) -> None:
     head = await pg_memory.head_by_key(KEY, scope=WHOLE_NAMESPACE)
     assert head is not None
-    read = [pg_memory._hydrate(head)]
-
-    async def at() -> dict[tuple[str, int], Any]:
-        return await pg_memory.revisions_at("o", "n", read)
-
-    found = await _same_when_sealed(conn, at)
+    found = await pg_memory.revisions_at("o", "n", [pg_memory._hydrate(head)])
     assert found[(str(MEMORY_ID), 3)].value == "value of k"
 
 
-async def test_a_sealed_procedure_classifies_as_a_plain_one(conn: Any) -> None:
-    async def status() -> str:
-        heads = await pg_memory.guidance_heads([PROCEDURE], _GUIDANCE_COLUMNS)
-        return procedure_status_for_row(heads[PROCEDURE] | {"memory_type": "procedural"})
-
-    assert await _same_when_sealed(conn, status) == "exercised"
+async def test_a_sealed_procedure_classifies_from_its_opened_body(conn: Any) -> None:
+    heads = await pg_memory.guidance_heads([PROCEDURE], _GUIDANCE_COLUMNS)
+    status = procedure_status_for_row(heads[PROCEDURE] | {"memory_type": "procedural"})
+    assert status == "exercised"
 
 
-async def test_a_redaction_clears_a_sealed_row_as_a_plain_one(conn: Any) -> None:
-    await _seal(conn)
+async def test_a_redaction_stores_the_cleared_values_sealed(conn: Any) -> None:
     await pg_memory.redact(
         KEY, str(MEMORY_ID), 3, when=CREATED, reason_blob="", head=(str(MEMORY_ID), 3)
     )
@@ -316,14 +352,19 @@ async def test_a_redaction_clears_a_sealed_row_as_a_plain_one(conn: Any) -> None
         row = await conn.fetchval(
             f"SELECT row FROM loom.{table} WHERE org = 'o' AND memory_id = $1", MEMORY_ID
         )
-        assert SEALED not in row and "value_len" not in row
-        assert row["value"] == pg_memory.REDACTED_VALUE and row["evidence"] == ""
+        assert SEALED in row and "value" not in row and "seen in the logs" not in str(row)
+        assert row["value_len"] == len(pg_memory.REDACTED_VALUE)
+        (opened,) = await stored_rows(conn, table, "org = 'o' AND memory_id = $1", MEMORY_ID)
+        assert opened["row"]["value"] == pg_memory.REDACTED_VALUE
+        assert opened["row"]["evidence"] == "" and opened["row"]["redacted_at"]
     head = await pg_memory.head_by_key(KEY, scope=WHOLE_NAMESPACE)
     assert head is not None and head["value"] == pg_memory.REDACTED_VALUE
+    # The other memories keep their content.
+    other = await pg_memory.head_by_key(OTHER, scope=WHOLE_NAMESPACE)
+    assert other is not None and other["value"] == "x" * 50
 
 
 async def test_a_sealed_row_read_without_its_key_fails(conn: Any) -> None:
-    await _seal(conn)
     await conn.execute("DELETE FROM loom.content_keys WHERE key_id = $1", MEMORY_ID)
     with pytest.raises(RuntimeError, match="without its content key"):
         await pg_memory.head_by_key(KEY, scope=WHOLE_NAMESPACE)
@@ -333,8 +374,9 @@ async def test_a_sealed_row_read_without_its_key_fails(conn: Any) -> None:
 async def test_a_locked_read_that_waited_on_a_sealing_commit_opens_its_row(
     conn: Any, dsn: str, reader: str
 ) -> None:
-    """A row lock that waits on the commit that seals a head and inserts its key returns
-    the sealed row, whose key the statement's snapshot, taken before that commit, lacks."""
+    """A row lock that waits on the commit that writes a new memory at the key, sealed
+    under a key it inserts, returns the sealed row, whose key the statement's snapshot,
+    taken before that commit, lacks."""
     import asyncpg
 
     async def read() -> dict[Any, dict[str, Any]]:
@@ -343,24 +385,26 @@ async def test_a_locked_read_that_waited_on_a_sealing_commit_opens_its_row(
         _generations, heads = await pg_memory._judge(conn, [], [KEY])
         return heads
 
-    plain = await read()
+    before = await read()
+    new_id = uuid.uuid4()
     writer = await asyncpg.connect(dsn)
     try:
         await pg.init_connection(writer)
         key = os.urandom(32)
         sealing = writer.transaction()
         await sealing.start()
-        row = await writer.fetchval(
-            "SELECT row FROM loom.memory_current WHERE org = 'o' AND memory_id = $1", MEMORY_ID
-        )
+        (stored,) = await stored_rows(writer, "memory_current", "memory_id = $1", MEMORY_ID)
+        row = {**stored["row"], "memory_id": str(new_id)}
         await writer.execute(
-            "UPDATE loom.memory_current SET row = $2 WHERE org = 'o' AND memory_id = $1",
+            "UPDATE loom.memory_current SET memory_id = $2, row = $3 "
+            "WHERE org = 'o' AND memory_id = $1",
             MEMORY_ID,
+            new_id,
             seal_row(row, key),
         )
         await writer.execute(
             "INSERT INTO loom.content_keys (org, namespace, key_id, key) VALUES ('o', 'n', $1, $2)",
-            MEMORY_ID,
+            new_id,
             key,
         )
         async with conn.transaction():
@@ -378,7 +422,7 @@ async def test_a_locked_read_that_waited_on_a_sealing_commit_opens_its_row(
             heads = await asyncio.wait_for(reading, 10)
     finally:
         await writer.close()
-    assert heads == plain
+    assert heads[KEY] == {**before[KEY], "memory_id": str(new_id)}
 
 
 async def _keys(conn: Any) -> set[tuple[str, uuid.UUID]]:
@@ -410,7 +454,7 @@ async def test_a_namespace_erasure_deletes_its_keys_and_spares_a_restored_copys(
     # A namespace restored from this one keeps the memory id, under a key of its own.
     copy = ("o", "copy", "a", "u1", "s1", "k")
     await _memory(conn, copy, MEMORY_ID, seq=1)
-    await _seal(conn)
+    await seal_as_boot(conn)
     await erase(["n"], None)
     assert await _keys(conn) == {("copy", MEMORY_ID)}
     head = await pg_memory.head_by_key(copy, scope=WHOLE_NAMESPACE)
@@ -429,7 +473,6 @@ async def test_a_user_erasure_keeps_the_key_another_identitys_row_holds(
         "content_sha256, row FROM loom.memory_current WHERE memory_id = $1",
         MEMORY_ID,
     )
-    await _seal(conn)
     await erase([], "u1")
     assert await _keys(conn) == {("n", MEMORY_ID), ("n", HIGH_ID)}
     head = await pg_memory.head_by_key(theirs, scope=WHOLE_NAMESPACE)
@@ -461,7 +504,6 @@ class _StopsAfterKeys:
 async def test_an_erasure_page_deletes_the_keys_in_its_transaction(
     conn: Any, erase: Callable[..., Awaitable[None]]
 ) -> None:
-    await _seal(conn)
     before = await _keys(conn)
     stopping = _StopsAfterKeys(conn)
     with pytest.raises(_StopAfterKeys):
@@ -488,21 +530,26 @@ async def _commit(conn: Any, row: dict[str, Any]) -> None:
 async def test_a_commit_stores_its_rows_sealed_under_a_key_postgres_made(conn: Any) -> None:
     head = await pg_memory.head_by_key(KEY, scope=WHOLE_NAMESPACE)
     assert head is not None
-    await _commit(conn, {**head, "value": "the written value", "version": 4})
+    before = await _keys(conn)
+    # A new memory under the key, which has no content key yet.
+    new_id = uuid.uuid4()
+    await _commit(
+        conn, {**head, "memory_id": str(new_id), "value": "the written value", "version": 4}
+    )
     stored = await conn.fetch(
         "SELECT row FROM loom.memory_current WHERE memory_id = $1 "
-        "UNION ALL SELECT row FROM loom.memory_revisions WHERE memory_id = $1 AND seq > 4",
-        MEMORY_ID,
+        "UNION ALL SELECT row FROM loom.memory_revisions WHERE memory_id = $1",
+        new_id,
     )
     assert len(stored) == 2
     assert all(SEALED in r["row"] and "value" not in r["row"] for r in stored)
-    key = await conn.fetchval("SELECT key FROM loom.content_keys WHERE key_id = $1", MEMORY_ID)
+    key = await conn.fetchval("SELECT key FROM loom.content_keys WHERE key_id = $1", new_id)
     assert len(key) == 32
     written = await pg_memory.head_by_key(KEY, scope=WHOLE_NAMESPACE)
     assert written is not None and written["value"] == "the written value"
     # The memory's next commit seals under the same key.
     await _commit(conn, {**written, "value": "written again", "version": 5})
-    assert await _keys(conn) == {("n", MEMORY_ID)}
+    assert await _keys(conn) == {*before, ("n", new_id)}
 
 
 async def _pages_holding(admin: Any, table: str, needle: bytes) -> int:
@@ -853,38 +900,132 @@ async def _has_copy(admin: Any, oid: int) -> bool:
     return bool(await admin.fetchval("SELECT to_regclass($1) IS NOT NULL", f"repack.table_{oid}"))
 
 
-def _canonical(answer: Any) -> str:
-    return json.dumps(answer, sort_keys=True, default=str)
-
-
 async def test_the_boot_seals_the_plain_rows_once_and_rewrites_their_tables(
-    conn: Any, admin: Any, monkeypatch: pytest.MonkeyPatch
+    plain: Any, admin: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from server import boot
     from server.core import content_keys
 
     @contextlib.asynccontextmanager
     async def session() -> AsyncIterator[Any]:
-        yield conn
-
-    async def answers() -> dict[str, Any]:
-        # The rewrite moves the rows: a list read without an order is compared as a set.
-        got = {name: await read(conn) for name, read in _READERS.items()}
-        return {n: sorted(a, key=_canonical) if isinstance(a, list) else a for n, a in got.items()}
+        yield plain
 
     monkeypatch.setattr(pg, "migration_session", session)
-    plain = await answers()
     assert await _pages_holding(admin, "loom.memory_current", b"value of k") == 1
     assert await content_keys.seal_at_boot(boot.sealed_tables()) == 8
     still_plain = f"SELECT count(*) FROM loom.memory_revisions WHERE NOT row ? '{SEALED}'"
-    assert await conn.fetchval(still_plain) == 0
-    assert await answers() == plain
+    assert await plain.fetchval(still_plain) == 0
+    for name, read in _READERS.items():
+        _assert_opened(f"head reader {name}", await read(plain))
     # VACUUM FULL left no page of the plain rows.
     assert await _pages_holding(admin, "loom.memory_current", b"value of k") == 0
     assert await _pages_holding(admin, "loom.memory_revisions", b"value of k") == 0
     # Marked: the next boot seals nothing, a plain row included.
-    await _memory(conn, ("o", "n", "a", "u1", "s1", "late"), uuid.uuid4(), seq=5)
+    await _memory(plain, ("o", "n", "a", "u1", "s1", "late"), uuid.uuid4(), seq=5)
     assert await content_keys.seal_at_boot(boot.sealed_tables()) == 0
+
+
+@pytest.mark.parametrize(
+    ("elsewhere", "isolation", "statement"),
+    [(False, "repeatable_read", "SELECT 1"), (True, "read_committed", "SELECT txid_current()")],
+    ids=["a snapshot in this database", "an xid in another database"],
+)
+async def test_the_boot_rewrites_once_no_older_snapshot_can_see_the_plain_rows(
+    plain: Any,
+    admin: Any,
+    dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    elsewhere: bool,
+    isolation: str,
+    statement: str,
+) -> None:
+    """VACUUM FULL copies a dead row version that an open snapshot can still see: a session
+    whose snapshot is older than the seal, holding no lock on the tables, keeps the boot
+    from rewriting until it ends, and the rewrite then leaves no page of the plain rows. So
+    does a transaction in another database whose xid is older, which the rewrite's own
+    snapshot counts as running. Fails when the boot rewrites and sets its mark while either
+    is open."""
+    import asyncpg
+
+    from server import boot
+    from server.core import content_keys
+
+    @contextlib.asynccontextmanager
+    async def session() -> AsyncIterator[Any]:
+        yield plain
+
+    async def waits() -> bool:
+        return f"session {older.get_server_pid()} of" in caplog.text
+
+    monkeypatch.setattr(pg, "migration_session", session)
+    older = await asyncpg.connect(os.environ["LOOM_PG_DSN"] if elsewhere else dsn)
+    try:
+        held = older.transaction(isolation=isolation)
+        await held.start()
+        await older.fetchval(statement)  # the snapshot or the xid, taken before the seal
+        with caplog.at_level(logging.WARNING, logger="server.core.content_keys"):
+            sealing = asyncio.create_task(content_keys.seal_at_boot(boot.sealed_tables()))
+            await eventually(waits, description="the boot names the older session")
+            assert not sealing.done()
+            assert not await admin.fetchval("SELECT EXISTS (SELECT 1 FROM loom.content_seal)")
+            await held.rollback()
+            assert await asyncio.wait_for(sealing, 30) == 8
+    finally:
+        await older.close()
+    assert await _pages_holding(admin, "loom.memory_current", b"value of k") == 0
+    assert await _pages_holding(admin, "loom.memory_revisions", b"value of k") == 0
+    assert await admin.fetchval("SELECT EXISTS (SELECT 1 FROM loom.content_seal)")
+
+
+async def test_a_new_deployments_boot_waits_for_no_older_transaction(
+    dsn: str, admin: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Freshly migrated, no table the boot seals holds a page, so no row is left to seal or
+    rewrite: the boot sets its mark at once, while a transaction in another database of the
+    server holds an older xid. Fails when the boot waits for that transaction."""
+    import asyncpg
+
+    from server import boot
+    from server.core import content_keys
+
+    booting = await asyncpg.connect(dsn)
+    older = await asyncpg.connect(os.environ["LOOM_PG_DSN"])
+
+    @contextlib.asynccontextmanager
+    async def session() -> AsyncIterator[Any]:
+        yield booting
+
+    monkeypatch.setattr(pg, "enabled", lambda: True)
+    monkeypatch.setattr(pg, "migration_session", session)
+    try:
+        held = older.transaction()
+        await held.start()
+        await older.fetchval("SELECT txid_current()")
+        await admin.fetchval("SELECT txid_current()")  # a later commit on the server
+        assert await asyncio.wait_for(content_keys.seal_at_boot(boot.sealed_tables()), 10) == 0
+        assert await admin.fetchval("SELECT EXISTS (SELECT 1 FROM loom.content_seal)")
+        await held.rollback()
+    finally:
+        await older.close()
+        await booting.close()
+
+
+async def test_the_boot_clears_the_rejection_reason_an_earlier_redaction_left(
+    plain: Any,
+) -> None:
+    """A redaction now clears the reason, and SQL cannot find one once it is sealed: the
+    boot seals a redacted row without it. A reason on a row that is not redacted stays."""
+    left = "wrong: value of k"
+    reason = "UPDATE loom.memory_current SET row = row || $2::jsonb WHERE memory_id = $1"
+    redacted_at = "2026-01-03T00:00:00"
+    await plain.execute(reason, MEMORY_ID, {"rejection_reason": left, "redacted_at": redacted_at})
+    await plain.execute(reason, OTHER_ID, {"rejection_reason": left})
+    await seal_as_boot(plain)
+    redacted = await pg_memory.head_by_key(KEY, scope=WHOLE_NAMESPACE)
+    kept = await pg_memory.head_by_key(OTHER, scope=WHOLE_NAMESPACE)
+    assert redacted is not None and redacted["rejection_reason"] == ""
+    assert kept is not None and kept["rejection_reason"] == left
 
 
 async def test_the_boot_check_reads_the_extension_the_role_may_use(

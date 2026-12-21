@@ -1,4 +1,4 @@
-"""A stored knowledge document row's text, plain or sealed under its source's content key
+"""A stored knowledge document row's text, sealed under its source's content key
 (storage-authority.md, "Content keys").
 
 Under the Postgres authority a head's `row` and a delivery's hold the document's text
@@ -21,10 +21,10 @@ from typing import Any
 from server.core.seal import (
     KeyRef,
     SealedTable,
+    ciphertext,
     name_key_id,
     name_key_id_sql,
     open_fields,
-    row_sealed_sql,
     seal,
     seal_fields,
     unseal,
@@ -67,8 +67,8 @@ def key_sql(alias: str) -> str:
 
 
 def text_bytes(content: Any) -> int:
-    """`octet_length(row->>'content')` of a stored row's `content`: its UTF-8 bytes, or
-    the JSON text of its base64 form."""
+    """The size of a stored row's `content` as Postgres's `octet_length` gives it: its UTF-8
+    bytes, or those of the JSON text of its base64 form."""
     if content is None:
         return 0
     return len((content if isinstance(content, str) else json.dumps(content)).encode())
@@ -97,8 +97,7 @@ def seal_document(row: Mapping[str, Any], key: bytes) -> dict[str, Any]:
 
 
 def open_document(row: Mapping[str, Any], key: bytes | None) -> dict[str, Any]:
-    """A stored row with its text in place: a sealed row opened with `key`, its source's
-    content key, and a plain row as stored."""
+    """A stored row with its text in place, opened with `key`, its source's content key."""
     out = open_fields(row, key)
     out.pop(CONTENT_BYTES, None)
     out.pop(LISTED, None)
@@ -106,14 +105,13 @@ def open_document(row: Mapping[str, Any], key: bytes | None) -> dict[str, Any]:
 
 
 def open_listed(row: Mapping[str, Any], key: bytes | None) -> dict[str, Any]:
-    """`row` with a sealed row's `LISTED` opened in place, which adds its
-    `content_preview` and description; a plain row as stored."""
-    out = dict(row)
-    listed = out.pop(LISTED, None)
-    if listed is None:
-        return out
+    """A row of list fields with its `LISTED` opened in place with `key`, its source's
+    content key, `content_preview` among them. A plain row, or one read without its key,
+    fails."""
+    listed = ciphertext(row, LISTED)
     if key is None:
         raise RuntimeError("a sealed row was read without its content key")
+    out = {c: v for c, v in row.items() if c != LISTED}
     return {**out, **unseal(listed, key)}
 
 
@@ -143,7 +141,6 @@ HEADS = SealedTable(
     table="knowledge_heads",
     key=(("org", "text"), ("namespace", "text"), ("source_uri", "text")),
     column="row",
-    sealed_sql=row_sealed_sql("row"),
     key_ref=key_ref,
     seal=seal_document,
 )
@@ -151,7 +148,6 @@ DELIVERIES = SealedTable(
     table="knowledge_deliveries",
     key=(("org", "text"), ("namespace", "text"), ("source_uri", "text"), ("version", "bigint")),
     column="row",
-    sealed_sql=row_sealed_sql("row"),
     key_ref=key_ref,
     seal=seal_document,
 )

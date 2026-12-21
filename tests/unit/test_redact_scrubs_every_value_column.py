@@ -390,67 +390,122 @@ def test_the_record_purge_reaches_every_table_that_holds_a_record() -> None:
 
 def test_every_scrub_writes_the_one_placeholder() -> None:
     """The scrubs spell the placeholder per statement (the mutation inventory reads each
-    rewrite whole); they all write the module's constant."""
-    from server.memory.store import pg_memory
+    rewrite whole); they all write the module's constant, and the authority's seals it."""
+    from server.memory.domain.sealed_memory import SCRUBBED
 
-    for sql in (
-        redaction._MEMORY_SCRUB,
-        redaction._VERSIONS_SCRUB,
-        redaction._SHARED_SCRUB,
-        pg_memory._SCRUBBED,
-    ):
+    for sql in (redaction._MEMORY_SCRUB, redaction._VERSIONS_SCRUB, redaction._SHARED_SCRUB):
         assert f"'{redaction.REDACTED_VALUE}'" in sql
+    assert SCRUBBED["value"] == redaction.REDACTED_VALUE
 
 
 def test_the_authoritys_scrub_clears_the_columns_clickhouse_clears() -> None:
     """Under Postgres a redaction rewrites the heads and the journal (`pg_memory._SCRUBBED`):
-    it writes the cleared value the ClickHouse scrub writes to each of its columns, and
-    records when and why."""
+    it stores, sealed, the cleared value the ClickHouse scrub writes to each of its columns
+    (`sealed_memory.SCRUBBED`), and records when and why."""
+    from server.memory.domain.sealed_memory import SCRUBBED
     from server.memory.store import pg_memory
 
-    cleared = {
-        col: "'[]'::jsonb" if v == "[]" else v
-        for col, v in _assignments(redaction._MEMORY_SCRUB).items()
-    }
-    assert pg_memory._SCRUB_VALUES == cleared
-    assert cleared["rejection_reason"] == "''"
+    cleared = {col: _literal(v) for col, v in _assignments(redaction._MEMORY_SCRUB).items()}
+    assert SCRUBBED == cleared
+    assert cleared["rejection_reason"] == ""
     # Last, so no cleared value overwrites them.
     assert pg_memory._SCRUBBED.endswith("'redacted_at', $10::text, 'redaction_reason', $11::text)")
 
 
-def test_the_authority_chooses_the_redacted_rows_clickhouse_chooses() -> None:
+def test_both_stores_stamp_the_same_versions_under_the_authority() -> None:
     """A copy or a profile version redacted with its rejection reason left is scrubbed
-    again, in the authority's heads and journal as in ClickHouse; the lease lookup of a
-    retry reads every redacted row. Fails when one store skips a row the other rewrites."""
+    again in ClickHouse. No row of the authority holds such a reason, as the boot cleared
+    it when it sealed them (`sealed_memory.seal_stored`): its heads and journal rewrite the
+    copies and profile versions not redacted yet, and under the authority ClickHouse stamps
+    only those and the named version, so both keep a redacted copy's first time and reason.
+    The lease lookup of a retry reads every redacted row."""
     from server.memory.store import pg_memory
 
     assert redaction._REDACTED_ROWS.count(redaction._UNSCRUBBED) == 2
     for where in (pg_memory._REDACTED_HEADS, pg_memory._REDACTED):
-        assert where.count(" IS NULL OR row->>'rejection_reason' <> '')") == 2, where
-    assert "rejection_reason" not in pg_memory._REDACTED_EVER
+        assert where.count(" IS NULL") == 2, where
+    for where in (pg_memory._REDACTED_HEADS, pg_memory._REDACTED, pg_memory._REDACTED_EVER):
+        assert "rejection_reason" not in where
+    assert "redacted_at" not in pg_memory._REDACTED_EVER
+    stamped = f"if({redaction._STAMPS_ANEW}, "
+    assert redaction._MARK_FIRST_REDACTED.count(stamped) == 2
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+async def test_under_the_authority_a_redacted_copy_keeps_its_first_time_and_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under Postgres the authority's rows of a copy an earlier redaction left its reason
+    on hold no reason (the boot cleared it), so the authority does not stamp them again:
+    ClickHouse clears the reason it holds and keeps the copy's first time and reason, as
+    the authority does. The named version and an unredacted copy take this call's. Fails
+    when the two stores answer a different redaction for one version."""
+    from server.core import pg
+    from server.memory.store import pg_memory
+    from tests.unit.clickhouse_local import ddl
+    from tests.unit.test_profile_redaction import _StatefulLocalCH
+
+    async def authority_redact(*_a: Any, **_k: Any) -> tuple[list[Any], list[int]]:
+        return [], [2, 3, 4]
+
+    async def no_wait(*_a: Any) -> None:
+        return None
+
+    monkeypatch.setattr(pg, "enabled", lambda: True)
+    monkeypatch.setattr(pg, "wait_out", no_wait)
+    monkeypatch.setattr(pg_memory, "redact", authority_redact)
+    tables = ("memory", "memory_versions")
+    ch = _StatefulLocalCH(
+        *(ddl(t) for t in tables), *(row for t in tables for row in _version_rows(t))
+    )
+    await redaction.redact_versions(
+        _KEY, _MID, 1, when=datetime(2026, 1, 1), reason_blob="again|admin", head=None, ch=ch
+    )
+    for table in tables:
+        rows = await ch.query_all(
+            "SELECT version, rejection_reason, redaction_reason, toUnixTimestamp(redacted_at) "
+            f"AS at FROM loom.{table} ORDER BY version"
+        )
+        stored = {int(r["version"]): r for r in rows}
+        assert {v: r["rejection_reason"] for v, r in stored.items() if v != 5} == {
+            1: "",
+            2: "",
+            3: "",
+            4: "",
+            _PROFILE_VERSION: "",
+        }, table
+        # The first redaction's time is 1700000000; this call's is in 2026.
+        stamps = {
+            v: (int(r["at"]) == 1700000000, r["redaction_reason"])
+            for v, r in stored.items()
+            if v != 5
+        }
+        first, again = (True, "first|admin"), (False, "again|admin")
+        assert stamps == {1: again, 2: again, 3: first, 4: first, _PROFILE_VERSION: first}, table
 
 
 def test_a_version_served_from_clickhouse_for_a_cleared_payload_is_scrubbed_alike() -> None:
     """A redacted revision whose payload is cleared serves ClickHouse's copy scrubbed
     (`pg_memory._scrubbed`): every column the authority's scrub clears is cleared there
     too, so a column added to one scrub and not the other fails here."""
+    from server.memory.domain.sealed_memory import SCRUBBED
     from server.memory.store import pg_memory
     from tests.unit.memory_rows import memory_head
 
     # Every column the scrub clears holds the secret, whatever its type.
     text = {
         col: ["hunter2"]
-        if v.endswith("::jsonb")
+        if isinstance(v, list)
         else '{"text": "hunter2"}'
         if col == "value"
         else "hunter2"
-        for col, v in pg_memory._SCRUB_VALUES.items()
+        for col, v in SCRUBBED.items()
     }
     copy = memory_head(org="o", namespace="n", **text)
     out = pg_memory._scrubbed(
         copy, {"redacted_at": "2026-02-01T00:00:00", "redaction_reason": "leak"}
     ).model_dump()
-    for col in pg_memory._SCRUB_VALUES:
+    for col in SCRUBBED:
         assert "hunter2" not in str(out[col]), col
     assert out["value_text"] == redaction.REDACTED_VALUE
     assert out["redaction_reason"] == "leak"

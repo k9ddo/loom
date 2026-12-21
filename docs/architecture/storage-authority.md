@@ -470,19 +470,20 @@ heads' locks, inserts the key of each memory it writes with `gen_random_bytes(32
 back in a second statement, which also sees a key a concurrent commit inserted, and stores
 every head and revision it writes sealed. No process supplies a key's bytes or keeps them
 past its transaction, so no stale copy can bring back a key an erasure deleted. A redaction
-stores the row it clears plain: it holds no content.
+replaces the content of each row it clears with the cleared values sealed under the memory's
+key, read in a statement after its head locks.
 
 Every reader of a stored row selects the row's key beside it, in the same statement, and
-opens the row in Python (`server/memory/domain/sealed_memory.py`); a sealed row read without
-its key fails the read, and a plain row is served as stored. A row lock that waited on a
-commit returns the row that commit wrote, while the key subquery still reads the statement's
-snapshot, taken before the commit inserted the key: a read that locks heads selects again,
-under the lock, the key of each sealed head that came back without one
-(`pg_memory._with_keys`). A statement that reads content in SQL reads it from a plain row
-only and takes a sealed row whole to open it: the length filter reads `value_len`, a
-guidance read takes a sealed procedure's whole body, and a redaction removes the ciphertext
-as it clears the fields. The delivery claim opens a row before its ClickHouse insert, so
-ClickHouse rows stay plain.
+opens the row in Python (`server/memory/domain/sealed_memory.py`); a row read without its
+key fails the read. Readers know one form: every writer stores rows sealed, and the boot
+seals what an earlier build or the authority copy stored plain before anything serves
+(below). A row lock that waited on a commit returns the row that commit wrote, while the key
+subquery still reads the statement's snapshot, taken before the commit inserted the key: a
+read that locks heads selects again, under the lock, the key of each head that came back
+without one (`pg_memory._with_keys`). No statement reads content in SQL: the length filter
+reads `value_len`, and a guidance read takes a procedure's whole body to open it, and of
+another head its row without the ciphertext (`row - 'enc'`) and without its key. The
+delivery claim opens a row before its ClickHouse insert, so ClickHouse rows stay plain.
 
 An erasure page deletes, in its transaction and after its rows, the key of each of its
 memories that no head or revision still holds ([erasure](#erasure)): a user's page leaves
@@ -534,23 +535,22 @@ and every other field stays plain. The title stays plain, as a memory's key does
 read it before they admit a caller to the text. One key covers every version of a source in
 its namespace; its `key_id` is the first 16 bytes of the SHA-256 of the source's address. A
 commit makes its sources' keys once it holds their heads' locks, under the namespace's
-document lock, which it takes shared. Readers open a sealed row as memory readers do. A
-sealed row also seals the list's preview (the text's first 220 bytes) and the description
-under the same key apart from the text (`enc_listed`), so a listing's statement returns
-them, not the whole text, and a head read that asks for the description without the text
-opens only `enc_listed`. SQL cuts a plain row's preview. The head revision read, which
-measures a head's text in SQL, reads a sealed head's `content_bytes`, the same measure kept
-plain beside its ciphertext. A delivery claimed for publication is opened in its own
-publish, so one that cannot be opened fails alone. Whatever deletes a source's last head and
-owed delivery deletes the source's key in its transaction, holding the namespace's document
-lock alone, so no commit is between making a key and committing the rows sealed under it:
-the erasure step, a writer taking a commit back (`pg_documents.drop_version`) and the drop
-of a head ClickHouse no longer backs. That drop runs from a read, so it waits for the lock
-100 ms at most, the namespace's next commits waiting behind it meanwhile; past that it
-leaves the head for a later read to drop, and the read leaves the head out either way. The
-head's row lock alone would not keep a commit out: a first commit of the source, which found
-no head to lock, may hold the key of a head another first commit wrote since, and once the
-drop deletes that head and its key, the first commit's insert of its head no longer
+document lock, which it takes shared. Readers open the row as memory readers do. Each row
+also seals the list's preview (the text's first 220 bytes) and the description under the
+same key apart from the text (`enc_listed`), so a listing's statement returns them, not the
+whole text, and a head read that asks for the description without the text opens only
+`enc_listed`. The head revision read measures a head's text by its `content_bytes`, the
+measure kept plain beside its ciphertext. A delivery claimed for publication is opened in
+its own publish, so one that cannot be opened fails alone. Whatever deletes a source's last
+head and owed delivery deletes the source's key in its transaction, holding the namespace's
+document lock alone, so no commit is between making a key and committing the rows sealed
+under it: the erasure step, a writer taking a commit back (`pg_documents.drop_version`) and
+the drop of a head ClickHouse no longer backs. That drop runs from a read, so it waits for
+the lock 100 ms at most, the namespace's next commits waiting behind it meanwhile; past that
+it leaves the head for a later read to drop, and the read leaves the head out either way.
+The head's row lock alone would not keep a commit out: a first commit of the source, which
+found no head to lock, may hold the key of a head another first commit wrote since, and once
+the drop deletes that head and its key, the first commit's insert of its head no longer
 conflicts and commits rows sealed under a deleted key. A settled delivery, which no reader
 opens without its head, keeps no key. A head taken back while an older delivery is owed
 leaves the key to that delivery, and once it is published ClickHouse alone holds the source:
@@ -592,15 +592,34 @@ that finds no mark in `loom.content_seal` seals them before it serves
 seal once, it walks each table whose writer seals (memory heads and revisions, knowledge
 heads and deliveries, replay answers; `server/boot.py` names them) in key order, a page of
 rows a transaction, seals each plain row under its key, rewrites the five tables with
-`VACUUM FULL`, so no plain copy an update left in a freed page stays, and sets the mark. A
-page is up to 1,000 rows, and past the first only while the rows before it store under
-32 MiB, as a document's text can be megabytes. Its keys are read with each row's stored size
-alone, which reads no document; only the rows of the page are then read whole, to lock and
-seal those stored plain. A boot cut short walks again and skips the sealed rows. A boot that
-finds no mark follows the
+`VACUUM FULL`, so no plain copy an update left in a freed page stays, and sets the mark.
+`VACUUM FULL` keeps a dead row version that an older snapshot can still see, and its own
+snapshot counts every transaction of the server that holds an xid as running, so before it
+the boot waits until no snapshot of a session of the database or a standby (through its
+feedback) and no replication slot older than its last seal remains, nor a transaction of any
+database, prepared ones included, that holds an xid older than that seal, naming each every
+30 s; a lazy `VACUUM`, which holds back no row version, is not waited for. Readers open
+sealed rows only, so nothing serves before the walk ends. A memory row that an earlier build
+redacted and left its rejection reason in is sealed with the reason cleared, as a redaction
+now clears it: SQL cannot read a sealed reason, so a repeated redaction could no longer find
+the row to scrub it again. A page is up to 1,000 rows, and past the first only while the
+rows before it store under 32 MiB, as a document's text can be megabytes. Its keys are read
+with each row's stored size alone, which reads no document; only the rows of the page are
+then read whole, to lock and seal those stored plain. A boot cut short walks again and skips
+the sealed rows. A boot whose five tables and their TOAST tables hold no page, as in a new
+deployment, has no row to seal or rewrite: it sets the mark with no walk, wait or rewrite.
+A boot that finds no mark follows the
 [full stop](rolling-upgrades.md#the-first-release-after-14-needs-a-full-stop) or the
-[authority switch](authority-migration.md), and every booting process waits on the lock
-before it serves, so no request waits on the walk or the rewrite.
+[authority switch](authority-migration.md), and every booting process that finds no mark
+takes the lock and reads the mark again before it serves, so no request waits on the walk or
+the rewrite. A process tries the lock every second rather than waiting in it: a statement
+waiting for a lock holds a snapshot, which the walk's wait before the rewrite would then
+wait for.
+
+A job's payload ([jobs](#jobs)) is stored plain. The memory and user content a job's kind
+carries in it is deleted or scrubbed with its job by an erasure or a redaction, but its
+bytes stay in freed pages, the WAL and base backups as a plain row's do: the bound above,
+which counts from a key partition's rewrite, does not cover them.
 
 ### Rejected layouts
 
@@ -1967,21 +1986,22 @@ the key right after the redacted one carry its text until the key holds other te
 restatement of the same value is a copy too) or its live head is reached: they are
 scrubbed with it (`redaction_lineage`), and a restore of a key so deleted answers
 `redacted: true` and writes nothing. Text written anew later is reached by redacting
-that later version. The named version takes the latest redaction's time and reason; a
-copy keeps its first, unless it is redacted and still stores a rejection reason: that
-copy is scrubbed again and takes the latest
-([rolling upgrades](rolling-upgrades.md#the-rules)). A retry names every copy again, so
-it reaches a store a failed call left, and `memory.redacted` is announced again for
-each. The copy writers (a lock,
-a touch, an unpin, a verify, a move, an expiry, a delete's tombstone, a status mark, a
-supersession, a cascade tombstone, a label or demote by `memory.apply`, a proposal's
-decision, an entity or crystallize tag, a restore) are built from the head the authority
-holds (`lifecycle.current_heads` where the read was ClickHouse's, leaving out a row
-whose head moved on since unless the newer head still qualifies) and commit only over
-that very version: a value, a delete, a pin, a lock, a status or a redaction since
-answers 503 `ADMISSION_CONTENDED`, for the whole call, and the retry reads the newer
-head. A row of a `memory.apply` call whose head moved answers `refused` in the call's
-answer, not a 503.
+that later version. The named version takes the latest redaction's time and reason; a copy
+keeps its first. A copy that an earlier build redacted and left its rejection reason in is
+scrubbed again in ClickHouse, which clears the rejection reason
+([rolling upgrades](rolling-upgrades.md#the-rules)), and keeps its first redaction time and
+reason there, as in its Postgres rows, which store no rejection reason: the boot cleared it
+when it sealed them ([content keys](#content-keys)), so the authority does not rewrite them
+again. A retry names every copy again, so it reaches a store a failed call left, and
+`memory.redacted` is announced again for each. The copy writers (a lock, a touch, an unpin,
+a verify, a move, an expiry, a delete's tombstone, a status mark, a supersession, a cascade
+tombstone, a label or demote by `memory.apply`, a proposal's decision, an entity or
+crystallize tag, a restore) are built from the head the authority holds
+(`lifecycle.current_heads` where the read was ClickHouse's, leaving out a row whose head
+moved on since unless the newer head still qualifies) and commit only over that very
+version: a value, a delete, a pin, a lock, a status or a redaction since answers 503
+`ADMISSION_CONTENDED`, for the whole call, and the retry reads the newer head. A row of a
+`memory.apply` call whose head moved answers `refused` in the call's answer, not a 503.
 `namespace.rollback` commits a batch at a time over the heads read just before it,
 so a head that moved answers 503 with the earlier batches written, which its audit row
 counts. A retry plans again from the heads as they are: a key an earlier batch already

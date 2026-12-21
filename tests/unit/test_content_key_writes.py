@@ -738,6 +738,56 @@ async def test_a_clickhouse_only_boot_seals_nothing(monkeypatch: pytest.MonkeyPa
     assert await content_keys.seal_at_boot(boot.sealed_tables()) == 0
 
 
+class _BootSession:
+    """A boot's session that answers `fetchval` from `answers` in turn and records every
+    statement."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.statements: list[str] = []
+
+    async def fetchval(self, sql: str, *_args: Any) -> Any:
+        self.statements.append(sql)
+        return self.answers.pop(0)
+
+    async def execute(self, sql: str, *_args: Any) -> None:
+        self.statements.append(sql)
+
+
+def _boot_on(monkeypatch: pytest.MonkeyPatch, conn: _BootSession) -> None:
+    @contextlib.asynccontextmanager
+    async def session() -> AsyncIterator[Any]:
+        yield conn
+
+    monkeypatch.setattr(pg, "enabled", lambda: True)
+    monkeypatch.setattr(pg, "migration_session", session)
+
+
+async def test_a_boot_after_the_seal_reads_the_mark_and_takes_no_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Processes booting together after the seal do not take turns on its lock."""
+    conn = _BootSession(True)
+    _boot_on(monkeypatch, conn)
+    assert await content_keys.seal_at_boot(boot.sealed_tables()) == 0
+    assert conn.statements == [content_keys._SEALED_MARK]
+
+
+async def test_a_new_deployments_boot_sets_the_mark_without_a_wait_or_a_rewrite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no page in the tables it seals, the boot has no row to seal or rewrite, so it
+    waits for no older transaction of the server."""
+    conn = _BootSession(False, True, False, True)  # no mark, the lock, no mark, no page
+    _boot_on(monkeypatch, conn)
+    assert await content_keys.seal_at_boot(boot.sealed_tables()) == 0
+    assert conn.statements[2:] == [
+        content_keys._SEALED_MARK,
+        content_keys._NO_PAGES,
+        "INSERT INTO loom.content_seal (sealed_at) VALUES (now()) ON CONFLICT DO NOTHING",
+    ]
+
+
 def test_ci_runs_the_pg_repack_build_the_image_ships() -> None:
     """pg_repack runs only where its client is the database's extension version: CI's
     client and extension are the image's build, from the archive that keeps it."""
@@ -844,14 +894,19 @@ async def test_an_answer_the_orgs_key_does_not_open_replays_as_erased(key: bytes
     assert await idempotency._done_hit(_AnswerConn(key), "o", row) is None
 
 
-def test_a_plain_answer_replays_as_stored() -> None:
+def test_an_answer_replays_only_opened() -> None:
+    """The boot seals the answers stored plain before anything serves: a replay opens
+    the stored answer, and one stored plain fails."""
     from server.core import idempotency
+    from server.core.seal import seal
 
-    row = {"response_body": {"value": "v"}, "status_code": 201, "response_headers": None}
-    conn = _AnswerConn()
-    hit = asyncio.run(idempotency._done_hit(conn, "o", row))
+    row = {"response_body": {SEALED: seal({"value": "v"}, KEY)}, "status_code": 201}
+    hit = asyncio.run(idempotency._done_hit(_AnswerConn(), "o", {**row, "response_headers": None}))
     assert hit is not None and (hit.status_code, hit.body) == (201, {"value": "v"})
-    assert conn.sent == []
+    for body in ({"value": "v"}, ["v"], "v"):
+        plain = {"response_body": body, "status_code": 201, "response_headers": None}
+        with pytest.raises(RuntimeError, match="a row stored plain was read; the boot seal"):
+            asyncio.run(idempotency._done_hit(_AnswerConn(), "o", plain))
 
 
 async def test_an_answers_erasure_deletes_the_orgs_key_in_its_fence_then_rewrites(
@@ -986,7 +1041,10 @@ async def test_a_seal_page_reads_no_document_to_find_its_rows() -> None:
 
     table = sealed_documents.HEADS
     page = content_keys._page(table, None)
-    assert table.sealed_sql not in page
+    assert f"? '{SEALED}'" not in page
+    sealed = f"jsonb_typeof(t.row) = 'object' AND t.row ? '{SEALED}'"
+    plain = content_keys._plain_rows(table)
+    assert f"WHERE NOT ({sealed})" in plain and plain.endswith("FOR UPDATE OF t")
     sent: list[tuple[str, tuple[Any, ...]]] = []
 
     class _PageConn:

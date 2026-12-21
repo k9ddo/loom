@@ -138,6 +138,19 @@ _SHARED_SCRUB = """ALTER TABLE loom.shared UPDATE value = '"[REDACTED]"'"""
 # an insert, never a mutation.
 _SHARED_VERSIONS_SCRUB = """ALTER TABLE loom.shared_versions UPDATE value = '"[REDACTED]"'"""
 _MARK_REDACTED = ", redacted_at = {ts:DateTime}, redaction_reason = {rb:String}"
+# The memory's versions on its key, and the named one.
+_KEY = (
+    "namespace = {ns:String} AND agent = {agent:String} AND user_id = {u:String}"
+    " AND session_id = {sid:String} AND memory_key = {key:String} AND memory_id = {mid:UUID}"
+)
+_NAMED = _KEY + " AND version = {v:UInt64}"
+# Under Postgres a version already redacted keeps its first time and reason, as its Postgres
+# rows do (storage-authority.md, "Redaction").
+_STAMPS_ANEW = "redacted_at IS NULL OR (" + _NAMED + ")"
+_MARK_FIRST_REDACTED = (
+    f", redacted_at = if({_STAMPS_ANEW}, {{ts:DateTime}}, redacted_at)"
+    f", redaction_reason = if({_STAMPS_ANEW}, {{rb:String}}, redaction_reason)"
+)
 # The user's profile versions whose trace names the memory among those they were
 # built from (`profile.fold:<label>:<id>,<id>,...`, a move's marker after it).
 # Redacted versions count too: a retried redact must reach the same profile keys as the
@@ -156,9 +169,8 @@ _UNSCRUBBED = "(redacted_at IS NULL OR rejection_reason != '')"
 # version already scrubbed keeps its first.
 _REDACTED_ROWS = (
     "org = {org:String}\n"
-    "  AND ((namespace = {ns:String} AND agent = {agent:String} AND user_id = {u:String}"
-    " AND session_id = {sid:String} AND memory_key = {key:String} AND memory_id = {mid:UUID}"
-    " AND (version = {v:UInt64} OR (version IN {copies:Array(UInt64)} AND " + _UNSCRUBBED + ")))"
+    "  AND ((" + _KEY + " AND (version = {v:UInt64}"
+    " OR (version IN {copies:Array(UInt64)} AND " + _UNSCRUBBED + ")))"
     " OR (" + _UNSCRUBBED + " AND " + _BUILT_FROM + "))"
 )
 
@@ -309,9 +321,11 @@ async def redact_versions(
         )
         # A publisher of the old text still in flight lands before ClickHouse is scrubbed.
         await pg.wait_out(leases)
+        mark = _MARK_FIRST_REDACTED
     else:
         live = head[1] if head and UUID(str(head[0])) == UUID(str(memory_id)) else None
         copies = await _later_copies(key, memory_id, version, live=live, ch=ch)
+        mark = _MARK_REDACTED
     params = {
         "org": org,
         "ns": namespace,
@@ -327,7 +341,7 @@ async def redact_versions(
     }
     for update in (_MEMORY_SCRUB, _VERSIONS_SCRUB):
         await ch.execute(
-            f"{update}{_MARK_REDACTED}\nWHERE {_REDACTED_ROWS}\nSETTINGS mutations_sync = 2",
+            f"{update}{mark}\nWHERE {_REDACTED_ROWS}\nSETTINGS mutations_sync = 2",
             params=params,
         )
     return copies

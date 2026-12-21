@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from server.core.seal import SEALED
 from server.identity.domain.read_scope import ReadFilters
 from server.memory.api.models_crud import CodeLink
 from server.memory.api.models_search import MemorySearchInput, _MemorySearchHit
@@ -14,6 +15,7 @@ from server.memory.app import search_pages
 from server.memory.app.search import guidance
 from server.memory.store import pg_memory, reads
 from server.memory.store.rows import IDENTITY_COLUMNS
+from tests.unit.memory_rows import CONTENT_KEY, sealed
 
 _INPUT = MemorySearchInput(org="o", namespace="n", query="deploy")
 _KEY = ("o", "n", "a", "u", "s", "notes/deploy")
@@ -205,25 +207,39 @@ async def test_unavailable_current_evidence_cannot_reuse_a_parked_approval(
     assert await guidance.attach_search_guidance(_INPUT, [hit], parked=True) == []
 
 
+_PROCEDURE = '{"quarantined": {}}'
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("procedure_fields", [None, '{"quarantined": {}}'])
+@pytest.mark.parametrize(
+    ("stored", "procedure_fields"),
+    [
+        ({"memory_type": "semantic", "value": "a fact"}, None),
+        ({"memory_type": "procedural", "value_json": _PROCEDURE}, _PROCEDURE),
+    ],
+)
 async def test_postgres_guidance_projection_decodes_sparse_defaults(
     monkeypatch: pytest.MonkeyPatch,
+    stored: dict[str, Any],
     procedure_fields: str | None,
 ) -> None:
     async def fetch(query: str, *params: Any) -> list[dict[str, Any]]:
-        assert params[:6] == tuple([part] for part in _KEY)
-        assert "value" not in params[6]
-        assert "c.row->>'memory_type' = 'procedural'" in query
+        assert params == tuple([part] for part in _KEY)
+        # the head's stored row, sparse and sealed, beside its typed columns; a head that is
+        # no procedure comes without its ciphertext and its key
+        row = sealed({"source_class": "asserted", "requires_review": 0, **stored})
+        procedural = stored["memory_type"] == "procedural"
+        if not procedural:
+            del row[SEALED]
         return [
             {
                 **dict(zip(IDENTITY_COLUMNS, _KEY, strict=True)),
                 "memory_id": "m",
                 "version": 42,
                 "content_sha256": "c" * 64,
-                # the head's own fields the read asked for, beside its typed columns
-                "row": {"source_class": "asserted", "requires_review": 0},
-                "procedure_fields": procedure_fields,
+                "procedural": procedural,
+                "row": row,
+                "content_key": CONTENT_KEY if procedural else None,
             }
         ]
 
@@ -236,6 +252,7 @@ async def test_postgres_guidance_projection_decodes_sparse_defaults(
     assert heads[_KEY]["source_trace"] == ""
     assert heads[_KEY]["tags"] == []
     assert "value" not in heads[_KEY]
+    # A procedure's whole body, opened, for the classifier.
     assert heads[_KEY].get("procedure_fields") == procedure_fields
 
 

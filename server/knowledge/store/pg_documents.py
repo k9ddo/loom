@@ -79,7 +79,7 @@ class DocumentErased(NotFoundError):
 
 class Delivery(NamedTuple):
     """A committed row still owed to ClickHouse, as a claim holds it: `row` as stored,
-    sealed or plain, with its source's content key."""
+    sealed, with its source's content key."""
 
     org: str
     namespace: str
@@ -343,7 +343,7 @@ async def heads(
     holds no head (`encode_row` refuses one), and is not sent. With `columns` each head's
     row holds those columns alone. `source_uri` and `version` alone come from the head's
     own columns: the stored row, and with it the document's text, is not read. A read of
-    the text takes a sealed row's ciphertext and its key, and opens it; a read of the
+    the text takes the row's ciphertext and its key, and opens it; a read of the
     description without the text opens the row's list fields (`LISTED`) instead."""
     uris = [u for u in uris if not pg.unstorable(u)]
     if not uris or pg.unstorable([org, namespace]):
@@ -361,7 +361,8 @@ async def heads(
         projection = (
             "(SELECT jsonb_object_agg(k, h.row->k) FROM unnest($4::text[]) AS f(k) WHERE h.row ? k)"
         )
-        args.append([*columns, sealed] if sealed else list(columns))
+        plain = [c for c in columns if c not in CONTENT_FIELDS]
+        args.append([*plain, sealed] if sealed else plain)
     # The delivery of a head's version is one row by its primary key, and `settled` is
     # read from it, never a condition of its scan: the owed queue's partial index cannot
     # serve it. The organization is bound through a scalar subquery (`_owed_heads`), which
@@ -369,7 +370,7 @@ async def heads(
     # length of the list never enters that price: read as one scan, a list longer than
     # the average organization costs less through `knowledge_heads_by_user`, which reads
     # every head of the caller's organization.
-    key = f"CASE WHEN h.row ? '{sealed}' THEN {key_sql('h')} END" if sealed else "NULL"
+    key = key_sql("h") if sealed else "NULL"
     got = await pg.fetch(
         f"SELECT h.source_uri, {projection} AS row, {key} AS content_key, "
         "COALESCE((SELECT NOT d.settled FROM loom.knowledge_deliveries d "
@@ -384,10 +385,12 @@ async def heads(
     for r in got:
         if sealed == LISTED:
             row = open_listed(r["row"], r["content_key"])
-            # ClickHouse materializes the preview, so a plain head's row has none.
+            # ClickHouse materializes the preview: a head read serves none.
             row.pop("content_preview", None)
-        else:
+        elif sealed:
             row = open_document(r["row"], r["content_key"])
+        else:
+            row = dict(r["row"])
         if columns:
             row = {c: v for c, v in row.items() if c in columns}
         out[str(r["source_uri"])] = Head(decode_row(row), bool(r["owed"]))
@@ -427,15 +430,15 @@ async def head_revisions(
     read without the rest of the row. `held` gives the version ClickHouse holds of each
     source (0 for none): the text is measured, in UTF-8 bytes as Postgres stores it,
     only for a head newer than that, and is 0 otherwise. Text kept in base64
-    (`keep_text`) is measured in that form, so larger than it is. A sealed head keeps
-    that measure plain beside its ciphertext (`CONTENT_BYTES`)."""
+    (`keep_text`) is measured in that form, so larger than it is. A head keeps that
+    measure plain beside its ciphertext (`CONTENT_BYTES`)."""
     uris = sorted(u for u in held if not pg.unstorable(u))
     if not uris or pg.unstorable([org, namespace]):
         return {}
     got = await pg.fetch(
         "SELECT h.source_uri, h.version, h.revision, h.deleted, "
-        f"CASE WHEN h.version > s.version THEN coalesce((h.row->>'{CONTENT_BYTES}')::bigint, "
-        "octet_length(h.row->>'content')) ELSE 0 END AS text_bytes "
+        f"CASE WHEN h.version > s.version THEN (h.row->>'{CONTENT_BYTES}')::bigint "
+        "ELSE 0 END AS text_bytes "
         "FROM loom.knowledge_heads h "
         "JOIN unnest($3::text[], $4::bigint[]) AS s(source_uri, version) "
         "ON h.source_uri = s.source_uri WHERE h.org = $1 AND h.namespace = $2",

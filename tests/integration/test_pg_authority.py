@@ -1853,15 +1853,11 @@ async def test_a_redact_reaches_a_revision_by_its_metadata(
         {"memory_id": first["memory_id"], "version": first["version"], "reason": "leak"},
     )
     assert r.status_code == 200 and r.json()["redacted"] is True, r.text
-    marked = await pg_conn.fetchrow(
-        "SELECT redacted_at IS NOT NULL AS redacted, redaction_reason, "
-        f"coalesce(row->>'value', '') AS value FROM loom.memory_revisions {at}",
-        org,
-        ns,
-        first["version"],
+    (marked,) = await stored_rows(
+        pg_conn, "memory_revisions", at.removeprefix("WHERE "), org, ns, first["version"]
     )
-    assert marked["redacted"] and marked["redaction_reason"].startswith("leak")
-    assert "hunter2" not in marked["value"]
+    assert marked["redacted_at"] is not None and marked["redaction_reason"].startswith("leak")
+    assert "hunter2" not in str((marked["row"] or {}).get("value"))
 
 
 async def test_a_redact_scrubs_the_postgres_journal_and_the_clickhouse_history(
@@ -1876,13 +1872,8 @@ async def test_a_redact_scrubs_the_postgres_journal_and_the_clickhouse_history(
     )
     assert r.status_code == 200, r.text
     assert r.json()["redacted"] is True, r.json()
-    stored = await pg_conn.fetch(
-        "SELECT version, row->>'value' AS value FROM loom.memory_revisions "
-        "WHERE org = $1 AND namespace = $2 ORDER BY seq",
-        org,
-        ns,
-    )
-    assert [(x["version"], "hunter2" in (x["value"] or "")) for x in stored] == [
+    stored = await stored_rows(pg_conn, "memory_revisions", "org = $1 AND namespace = $2", org, ns)
+    assert [(x["version"], "hunter2" in str((x["row"] or {}).get("value"))) for x in stored] == [
         (first["version"], False),
         (stored[1]["version"], False),
     ]
@@ -7628,14 +7619,15 @@ async def test_a_redaction_waits_for_a_commit_holding_its_namespace(
     )
     await holding.tx.commit()
     await asyncio.wait_for(redacting, timeout=10)
-    scrubbed = await pg_conn.fetchval(
-        "SELECT row->>'value' FROM loom.memory_revisions WHERE org = $1 AND namespace = $2 "
-        "AND version = $3",
+    scrubbed = await stored_row(
+        pg_conn,
+        "memory_revisions",
+        "org = $1 AND namespace = $2 AND version = $3",
         org,
         ns,
         first["version"],
     )
-    assert "hunter2" not in scrubbed
+    assert "hunter2" not in str(scrubbed["value"])
 
 
 async def test_erasing_a_namespace_leaves_its_restored_copy_writable(
