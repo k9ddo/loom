@@ -90,6 +90,9 @@ FIELD_TYPES = {
     ("MemorySearchHit", "code_state"): "String",
 }
 
+# Fields many inputs share one type for: the type is named once, not once per input.
+SHARED_FIELD_TYPES = {"include_per_item": "IncludePerItem"}
+
 FIELD_NAMES = {
     ("MemorySearchInput", "agent"): "agent_id",
     ("ProfileReplaceInput", "new"): "new_value",
@@ -479,7 +482,8 @@ class Emitter:
             if not all(choice.get("type") == expected for choice in choices):
                 raise ValueError(f"{model}.{wire}: public type override disagrees with schema")
         # JSON value uses Value::Null directly, without an extra Option.
-        raw = override or self.wire_type(base, model + pascal(wire))
+        hint = SHARED_FIELD_TYPES.get(wire) or model + pascal(wire)
+        raw = override or self.wire_type(base, hint)
         nullable = nullable and raw != "Value"
         optional = request and not required
         ty = f"Option<{raw}>" if nullable else raw

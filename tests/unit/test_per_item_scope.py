@@ -3,6 +3,7 @@ its op's census class, the field it sent, its client build and the automatic mar
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from typing import Literal
 
@@ -122,14 +123,20 @@ def test_an_earlier_clients_automatic_read_serves_its_own_rows_and_counts(
 
 
 def test_no_limit_bounds_a_persons_export() -> None:
-    facts = RequestFacts(op="erasure.export", transport="http", automatic=True)
-    scope = resolve(READ, True, facts)
+    """Only the export of the data held about one person: an operator's export of a
+    namespace takes the limits."""
+    persons = RequestFacts(
+        op="erasure.export", transport="http", automatic=True, persons_export=True
+    )
+    scope = resolve(READ, True, persons)
     assert (scope.items, scope.rows, scope.clamp, scope.counts) == (
         Items.ADMITTED,
         ADMITTED,
         frozenset(),
         False,
     )
+    namespace = RequestFacts(op="erasure.export", transport="http", automatic=True)
+    assert resolve(READ, True, namespace).clamp == {RECALL_LIMIT}
 
 
 def test_the_earlier_client_rule_reads_only_its_ops_and_only_with_no_field() -> None:
@@ -181,6 +188,33 @@ def test_a_failed_count_names_no_number(unbound: None) -> None:
     per_item_scope.note_left_out()
     entry = per_item_scope.applied_entry()
     assert entry is not None and entry.left_out == 0
+
+
+async def test_a_counting_read_that_does_not_finish_names_no_number(unbound: None) -> None:
+    """What a failed or cancelled read counted by then is partial; one that finishes
+    answers its count."""
+    per_item_scope.bind(resolve(RECALL, None, MCP))
+    with per_item_scope.counting():
+        per_item_scope.note_left_out([("acl-1", "doc://a")])
+    entry = per_item_scope.applied_entry()
+    assert entry is not None and entry.left_out == 1
+
+    async def read(fails: bool) -> None:
+        with per_item_scope.counting():
+            per_item_scope.note_left_out([("acl-1", "doc://b")])
+            if fails:
+                raise RuntimeError("a leg failed")
+            await asyncio.sleep(3600)
+
+    for fails in (True, False):
+        per_item_scope.bind(resolve(RECALL, None, MCP))
+        task = asyncio.create_task(read(fails))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(RuntimeError if fails else asyncio.CancelledError):
+            await task
+        entry = per_item_scope.applied_entry()
+        assert entry is not None and entry.left_out is None, fails
 
 
 def test_the_entry_names_the_items_and_the_rows_served_apart(unbound: None) -> None:

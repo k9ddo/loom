@@ -24,14 +24,15 @@ to check the target of a write (a report's document) it reads as a read does, un
 item's check, and counts nothing. `true` names the collection limits that bound it
 (`clamp`): `bulk_per_item` on a bulk read, `recall_per_item` on a recall read and on any
 read the client marks automatic, none on a dashboard session's read or a person's export
-(`UNCLAMPED_OPS`); a scope a limit bounds counts, so its answer reads the same whether or
-not the limit left anything out.
+(`RequestFacts.persons_export`); a scope a limit bounds counts, so its answer reads the
+same whether or not the limit left anything out.
 
 Under a scope that counts, each read that counts what it leaves out says so
 (`note_left_out`), and the answer then carries one `include_per_item` entry in its
 `applied`: the items and rows it served, and how many the caller's per-item check admits
 that it left out, 0 when none, so an answer reads the same whether or not unreadable
-content matched (`applied_entry`), and no number when a count failed (`note_uncounted`).
+content matched (`applied_entry`), and no number when a count failed or a read that
+counts did not finish (`note_uncounted`, `counting`).
 Outside a request the transport bound (a route outside the op endpoint, the MCP primer's
 resources and prompts, a worker), `current()` serves neither and counts nothing.
 
@@ -61,8 +62,6 @@ CallerKind = Literal["dashboard", "people", "other"]
 RECALL_LIMIT: Final = "recall_per_item"
 BULK_LIMIT: Final = "bulk_per_item"
 FIELD: Final = "include_per_item"
-# Ops no collection limit bounds: a person's export of the data held about them.
-UNCLAMPED_OPS: Final = frozenset({"erasure.export"})
 
 
 class CensusClass(StrEnum):
@@ -105,6 +104,8 @@ class RequestFacts:
     caller_kind: CallerKind = "other"
     # The caller's writer actor: a row it wrote is its own.
     own_actor: str = ""
+    # An export of the data held about one person, which no collection limit bounds.
+    persons_export: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +148,7 @@ def resolve(cls: CensusClass | None, sent: Sent, facts: RequestFacts) -> PerItem
         limits = {RECALL_LIMIT} if facts.automatic or cls is CensusClass.RECALL else set()
         if cls is CensusClass.BULK:
             limits.add(BULK_LIMIT)
-        unclamped = facts.caller_kind == "dashboard" or facts.op in UNCLAMPED_OPS
+        unclamped = facts.caller_kind == "dashboard" or facts.persons_export
         clamp = frozenset() if unclamped else frozenset(limits)
         return scope(Items.ADMITTED, Rows.ADMITTED, counts=bool(clamp), clamp=clamp)
     if sent == "own":
@@ -224,6 +225,20 @@ def note_left_out(items: Iterable[Hashable] = ()) -> None:
     if held is not None and held.scope.counts:
         held.counted = True
         held.left_out.update(items)
+
+
+@contextmanager
+def counting() -> Iterator[None]:
+    """Around a read that counts what the request's scope leaves out, from its start
+    (`note_left_out`): one that does not finish, failed or cancelled (a pack section its
+    deadline cuts), names no count (`note_uncounted`), since what it counted by then is
+    partial."""
+    note_left_out()
+    try:
+        yield
+    except BaseException:
+        note_uncounted()
+        raise
 
 
 def note_uncounted() -> None:

@@ -195,18 +195,29 @@ the search's statements rank, before the page is cut, that the caller's per-item
 admits, with the same check a served copy takes. The entry is sent with 0 when nothing
 was left out, so an answer reads the same whether or not a copy the caller cannot open
 matched, and with `left_out: null` when a read of the count failed, since a partial count
-would read as exact. A call counts when it leaves per-item content out by its class or by
-sending `false` or `"own"`; one that sends `true` counts only on a `bulk` or `recall` op,
-or when the client marks the read automatic (below), and never from a person's dashboard
-session or on `erasure.export`. Other reads count nothing and answer no entry. Under a
-scope that serves no item, only a read that counts binds the sources it leaves out
-(`counts_left_out` of `source_access.prepare`); any other document read reads no mirror.
+would read as exact; so does a read that counts and does not finish, such as a pack
+section its `deadline_ms` cuts. A call counts when it leaves per-item content out by its
+class or by sending `false` or `"own"`; one that sends `true` counts only on a `bulk` or
+`recall` op, or when the client marks the read automatic (below), and never from a
+person's dashboard session or on a person's export (`erasure.export` of a `user_id`
+scope), which no collection limit bounds. An export of a namespace or a namespace list
+is an operator's and takes the limits. Other reads count nothing and answer no entry.
+Under a scope that serves no item, only a read that counts binds the sources it leaves
+out (`counts_left_out` of `source_access.prepare`); any other document read reads no
+mirror.
 
-Two request headers change how a `read` op resolves:
+The count reads the mirror but does not mark the request ([the
+mark](document-sources.md#the-mirror)): it serves no copy, counts only copies the
+caller's own check admits, each one the caller may read, runs as private work, so no
+log, trace, metric or cache records what it read, and its number reaches the answer's
+`applied` entry alone. A call that leaves the mirrored copies out is not marked whatever
+the mirror holds, so the mark tells nothing either.
+
+Two request headers change how a call resolves:
 
 - `X-Loom-Read: automatic` marks a read a client makes on its own, as a plugin hook or
-  an SDK recall callback does. A marked call that sends `true` answers the entry as a
-  `recall` call does.
+  an SDK recall callback does. A marked call that sends `true` takes the `recall`
+  collection limit and counts, as a `recall` call does.
 - `X-Loom-SDK: <client>/<version>` names a first-party client's build. A build at or
   above its client's entry in `client_build.PER_ITEM_RELEASE` is of the release that
   serves these defaults. Over HTTP, a call that names no such build (an absent or
@@ -216,22 +227,25 @@ Two request headers change how a `read` op resolves:
   `memory.proposals`, `memory.user_corrections.list`, `session.brief_list`,
   `knowledge.search`, `knowledge.list`, `knowledge.get`, `conversation.get`,
   `conversation.threads`) is served every item its check admits and only its own rows,
-  and counts what that left out. An MCP tool call is a model's deliberate read and never
-  takes this rule.
+  and counts what that left out.
+
+An MCP tool call reads neither header: a model chose to make it, so it is never
+automatic and never an earlier client's read.
 
 Each entry is the first version of its client past every release tag: the next minor
 above the highest version any tag gives it (`tests/fixtures/previous_release.json`,
 written by hand with `make previous-release`). The Go, Ruby and Rust SDKs keep their
 version across server releases and carry their entry in the tree. The Python and
 TypeScript SDKs carry the server's version, which only the release pull request sets, so
-`scripts/release/prepare.py check` refuses a release below their entry; until that
-release a build from `main` names the release already out and is served as an earlier
-client, which serves less.
+`scripts/release/prepare.py` refuses a release below their entry, in its `bump` and in
+the tag run's `check`; until that release a build from `main` names the release already
+out and is served as an earlier client, which serves less.
 
 Outside a request the transport bound (a route outside the op endpoint, the MCP primer's
 resources and prompts, a worker), a read serves no per-item content and counts nothing.
-`GET /v1/knowledge.download` binds the `read` class beside its read scope, so a mirrored
-copy is downloaded under its list, as `knowledge.get` reads it.
+`GET /v1/knowledge.download` binds the `read` class beside its read scope, from the same
+caller facts the op endpoint resolves, so a mirrored copy is downloaded under its list,
+as `knowledge.get` reads it.
 
 A person's dashboard session is the token one of the dashboard's three sign-ins minted,
 the identity provider's, the password one and self sign-up, each with the claim

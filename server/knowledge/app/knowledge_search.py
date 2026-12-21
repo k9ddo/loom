@@ -802,8 +802,15 @@ async def run_checked_search(request: SearchRequest, plan: ReadPlan) -> CheckedS
     if request.input.org != plan.org:
         raise ValueError("document read scope changed")
     # The search's reads count on the org's scan slots for the ops that search documents
-    # without the knowledge.search op (loom_search, memory.ask, source passages).
-    with private_work() if plan.marked else nullcontext(), scan_slots.counting(plan.org):
+    # without the knowledge.search op (loom_search, memory.ask, source passages). The search
+    # counts what the request's per-item scope leaves out, none when it reads no left-out
+    # source, so the answer carries the scope's entry (`applied_entry`), with no number
+    # when the search does not finish.
+    with (
+        private_work() if plan.marked else nullcontext(),
+        scan_slots.counting(plan.org),
+        per_item_scope.counting(),
+    ):
         return await _run_search(request, plan)
 
 
@@ -827,9 +834,6 @@ async def _run_search(request: SearchRequest, plan: ReadPlan) -> CheckedSearch:
     pool = _rerank_pool(endpoint)
     dropped = _Dropped()
     literals = literal_terms_for(input)
-    # The search counts what the request's per-item scope leaves out, none when it reads
-    # no left-out source, so the answer carries the scope's entry (`applied_entry`).
-    per_item_scope.note_left_out()
     search = _namespaces_search(
         input,
         embedder,

@@ -4,8 +4,10 @@ in an answer's `applied`."""
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -14,13 +16,16 @@ from server.auth.jwt import mint_token, verify_token
 from server.core import per_item_scope, request_work
 from server.core.per_item_scope import RECALL_LIMIT, Items, Rows
 from server.core.read_envelope import Applied
+from server.erasure.api.erasure import ErasureExportInput
 from server.knowledge.api.models_knowledge import KnowledgeSearchOutput
-from server.memory.api.models_context import ContextPackInput
+from server.memory.api.models_context import ContextPackInput, ContextPackOutput
 from server.operations.registry import OPERATIONS_BY_NAME
-from server.transport import gates, mcp
+from server.transport import gates, mcp, mcp_call, mcp_outcome
+from tests.unit.ch_fake import RecordingCH
 
 PACK = OPERATIONS_BY_NAME["context.pack"]
 SEARCH = OPERATIONS_BY_NAME["knowledge.search"]
+EXPORT = OPERATIONS_BY_NAME["erasure.export"]
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +87,26 @@ def test_the_build_header_decides_an_earlier_clients_read() -> None:
     assert per_item_scope.current().rows is Rows.OWN
     gates.per_item(SEARCH, None, object(), transport="http", sdk="loom-py/1.5.0")
     assert per_item_scope.current().rows is Rows.ADMITTED
+
+
+@pytest.mark.parametrize(
+    ("scope_type", "scope_value", "clamp"),
+    [("user_id", "ana@example.com", frozenset()), ("namespace", "notes", {RECALL_LIMIT})],
+)
+def test_only_a_persons_export_is_unclamped(
+    scope_type: str, scope_value: str, clamp: frozenset[str]
+) -> None:
+    """The export of the data held about one person takes no collection limit; an
+    operator's export of a namespace does."""
+    asked = ErasureExportInput(
+        org="acme",
+        scope_type=scope_type,  # type: ignore[arg-type]
+        scope_value=scope_value,
+        requester="ops@example.com",
+        include_per_item=True,
+    )
+    gates.per_item(EXPORT, None, asked, transport="http", read="automatic")
+    assert per_item_scope.current().clamp == clamp
 
 
 def test_the_caller_kind_is_the_tokens() -> None:
@@ -148,3 +173,39 @@ async def test_each_entry_of_an_mcp_batch_reads_under_no_earlier_entrys_scope() 
         await mcp._dispatch_batch(batch, dispatch)
     assert seen[0].items is Items.ADMITTED
     assert seen[1] == per_item_scope.UNBOUND
+
+
+async def test_an_mcp_tool_call_binds_its_own_scope_and_answers_its_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The MCP call path resolves the call's scope, which no test fixture binds here: a
+    recall read that does not send the field serves no item, and its answer carries the
+    entry."""
+    seen: list[per_item_scope.PerItemScope] = []
+    real = mcp_call.TOOLS_BY_NAME["loom_context_pack"]
+
+    async def handler(inp: Any) -> ContextPackOutput:
+        seen.append(per_item_scope.current())
+        per_item_scope.note_left_out([("acl-1", "doc://a")])
+        return ContextPackOutput(rendered="", sections={}, section_count=0, token_budget=800)
+
+    async def noop(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setitem(
+        mcp_call.TOOLS_BY_NAME, "loom_context_pack", dataclasses.replace(real, handler=handler)
+    )
+    for module in (mcp_call, mcp_outcome):
+        monkeypatch.setattr(module, "_emit_mcp_event", lambda *a, **k: None)
+    monkeypatch.setattr("server.identity.app.restricted_access.note_restricted_access", noop)
+    monkeypatch.setattr("server.identity.app.namespace_autoregister.maybe_autoregister", noop)
+    RecordingCH(strict=False).install(monkeypatch)
+    arguments = {"org": "acme", "namespace": "notes", "agent": "a", "query": "deploys"}
+    params = {"name": "loom_context_pack", "arguments": arguments}
+    out = await mcp_call._call_tool(1, params)
+    assert not out["result"]["isError"], out
+    assert [(s.items, s.rows, s.counts) for s in seen] == [(Items.NONE, Rows.NONE, True)]
+    served = {"items": "none", "rows": "none"}
+    assert out["result"]["structuredContent"]["applied"] == [
+        {"field": "include_per_item", "served": served, "reason": "left_out", "left_out": 1}
+    ]

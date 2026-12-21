@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
-from server.core import bm25, request_work, scan_slots
+from server.core import bm25, per_item_scope, request_work, scan_slots
 from server.core.background import gather_or_cancel
 from server.core.datetimes import to_naive_utc
 from server.core.diagnostics import private_work
@@ -2340,6 +2340,8 @@ _PACK_SECTIONS: tuple[str, ...] = (
     "conversations",
     "runs",
 )
+# The sections whose reads count what the request's per-item scope leaves out.
+_COUNTING_SECTIONS = ("memory_stack", "knowledge")
 # The sections a `reviewed_only` pack never serves: every one but the memory search, whose
 # check filters its rows. Listings and other planes hold no review by another person and
 # are cut before a filter could run.
@@ -2397,6 +2399,10 @@ async def _gather_sections(
         # and so is the taken-up section, for a request the scope applied to
         if "memories" in st.cut and st.asked_taken_up:
             st.cut.append("taken_up_memories")
+    # A section that counts what the request's per-item scope leaves out and did not finish
+    # leaves the count partial, which would read as exact: the pack answers none.
+    if any(name in st.cut or name in st.failed for name in _COUNTING_SECTIONS):
+        per_item_scope.note_uncounted()
     # Read by name: a section added to `work` moves no other section's answer.
     results = dict(zip(sections, answers, strict=True))
     return (

@@ -48,21 +48,6 @@ def _copy(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _at_entries(tmp_path: Path) -> Path:
-    """A copy of the version files bumped, when the tree is below them, to the highest
-    client entry (`prepare.ENTRIES`): a version a release may take."""
-    root = _copy(tmp_path)
-    current = prepare.read(prepare.SERVER, root)
-    target = max(
-        [current, *(prepare.read(pin, root) for pin in prepare.ENTRIES.values())],
-        key=prepare.parse,
-    )
-    if target != current:
-        chart = prepare.read(prepare.CHART, root)
-        prepare.bump(target, prepare.planned_chart(target, current, chart, root), root)
-    return root
-
-
 def _commit(root: Path, message: str) -> None:
     git_repo.git(root, "add", ".")
     git_repo.git(root, "commit", "-qm", message, "--allow-empty")
@@ -1034,7 +1019,7 @@ def test_the_release_runs_every_check_on_the_tag_with_its_tags() -> None:
     script = "\n".join(s.get("run", "") for s in job["steps"])
     # check-tag before check-chart: it refuses every tag run that check-chart would skip.
     lines = [
-        'python3 scripts/release/prepare.py check "$VERSION"',
+        'python3 scripts/release/prepare.py check "${dry_run[@]}" "$VERSION"',
         'python3 scripts/release/prepare.py check-tag "${dry_run[@]}" "$VERSION"',
         'python3 scripts/release/prepare.py check-chart "$VERSION"',
     ]
@@ -1148,33 +1133,73 @@ fi
 def test_a_tag_whose_files_name_another_release_is_an_error_on_the_server_file(
     tmp_path: Path,
 ) -> None:
-    root = _at_entries(tmp_path)
+    root = _copy(tmp_path)
     version = prepare.read(prepare.SERVER, root)
     assert prepare.check(root=root, tag_version=f"{version}-rc.1") == []  # a candidate of it
     assert prepare.check(root=root, tag_version="0.0.1") == [
-        ("server/__init__.py", f"names {version}, not 0.0.1 (the tag v0.0.1)"),
-        *(
-            (
-                pin.path,
-                f"{client}'s per-item entry is {prepare.read(pin)}: the release 0.0.1 is below it",
-            )
-            for client, pin in prepare.ENTRIES.items()
-        ),
+        ("server/__init__.py", f"names {version}, not 0.0.1 (the tag v0.0.1)")
     ]
+
+
+def _script_tree(tmp_path: Path) -> tuple[Path, Path]:
+    """A copy of the version files with the script beside them, which reads that copy."""
+    root = _copy(tmp_path / "tree")
+    script = root / "scripts/release/prepare.py"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "scripts/release/prepare.py", script)
+    return root, script
+
+
+def _entry_at(root: Path, client: str, version: str) -> None:
+    """`root`'s copy of `client`'s per-item entry moved to `version`."""
+    pin = prepare.ENTRIES[client]
+    path = root / pin.path
+    line = f'"{client}": "{prepare.read(pin, root)}",'
+    path.write_text(path.read_text().replace(line, f'"{client}": "{version}",'))
+
+
+def _run_check(tmp_path: Path, script: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """`prepare.py check`, as the release workflow runs it: python3 without the project's
+    environment."""
+    return subprocess.run(
+        [sys.executable, "-I", "-S", str(script), "check", *args],
+        cwd=tmp_path, capture_output=True, text=True,
+    )  # fmt: skip
 
 
 def test_the_checks_need_only_the_standard_library(tmp_path: Path) -> None:
     """The release workflow runs them on python3 without the project's environment."""
-    root = _at_entries(tmp_path / "tree")
-    script = root / "scripts/release/prepare.py"
-    script.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / "scripts/release/prepare.py", script)
-    version = prepare.read(prepare.SERVER, root)
-    result = subprocess.run(
-        [sys.executable, "-I", "-S", str(script), "check", version],
-        cwd=tmp_path, capture_output=True, text=True,
-    )  # fmt: skip
+    root, script = _script_tree(tmp_path)
+    result = _run_check(tmp_path, script, "--dry-run", prepare.read(prepare.SERVER, root))
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_version_below_a_clients_entry_fails_a_tag_run_and_is_a_notice_in_a_dry_run(
+    tmp_path: Path, dry_run: bool
+) -> None:
+    """A rehearsal runs at the version the tree names, which is below the entries until the
+    release that reaches them; only the tag run refuses it."""
+    root, script = _script_tree(tmp_path)
+    _entry_at(root, "loom-py", "98.0.0")
+    version = prepare.read(prepare.SERVER, root)
+    result = _run_check(tmp_path, script, *(["--dry-run"] if dry_run else []), version)
+    path = prepare.ENTRIES["loom-py"].path
+    error = f"loom-py's per-item entry is 98.0.0: the release {version} is below it"
+    if dry_run:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"::notice file={path}::{error}: a tag run refuses it\n" in result.stdout
+    else:
+        assert result.returncode == 1
+        assert f"::error file={path}::{error}\n" in result.stdout
+
+
+def test_a_bump_refuses_a_version_below_a_clients_entry(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    _entry_at(root, "loom-ts", "98.0.0")
+    with pytest.raises(ValueError, match="loom-ts's per-item entry is 98.0.0: the release 97.0.0"):
+        prepare.validate("97.0.0", root)
+    prepare.validate("98.0.0", root)
 
 
 def test_a_missing_gh_is_one_line(

@@ -124,9 +124,10 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
           echo "Releasing v$VERSION (prerelease: $PRERELEASE, dry run: $DRY_RUN)"
-      # Every version file names the tag's final, the candidate order holds, and the
-      # chart's own version moved (release-process.md); check-tag skips off the tag's
-      # commit in a dry run. `previous` is the final the release body's generated list
+      # Every version file names the tag's final, not below a client's entry, the
+      # candidate order holds, and the chart's own version moved (release-process.md); in
+      # a dry run a version below an entry is a notice, and check-tag skips off the tag's
+      # commit. `previous` is the final the release body's generated list
       # starts from (release_body.sh) and, as `previous_version`, the release the outside
       # check upgrades from.
       - name: Version files, the candidate order and the chart
@@ -137,7 +138,7 @@ jobs:
         run: |
           dry_run=()
           [ "$DRY_RUN" != true ] || dry_run=(--dry-run)
-          python3 scripts/release/prepare.py check "$VERSION"
+          python3 scripts/release/prepare.py check "${dry_run[@]}" "$VERSION"
           python3 scripts/release/prepare.py check-tag "${dry_run[@]}" "$VERSION"
           python3 scripts/release/prepare.py check-chart "$VERSION"
           previous=$(python3 scripts/release/prepare.py previous "$VERSION")

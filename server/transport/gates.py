@@ -98,7 +98,6 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 from pydantic import BaseModel
 
 from server.auth import agents, org_host, tenancy
-from server.auth.sign_in_client import is_dashboard_session
 from server.clients._http_errors import ConfigurationRefused, provider_refusal
 from server.code.app.common import (
     NoCodeNamespaceError,
@@ -109,7 +108,7 @@ from server.code.app.common import (
     plane_namespace_for,
     plane_org_for,
 )
-from server.core import client_build, fail_open, per_item_scope, request_work
+from server.core import fail_open, per_item_scope, request_work
 from server.core.errors import (
     BackendUnavailableError,
     IdentityIncompleteError,
@@ -875,10 +874,6 @@ def _would_act_as_nobody(op: Operation) -> bool:
     return carries_identity and (not op.read_only or op.name == "cost.summary")
 
 
-# The `X-Loom-Read` value of a read a client makes on its own.
-AUTOMATIC_READ: Final = "automatic"
-
-
 def per_item(
     op: Operation,
     auth: AuthInfo | None,
@@ -890,23 +885,12 @@ def per_item(
 ) -> None:
     """Resolve the call's per-item scope and bind it for the request
     (`server.core.per_item_scope`): from the op's census class, the `include_per_item` the
-    call sent, the client build `sdk` names (`X-Loom-SDK`; an MCP call names none, and is
-    never an earlier client's) and whether the client made the read on its own (`read`,
-    `X-Loom-Read: automatic`). Reads no store."""
-    from server.auth.own_namespace import person_behind
-    from server.memory.app.provenance import writer_actor
+    call sent and the call's facts (`per_item_facts.request_facts`): the client build `sdk`
+    names (`X-Loom-SDK`) and whether the client made the read on its own (`read`,
+    `X-Loom-Read: automatic`), neither of which an MCP tool call passes. Reads no store."""
+    from server.identity.app.per_item_facts import request_facts
 
-    caller_kind: per_item_scope.CallerKind = (
-        "dashboard" if is_dashboard_session(auth) else "people" if person_behind(auth) else "other"
-    )
-    facts = per_item_scope.RequestFacts(
-        op=op.name,
-        transport=transport,
-        build=client_build.parse(sdk),
-        automatic=(read or "").strip().lower() == AUTOMATIC_READ,
-        caller_kind=caller_kind,
-        own_actor=writer_actor(),
-    )
+    facts = request_facts(op.name, auth, input_obj, transport=transport, sdk=sdk, read=read)
     sent = getattr(input_obj, per_item_scope.FIELD, None)
     per_item_scope.bind(per_item_scope.resolve(op.census_class, sent, facts))
 
