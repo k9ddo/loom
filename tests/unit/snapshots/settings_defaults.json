@@ -718,6 +718,7 @@
  "knowledge_ingest_max_attempts": 5,
  "knowledge_ingest_max_chunks": 20000,
  "knowledge_ingest_max_pass_seconds": 900,
+ "knowledge_links_per_item_max": 2000,
  "knowledge_live_search_max_ancestors": 3,
  "knowledge_live_search_max_hits": 10,
  "knowledge_live_search_max_items": 4,

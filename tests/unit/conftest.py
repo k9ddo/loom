@@ -204,6 +204,25 @@ def _decision_links_closed() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _link_writers_closed() -> Iterator[None]:
+    """The link writers' gate reads closed and no link row may exist, with no fleet
+    read: a document write stores no link, alias or derivation record, and a deletion,
+    a source's removal or a move reads no link table. A test of the link writers opens
+    them with `monkeypatch.setattr(item_links_write, "links_open" | "may_hold_rows",
+    ...)`. (Not `monkeypatch`, as `_no_usage_meter_state` says.)"""
+    from server.knowledge.app import item_links_write
+
+    async def closed() -> bool:
+        return False
+
+    real = item_links_write.links_open, item_links_write.may_hold_rows
+    item_links_write.links_open = closed  # type: ignore[assignment]
+    item_links_write.may_hold_rows = closed  # type: ignore[assignment]
+    yield
+    item_links_write.links_open, item_links_write.may_hold_rows = real  # type: ignore[assignment]
+
+
+@pytest.fixture(autouse=True)
 def _no_speaker_suppressions() -> Iterator[None]:
     """Every write reads its namespace's speaker suppressions; here a namespace has none,
     with no read. A test of suppression replaces them with

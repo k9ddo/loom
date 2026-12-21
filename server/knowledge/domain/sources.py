@@ -1186,6 +1186,13 @@ SYNC_FIELDS: dict[str, type] = {
     "secrets_masked": int,
     "secrets_held": int,
     "documents_refused": int,
+    # The links the last turn's writes stored, tombstoned, refused for an attribute or an
+    # address, cut at the per-item cap, and refused by the relation registry by reason.
+    "links_written": int,
+    "links_retracted": int,
+    "links_invalid": int,
+    "links_capped": int,
+    "links_refused": dict,
 }
 
 

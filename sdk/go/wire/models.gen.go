@@ -11592,6 +11592,11 @@ type KnowledgeSourceSync struct {
 	SecretsMasked                 *int64                              `json:"secrets_masked,omitempty"`
 	SecretsHeld                   *int64                              `json:"secrets_held,omitempty"`
 	DocumentsRefused              *int64                              `json:"documents_refused,omitempty"`
+	LinksWritten                  *int64                              `json:"links_written,omitempty"`
+	LinksRetracted                *int64                              `json:"links_retracted,omitempty"`
+	LinksInvalid                  *int64                              `json:"links_invalid,omitempty"`
+	LinksCapped                   *int64                              `json:"links_capped,omitempty"`
+	LinksRefused                  *map[string]int64                   `json:"links_refused,omitempty"`
 	Skipped                       *int64                              `json:"skipped,omitempty"`
 	Error                         *string                             `json:"error,omitempty"`
 	ChecksHeld                    *[]DocumentChecksHeld               `json:"checks_held,omitempty"`

@@ -10567,6 +10567,16 @@ export interface KnowledgeSourceSync {
   secrets_held?: number;
   /** The documents the last sync pass did not write because they hold a credential-shaped value and the source's secret policy is `refuse`; each is given up on its r */
   documents_refused?: number;
+  /** The link rows the last sync pass's writes stored: new links and links whose relation, attributes, validity or authority changed. */
+  links_written?: number;
+  /** The links the last sync pass tombstoned: no longer stated by their item, or their item went. */
+  links_retracted?: number;
+  /** The links the last sync pass did not store because an attribute, an address or the validity was not of its type. */
+  links_invalid?: number;
+  /** The links the last sync pass did not store because their item already states LOOM_KNOWLEDGE_LINKS_PER_ITEM_MAX links; strong links are kept first. */
+  links_capped?: number;
+  /** The links the last sync pass did not store because the namespace's relation registry refused them, by reason: relation_unknown, relation_retired, endpoint_type  */
+  links_refused?: Record<string, number>;
   skipped?: number;
   error?: string;
   /** The files whose write a required regression suite holds, by address, at most 20: each with the suite, its revision, the state and counts of the file's text unde */

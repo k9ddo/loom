@@ -384,6 +384,7 @@ def test_the_journal_files() -> None:
         "316_ontology_code_refs.sql",
         "317_item_links.sql",
         "318_live_handles.sql",
+        "319_item_link_writers.sql",
     ]
 
 

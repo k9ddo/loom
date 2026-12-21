@@ -47,6 +47,7 @@ from server.knowledge.app import (
     document_gate,
     document_rules,
     ingest_jobs,
+    item_links_write,
     legal_holds,
     link_effects,
     protection,
@@ -813,13 +814,16 @@ async def _delete_and_record(
     # could land after a move back and a delete, and name that delete a move. A row that
     # failed (audit writes fail open) leaves a plain delete.
     await _audit_moved(doc, dst)
-    if deleted and arrival is not None and arrival.row is not None:
+    if deleted and arrival is not None and (arrived := arrival.row) is not None:
         # the code state and the sources go with the text: the arrival's parse then finds
         # its anchors and open marks, and the source's tombstone none left to close
-        if await document_effects.guarded(_carry(doc, arrival.row), arrival):
+        if await document_effects.guarded(_carry(doc, arrived), arrival):
             # the carry ended the edges a deleted document left there: the live ones are
             # its own
             arrival = replace(arrival, inert_edges="ended")
+        # then its owned links, before the tombstone's effects retract them where it was;
+        # a failure is logged and leaves the edges' carry as it stands
+        await item_links_write.carry_on_move(doc, arrived, actor=writer_actor())
     ctxs = [arrival] if arrival is not None else []
     if deleted:
         ctxs.append(WriteContext.deleted(doc, route=_ROUTE, actor=writer_actor()))

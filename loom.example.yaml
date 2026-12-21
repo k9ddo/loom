@@ -4301,6 +4301,11 @@ settings:
   # `relation_attributes_max`. [live]
   # knowledge_relation_attributes_max: 16
 
+  # The link rows one item may own over all its asserters, 100 to 20,000. Past it a
+  # write keeps its strong links first; the rest are counted in the source's
+  # `links_capped`, not stored. [live]
+  # knowledge_links_per_item_max: 2000
+
   # ===== The live broker: legs read from upstreams at request time =====
 
   # Live legs one org may run at once across the deployment. Each process takes its

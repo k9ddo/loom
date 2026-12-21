@@ -138,6 +138,37 @@ export interface KnowledgeSourceSync {
   /** Documents the last turn did not write because the source's secret policy refuses
    *  a document that holds a credential-shaped value. */
   documents_refused?: number;
+  /** Links the last turn stored, tombstoned, refused for an attribute, address or validity
+   *  not of its type, and cut at the per-item cap. Absent from an older server; 0 for a
+   *  source the server shows no counts of (one that does not take controls). */
+  links_written?: number;
+  links_retracted?: number;
+  links_invalid?: number;
+  links_capped?: number;
+  /** Links the relation registry refused in the last turn, by reason. */
+  links_refused?: Record<string, number>;
+}
+
+/** The link counts of a source's last turn as Coverage lists them, the registry's
+ *  refusals by reason in name order. Null for an answer without them, and for a source
+ *  that does not take controls (mirrored, worker or connected): the server shows it no
+ *  counts, so its zeros are defaults, not a pass that wrote nothing. */
+export function linkCounts(
+  s: Pick<KnowledgeSource, "kind" | "credential_mode" | "access" | "sync">,
+): { counts: [label: string, n: number][]; refused: [reason: string, n: number][] } | null {
+  const sync = s.sync;
+  if (sync.links_written === undefined || !takesControls(s)) return null;
+  return {
+    counts: [
+      ["Written", sync.links_written ?? 0],
+      ["Retracted", sync.links_retracted ?? 0],
+      ["Invalid", sync.links_invalid ?? 0],
+      ["Capped", sync.links_capped ?? 0],
+    ],
+    refused: Object.entries(sync.links_refused ?? {})
+      .filter(([, n]) => n > 0)
+      .sort(([a], [b]) => a.localeCompare(b)),
+  };
 }
 
 /** Who reads the copies a source stores, as the server states it in codes. A later server

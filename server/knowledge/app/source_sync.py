@@ -158,6 +158,7 @@ from server.knowledge.app import (
     discussion_writes,
     document_removals,
     extractors,
+    item_links_write,
     legal_holds,
     mirrors,
     private_sync,
@@ -186,6 +187,7 @@ from server.knowledge.domain import (
 from server.knowledge.domain import slack as slack_domain
 from server.knowledge.domain.discussion import DiscussionItem, ItemMeta, TurnMap, section_map
 from server.knowledge.domain.document_gate import SATISFIED, held_record
+from server.knowledge.domain.item_links import LinkTally
 from server.knowledge.domain.legal_holds import HeldSet, HoldsUnreadable, source_names_of
 from server.knowledge.domain.mcp_worker_source import HINTED_AT, worker_copied
 from server.knowledge.domain.removals import Decided
@@ -487,6 +489,11 @@ class TurnResult:
     # A rate-limited turn: when the source's upstream budget lets the next request out,
     # ISO UTC; '' on any other ending.
     paused_until: str = ""
+    # The links the turn's writes stored, tombstoned, refused and cut at the per-item cap.
+    links: LinkTally = field(default_factory=LinkTally)
+    # The unchanged copies whose links are behind their text: derived again from the
+    # stored text once the listing ends (`item_links_write.catch_up`), with no fetch.
+    links_behind: list[str] = field(default_factory=list)
 
     def fail(self, status: str, error: str) -> None:
         """The turn ends `status` with `error`, as a pair: the first plain failure
@@ -1153,12 +1160,15 @@ async def _kind_turn(
     src: KnowledgeSource, state: dict[str, str], run: Pass
 ) -> tuple[TurnResult, source_gate.Gate | None]:
     """The turn's own work in its draw scope, the connected credential checked around it:
-    how it ended, and the gate it opened. Its last phase is the kind's revalidation pass
-    (`revalidation`), in the same gate and on the same budget. Raises SourceGone."""
+    how it ended, and the gate it opened. Its last phase that reads the upstream is the
+    kind's revalidation pass (`revalidation`), in the same gate and on the same budget;
+    the links catch-up of its unchanged copies, which fetches nothing, follows on what
+    the pass bound leaves. Raises SourceGone."""
     # Imported here: it builds on this module's turn types.
     from server.knowledge.app import revalidation
 
     gate: source_gate.Gate | None = None
+    links = LinkTally()
     try:
         if src.credential_mode == "connected":
             from server.knowledge.app.source_sync_connected import ensure_current
@@ -1171,9 +1181,13 @@ async def _kind_turn(
             source_gate.bound(gate),
             discussion_writes.turn_reads(),
             screening.sync_turn(policy) as screened,
+            item_links_write.tally_into(links),
         ):
             turn = await _turn_of(src)(src, await _read_held(src, state), run)
             await revalidation.run_phase(src, state, run, turn)
+            # The unchanged copies whose links are behind, from their stored text, on what
+            # the pass bound leaves: derived records never take it from source freshness.
+            await item_links_write.catch_up(src, turn.links_behind, run.budget.exhausted)
         turn.secrets_masked, turn.secrets_held = screened.masked, screened.held
         turn.documents_refused = screened.refused
         if src.credential_mode == "connected":
@@ -1191,6 +1205,7 @@ async def _kind_turn(
             log.warning("knowledge_source_sync: %s failed: %s", _cursor_of(src), e)
         turn = TurnResult()
         turn.fail("failed", type(e).__name__)
+    turn.links = links
     return turn, gate
 
 
@@ -1572,11 +1587,15 @@ async def stored_copies_with_room(
     copy once (`store.every_copy`, with `pictures`) and takes its room from them
     (`index_with_room`). An incremental turn reads only the copies at the addresses it
     lists (`store.revisions_at`), and its room is read when a new item first needs it
-    (`_source_full`)."""
+    (`_source_full`). Either way a copy whose links are behind its text is marked
+    `links_behind` (`item_links_write.behind`), so an unchanged item is derived again."""
     if turn.full or listed is None:
-        return index_with_room(turn, await store.every_copy(src.org, *home(src), pictures=pictures))
+        every = await store.every_copy(src.org, *home(src), pictures=pictures)
+        await item_links_write.behind(src, every)
+        return index_with_room(turn, every)
     turn.bound = settings.knowledge_source_max_documents
     copies = await store.revisions_at(src.org, *home(src), listed)
+    await item_links_write.behind(src, copies)
     return {d["file_id"]: d for d in copies}
 
 
@@ -2035,6 +2054,8 @@ async def sync_item(
     if unchanged:
         turn.waits.pop(file_id, None)
         _forget_held(turn, file_id)
+        if prior and prior.get("links_behind"):
+            turn.links_behind.append(uri)  # derived from its stored text after the listing
         return True  # unchanged: no fetch, no embedding
     if (record := turn.checks_held.get(file_id)) is not None:
         if record.get("revision") != revision:
@@ -2995,6 +3016,7 @@ def _record_turn(detail: dict[str, Any], turn: TurnResult, now: str) -> None:
         documents_refused=turn.documents_refused,
         error=turn.error or turn.state_error,
         paused_until=turn.paused_until,
+        **turn.links.detail(),
     )
     if turn.status == "ok" and turn.complete:
         # When every copy was last confirmed current, for a kind without a finer clock; a

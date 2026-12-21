@@ -36,14 +36,16 @@ from server.erasure.store.steps_held import ReleaseKeys
 from server.identity.app import direct_roles, namespace_classification
 from server.identity.store import instance_transfers
 from server.knowledge.api.models_access_explain import KnowledgeAccessExplainInput
-from server.knowledge.app import access_explain, source_access, source_search
+from server.knowledge.app import access_explain, item_links_write, source_access, source_search
 from server.knowledge.app.search import HybridSearchQuery
 from server.knowledge.app.source_access import ReadPlan
 from server.knowledge.domain.access_list import AccessList, to_json
+from server.knowledge.domain.item_links import ItemRef, Writer
 from server.knowledge.store import (
     archive_imports,
     held_items,
     ingestions,
+    item_links,
     source_controls,
     source_governance,
     source_retirements,
@@ -128,8 +130,9 @@ class _SettingsRecorder:
 
     async def execute(
         self, sql: str, params: Any = None, settings: dict[str, Any] | None = None, **_: Any
-    ) -> None:
+    ) -> int:
         self._record(sql, settings)
+        return 0
 
     @asynccontextmanager
     async def raw_stream(
@@ -380,6 +383,17 @@ _HEAD = MemoryRow(
     created_at=datetime(2026, 1, 1),
 )
 
+
+async def _deleted_item_retraction(client: _SettingsRecorder) -> None:
+    """A deleted item's retraction: the reads of its live links, aliases and record,
+    which choose what it tombstones."""
+    gone = item_links_write.Entry(
+        ItemRef("acme", "docs", "kb://acme/notes.md", 1),
+        Writer(actor="ops@example.com", source_class=""),
+    )
+    await item_links_write._retract("acme", "docs", [gone], item_links_write.EVERY_ASSERTER)
+
+
 # Each decision funnel, driven against the recording client.
 FUNNELS: dict[str, Callable[[_SettingsRecorder], Awaitable[Any]]] = {
     "erasure residue census": lambda c: census.residue_census(
@@ -573,6 +587,17 @@ FUNNELS: dict[str, Callable[[_SettingsRecorder], Awaitable[Any]]] = {
     "decision people read": lambda c: decision_people_read.naming(
         "acme", ["team"], ["k1"], limit=10
     ),
+    # A source's removal and a deleted item's retraction choose the link rows they retract.
+    "removed source's link retraction": lambda c: item_links.retract_source_rows(
+        "acme",
+        "docs",
+        "notes",
+        ("field:",),
+        actor="ops@example.com",
+        now_ns=1,
+        ch=c,  # type: ignore[arg-type]
+    ),
+    "deleted item's link retraction": _deleted_item_retraction,
     # A namespace erasure's receipt counts the transcriptions it cuts by this read.
     "open transcriptions of an erased namespace": lambda c: ingestions.open_in_lane(
         "acme",

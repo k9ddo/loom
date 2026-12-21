@@ -1,0 +1,8 @@
+-- No statement: this file raises the build's schema version past the first build whose
+-- processes run the link writers: a stored document's lookup alias, the retraction of a
+-- deleted document's links and aliases, and the retraction of a removed source's
+-- (`server.knowledge.app.item_links_write`). Every link, alias and derivation-record
+-- write waits until every live replica reports this version or later
+-- (`item_links_write.links_open`, through `machines.fleet_at`), so no process that would
+-- store an item without its alias, or remove one without retracting its links, still
+-- serves.

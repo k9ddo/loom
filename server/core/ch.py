@@ -566,6 +566,18 @@ def _applied_by_active_replicas(sql: str, e: BaseException) -> bool:
     return True
 
 
+def _written_rows(result: Any) -> int:
+    """The `written_rows` of a statement's summary (`X-ClickHouse-Summary`); 0 without
+    one (a fake, or a driver that answers none)."""
+    summary = getattr(result, "summary", None)
+    if not isinstance(summary, dict):
+        return 0
+    try:
+        return int(summary.get("written_rows") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 # Every statement belongs to a class with its own deadline.
 # `read` is a SELECT-shaped statement (30 s), `write` an INSERT or a
 # lightweight UPDATE (60 s), `ddl` a mutation, table DDL, OPTIMIZE or SYSTEM
@@ -2098,9 +2110,11 @@ class CHClient:
         settings: dict[str, Any] | None = None,
         external_data: ExternalData | None = None,
         form_params: bool = False,
-    ) -> None:
-        """Execute a non-returning statement (INSERT, ALTER, DDL). The class
-        deadline follows the leading keyword. A raw INSERT
+    ) -> int:
+        """Execute a non-returning statement (INSERT, ALTER, DDL) and return the rows it
+        wrote as the server's summary counts them, its materialized views' rows included
+        (0 for an answer without a summary). The class deadline follows the leading
+        keyword. A raw INSERT
         gets a deduplication token from its text and parameters, so the
         driver's retry after a peer close cannot land it twice. `settings` are
         this statement's own ClickHouse settings. Large typed batches can use
@@ -2131,7 +2145,7 @@ class CHClient:
             )
             extra = dedup_settings(token, extra)
 
-        async def _q() -> None:
+        async def _q() -> int:
             _check_attempt()
             if inserts:
                 write_deadline.check("a ClickHouse insert")
@@ -2150,7 +2164,7 @@ class CHClient:
                     settings=statement_settings(sql, extra, cls=cls),
                     **payload,
                 )
-                return
+                return 0
             res = await self._statement_client().command(
                 sql,
                 parameters=bound,
@@ -2158,13 +2172,16 @@ class CHClient:
                 **payload,
             )
             note_result_summary(res)
+            return _written_rows(res)
 
         await self._guard_schema("execute", sql, cls)
         try:
-            await self._with_retry("execute", _q, cls=cls)
+            written: int = await self._with_retry("execute", _q, cls=cls)
         except Exception as e:  # only a removal mutation's UNFINISHED returns
             if not _applied_by_active_replicas(sql, e):
                 raise
+            return 0
+        return written
 
     async def insert(
         self,

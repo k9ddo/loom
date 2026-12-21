@@ -141,6 +141,7 @@
  "knowledge_hit_authors_max",
  "knowledge_identity_alias_max_per_person",
  "knowledge_ingest_max_chunks",
+ "knowledge_links_per_item_max",
  "knowledge_live_search_max_ancestors",
  "knowledge_live_search_max_hits",
  "knowledge_live_search_max_items",

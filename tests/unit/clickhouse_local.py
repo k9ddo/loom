@@ -223,7 +223,8 @@ class KeptCH:
 
     async def execute(
         self, sql: str, params: dict[str, Any] | None = None, *, settings: Any = None
-    ) -> None:
+    ) -> int:
+        """Run `sql`; 0 rows written, as clickhouse-local answers no summary."""
         # A local process cannot keep mutating after it exits. Await the mutation here;
         # the store's next poll still reads its real system.mutations receipt.
         sql = re.sub(
@@ -232,6 +233,7 @@ class KeptCH:
             sql,
         )
         run([sql], "SELECT 1", params, path=self.path)
+        return 0
 
     async def insert(
         self,

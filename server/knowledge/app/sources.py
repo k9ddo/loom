@@ -52,6 +52,7 @@ from server.core.datetimes import as_aware_utc, naive_utc_now_ms, utc_now
 from server.core.diagnostics import private_work
 from server.core.errors import (
     AuthInsufficientError,
+    BackendUnavailableError,
     BadConfigError,
     ErasureRunningError,
     NotFoundError,
@@ -112,6 +113,7 @@ from server.knowledge.app import (
     copy_freshness,
     document_rules,
     document_state,
+    item_links_write,
     legal_holds,
     screening,
     source_access,
@@ -3099,6 +3101,7 @@ async def handle_knowledge_source_remove(
                 if input.delete_documents
                 else 0
             )
+        await _retract_links(src)
         async with governance_journal.removal(
             "knowledge.source.remove",
             org=src.org,
@@ -3133,6 +3136,7 @@ async def handle_knowledge_source_remove(
 
             await retire(src)
             await _write_removed(retired, queued)
+            await _retract_late_links(src)
             await _drop_exclusions(src)
             await catalog_admin.blank_card(src)
             unsettled = await _drop_governance(src.org, src.namespace, [src])
@@ -3160,6 +3164,35 @@ async def handle_knowledge_source_remove(
         documents_withheld=withheld and change is not None,
         change_id=change.change_id if change is not None else "",
     )
+
+
+async def _retract_links(src: KnowledgeSource) -> None:
+    """Before anything of a removal is written: the links and aliases the source's items
+    own, tombstoned. A failure answers 503 and leaves the source active; the items whose
+    links it reached read `pending`, so the retry finishes them. Until then a sync that
+    marks copies behind (`item_links_write.behind`) derives them again at its next turn,
+    and any other sync an item that changes upstream."""
+    try:
+        await item_links_write.retract_source(src)
+    except Exception as e:  # any store failure refuses the removal: the source stays active
+        log.warning("links of a removed source in %s not retracted: %s", src.org, type(e).__name__)
+        raise BackendUnavailableError(
+            "the source's links could not be retracted, so the source was not removed. "
+            "Retry the call.",
+            retry_after_s=5,
+        ) from e
+
+
+async def _retract_late_links(src: KnowledgeSource) -> None:
+    """Once the registry row is retired: what a sync turn still running wrote after the
+    first retraction, tombstoned. A derive that writes after this reads the source
+    retired and retracts its own rows. A failure is logged: the source is removed."""
+    try:
+        await item_links_write.retract_source(src)
+    except Exception as e:  # noqa: BLE001 — the source is retired; a derive's own check retracts what a late wave wrote
+        log.warning(
+            "late links of a removed source in %s not retracted: %s", src.org, type(e).__name__
+        )
 
 
 async def _finish_for_good(
