@@ -521,7 +521,7 @@ recognizes speech itself; a transcriber whose backend is `openai_compatible` sen
 media on to a remote speech model, and the server calls it only while
 `LOOM_KNOWLEDGE_STT_PRICE_PER_MINUTE_USD` is set. `LOOM_KNOWLEDGE_TRANSCRIBE_ENABLED=false`
 turns transcription off
-([extractor contract](../reference/extractor-contract.md#the-transcriber)). With the
+([transcription jobs](../architecture/document-extraction.md#transcription-jobs)). With the
 bundled local embedder, none of those set and no remote transcriber, the server calls no
 provider; on a deployment that already stores vectors, switching to it changes the vector
 space and needs a rebuild ([embedder changes](#environment-changes-on-one-server)).
