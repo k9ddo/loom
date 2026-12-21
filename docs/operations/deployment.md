@@ -1151,7 +1151,8 @@ the square of the input.
   knowledge, conversations and profile sections of `loom_search`, `context.pack` and
   `memory.stack`, `conversation.search`, `memory.ask`, `procedure.match`'s goal and
   `namespace.search_categories`. They share one vector where `memory.search` embeds the
-  bare query, across the org's requests, or within the request under private work.
+  bare query: across the org's requests, or, under private work, within the request while
+  its inference is queued or running.
 - **Queries up to the input limit.** Other callers embed a query up to the input limit:
   `code.ask`'s question, `code.search`'s query (an issue body it searches by its first
   512 words) and hypothetical passage, the duplicate check's draft (which `loom_search`'s

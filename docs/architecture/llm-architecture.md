@@ -115,10 +115,10 @@ it before `embed`:
 - `namespace.search_categories`.
 
 The legs of one search that embed the same text (`memory.search` may add the dates a
-query names, a respelled identifier or a HyDE passage) share one vector, cached for the
-org, or within the request under [private work](live-broker.md#private-work), which
-caches none, and none waits behind a document (`SEARCH_QUERY_CALLS` in
-`tests/unit/test_embed_purpose_census.py`).
+query names, a respelled identifier or a HyDE passage) share one vector: the one cached
+for the org, or, under [private work](live-broker.md#private-work), which caches none,
+the inference another leg of the request has queued or is running. None waits behind a
+document (`SEARCH_QUERY_CALLS` in `tests/unit/test_embed_purpose_census.py`).
 
 Every other query keeps the input limit: `code.ask`'s question, `code.search`'s query (an
 issue body it embeds by its first 512 words) and hypothetical passage, the duplicate
