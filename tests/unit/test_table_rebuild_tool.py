@@ -2534,6 +2534,17 @@ def test_a_flagged_drop_of_a_kept_swap_names_the_rollback_without_the_flag(
     assert f"{_ROLLBACK} --yes` undoes it" in step and "--history-checked" not in step
 
 
+def test_a_drop_given_a_time_stopped_before_it_read_its_start_keeps_the_time(
+    capsys: Any,
+) -> None:
+    """After a rollback's exchange, a drop given `--history-checked <TIME>` that a signal
+    stops before it reads its start names the drop again with that time, to which the check
+    by hand covers."""
+    ch = _StopAtStart(**_exchanged(_rolled_back_tables()))
+    assert _run(ch, "--drop-pre-rebuild", "--history-checked", _at(10), "--yes") == tr.INTERRUPTED
+    assert f"{_DROP} --history-checked {_at(10)} --yes`" in _next(capsys.readouterr().out)
+
+
 def _cut(on_live: list[tuple[Any, ...]], on_copy: list[tuple[Any, ...]]) -> _CH:
     """After a rollback's exchange, the live table (the old layout) and the copy took
     `on_live` and `on_copy`, and the server keeps one finished mutation: both listings may
