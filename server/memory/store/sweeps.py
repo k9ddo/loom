@@ -202,7 +202,8 @@ async def find_embedding_stubs(
     #   the granules whose rows all fall below it. Past _INDEX_SET_MAX_KEYS holder keys
     #   the primary index prunes by the holders' namespaces alone, and one floor serves
     #   them all: a due stub as old as their rows makes the read take those namespaces
-    #   whole, never the vectors.
+    #   whole, never the vectors. The cap bounds every IN set, so past as many holder
+    #   namespaces only the floor prunes.
     # The second is the FINAL read of those keys, pruned by the primary index.
     holding = f"""
             FROM loom.memory_embeddings
@@ -232,7 +233,8 @@ async def find_embedding_stubs(
         LIMIT {{cand_lim:UInt32}}
         """,
         params={**params, "cand_lim": int(batch_size) * 4},
-        # Past the cap the holders' namespaces and the floor prune in place of their keys.
+        # Past the cap the holders' namespaces and the floor prune in place of their keys,
+        # and past as many namespaces the floor alone.
         settings={"use_index_for_in_with_subqueries_max_values": _INDEX_SET_MAX_KEYS},
     )
     if not stub_keys:
