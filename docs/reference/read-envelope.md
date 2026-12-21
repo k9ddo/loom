@@ -357,6 +357,7 @@ stored epoch, reads `null`.
 | `rerank_score` | number or null  | The score the reranker gave the hit; `null` when no reranker ordered it, or the reranker gives no score (`builtin:openai` orders without one).                                             |
 | `ranked_by`    | string or null  | What ordered the hit (below).                                                                                                                                                              |
 | `synced_from`  | object or null  | Where a copy a source wrote came from: the source's `name`, its `kind`, the host's `document_id` and `synced_at`; `null` for a hit no source wrote.                                        |
+| `alternates`   | list of objects | The readable [copies](../features/knowledge.md#copies-seen-hits-and-one-hit-per-document) folded into the hit, each with its `ref`, `source_uri` and `why`; absent when none did.          |
 | `next`         | object          | The read that opens the hit's whole document: `knowledge.get` with its `source_uri` and `namespace`, and on a search about another time its `known_as_of` ([continuation](#continuation)). |
 
 A search about another time (`known_as_of`) serves what its hits' documents say today
@@ -504,9 +505,10 @@ the page does not count that window back again. A hit that changed since, was re
 excluded, or that the caller can no longer read is left out and counted in
 `coverage.withheld.changed_since_page`. The others are served in the order of the first
 answer, in the shape it served them in: a document hit with its `matched_by`, its
-`ranked_by`, its `siblings_folded`, its `glossary_name` and the span `narrow_spans`
-narrowed it to; a conversation turn with its `msg_id` and an excerpt centred on the first
-call's words. A duplicate check's records are served with the check's reading of each and
+`ranked_by`, its `siblings_folded`, its `glossary_name`, the span `narrow_spans`
+narrowed it to and the `alternates` the caller still reads, each read again as the hit
+is, one that fails left out uncounted; a conversation turn with its `msg_id` and an
+excerpt centred on the first call's words. A duplicate check's records are served with the check's reading of each and
 their linked fixes' titles as read now, under its verdict, or under `related` when none of
 the records on the page is a duplicate. A page that serves none of its hits counts them
 so and carries no `abstain_code`.

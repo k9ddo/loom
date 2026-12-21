@@ -227,6 +227,47 @@ async def test_a_failed_replacers_read_serves_none_and_says_so(
 
 
 @pytest.mark.asyncio
+@pytest.mark.document_anchors
+async def test_the_replacers_among_a_searchs_hits_are_read_once_with_both_ends_among_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails when a replacer outside the hits folds a hit, a document names itself, the
+    replacer of two is not the first by address, or the read runs for a lone hit."""
+    new, newer, outside = (NS, "kb/new.md"), (NS, "kb/a-newer.md"), ("other", "kb/x.md")
+    other = (NS, "kb/other.md")
+    calls: list[Any] = []
+
+    async def naming(org: str, docs: Any, *, kind: str, limit: int, **_: Any) -> list[LinkRow]:
+        calls.append((sorted(docs), kind))
+        return [
+            _link(new, OLD, version=1, edge_id="e1"),
+            _link(newer, OLD, version=1, edge_id="e2"),
+            _link(outside, other, version=1, edge_id="e3"),
+            _link(new, new, version=1, edge_id="e4"),
+        ]
+
+    monkeypatch.setattr(document_links, "naming", naming)
+    hits = [OLD, new, newer, other]
+    assert await links_read.replaced_among(ORG, hits) == {OLD: newer}
+    assert calls == [(sorted(hits), "replaces")]
+    assert await links_read.replaced_among(ORG, [OLD]) == {}
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.document_anchors
+async def test_a_failed_read_of_the_replacers_among_hits_folds_none_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def naming(*_a: Any, **_k: Any) -> list[LinkRow]:
+        raise OSError("reverse table unread")
+
+    monkeypatch.setattr(document_links, "naming", naming)
+    assert await links_read.replaced_among(ORG, [OLD, (NS, "kb/new.md")]) == {}
+    assert degradations.current() == ["knowledge: links_unread (OSError)"]
+
+
+@pytest.mark.asyncio
 async def test_a_get_of_a_deleted_address_reads_only_its_replacer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

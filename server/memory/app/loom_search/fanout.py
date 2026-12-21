@@ -24,7 +24,6 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
-from urllib.parse import urlsplit
 
 from server.core import cut_deadline, request_tail, request_work, scan_slots
 from server.core.ch import set_query_tag
@@ -59,6 +58,7 @@ from server.knowledge.app.knowledge_search import knowledge_leg, literal_coverag
 from server.knowledge.app.lexical_leg import first_path
 from server.knowledge.app.source_access import ReadPlan
 from server.knowledge.domain import mark_notes
+from server.knowledge.domain.hit_folding import canonical_link
 from server.live.domain.model import LegResult
 from server.memory.api.models_loom_search import (
     SOURCE_TITLE_CHARS,
@@ -259,18 +259,6 @@ def drop_flagged_hits(memory: dict[str, Any]) -> dict[str, Any]:
     return {**memory, "results": kept, "below_threshold_dropped": len(flagged)}
 
 
-def _address(link: object) -> str:
-    """`link` as two sections compare it: without its fragment or the trailing slash of
-    its path; "" for no link or one that does not parse, which equals no other."""
-    if not isinstance(link, str) or not link:
-        return ""
-    try:
-        parts = urlsplit(link)
-    except ValueError:
-        return ""
-    return parts._replace(path=parts.path.rstrip("/"), fragment="").geturl()
-
-
 def drop_documented_issues(tracker: dict[str, Any], knowledge: dict[str, Any]) -> dict[str, Any]:
     """The tracker section without the rows a served knowledge hit already names: in a
     `mode: "search"` section, a row whose `url` is the `source_link` of a hit of
@@ -282,8 +270,10 @@ def drop_documented_issues(tracker: dict[str, Any], knowledge: dict[str, Any]) -
     rows, hits = tracker.get("results"), knowledge.get("results")
     if tracker.get("mode") != "search" or not isinstance(rows, list) or not isinstance(hits, list):
         return tracker
-    served = {_address(h.get("source_link")) for h in hits if isinstance(h, dict)} - {""}
-    kept = [r for r in rows if not isinstance(r, dict) or _address(r.get("url")) not in served]
+    served = {canonical_link(h.get("source_link")) for h in hits if isinstance(h, dict)} - {""}
+    kept = [
+        r for r in rows if not isinstance(r, dict) or canonical_link(r.get("url")) not in served
+    ]
     if len(kept) == len(rows):
         return tracker
     return {**tracker, "results": kept, "duplicate_dropped": len(rows) - len(kept)}
@@ -350,9 +340,13 @@ async def _filtered_knowledge(
         notes, applied, archived = found._coverage_notes, found.applied, found._archived_trimmed
         literal, uncreated, rerank = found._literal, found._no_created_at, found._rerank
         wider = found.model_dump()
-        # Widening changes the served reranker, and a wider ranking that read a sample
-        # leaves the answer incomplete; other metadata belongs to the first pass.
+        # Widening changes the served reranker and the copies folded, and a wider ranking
+        # that read a sample leaves the answer incomplete; other metadata belongs to the
+        # first pass.
         know["reranked_by"] = wider["reranked_by"]
+        know.pop("dedupe_collapsed", None)
+        if "dedupe_collapsed" in wider:
+            know["dedupe_collapsed"] = wider["dedupe_collapsed"]
         lexical = first_path([lexical, found._lexical])
         return list(wider["results"])
 
@@ -557,6 +551,7 @@ def _memory_input(plan: SearchPlan) -> MemorySearchInput:
         reviewed_only=plan.input.reviewed_only,
         since=plan.input.since,
         until=plan.input.until,
+        exclude_keys=list(plan.exclude.keys),
     )
     # Each decision hit of the first page says where its outcome quote was said.
     asked._serve_quotes = True
@@ -586,9 +581,21 @@ def _conversation_input(plan: SearchPlan) -> ConversationSearchInput:
         search_mode="lexical" if _exact_text(plan) else "hybrid",
         # Unset lists the turns holding the literal newest first, as without a query.
         order="recent" if plan.order == "recent" and query else None,
-        top_k=min(plan.top_k, CONVERSATION_TOP_K_MAX),
+        # One more turn for each excluded one, which the section leaves out
+        # (`_unseen_turns`); past the search's own bound the page may come back short.
+        top_k=min(plan.top_k + len(plan.exclude.turns), CONVERSATION_TOP_K_MAX),
         namespace_scope=plan.namespace_scope,
     )
+
+
+def _unseen_turns(found: ConversationSearchOutput, plan: SearchPlan) -> ConversationSearchOutput:
+    """`found` without the turns `exclude` names, cut at the section's `top_k`. The
+    conversation search takes no exclusion of its own, so the section asks it for as many
+    more turns (`_conversation_input`)."""
+    if not plan.exclude.turns:
+        return found
+    hits = [hit for hit in found.hits if hit.ref not in plan.exclude.turns]
+    return found.model_copy(update={"hits": hits[: min(plan.top_k, CONVERSATION_TOP_K_MAX)]})
 
 
 class _MemorySection:
@@ -727,7 +734,7 @@ class _ConversationsSection:
         return None
 
     async def run(self, plan: SearchPlan) -> SectionResult:
-        found = await _conversation_leg(_conversation_input(plan))
+        found = _unseen_turns(await _conversation_leg(_conversation_input(plan)), plan)
         assert found.coverage is not None  # the conversation search always finishes one
         # The search's own leg names what its own fan-out left unread; the hits are
         # counted once the answer-first rules served them.

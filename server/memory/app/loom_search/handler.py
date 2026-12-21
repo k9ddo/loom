@@ -227,6 +227,8 @@ def _record_gap_miss(plan: SearchPlan, payload: dict[str, Any], cov: Coverage) -
         return  # a live answer must not become a persisted unanswered-query contribution
     if input.page.strip() or input.tags or input.exclude_tags:
         return  # a later page was judged with the first; tags narrow the search
+    if input.exclude:
+        return  # the refs the caller has already seen may have answered it
     if any(leg.held_back and leg.held_back.reason in _ANSWER_LED for leg in cov.legs):
         return  # an answer led and withheld the rest
     if payload.get("tracker") or any(leg.reason in UNREAD_REASONS for leg in cov.legs):

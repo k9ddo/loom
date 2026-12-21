@@ -540,6 +540,7 @@
  "run_stuck_idle_seconds",
  "schema_status_ttl_s",
  "search_archived_down_rank_factor",
+ "search_exclude_max",
  "search_page_ttl_s",
  "search_scope_ceiling_rows",
  "search_sources_max",

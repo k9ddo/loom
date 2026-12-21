@@ -18,6 +18,7 @@ from server.memory.api.models_loom_search import SearchInput
 from server.memory.api.models_search import MemorySearchInput, MemorySearchOutput
 from server.memory.app.loom_search import fanout, handler, repo_decisions
 from server.memory.app.loom_search import plan as loom_plan
+from server.memory.app.loom_search.sections import Seen
 
 ORG = "acme"
 HOME = "home"
@@ -51,6 +52,7 @@ def test_the_memory_and_knowledge_legs_carry_the_tag_filter() -> None:
         top_k=asked.top_k,
         namespace_scope="all_mine",
         parked=None,
+        exclude=Seen(),
     )
     assert _filter(fanout._memory_input(plan)) == ASKED
     assert _filter(loom_plan.knowledge_input(asked, "all_mine")) == ASKED

@@ -1441,6 +1441,7 @@
  "runtime_overrides_refresh_seconds": 10.0,
  "schema_status_ttl_s": 60.0,
  "search_archived_down_rank_factor": 0.5,
+ "search_exclude_max": 200,
  "search_page_ttl_s": 1800,
  "search_scope_ceiling_rows": 1000000,
  "search_sources_max": 32,

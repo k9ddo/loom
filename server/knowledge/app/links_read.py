@@ -273,6 +273,28 @@ async def replacers(org: str, docs: Sequence[Key]) -> Mapping[Key, ServedReplace
         return {}
 
 
+async def replaced_among(org: str, docs: Sequence[Key]) -> dict[Key, Key]:
+    """Each of `docs` that another of `docs` replaces by a live edge: that replacer, the
+    first by address where several do. One reverse read, at most `NAMING_MAX` edges; none
+    when it failed, after a degradation note. Both ends are among `docs`, so no
+    readability read is needed: the caller reads every one of them."""
+    if len(docs) < 2:
+        return {}
+    named = set(docs)
+    try:
+        edges = await _naming(org, docs)
+    except Exception as e:  # noqa: BLE001 — a failed links read leaves the replacers out, never the rows
+        degradations.partial("knowledge", "links_unread", error_summary(e))
+        return {}
+    out: dict[Key, Key] = {}
+    for edge in sorted(edges, key=lambda row: (row["namespace"], row["source_uri"])):
+        replacer = (edge["namespace"], edge["source_uri"])
+        target = (edge["target_namespace"], edge["target_uri"])
+        if replacer in named and target != replacer:
+            out.setdefault(target, replacer)
+    return out
+
+
 async def read_links(
     org: str,
     docs: Sequence[Key],

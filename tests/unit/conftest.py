@@ -1714,8 +1714,9 @@ def _no_document_anchors(request: pytest.FixtureRequest) -> Iterator[None]:
     (`document_effects.after_publish_many`; a move and a restore first carry them,
     `anchoring.carry_code_state`, `anchoring.revive`), and `knowledge.outline` and
     `knowledge.list` read them back (`anchor_views.read`, the outline's marks,
-    `document_parses.page_parses`), and a list row or a get of a deleted address its
-    replacer (`links_read.replacers`). Unit fakes of the document store hold none of them,
+    `document_parses.page_parses`), a list row or a get of a deleted address its
+    replacer (`links_read.replacers`), and a search folding copies the replacers among its
+    hits (`links_read.replaced_among`). Unit fakes of the document store hold none of them,
     so writes record nothing and reads find none unless a test is marked `document_anchors`."""
     if request.node.get_closest_marker("document_anchors"):
         yield
@@ -1756,6 +1757,7 @@ def _no_document_anchors(request: pytest.FixtureRequest) -> Iterator[None]:
         anchoring.carry_code_state,
         anchoring.revive,
         links_read.replacers,
+        links_read.replaced_among,
     )
     document_effects.after_publish_many = _recorded  # type: ignore[assignment]
     anchor_views.read = _none  # type: ignore[assignment]
@@ -1764,6 +1766,7 @@ def _no_document_anchors(request: pytest.FixtureRequest) -> Iterator[None]:
     anchoring.carry_code_state = _carried  # type: ignore[assignment]
     anchoring.revive = _carried  # type: ignore[assignment]
     links_read.replacers = _unreplaced  # type: ignore[assignment]
+    links_read.replaced_among = _unreplaced  # type: ignore[assignment]
     yield
     (
         document_effects.after_publish_many,
@@ -1773,6 +1776,7 @@ def _no_document_anchors(request: pytest.FixtureRequest) -> Iterator[None]:
         anchoring.carry_code_state,
         anchoring.revive,
         links_read.replacers,
+        links_read.replaced_among,
     ) = original  # type: ignore[assignment]
 
 

@@ -5087,6 +5087,9 @@ class MemorySearchSettings(BaseModel):
     # Most source names, and most source kinds, one search filters by (`sources`,
     # `kinds`); a request past it is refused naming this setting.
     search_sources_max: Annotated[int, LIVE] = Field(default=32, ge=1, le=1000)
+    # Most refs one search may name in `exclude`; a request past it is refused naming
+    # this setting.
+    search_exclude_max: Annotated[int, LIVE] = Field(default=200, ge=1, le=2000)
     # Seconds memory.search's reranker (a named endpoint of rerank_endpoints_json,
     # builtin:cohere, builtin:openai or builtin:local) may take to answer, connect
     # included; past it the search keeps its input order and says so in `degraded`. It

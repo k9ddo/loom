@@ -4516,6 +4516,11 @@ fn knowledge_search() {
         "knowledge.search:applied"
     );
     assert_eq!(
+        encoded["dedupe_collapsed"],
+        serde_json::from_str::<serde_json::Value>("{}").unwrap(),
+        "knowledge.search:dedupe_collapsed"
+    );
+    assert_eq!(
         encoded["abstain_code"],
         serde_json::from_str::<serde_json::Value>("null").unwrap(),
         "knowledge.search:abstain_code"

@@ -8398,6 +8398,13 @@
           "type": "number",
           "description": "The factor, 0 to 1, a search with `lifecycle: down_rank` multiplies an archived source's or namespace's hit score by; a namespace's archived_down_rank_factor overrides it for its hits."
         },
+        "search_exclude_max": {
+          "default": 200,
+          "maximum": 2000,
+          "minimum": 1,
+          "type": "integer",
+          "description": "Most refs one search may name in `exclude`; a request past it is refused naming this setting."
+        },
         "search_page_ttl_s": {
           "default": 1800,
           "maximum": 86400,

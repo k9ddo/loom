@@ -85,6 +85,16 @@ def plan_filters(input: SearchInput) -> frozenset[PlanFilter]:
 
 
 @dataclass(frozen=True)
+class Seen:
+    """The refs a request's `exclude` names, by the section that serves them: document
+    hit refs, conversation turn refs and memory keys."""
+
+    documents: tuple[str, ...] = ()
+    turns: frozenset[str] = frozenset()
+    keys: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class SearchPlan:
     """What one `search.query` request reads, settled by `build_plan` before any section
     starts."""
@@ -139,6 +149,9 @@ class SearchPlan:
     # The sources `sources` and `kinds` select, resolved once for the sections that
     # honour them; None when the request sends neither.
     selection: SourceSelection | None = None
+    # The refs `exclude` names, which the knowledge, conversation and memory sections
+    # leave out.
+    exclude: Seen = Seen()
 
 
 def filter_skip(

@@ -5884,6 +5884,10 @@ settings:
   # `kinds`); a request past it is refused naming this setting. [live]
   # search_sources_max: 32
 
+  # Most refs one search may name in `exclude`; a request past it is refused naming this
+  # setting. [live]
+  # search_exclude_max: 200
+
   # Seconds memory.search's reranker (a named endpoint of rerank_endpoints_json,
   # builtin:cohere, builtin:openai or builtin:local) may take to answer, connect
   # included; past it the search keeps its input order and says so in `degraded`. It

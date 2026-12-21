@@ -17,6 +17,7 @@ from pydantic import (
 from server.core.content_tag import CONTENT
 from server.core.read_envelope import Coverage, CoverageView
 from server.core.tag_sql import BlankFreeTags
+from server.knowledge.api.models_docset import EXCLUDE_WIRE_MAX
 from server.memory.api.models_common import MemoryType, _Identity, without_unscoped_fields
 from server.memory.api.models_crud import CodeLink
 from server.memory.api.models_identity import IdentityEntry
@@ -205,8 +206,8 @@ class MemorySearchFields(BaseModel):
     # from the ranked pool BEFORE the window is assembled, so the window fills
     # from the next-best candidates instead of returning a shorter list. An
     # agent loop re-reads many of the same keys within minutes; keeping what
-    # it saw lets it stop paying for them. Empty = unchanged.
-    exclude_keys: list[str] = Field(default_factory=list, max_length=200)
+    # it saw lets it stop paying for them. At most 2,000 keys; empty = unchanged.
+    exclude_keys: list[str] = Field(default_factory=list, max_length=EXCLUDE_WIRE_MAX)
     # The first page's rows whose `kind:<name>` tag names one of these come first, around
     # the rows that keep their places (rows placed by something other than rank, rows the
     # stale-code move placed), each group in rank order; empty = rank order.

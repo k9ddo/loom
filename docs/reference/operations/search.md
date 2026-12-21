@@ -53,6 +53,9 @@ Search every plane of the caller's Loom content in one call.
 | `sections` | `list[Literal['memory', 'knowledge', 'profile', 'conversations', 'tracker']] \| None` | `None` | The corpora to search, each named once; unset searches every one. |
 | `coverage` | `Literal['summary', 'full']` | `'summary'` | How much the coverage block lists: `summary` keeps it within 1,000 characters, `full` lists every leg, source and namespace; default `summary`. |
 | `lifecycle` | `Literal['include', 'down_rank', 'exclude_archived']` | `'include'` | How knowledge hits of archived sources and namespaces rank, as on knowledge.search: `include` (the default) keeps their rank, `down_rank` multiplies their score by the namespace's factor, `exclude_archived` leaves them out and counts them… |
+| `exclude` | `list[str]` | *(computed)* | Refs not to serve again, such as those of an earlier answer: a document hit's or a conversation turn's `ref`, or a memory key. |
+| `dedupe` | `bool` | `True` | Fold copies of one passage (the same text, the same link at its source at the same chunk, or a document another hit's document replaces) into one knowledge hit that lists the others in `alternates`; default true. |
+| `collapse_documents` | `bool` | `False` | Keep at most one knowledge hit per document, its best-ranked passage, which counts the others in `siblings_folded`; default false. |
 
 | Output field | Type | Meaning |
 | --- | --- | --- |

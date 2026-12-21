@@ -72,15 +72,15 @@ filled, and soft tags such as a `role`'s, do not count):
 - `knowledge.search` with no hit as close as the close-hit threshold (`_close` in
   `server/knowledge/app/knowledge_search.py`), no exact-key hit, no literal match and, in
   `lexical` mode, no hit at all, with no namespace skipped, no hit the memory authority
-  dropped and no archived hit `lifecycle: exclude_archived` left out;
+  dropped, no archived hit `lifecycle: exclude_archived` left out and no `exclude` refs;
 - `loom_search` (`search.query`) whose memory section missed (it abstained or answered at
   high retrieval risk as `memory.search` does, its flagged hits kept, or every memory hit
   fell below loom_search's precision floor, and it holds no decision merged from the code
   scope's repository namespace) and whose other sections (knowledge, profile,
   conversations) came back empty, with no memory, knowledge or conversations leg failed (a
   failed profile or tracker leg reads as empty), no tracker verdict, no namespace skipped,
-  no `tags`, `exclude_tags`, `since`, `until`, `contains`, `match: "all"` or
-  `uri_prefix` and nothing withheld because an answer led (`withheld` reason
+  no `tags`, `exclude_tags`, `since`, `until`, `contains`, `match: "all"`,
+  `uri_prefix` or `exclude` and nothing withheld because an answer led (`withheld` reason
   `home_fact_leads` or `tracker_verdict_leads`), no section degraded, waiting on
   extraction or with hits dropped, no archived hit `lifecycle: exclude_archived` left out
   (`coverage.trimmed.archived`), under a token that reads the whole namespace. Its own memory and knowledge searches record nothing,

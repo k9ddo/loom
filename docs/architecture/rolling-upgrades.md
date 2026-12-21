@@ -12974,6 +12974,21 @@ in ClickHouse as before.
      `tests/unit/test_parked_recent.py` checks that N writes and serves a version 4 list,
      and the mixed-version gate does not check this rule.
 
+595. **Copies folded, seen refs left out and one hit per document** (no migration; wire
+     change; `search_pages.store_page`). N's `search.query` and `knowledge.search` take
+     `exclude`, `dedupe` and `collapse_documents`, and N's `search.query` folds copies
+     of one passage into one hit by default. N-1 names `exclude` and
+     `collapse_documents` in `ignored_args`, and the SDKs raise their not-applied error
+     on such an answer. No SDK checks `dedupe`: N-1 serves the copies unfolded, the
+     answer `dedupe: false` gives. N's `memory.search` takes up to 2,000 `exclude_keys`
+     where N-1 refuses more than 200 with its pydantic body, so a caller sends more than
+     200 only once every replica runs N. A page N parks lists, beside each document hit,
+     the address of each copy folded into it and why, in the version 3 list in
+     `loom.context_blobs`. N-1 serves such a page's hits without their alternates, and N
+     serves the hits of a list N-1 parked without any. `tests/unit/test_parked_refs.py`
+     checks that N serves the alternates the caller still reads, and the mixed-version
+     gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

@@ -555,6 +555,8 @@ def _held(name: str, count: int, reason: HeldBackReason) -> LegCoverage:
         # Tags and a date window narrow the search; a later page was judged with the first.
         ({"tags": ["x"]}, _EMPTY, "", False),
         ({"exclude_tags": ["x"]}, _EMPTY, "", False),
+        # The refs the caller has seen may have answered it.
+        ({"exclude": ["prefs/editor"]}, _EMPTY, "", False),
         # The every-tag switch with no tag narrows nothing.
         ({"tags_every": True}, _EMPTY, "", True),
         ({"since": datetime(2026, 11, 2, tzinfo=UTC)}, _EMPTY, "", False),
@@ -766,6 +768,9 @@ def test_knowledge_search_misses_only_with_no_close_keyed_or_lexical_hit(
     # A fan-out that stopped short, or hits the authority dropped, is no gap.
     assert not knowledge_search._missed(q, far, skipped=True, dropped=False)
     assert not knowledge_search._missed(q, far, skipped=False, dropped=True)
+    # Nor is a search that left out hits the caller has seen: they may have answered it.
+    seen = KnowledgeSearchInput(org="o", namespace="ns", query="what is arr", exclude=["k"])
+    assert not knowledge_search._missed(seen, far, skipped=False, dropped=False)
 
 
 def test_memory_search_records_a_miss_only_of_a_namespace_wide_read(

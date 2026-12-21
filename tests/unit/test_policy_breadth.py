@@ -321,6 +321,7 @@ class _Judged:
 
     def _search(self, op_name: str, auth, sent: dict, payload):
         from server.memory.app.loom_search import fanout
+        from server.memory.app.loom_search.sections import Seen
         from tests.unit.test_context_pack_session_reads import _pack
 
         if op_name == "context.pack":
@@ -337,6 +338,7 @@ class _Judged:
                 namespace_scope="this",
                 input=payload,
                 parked=None,
+                exclude=Seen(),
             )
             return fanout._memory_input(plan)
         return payload

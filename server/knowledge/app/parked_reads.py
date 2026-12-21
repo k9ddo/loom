@@ -35,16 +35,26 @@ import json
 from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from server.core import request_work
 from server.core.ch import current_query_tag, get_client, query_tag
 from server.core.diagnostics import private_work
+from server.core.evidence import FoldReason
 from server.core.read_envelope import Applied
 from server.embedding import get_embedder
 from server.identity.app.namespace_lifecycle import reach_of
 from server.knowledge.api.models_knowledge import KnowledgeSearchInput, _SearchHit
-from server.knowledge.app import bm25, document_rules, hit_marks, lifecycle, search, source_access
+from server.knowledge.app import (
+    bm25,
+    document_rules,
+    hit_copies,
+    hit_documents,
+    hit_marks,
+    lifecycle,
+    search,
+    source_access,
+)
 from server.knowledge.app.knowledge_search import (
     SearchRequest,
     _as_search_hits,
@@ -84,10 +94,13 @@ async def serve_parked_chunks(
         return [], 0, []
     if input.include_hidden:  # before any read, as the search it continues
         document_rules.require_person("include_hidden")
+    # Each hit's alternates are read with it, each under its own index below 0.
+    copies = [alt for _, ref in refs for alt in ref.get("alternates") or ()]
+    every = [*refs, *((-1 - k, alt) for k, alt in enumerate(copies))]
     readable = await readable_subset(
-        input.org, input.namespace, sorted({str(ref.get("ns") or "") for _, ref in refs})
+        input.org, input.namespace, sorted({str(ref.get("ns") or "") for _, ref in every})
     )
-    held = [(i, ref) for i, ref in refs if ref.get("ns") in readable]
+    held = [(i, ref) for i, ref in every if ref.get("ns") in readable]
     mirrored = [(i, ref) for i, ref in held if ref.get("stored")]
     model = get_embedder().model_name
     plan = await source_access.prepare(input.org, readable) if mirrored else None
@@ -135,8 +148,43 @@ async def serve_parked_chunks(
             proofs=None,
             keep_order=True,
         )
-    served = [(index_of[id(hit)], hit) for hit in hits]
+        served = [(index_of[id(hit)], hit) for hit in hits]
+        await _with_alternates(input, served, refs, chunks)
     return served, len(refs) - len(served), applied
+
+
+async def _with_alternates(
+    input: KnowledgeSearchInput,
+    served: Sequence[tuple[int, _SearchHit]],
+    refs: Sequence[Ref],
+    chunks: Mapping[int, ChunkHit],
+) -> None:
+    """Give each served hit the alternates its ref parked that the caller reads now,
+    checked as the hit was: each one's chunk read under the same scope and admission
+    (`chunks`, by its index below 0), its document read again (`hit_documents.fill`,
+    which takes off a copy past the withhold bound), and under `lifecycle:
+    exclude_archived` one archived since left out. An alternate that fails is left out
+    and counted nowhere, as a copy the search could not read."""
+    kept = dict(served)
+    owners = [
+        (i, str(alt.get("why") or "")) for i, ref in refs for alt in ref.get("alternates") or ()
+    ]
+    read = [(-1 - k, owner) for k, owner in enumerate(owners) if -1 - k in chunks]
+    read = [(j, owner) for j, owner in read if owner[0] in kept]
+    if not read:
+        return
+    copies = _as_search_hits([(chunks[j].namespace, [chunks[j]]) for j, _ in read])
+    owner_of = {id(hit): owner for hit, (_, owner) in zip(copies, read, strict=True)}
+    await hit_documents.fill(input.org, copies)
+    if input.lifecycle == "exclude_archived":
+        lmap = await lifecycle.read(input.org, copies, reach_of(input.org))
+        if lmap is not None:
+            copies, _, _ = lifecycle_domain.apply(
+                copies, input.lifecycle, functools.partial(lifecycle.archive_for, lmap=lmap)
+            )
+    for hit in copies:
+        i, why = owner_of[id(hit)]
+        kept[i].alternates.append(hit_copies.alternate(hit, cast(FoldReason, why)))
 
 
 def served_note(hits: Sequence[_SearchHit]) -> str:

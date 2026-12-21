@@ -1454,6 +1454,66 @@ async def test_a_page_serves_a_document_hit_as_the_first_answer_did(
     assert [(hit.source, hit.ranked_by) for _, hit in dated] == [(UNSCORED_SOURCE, None)]
 
 
+async def test_a_page_serves_the_alternates_the_caller_still_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A parked hit's alternates are read with it under the page's access: one in a
+    namespace the caller no longer reads, or whose chunk is gone, is left out without
+    failing the hit; the others keep why they folded."""
+    from server.knowledge.app import hit_documents, parked_reads
+    from server.knowledge.app.search import ChunkHit
+
+    def chunk(ns: str, uri: str) -> ChunkHit:
+        return ChunkHit(
+            namespace=ns,
+            source_uri=uri,
+            chunk_idx=0,
+            doc_version=1,
+            content="We ship on Friday.",
+            context="",
+            tags=[],
+            distance=0.0,
+        )
+
+    async def readable(org: str, namespace: str, namespaces: list[str]) -> set[str]:
+        return set(namespaces) - {"closed"}
+
+    async def own(input: Any, model: str, refs: Any) -> dict[int, ChunkHit]:
+        return {i: chunk(ref["ns"], ref["uri"]) for i, ref in refs if ref["uri"] != "doc://gone"}
+
+    async def dressed(input: Any, hits: list[Any], **kw: Any) -> list[Any]:
+        return hits
+
+    filled: list[list[str]] = []
+
+    async def fill(org: str, hits: list[Any]) -> dict[Any, Any]:
+        filled.append([h.source_uri for h in hits])
+        return {}
+
+    monkeypatch.setattr(parked_reads, "readable_subset", readable)
+    monkeypatch.setattr(parked_reads, "_own_chunks", own)
+    monkeypatch.setattr(parked_reads, "dressed_hits", dressed)
+    monkeypatch.setattr(hit_documents, "fill", fill)
+    monkeypatch.setattr(parked_reads, "get_embedder", lambda: SimpleNamespace(model_name="m"))
+    alternates = [
+        {"ns": "shared", "uri": "doc://copy", "why": "same_text"},
+        {"ns": "closed", "uri": "doc://hidden", "why": "same_text"},
+        {"ns": NS, "uri": "doc://gone", "why": "replaced"},
+    ]
+    refs: list[Any] = [(1, {"ns": NS, "uri": "doc://a", "alternates": alternates})]
+    input = KnowledgeSearchInput(org=ORG, namespace=NS, query="ship")
+    served, failed, _ = await parked_reads.serve_parked_chunks(input, refs)
+    [(_, hit)] = served
+    assert failed == 0
+    assert [(a.namespace, a.source_uri, a.why) for a in hit.alternates] == [
+        ("shared", "doc://copy", "same_text")
+    ]
+    assert filled == [["doc://copy"]]
+    # The page's capture is narrowed to the alternates' namespaces too, as the search's was.
+    page: list[Any] = [{"ns": NS, "alternates": alternates}]
+    assert parked._namespaces(input, page) == {ORG: sorted({NS, "shared", "closed"})}
+
+
 @pytest.mark.parametrize(
     ("actor", "transport", "served"),
     [("process:ci-bot", "http", False), ("human:ana", "mcp", False), ("human:ana", "http", True)],

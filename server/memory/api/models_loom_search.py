@@ -34,11 +34,13 @@ from server.core.read_envelope import Applied, Coverage, CoverageView, Cut, Next
 from server.core.tag_sql import BlankFreeTags
 from server.knowledge.api.models_discussion import DiscussionHit
 from server.knowledge.api.models_docset import (
+    EXCLUDE_WIRE_MAX,
     SOURCE_FILTER_WIRE_MAX,
     URI_PREFIXES_MAX,
     DateBasis,
     LiteralPass,
     LiteralText,
+    SeenRef,
     SourceName,
     WholeIdentifier,
     clean_uri_prefixes,
@@ -205,6 +207,22 @@ class SearchInput(ReplyChars):
     # `include` (the default) keeps their rank, `down_rank` multiplies their score by the
     # namespace's factor, `exclude_archived` leaves them out and counts them in coverage.
     lifecycle: LifecycleOption = Field(default="include", json_schema_extra=MCP_HIDDEN)
+    # Refs not to serve again, such as those of an earlier answer: a document hit's or a
+    # conversation turn's `ref`, or a memory key. A knowledge hit one of whose
+    # `alternates` is excluded is left out too. At most `search_exclude_max`. Empty = none.
+    exclude: list[SeenRef] = Field(
+        default_factory=list,
+        max_length=EXCLUDE_WIRE_MAX,
+        fail_fast=True,
+        json_schema_extra=MCP_HIDDEN,
+    )
+    # Fold copies of one passage (the same text, the same link at its source at the same
+    # chunk, or a document another hit's document replaces) into one knowledge hit that
+    # lists the others in `alternates`; default true.
+    dedupe: bool = Field(default=True, json_schema_extra=MCP_HIDDEN)
+    # Keep at most one knowledge hit per document, its best-ranked passage, which counts
+    # the others in `siblings_folded`; default false.
+    collapse_documents: bool = Field(default=False, json_schema_extra=MCP_HIDDEN)
 
     @field_validator("contains")
     @classmethod

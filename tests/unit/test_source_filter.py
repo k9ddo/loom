@@ -133,17 +133,22 @@ def test_the_tags_mark_a_sources_documents_where_they_live(
 
 
 def test_a_list_past_its_setting_is_refused_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fails when a list longer than `search_sources_max`, or a `top_k` past
-    `search_top_k_max`, passes, or the refusal does not name the setting."""
+    """Fails when a list longer than `search_sources_max`, more refs to exclude than
+    `search_exclude_max`, or a `top_k` past `search_top_k_max`, passes, or the refusal
+    does not name the setting."""
     monkeypatch.setattr(settings, "search_sources_max", 2)
-    source_filter.check_limits(top_k=settings.search_top_k_max, sources=["a", "b"], kinds=[])
-    for top_k, sources, kinds, field in (
-        (settings.search_top_k_max + 1, [], [], "top_k"),
-        (5, ["a", "b", "c"], [], "sources"),
-        (5, [], ["a", "b", "c"], "kinds"),
+    monkeypatch.setattr(settings, "search_exclude_max", 2)
+    source_filter.check_limits(
+        top_k=settings.search_top_k_max, sources=["a", "b"], kinds=[], exclude=["a", "b"]
+    )
+    for top_k, sources, kinds, exclude, field in (
+        (settings.search_top_k_max + 1, [], [], [], "top_k"),
+        (5, ["a", "b", "c"], [], [], "sources"),
+        (5, [], ["a", "b", "c"], [], "kinds"),
+        (5, [], [], ["a", "b", "c"], "exclude"),
     ):
         with pytest.raises(LimitExceededError) as refused:
-            source_filter.check_limits(top_k=top_k, sources=sources, kinds=kinds)
+            source_filter.check_limits(top_k=top_k, sources=sources, kinds=kinds, exclude=exclude)
         detail = refused.value.to_detail()
         assert detail["field"] == field and detail["reason"] == "limit_exceeded"
         assert detail["setting"] in refused.value.message

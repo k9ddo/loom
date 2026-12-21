@@ -3078,8 +3078,10 @@ pub(crate) const APPLIED_FIELDS: &[(&str, &[(&str, &str)])] = &[
     (
         "knowledge.search",
         &[
+            ("collapse_documents", ""),
             ("contains_whole", ""),
             ("date", ""),
+            ("exclude", ""),
             ("exclude_tags", ""),
             ("include_hidden", ""),
             ("include_turns", ""),
@@ -3155,9 +3157,11 @@ pub(crate) const APPLIED_FIELDS: &[(&str, &[(&str, &str)])] = &[
     (
         "search.query",
         &[
+            ("collapse_documents", ""),
             ("contains", ""),
             ("contains_whole", ""),
             ("date", ""),
+            ("exclude", ""),
             ("exclude_tags", ""),
             ("include_turns", ""),
             ("kinds", ""),
@@ -7003,6 +7007,31 @@ pub struct SyncedFrom {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum AlternateWhy {
+    #[serde(rename = "same_text")]
+    SameText,
+    #[serde(rename = "same_link")]
+    SameLink,
+    #[serde(rename = "replaced")]
+    Replaced,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Alternate {
+    #[serde(rename = "ref")]
+    pub r#ref: String,
+    pub namespace: String,
+    pub source_uri: String,
+    #[serde(default = "default_alternate_title")]
+    pub title: String,
+    #[serde(default = "default_alternate_synced_from")]
+    pub synced_from: Option<SyncedFrom>,
+    pub why: AlternateWhy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeSearchHitCodeState {
     #[serde(rename = "")]
     Empty,
@@ -7182,6 +7211,8 @@ pub struct KnowledgeSearchHit {
     pub span_similarity: f64,
     #[serde(default = "default_knowledge_search_hit_siblings_folded")]
     pub siblings_folded: Integer,
+    #[serde(default = "default_knowledge_search_hit_alternates")]
+    pub alternates: Vec<Alternate>,
     #[serde(default = "default_knowledge_search_hit_agent")]
     pub agent: String,
     #[serde(default = "default_knowledge_search_hit_session_id")]
@@ -7427,6 +7458,8 @@ pub struct KnowledgeSearchOutput {
     pub glossary: Option<GlossaryResult>,
     #[serde(default = "default_knowledge_search_output_applied")]
     pub applied: Vec<Applied>,
+    #[serde(default = "default_knowledge_search_output_dedupe_collapsed")]
+    pub dedupe_collapsed: std::collections::HashMap<String, Integer>,
     #[serde(default = "default_knowledge_search_output_abstain_code")]
     pub abstain_code: Option<String>,
 }
@@ -7694,6 +7727,24 @@ pub struct KnowledgeSearchInput {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
+    pub collapse_documents: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub dedupe: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub exclude: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
     pub uri_prefix: Option<Vec<String>>,
     #[serde(
         default,
@@ -7805,6 +7856,9 @@ impl KnowledgeSearchInput {
             narrow_spans: None,
             include_turns: None,
             collapse_sections: None,
+            collapse_documents: None,
+            dedupe: None,
+            exclude: None,
             uri_prefix: None,
             session_ids: None,
             source_classes: None,
@@ -7954,6 +8008,18 @@ impl KnowledgeSearchInput {
     }
     pub fn collapse_sections(mut self, collapse_sections: bool) -> Self {
         self.collapse_sections = Some(collapse_sections);
+        self
+    }
+    pub fn collapse_documents(mut self, collapse_documents: bool) -> Self {
+        self.collapse_documents = Some(collapse_documents);
+        self
+    }
+    pub fn dedupe(mut self, dedupe: bool) -> Self {
+        self.dedupe = Some(dedupe);
+        self
+    }
+    pub fn exclude(mut self, exclude: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.exclude = Some(exclude.into_iter().map(Into::into).collect());
         self
     }
     pub fn uri_prefix(mut self, uri_prefix: impl IntoIterator<Item = impl Into<String>>) -> Self {
@@ -104246,6 +104312,24 @@ pub struct SearchInput {
         deserialize_with = "present_value"
     )]
     pub lifecycle: Option<SearchInputLifecycle>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub exclude: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub dedupe: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub collapse_documents: Option<bool>,
 }
 impl SearchInput {
     pub fn new(query: impl Into<String>) -> Self {
@@ -104287,6 +104371,9 @@ impl SearchInput {
             sections: None,
             coverage: None,
             lifecycle: None,
+            exclude: None,
+            dedupe: None,
+            collapse_documents: None,
         }
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
@@ -104478,6 +104565,18 @@ impl SearchInput {
     }
     pub fn lifecycle(mut self, lifecycle: SearchInputLifecycle) -> Self {
         self.lifecycle = Some(lifecycle);
+        self
+    }
+    pub fn exclude(mut self, exclude: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.exclude = Some(exclude.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn dedupe(mut self, dedupe: bool) -> Self {
+        self.dedupe = Some(dedupe);
+        self
+    }
+    pub fn collapse_documents(mut self, collapse_documents: bool) -> Self {
+        self.collapse_documents = Some(collapse_documents);
         self
     }
     pub async fn send(
@@ -115324,6 +115423,30 @@ fn default_knowledge_search_hit_span_similarity() -> f64 {
 fn default_knowledge_search_hit_siblings_folded() -> Integer {
     serde_json::from_str("0").expect("schema default")
 }
+fn default_alternate_title() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_synced_from_name() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_synced_from_kind() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_synced_from_document_id() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_synced_from_synced_at() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_synced_from_uploaded_by() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_alternate_synced_from() -> Option<SyncedFrom> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_knowledge_search_hit_alternates() -> Vec<Alternate> {
+    serde_json::from_str("[]").expect("schema default")
+}
 fn default_knowledge_search_hit_agent() -> String {
     serde_json::from_str("\"-\"").expect("schema default")
 }
@@ -115356,21 +115479,6 @@ fn default_knowledge_search_hit_noise() -> bool {
 }
 fn default_knowledge_search_hit_hidden_spans() -> Integer {
     serde_json::from_str("0").expect("schema default")
-}
-fn default_synced_from_name() -> String {
-    serde_json::from_str("\"\"").expect("schema default")
-}
-fn default_synced_from_kind() -> String {
-    serde_json::from_str("\"\"").expect("schema default")
-}
-fn default_synced_from_document_id() -> String {
-    serde_json::from_str("\"\"").expect("schema default")
-}
-fn default_synced_from_synced_at() -> String {
-    serde_json::from_str("\"\"").expect("schema default")
-}
-fn default_synced_from_uploaded_by() -> String {
-    serde_json::from_str("\"\"").expect("schema default")
 }
 fn default_knowledge_search_hit_synced_from() -> Option<SyncedFrom> {
     serde_json::from_str("null").expect("schema default")
@@ -115518,6 +115626,10 @@ fn default_applied_reason() -> Option<String> {
 }
 fn default_knowledge_search_output_applied() -> Vec<Applied> {
     serde_json::from_str("[]").expect("schema default")
+}
+fn default_knowledge_search_output_dedupe_collapsed() -> std::collections::HashMap<String, Integer>
+{
+    serde_json::from_str("{}").expect("schema default")
 }
 fn default_knowledge_search_output_abstain_code() -> Option<String> {
     serde_json::from_str("null").expect("schema default")

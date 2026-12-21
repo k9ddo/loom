@@ -18,6 +18,7 @@ from server.memory.api.models_loom_search import SearchInput
 from server.memory.api.models_search import MemorySearchInput
 from server.memory.app import search_pages
 from server.memory.app.loom_search import fanout, handler, parked
+from server.memory.app.loom_search.sections import Seen
 from server.memory.app.search import output
 from server.memory.app.search.output import page_expired_output
 
@@ -106,6 +107,7 @@ async def test_the_memory_section_serves_the_page_the_handler_read(
         top_k=5,
         namespace_scope="this",
         parked=page,
+        exclude=Seen(),
     )
     asked = fanout._memory_input(plan)
     assert asked._parked is page

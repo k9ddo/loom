@@ -8373,8 +8373,10 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     "knowledge.ingest": {"recheck_hidden": "", "transcription": ""},
     "knowledge.outline": {"include_hidden": ""},
     "knowledge.search": {
+        "collapse_documents": "",
         "contains_whole": "",
         "date": "",
+        "exclude": "",
         "exclude_tags": "",
         "include_hidden": "",
         "include_turns": "",
@@ -8421,9 +8423,11 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     "ops.capabilities": {"cursor": ""},
     "run.active": {"my_repos": "", "pr_number": ""},
     "search.query": {
+        "collapse_documents": "",
         "contains": "",
         "contains_whole": "",
         "date": "",
+        "exclude": "",
         "exclude_tags": "",
         "include_turns": "",
         "kinds": "",
@@ -22077,6 +22081,9 @@ class KnowledgeSearchInput(TypedDict, total=False):
     narrow_spans: NotRequired[bool]
     include_turns: NotRequired[bool]
     collapse_sections: NotRequired[bool]
+    collapse_documents: NotRequired[bool]
+    dedupe: NotRequired[bool]
+    exclude: NotRequired[list[str]]
     uri_prefix: NotRequired[list[str]]
     session_ids: NotRequired[list[str]]
     source_classes: NotRequired[list[str]]
@@ -22129,6 +22136,9 @@ class KnowledgeSearchBody(TypedDict, total=False):
     narrow_spans: NotRequired[bool]
     include_turns: NotRequired[bool]
     collapse_sections: NotRequired[bool]
+    collapse_documents: NotRequired[bool]
+    dedupe: NotRequired[bool]
+    exclude: NotRequired[list[str]]
     uri_prefix: NotRequired[list[str]]
     session_ids: NotRequired[list[str]]
     source_classes: NotRequired[list[str]]
@@ -22161,6 +22171,7 @@ class KnowledgeSearchOutput(TypedDict, total=False):
     code_note: NotRequired[str]
     glossary: NotRequired[Optional["GlossaryResult"]]
     applied: NotRequired[list["Applied"]]
+    dedupe_collapsed: NotRequired[dict[str, int]]
     abstain_code: NotRequired[Optional[str]]
 
 
@@ -22197,6 +22208,7 @@ class SearchHit(TypedDict, total=False):
     span_end: NotRequired[int]
     span_similarity: NotRequired[float]
     siblings_folded: NotRequired[int]
+    alternates: NotRequired[list["Alternate"]]
     agent: NotRequired[str]
     session_id: NotRequired[str]
     source_class: NotRequired[str]
@@ -22227,6 +22239,17 @@ class SearchHit(TypedDict, total=False):
     superseded_at: NotRequired[Optional[str]]
     restored_since: NotRequired[Optional[bool]]
     hidden: NotRequired[str]
+
+
+class Alternate(TypedDict, total=False):
+    "A copy of a hit's passage the search folded into the hit: one the caller reads, at"
+
+    ref: Required[str]
+    namespace: Required[str]
+    source_uri: Required[str]
+    title: NotRequired[str]
+    synced_from: NotRequired[Optional["SyncedFrom"]]
+    why: Required[Literal["same_text", "same_link", "replaced"]]
 
 
 class SyncedFrom(TypedDict, total=False):
@@ -36970,6 +36993,9 @@ class SearchQueryInput(TypedDict, total=False):
     ]
     coverage: NotRequired[Literal["summary", "full"]]
     lifecycle: NotRequired[Literal["include", "down_rank", "exclude_archived"]]
+    exclude: NotRequired[list[str]]
+    dedupe: NotRequired[bool]
+    collapse_documents: NotRequired[bool]
 
 
 class SearchQueryBody(TypedDict, total=False):
@@ -37016,6 +37042,9 @@ class SearchQueryBody(TypedDict, total=False):
     ]
     coverage: NotRequired[Literal["summary", "full"]]
     lifecycle: NotRequired[Literal["include", "down_rank", "exclude_archived"]]
+    exclude: NotRequired[list[str]]
+    dedupe: NotRequired[bool]
+    collapse_documents: NotRequired[bool]
 
 
 class SearchQueryOutput(TypedDict, total=False):

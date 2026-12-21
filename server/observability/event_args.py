@@ -35,6 +35,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 from server.auth.directory import DirectoryNotWired, directory
@@ -113,11 +114,14 @@ IDENTIFIER_KEYS: frozenset[str] = frozenset(
         "date",
         # A search's enum and numeric knobs, never text: whether a literal matched as a
         # whole identifier, whether every query word must match, whether the literal
-        # passes ran, and the similarity floor asked for.
+        # passes ran, the similarity floor asked for, and whether copies fold and one hit
+        # per document is kept.
         "contains_whole",
         "match",
         "literal",
         "min_similarity",
+        "dedupe",
+        "collapse_documents",
         "as_of",
         "as_of_basis",
         "from_org",
@@ -407,6 +411,8 @@ UNPLACED_ROW_KEYS: frozenset[str] = frozenset(
         "match",
         "literal",
         "min_similarity",
+        "dedupe",
+        "collapse_documents",
         "read_scope",
         "namespace_scope",
         "as_of",
@@ -548,8 +554,9 @@ TEXT_KEYS: frozenset[str] = frozenset(
     }
 )
 
-# Stored as their count: the names a search filters by may name a customer or a team.
-COUNTED_KEYS: frozenset[str] = frozenset({"sources", "kinds"})
+# Stored as their count: the names a search filters by may name a customer or a team,
+# and the refs it excludes name memory keys.
+COUNTED_KEYS: frozenset[str] = frozenset({"sources", "kinds", "exclude"})
 
 _MAX_IDENT_CHARS = 200
 _MAX_LIST_ITEMS = 20
@@ -972,6 +979,22 @@ def coverage_columns(result: Mapping[str, Any]) -> dict[str, str]:
     return out
 
 
+# The ops whose document hits fold copies (`dedupe`), and where their answer counts them.
+_FOLDING_OPS: Mapping[str, str] = MappingProxyType(
+    {"knowledge.search": "dedupe_collapsed", "search.query": "knowledge.dedupe_collapsed"}
+)
+
+
+def _folded_column(op_name: str, result: dict[str, Any]) -> dict[str, str]:
+    """`out_dedupe_collapsed`: how many document hits folded into another hit's
+    `alternates`, summed over the reasons; nothing when none did."""
+    counts = _at(result, _FOLDING_OPS[op_name])
+    if not isinstance(counts, dict):
+        return {}
+    folded = sum(n for n in counts.values() if isinstance(n, int) and not isinstance(n, bool))
+    return {RESULT_PREFIX + "dedupe_collapsed": str(folded)} if folded else {}
+
+
 def _joined_within(entries: list[str], limit: int) -> str:
     """`entries` joined by `,`, as many as fit in `limit` characters with `,+N` counting
     the rest."""
@@ -1093,6 +1116,8 @@ def project_result(result: Any, *, op_name: str = "", names: bool = True) -> dic
         # Before the identifier loop, so the map's entry cap never drops these keys.
         if op_name in COVERAGE_OPS:
             out.update(coverage_columns(result))
+        if op_name in _FOLDING_OPS:
+            out.update(_folded_column(op_name, result))
         if op_name == "context.pack":
             out.update(_pack_size_columns(result))
         # A conditional poll returns the same id and version as a read of that revision.

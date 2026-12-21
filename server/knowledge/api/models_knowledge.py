@@ -26,7 +26,7 @@ from pydantic import (
 
 from server.code.domain.index.remote import RepoReference
 from server.core.content_tag import CONTENT
-from server.core.evidence import Evidence, FetchEvidence, SyncedFrom
+from server.core.evidence import Alternate, Evidence, FetchEvidence, FoldReason, SyncedFrom
 from server.core.input_bounds import ClosedModel
 from server.core.naming import NAMESPACE_MAX_LEN
 from server.core.read_envelope import (
@@ -68,12 +68,14 @@ from server.knowledge.api.models_discussion import (
     TranscribedByOut,
 )
 from server.knowledge.api.models_docset import (
+    EXCLUDE_WIRE_MAX,
     SOURCE_FILTER_WIRE_MAX,
     URI_PREFIXES_MAX,
     DateBasis,
     LiteralOutcome,
     LiteralPass,
     LiteralText,
+    SeenRef,
     SourceName,
     WholeIdentifier,
     clean_uri_prefixes,
@@ -398,6 +400,8 @@ class _SearchHit(Evidence):
             data.pop("glossary_name", None)  # only a hit the glossary added carries it
         if not self.hidden_spans:
             data.pop("hidden_spans", None)
+        if not self.alternates:
+            data.pop("alternates", None)  # only a hit copies folded into carries it
         return data
 
     use_guidance: UseGuidance | None = None
@@ -445,6 +449,10 @@ class _SearchHit(Evidence):
     # were folded into this one (the section is the unit; one hit per section leaves
     # room for a second section).
     siblings_folded: int = 0
+    # The copies of this passage the search folded into the hit (`dedupe`), in rank
+    # order, each one you read: the same text, the same link at its source at the same
+    # chunk, or a document this one replaces. Absent when none was.
+    alternates: list[Alternate] = Field(default_factory=list)
     # The document's provenance: the agent and session that wrote it ('-' for
     # none) and its class (`asserted` for a writer's own content; `derived`,
     # `external` or `imported` as the writer declared; '' before it was kept).
@@ -667,6 +675,22 @@ class KnowledgeSearchInput(ReplyChars):
     # its section and reports how many siblings it folded. Chunks without a
     # section (headless documents) are never folded. False returns raw chunks.
     collapse_sections: bool = True
+    # Keep at most one hit per document, its best-ranked passage, which counts the others
+    # in `siblings_folded`; default false.
+    collapse_documents: bool = Field(default=False, json_schema_extra=MCP_HIDDEN)
+    # Fold copies of one passage (the same text, the same link at its source at the same
+    # chunk, or a document another hit's document replaces) into one hit that lists the
+    # others in `alternates`; default false.
+    dedupe: bool = Field(default=False, json_schema_extra=MCP_HIDDEN)
+    # Refs not to serve again, such as the hits' `ref` of an earlier answer; a hit one of
+    # whose `alternates` is excluded is left out too. At most `search_exclude_max`.
+    # Empty = none.
+    exclude: list[SeenRef] = Field(
+        default_factory=list,
+        max_length=EXCLUDE_WIRE_MAX,
+        fail_fast=True,
+        json_schema_extra=MCP_HIDDEN,
+    )
     # Directory scope: only chunks whose source_uri starts
     # with one of these prefixes. A subtree of a hierarchical corpus
     # (`docs/guides/`, `repo://x/src/`) becomes a primary-key range on
@@ -869,6 +893,9 @@ class KnowledgeSearchOutput(BaseModel):
     # Each request option served otherwise than sent, such as the factor a `lifecycle:
     # down_rank` used; absent when there is none.
     applied: list[Applied] = Field(default_factory=list)
+    # With `dedupe`: how many hits folded into another hit's `alternates`, by why; absent
+    # when none did.
+    dedupe_collapsed: dict[FoldReason, int] = Field(default_factory=dict)
     # `page_expired` when the request's `page` is unknown or expired, with no hits;
     # absent otherwise.
     abstain_code: str | None = None
@@ -932,6 +959,8 @@ class KnowledgeSearchOutput(BaseModel):
             data.pop("glossary", None)
         if not self.applied:
             data.pop("applied", None)
+        if not self.dedupe_collapsed:
+            data.pop("dedupe_collapsed", None)
         if self.abstain_code is None:
             data.pop("abstain_code", None)
         return data

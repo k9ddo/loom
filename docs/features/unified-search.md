@@ -226,6 +226,25 @@ of an issue names the issue.
   it can leave out a row the plain answer serves; the count says how many.
 - The knowledge section is never changed, and a tracker leg that failed or timed out drops nothing.
 
+### One passage, one hit
+
+The knowledge section serves each passage once (`dedupe`, on by default here and off on `knowledge.search`): copies of
+one text, of one link at the same chunk, or of a document another hit's document replaces fold into one hit that lists
+the others in `alternates`, and `knowledge.dedupe_collapsed` counts them by `why`. `collapse_documents: true` keeps
+one hit per document. A replaced document whose replacement is among the hits folds into it instead of ranking below
+it ([copies, seen hits and one hit per document](./knowledge.md#copies-seen-hits-and-one-hit-per-document)).
+
+`exclude` names refs the caller has already seen, at most `search_exclude_max` (200 by default), and each goes to the
+section that serves it:
+
+- a document hit's `ref` (`doc:` and 24 hex digits) to the knowledge section, which also leaves out a hit one of whose
+  `alternates` is excluded;
+- a conversation turn's `ref` (`session:<id>#<n>`) to the conversation section, which asks for one more turn per
+  excluded one, up to its bound of 200, and serves at most `top_k`;
+- any other string to the memory section, as a key `memory.search` leaves out (`exclude_keys`).
+
+A server a release behind names `exclude` and `collapse_documents` in `ignored_args` and serves copies unfolded.
+
 ### Reading the memory section
 
 The memory section has one paragraph per hit, `[date] [key] (type) excerpt`, in the order `memory.ask` would read
@@ -895,6 +914,7 @@ The SDK's `Session.offload` / `Session.fetch` wrap the pair for one session.
 | `LOOM_CONTEXT_OFFLOAD_MAX_BYTES`                                             | The largest body `context.offload` stores ([Context](../reference/configuration.md#context)).                                                     |
 | `LOOM_SEARCH_PAGE_TTL_S`                                                     | Seconds a page stays readable ([MemorySearch](../reference/configuration.md#memorysearch)).                                                       |
 | `LOOM_SEARCH_TOP_K_MAX`, `LOOM_SEARCH_SOURCES_MAX`                           | The most hits a section returns, and the most `sources` or `kinds` one search names ([MemorySearch](../reference/configuration.md#memorysearch)). |
+| `LOOM_SEARCH_EXCLUDE_MAX`                                                    | The most refs one search names in `exclude` ([MemorySearch](../reference/configuration.md#memorysearch)).                                         |
 
 ## Limits
 
