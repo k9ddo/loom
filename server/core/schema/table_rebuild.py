@@ -595,7 +595,7 @@ def guidance(
     tool has none, False when this run stopped before them, None when it is not the run
     that swapped, which alone knows. `rolled_back`, after a rollback's exchange, likewise
     for whether the rollback logged `ROLLED BACK:`, `since` the version its copies back
-    start from, `rollback_flags` what its resume takes after `--rollback` besides. Pure."""
+    start from, `rollback_flags` what its resume and the drop after it take besides. Pure."""
     tw, pr = f"loom.{table}{TWIN_SUFFIX}", f"loom.{table}{PRE_SUFFIX}"
     if live is None:
         return f"loom.{table} is absent: inspect {tw} and {pr} by hand before anything else"
@@ -665,9 +665,13 @@ def guidance(
         if rolled_back is False:
             return (
                 f"the rollback stopped before `ROLLED BACK:`: {alone}. Finish it with "
-                f"{resume}; then `{run} --drop-pre-rebuild --yes` drops the new-layout copy"
+                f"{resume}; then `{run} --drop-pre-rebuild{rollback_flags} --yes` drops the "
+                "new-layout copy"
             )
-        dropped = f"rolled back: `{run} --drop-pre-rebuild --yes` drops the new-layout copy {pr}"
+        dropped = (
+            f"rolled back: `{run} --drop-pre-rebuild{rollback_flags} --yes` drops the new-layout "
+            f"copy {pr}"
+        )
         if rolled_back is None:
             dropped += (
                 f" once the rollback logged `ROLLED BACK:`; before it {alone}: finish it "

@@ -14,6 +14,7 @@ import shlex
 import signal
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
@@ -693,8 +694,8 @@ def test_a_confirmed_rebuild_copies_swaps_and_checks_the_result(capsys: Any) -> 
     out = capsys.readouterr().out
     last = ch.queries.count("SELECT now()")
     swap = (
-        f"swap: exchange at 2000-01-01 00:00:0{last} on the server's clock; checks cover from "
-        "2000-01-01 00:00:01\n"
+        f"swap: exchange at 2000-01-01T00:00:0{last}Z, in UTC on the server's clock; checks "
+        "cover from 2000-01-01T00:00:01Z\n"
     )
     assert last > 1 and swap in out
     assert out.index(swap) < out.index("EXCHANGED: loom.code_test_facets")
@@ -1029,7 +1030,7 @@ def test_a_resume_whose_old_table_listing_may_be_cut_asks_for_the_check_by_hand(
     assert f"--table {live} --history-checked --yes`" in _next(out)
     assert tool.main([*argv, "--yes", "--history-checked"], ch=ch) == tool.OK
     out = capsys.readouterr().out
-    assert f"loom.{live}_pre_rebuild lists no delete since 2000-01-01 00:00:00 that" in out
+    assert f"loom.{live}_pre_rebuild lists no delete since {_at(0)} that" in out
     assert _next(out).startswith(_old_cut(live))
     ch.t[f"{live}_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1, 1)]
     assert tool.main([*argv, "--yes"], ch=ch) == tool.OK
@@ -1038,7 +1039,7 @@ def test_a_resume_whose_old_table_listing_may_be_cut_asks_for_the_check_by_hand(
     ch.t[f"{live}_pre_rebuild"]["meta"] = "2000-01-01 00:00:09"
     assert tool.main([*argv, "--yes"], ch=ch) == tool.REFUSED
     out = capsys.readouterr().out
-    assert f"REFUSED: loom.{live}_pre_rebuild was altered after 2000-01-01 00:00:00" in out
+    assert f"REFUSED: loom.{live}_pre_rebuild was altered after {_at(0)}" in out
     assert f"--table {live} --history-checked --yes`" in _next(out)
 
 
@@ -1311,9 +1312,7 @@ def test_a_run_stopped_after_its_exchange_finishes_with_the_steps(
     # without steps the swapped table has nothing left to do
     ch = _CH(code_test_facets=_table(NEW, 5), code_test_facets_pre_rebuild=_table(OLD, 5))
     assert _run(ch, "--yes") == tool.OK and ch.commands == []
-    assert "took no delete since 2000-01-01 00:00:00 that the live table lacks" in (
-        capsys.readouterr().out
-    )
+    assert f"took no delete since {_at(0)} that the live table lacks" in (capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
@@ -1381,7 +1380,8 @@ def _moved(live: str, created: str = "2000-01-01 00:00:00") -> str:
     """The check by hand a resume names for an ALTER that changed no column, which moves the
     time its check of the old table reads from unseen."""
     return (
-        f"if {created}, loom.{live}'s metadata time, from which the check after the swap reads, "
+        f"if {tool.shown(created)}, loom.{live}'s metadata time, from which the check after the "
+        "swap reads, "
         "is later than the exchange time on the swapping run's `swap:` line, an ALTER moved it: "
         f"check by hand that each delete or update since {_CHECKS_FROM} is on both loom.{live} "
         f"and loom.{live}_pre_rebuild ({tool._QUERY_LOG}; run on one what it lacks); "
@@ -2106,7 +2106,7 @@ def test_a_rollback_refuses_while_the_two_tables_differ_on_a_column(
     if not flags:
         assert _run(ch, "--rollback", "--yes") == tool.REFUSED and ch.commands == []
         out = capsys.readouterr().out
-        assert f"loom.{other} was altered after 2000-01-01 00:00:00" in out
+        assert f"loom.{other} was altered after {_at(0)}" in out
     assert _run(ch, "--rollback", *flags, "--history-checked", "--yes") == tool.OK
 
 
@@ -2593,7 +2593,7 @@ def test_a_resume_the_next_step_names_compares_each_delete_since_the_check_by_ha
     assert drop == ["--drop-pre-rebuild", "--history-checked", _at(38), "--yes"]
 
 
-def test_the_check_by_hand_takes_a_time_on_the_server_s_clock() -> None:
+def test_the_check_by_hand_takes_a_time_in_utc() -> None:
     """`--history-checked` given bare covers until the run starts; given a time in UTC, until
     the earlier of that time and the start. A time without its zone names two instants once
     a year in a zone with daylight saving, and a forward run has no use for one: both
@@ -2652,9 +2652,9 @@ def test_a_listing_that_may_have_dropped_a_delete_since_the_time_checked_refuses
     assert len(_copies_back(ch)) == copies and "ROLLED BACK: loom" not in out
     assert (
         "loom.code_test_facets lists 100 finished mutation(s) and `system.mutations` keeps its "
-        f"last 100 (`finished_mutations_to_keep`): a delete it took may no longer show, and "
-        "raising the setting does not bring back one it dropped, one created since "
-        f"{_at(30)}, which the check by hand does not cover"
+        f"last 100 (`finished_mutations_to_keep`): a delete it took since {_at(30)}, which the "
+        "check by hand does not cover, may no longer show, and raising the setting does not "
+        "bring back one it dropped"
     ) in out
     step = _next(out)
     assert step.startswith(
@@ -2662,6 +2662,79 @@ def test_a_listing_that_may_have_dropped_a_delete_since_the_time_checked_refuses
         f"it. {_CHECK}"
     )
     assert f"then {_ROLLBACK} --since 3 --history-checked --yes`; or restore" in step
+
+
+@pytest.mark.parametrize("since", ["listing", "altered"])
+def test_a_drop_past_the_time_checked_refuses_while_a_listing_may_have_dropped_one(
+    since: str, capsys: Any
+) -> None:
+    """The drop after a rollback, given the time its check by hand covers to, refuses while
+    the live table's listing may have dropped a mutation created since: one full of ones
+    since, or a table altered since, which a `finished_mutations_to_keep` lowered and raised
+    again leaves with a listing that looks whole. Its next step names a new check by hand
+    and both commands with the flag bare. Without either, it drops the copy."""
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    if since == "listing":
+        ch.t["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1, _at(45))] * 100
+        why = f"a delete it took since {_at(30)}, which the check by hand does not cover, may"
+    else:
+        ch.t["code_test_facets"]["meta"] = "2000-01-01 00:00:40"
+        why = f"loom.code_test_facets was altered after {_at(30)}, which the check by hand"
+    ch.clock = iter([_at(50), _at(51)])
+    drop = ["--drop-pre-rebuild", "--history-checked", _at(30), "--yes"]
+    assert _run(ch, *drop) == tool.REFUSED and not _dropped(ch)
+    out = capsys.readouterr().out
+    assert why in out
+    step = _next(out)
+    assert step.startswith(_CHECK)
+    assert step.endswith(
+        f"; then {_unfinished(' --history-checked')}, {_DROP} --history-checked --yes`"
+    )
+    ch.t["code_test_facets"]["mutations"], ch.t["code_test_facets"]["meta"] = [], _plain(_at(1))
+    ch.clock = iter([_at(50), _at(51)])
+    assert _run(ch, *drop) == tool.OK and _dropped(ch)
+
+
+def test_the_swap_line_prints_its_times_as_the_check_by_hand_takes_them(capsys: Any) -> None:
+    """The `swap:` line's times start the window a check by hand covers, which the time
+    `--history-checked` takes ends: both print in UTC, in the one form the flag parses."""
+    ch = _CH(code_test_facets=_table(OLD, 5))
+    ch.clock = iter(f"2000-01-01 00:00:0{i}" for i in range(1, 10))
+    assert _run(ch, "--yes") == tool.OK
+    line = re.search(
+        r"swap: exchange at (\S+), in UTC on the server's clock; checks cover from (\S+)\n",
+        capsys.readouterr().out,
+    )
+    assert line
+    for printed in line.groups():
+        assert tool.checked_time(printed) == printed
+    # A rollback's next step prints the time it took the flag to, in the same form.
+    ch = _CH(**_rolled_back_tables())
+    ch.clock = iter(["2000-01-01T00:00:30Z"])
+    ch.newer, ch.newer_stays = [("o", "n", "x")], True  # its postcondition fails
+    assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.POSTCONDITION
+    flag = re.search(r"--history-checked (\S+) --yes", _next(capsys.readouterr().out))
+    assert flag and tool.checked_time(flag.group(1)) == flag.group(1)
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_the_swap_line_and_the_flag_read_one_clock_on_a_real_server(tmp_path: Path) -> None:
+    """On clickhouse-local, through a client that pins its session to UTC as the tool's
+    does, the time the `swap:` line prints from `now()` and the time a `next:` line prints
+    for `--history-checked` are the same instant, apart by the seconds the reads take."""
+    mig, data = _rebuild_e(tmp_path)
+    run(
+        [f"CREATE TABLE loom.e {_E} ENGINE = ReplacingMergeTree(v) ORDER BY (ns, k)"],
+        "SELECT 1",
+        path=data,
+    )
+    ch = KeptClient(data)
+    job = tool.Rebuild(ch, tool.parse(["--table", "e", "--migrations-dir", str(mig), "--rollback"]))
+    swap = tool.shown(ch.query("SELECT now()").result_rows[0][0])
+    flag = job.server_now()
+    gap = datetime.strptime(flag, tool._UTC) - datetime.strptime(swap, tool._UTC)
+    # Each read starts clickhouse-local again, which takes seconds; a zone apart, an hour.
+    assert 0 <= gap.total_seconds() <= 60
 
 
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
@@ -2792,7 +2865,7 @@ _REPLICATED = "ReplicatedReplacingMergeTree"
             [],
             {},
             {"meta": "2000-01-01 00:00:09"},
-            "loom.code_test_facets_pre_rebuild was altered after 2000-01-01 00:00:00",
+            f"loom.code_test_facets_pre_rebuild was altered after {_at(0)}",
         ),
     ],
     ids=[
@@ -3086,6 +3159,14 @@ def test_the_next_step_follows_what_the_three_names_hold() -> None:
     assert back.index("--since") < back.index("`run --drop-pre-rebuild --yes`")
     later = guide(False, None, True, rolled_back=None)
     assert later.startswith("rolled back: `run --drop-pre-rebuild --yes`")
+    # A flagged rollback's resume and the drop after it keep its flag, whose time a drop
+    # without it would refuse past on the same cut listing.
+    flags = f" --history-checked {_at(30)}"
+    resumed = guide(False, None, True, rolled_back=False, since=7, rollback_flags=flags)
+    assert f"`run --rollback --since 7{flags} --yes`, before an erasure runs" in resumed
+    assert f"then `run --drop-pre-rebuild{flags} --yes` drops" in resumed
+    unknown = guide(False, None, True, rolled_back=None, rollback_flags=flags)
+    assert unknown.startswith(f"rolled back: `run --drop-pre-rebuild{flags} --yes`")
     assert "once the rollback logged `ROLLED BACK:`" in later
     assert "`run --rollback --since <v> --yes`" in later and "<v> from its `rollback:`" in later
 

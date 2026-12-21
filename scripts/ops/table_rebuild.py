@@ -154,26 +154,28 @@ since that creation, which a setting lowered and raised again leaves.
 `--history-checked` says each delete since the time the swapping run's `swap:`
 line says its checks cover from was checked by hand to be on both tables, until
 the earlier of the time it is given, in UTC as one word
-(`--history-checked 2026-12-21T12:00:00Z`), and the run's start, or bare until
+(`--history-checked 2000-01-31T23:59:59Z`), and the run's start, or bare until
 the run starts (`system.query_log` lists them while its TTL keeps them, each
 under the name its table had when it ran, which the exchange swapped, and each
 node its own: on a cluster read
-`clusterAllReplicas('<cluster>', system.query_log)`); a resume its `next:` line
-names keeps it, with the time that run's check covered to. Past it, a listing
-that may have dropped a mutation created since that time refuses, naming a new
-check by hand, and a listing cut before it cannot show that its table lacks a
-delete the other took: the check covers one from before that time, and one
-since is named to run only if the query log shows the table lacks it, after
-which the `next:` line names the time the run read the listings. The rollback's
-first check refuses (exit 3) and a later one stops it (exit 6), its `next:` line
-naming the statements to run (once it has exchanged, a delete on the old table
-again too, for the rows a copy back wrote after it), the wait on the new layout,
-and the same command again, with `--since` once it has exchanged. A lightweight
-update shows only as a patch part the live table gains after the run starts, so
-a resume does not see one from before it started. A rollback whose
-`SYSTEM START MERGES` failed copies back and exits 7: a delete the old table
-took while its merges were stopped runs only once they start, so a later stop's
-`next:` line names that start first.
+`clusterAllReplicas('<cluster>', system.query_log)`, with
+`--session_timezone=UTC`, the zone of every time the tool prints); a resume its
+`next:` line names keeps it, with the time that run's check covered to. Past
+it, a listing that may have dropped a mutation created since that time, or a
+table altered since, refuses, naming a new check by hand, and a listing cut
+before it cannot show that its table lacks a delete the other took: the check
+covers one from before that time, and one since is named to run only if the
+query log shows the table lacks it, after which the `next:` line names the time
+the run read the listings. The rollback's first check refuses (exit 3) and a
+later one stops it (exit 6), its `next:` line naming the statements to run
+(once it has exchanged, a delete on the old table again too, for the rows a
+copy back wrote after it), the wait on the new layout, and the same command
+again, with `--since` once it has exchanged. A lightweight update shows only as
+a patch part the live table gains after the run starts, so a resume does not
+see one from before it started. A rollback whose `SYSTEM START MERGES` failed
+copies back and exits 7: a delete the old table took while its merges were
+stopped runs only once they start, so a later stop's `next:` line names that
+start first.
 
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
 long enough. With the old layout live, after a rollback's exchange, it first
@@ -205,7 +207,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -342,7 +344,8 @@ _AGAIN = (
 _QUERY_LOG = (
     "`system.query_log` lists the statements while its TTL keeps them, each under the name "
     "its table had when it ran, which the exchange swapped; on a cluster read "
-    "`clusterAllReplicas('<cluster>', system.query_log)`"
+    "`clusterAllReplicas('<cluster>', system.query_log)`; read it with "
+    "`--session_timezone=UTC`, the zone of the times this tool prints"
 )
 
 
@@ -365,7 +368,7 @@ _TAKEN = (
 # the old table took between that run's last check and its exchange reached it alone.
 _CHECKS_FROM = "the time the swapping run's `swap:` line says its checks cover from"
 _EXCHANGED_AT = "the exchange time on the swapping run's `swap:` line"
-_EXAMPLE = "2026-12-21T12:00:00Z"  # a time `--history-checked` takes
+_EXAMPLE = "2000-01-31T23:59:59Z"  # a time `--history-checked` takes
 # A time `--history-checked` takes, in UTC: one word, which a command split on spaces keeps.
 _UTC = "%Y-%m-%dT%H:%M:%SZ"
 _UTC_SQL = "'%Y-%m-%dT%H:%i:%SZ', 'UTC'"  # the same, in ClickHouse's `formatDateTime`
@@ -373,6 +376,16 @@ _UTC_SQL = "'%Y-%m-%dT%H:%i:%SZ', 'UTC'"  # the same, in ClickHouse's `formatDat
 
 class UtcTime(str):
     """A time `--history-checked` takes and a `next:` line prints, in UTC (`_UTC`)."""
+
+
+def shown(when: Any) -> UtcTime:
+    """A time the server returned, as the tool prints it (`_UTC`). The tool's client reads
+    `DateTime` in UTC (`server.core.schema.migrate.client` pins `session_timezone`), so a time
+    without a zone is in UTC."""
+    if isinstance(when, UtcTime):
+        return when
+    t = when if isinstance(when, datetime) else datetime.fromisoformat(str(when))
+    return UtcTime((t.astimezone(UTC) if t.tzinfo else t).strftime(_UTC))
 
 
 def _from(after: Any) -> str:
@@ -638,8 +651,9 @@ class Rebuild:
 
     def checked_to(self) -> UtcTime | None:
         """Until when the check by hand `--history-checked` vouches for covers each delete:
-        the time it names or this run's start, whichever is earlier (`_UTC` sorts as text);
-        None before this run read its start with the flag bare, or without the flag."""
+        the earlier of the time it names and the start of this rollback or drop after one
+        (`_UTC` sorts as text), read whether or not the flag is given; None before that start
+        is read with the flag bare or without it."""
         given = self.a.history_checked
         return min((t for t in (given, self.started) if isinstance(t, UtcTime)), default=None)
 
@@ -675,8 +689,8 @@ class Rebuild:
         assert row is not None  # every caller found it
         if row[2] > since:  # a delete or an update leaves the time alone
             return (
-                f"loom.{name} was altered after {since}: a `finished_mutations_to_keep` lowered "
-                "and raised again since would hide a delete it dropped"
+                f"loom.{name} was altered after {shown(since)}: a `finished_mutations_to_keep` "
+                "lowered and raised again since would hide a delete it dropped"
             )
         return self.listing_full(name, keep, since)
 
@@ -696,10 +710,13 @@ class Rebuild:
         default = replicated if str(engine).startswith("Replicated") else plain
         return str(engine), own, int(own if own is not None else default)
 
-    def listing_full(self, name: str, keep: int, after: Any = None) -> str:
-        """Why `loom.<name>`'s listing may have dropped a finished mutation, or '': the
-        oldest drops first, so listing `keep` it may have; with `after`, only one created
-        from then on counts, so one kept from before it shows none did."""
+    def listing_full(
+        self, name: str, keep: int, after: Any = None, what: str = "a delete it took"
+    ) -> str:
+        """Why `loom.<name>`'s listing may have dropped a finished mutation, `what` it says
+        may no longer show, or '': the oldest drops first, so listing `keep` it may have;
+        with `after`, only one created from then on counts, so one kept from before it shows
+        none did."""
         if keep == 0:  # 0 keeps every one
             return ""
         older = f"is_done AND create_time < {_from(after)}" if after is not None else "0"
@@ -713,16 +730,25 @@ class Rebuild:
             return ""
         return (
             f"loom.{name} lists {done} finished mutation(s) and `system.mutations` keeps its "
-            f"last {keep} (`finished_mutations_to_keep`): a delete it took may no longer show, "
-            "and raising the setting does not bring back one it dropped"
+            f"last {keep} (`finished_mutations_to_keep`): {what} may no longer show, and "
+            "raising the setting does not bring back one it dropped"
         )
 
     def dropped_since(self, name: str, to: UtcTime) -> str:
         """Why `loom.<name>`'s listing may have dropped a mutation created since `to`, the
-        time the check by hand covers to, or '' (`listing_full`)."""
-        if why := self.listing_full(name, self.mutations_kept(name)[2], to):
-            return f"{why}, one created since {to}, which the check by hand does not cover"
-        return ""
+        time the check by hand covers to, or '': an ALTER since moved its metadata time (a
+        delete or an exchange does not), which a setting lowered and raised again leaves, or
+        its listing is full of ones since (`listing_full`)."""
+        row = self.table_row(name)
+        assert row is not None  # the caller found it
+        if shown(row[2]) > to:
+            return (
+                f"loom.{name} was altered after {to}, which the check by hand covers to: a "
+                "`finished_mutations_to_keep` lowered and raised again since would hide a "
+                "delete it dropped"
+            )
+        what = f"a delete it took since {to}, which the check by hand does not cover,"
+        return self.listing_full(name, self.mutations_kept(name)[2], to, what)
 
     def cut_since_creation(self, name: str, engine: str, own: str | None) -> str:
         """Why the new layout `loom.<name>` may have lost a mutation from its listing even
@@ -767,8 +793,10 @@ class Rebuild:
         after a delete on the old table, so that delete runs there again too. With
         `patches`, the old table's patch parts at the exchange, a new one is a lightweight
         update since, which `system.mutations` does not list. A listing that may be cut
-        refuses. Past `--history-checked` such a listing cannot show that its table lacks a
-        delete the other took, whose match it may have dropped however old: the check by hand
+        refuses. Past `--history-checked`, one that may have dropped a mutation created since
+        the time the check by hand covers to still refuses (`dropped_since`), and one cut
+        before then cannot show that its table lacks a delete the other took, whose match it
+        may have dropped however old: the check by hand
         covers one from before the time it covers to (`since_checked`), and one since is named
         to run only where the query log shows the table lacks it (`_TAKEN`), after which the
         check covers until the listings were read, the time the next step names. The drop
@@ -887,7 +915,7 @@ class Rebuild:
             "the values an update replaced"
         )
 
-    def checked_flag(self, anew: bool = False, to: str | None = None) -> str:
+    def checked_flag(self, anew: bool = False, to: UtcTime | None = None) -> str:
         """`--history-checked` as a next step names a command with it: bare where the step asks
         for a new check by hand, which covers until the run it names starts; for a run given
         it, with the time its check by hand covers to (`checked_to`), or `to` where the step
@@ -900,7 +928,7 @@ class Rebuild:
         return f" --history-checked {to}" if to else " --history-checked"
 
     def resume(
-        self, since: int | None, exchanged: bool, anew: bool = False, to: str | None = None
+        self, since: int | None, exchanged: bool, anew: bool = False, to: UtcTime | None = None
     ) -> str:
         """The command line again: the drop's for a drop, else the rollback's, with `--since`
         once it has exchanged; with `--history-checked` (`checked_flag`) when this run was given
@@ -1177,8 +1205,12 @@ class Rebuild:
             return REFUSED
         # What the live table takes from the exchange on reaches only the parts it holds then.
         exchange_time, twin_patches = self.q("SELECT now()")[0][0], self.patch_parts(self.twin)
-        # On the server's clock, with the date: what a resume asks to check by hand counts from it.
-        log(f"swap: exchange at {exchange_time} on the server's clock; checks cover from {started}")
+        # On the server's clock, in UTC with the date: what a resume asks to check by hand
+        # counts from it.
+        log(
+            f"swap: exchange at {shown(exchange_time)}, in UTC on the server's clock; checks "
+            f"cover from {shown(started)}"
+        )
         # Set before the exchange: a signal held over it is raised as the pair ends.
         self.settled = False
         tr.swap_in(self.ch, self.t)
@@ -1355,8 +1387,8 @@ class Rebuild:
         else:
             # An ALTER that changed no column (an index, a setting) moves it too, unseen here.
             first = (
-                f"if {created}, loom.{self.t}'s metadata time, from which the check after the "
-                f"swap reads, is later than {_EXCHANGED_AT}, an ALTER moved it: {check}"
+                f"if {shown(created)}, loom.{self.t}'s metadata time, from which the check after "
+                f"the swap reads, is later than {_EXCHANGED_AT}, an ALTER moved it: {check}"
             )
         hand = [first]
         live_t = f"{tr.statement_db()}.{self.t}"
@@ -1405,8 +1437,8 @@ class Rebuild:
         # read starts at the metadata time, which an ALTER moves past the exchange.
         took = "lists" if old_cut else "took"
         log(
-            f"on the target layout; loom.{self.pre} {took} no delete since {created} that the "
-            "live table lacks"
+            f"on the target layout; loom.{self.pre} {took} no delete since {shown(created)} that "
+            "the live table lacks"
         )
         return OK
 

@@ -766,26 +766,27 @@ Upgrading to the first release after 1.4 does not roll: it is
    `swap:` line says its checks cover from reached both tables (`system.query_log` lists
    the statements while its TTL keeps them, each under the name its table had when it ran,
    which the exchange swapped, and each node its own: on a cluster read
-   `clusterAllReplicas('<cluster>', system.query_log)`), then run the command its `next:`
-   line names with `--history-checked`, which a resume it names later keeps, or restore a
-   backup taken before the upgrade. The check covers each erasure until the command starts,
-   or until the earlier of that start and the time the flag is given, in UTC as one word, as
-   a `next:` line names it for the time its run's check covered to
-   (`--history-checked 2026-12-21T12:00:00Z`; `new_job` passes it as it is). Past that flag
-   a listing that may have dropped a mutation created since that time refuses, naming a new
-   check by hand and the flag bare, and a listing cut before it cannot show that its table
-   lacks a delete the other took, so the command leaves one from before that time to the
-   check and names one since to run only if the query log shows the table lacks it. After
-   its exchange keep the rollback copy, which alone holds the rows written since the swap.
-   Otherwise its first check refuses (exit 3), on a `--since` resume too, and a later one
-   stops it (exit 6). Its `next:` line names the `ALTER TABLE` statements to run (once it
-   has exchanged, a delete on the live table again too, for the rows a copy back wrote after
-   it), the wait for the new layout's mutations, and the command to run then. A statement
-   on the old layout's copy is accepted while its merges are stopped and runs once the
-   rollback starts them; a rollback that could not start them exits 7 and names the
-   `SYSTEM START MERGES` to run before its `--since`, as a later stop's `next:` line does
-   first. A delete run again removes every row its condition matches then, so run it before
-   the application writes to that scope again.
+   `clusterAllReplicas('<cluster>', system.query_log)`, with `--session_timezone=UTC`, the
+   zone of every time the tool prints), then run the command its `next:` line names with
+   `--history-checked`, which a resume it names later keeps, or restore a backup taken
+   before the upgrade. The check covers each erasure until the command starts, or until the
+   earlier of that start and the time the flag is given, in UTC as one word, as a `next:`
+   line names it for the time its run's check covered to
+   (`--history-checked 2000-01-31T23:59:59Z`; `new_job` passes it as it is). Past that flag
+   a listing that may have dropped a mutation created since that time, or a table altered
+   since, refuses, naming a new check by hand and the flag bare, and a listing cut before it
+   cannot show that its table lacks a delete the other took, so the command leaves one from
+   before that time to the check and names one since to run only if the query log shows the
+   table lacks it. After its exchange keep the rollback copy, which alone holds the rows
+   written since the swap. Otherwise its first check refuses (exit 3), on a `--since` resume
+   too, and a later one stops it (exit 6). Its `next:` line names the `ALTER TABLE`
+   statements to run (once it has exchanged, a delete on the live table again too, for the
+   rows a copy back wrote after it), the wait for the new layout's mutations, and the
+   command to run then. A statement on the old layout's copy is accepted while its merges
+   are stopped and runs once the rollback starts them; a rollback that could not start them
+   exits 7 and names the `SYSTEM START MERGES` to run before its `--since`, as a later
+   stop's `next:` line does first. A delete run again removes every row its condition
+   matches then, so run it before the application writes to that scope again.
 
    A rebuild stops after the swap (exit 6) when its old table took a delete after the
    run's last check that the live table did not, or when the live table took one from the
@@ -814,7 +815,7 @@ Upgrading to the first release after 1.4 does not roll: it is
    `system.mutations` may have dropped one of the live table's deletes.
    `--history-checked` then runs it: after a column difference or an old-table cut once
    the old table's deletes are checked by hand, from the times on the swapping run's
-   `swap:` line (the server's, with the date), and with a cut live listing on the
+   `swap:` line (the server's, in UTC with the date), and with a cut live listing on the
    understanding that each live delete its `next:` line does not name is run again by hand
    after it, as that line says. A listing found cut after the resume's first check stops
    the run (exit 6): the live table's, on a table with steps, with the same step, and the
