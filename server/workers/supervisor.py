@@ -489,9 +489,10 @@ def _hold_back(spec: WorkerSpec) -> float | None:
     the worker. A worker whose purpose needs an LLM (`needs_llm`) starts no pass while
     LOOM_LLM_PROVIDER=none: it claims nothing, records no pass and looks again after its
     idle interval, else its interval, a second at least and a minute at most
-    (`_llm_recheck_seconds`), from boot on (`_begin_loop`), so an LLM configured at
-    runtime starts it within a minute. The process that applies `none` zeroes its streak
-    gauge (`WorkerSupervisor.publish_llm_holds`)."""
+    (`_llm_recheck_seconds`), from boot on (`_begin_loop`), so an LLM that comes into
+    force at runtime (a saved configuration once applied) starts it within a minute. The
+    process that applies `none` zeroes its streak gauge
+    (`WorkerSupervisor.publish_llm_holds`)."""
     if not _lease_fresh(spec):
         return _STALE_LEASE_RECHECK_SECONDS
     if held_for_llm(spec.needs_llm):

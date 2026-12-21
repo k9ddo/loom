@@ -549,9 +549,9 @@ for it from then on. The resolver does not run on the LLM you save: its model is
 `LOOM_CONFLICT_RESOLVER_MODEL` (`gpt-6.1-sol`, OpenAI, by default), which Models & keys
 does not set. With that model's provider key, in the environment or saved in Models &
 keys, its worker starts sending the marked memories to that provider within a minute of
-that; without it, they stay marked and are judged once the key is set. To keep the
-resolver on the provider you save, set `LOOM_CONFLICT_RESOLVER_MODEL` to one of its
-models, after the check under [keep every LLM job on your chosen
+the configuration being in force; without it, they stay marked and are judged once the key
+is set. To keep the resolver on the provider you save, set `LOOM_CONFLICT_RESOLVER_MODEL`
+to one of its models, after the check under [keep every LLM job on your chosen
 provider](#keep-every-llm-job-on-your-chosen-provider); to keep it off, set
 `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED=false`.
 

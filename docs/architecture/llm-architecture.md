@@ -925,13 +925,14 @@ a worker that waited at the model-work gate while a configuration that sets `non
 was applied runs no pass either. It reads the setting again after the worker's idle
 interval, else its interval, a second at least and a minute at most, and a pass that
 ends while `none` still holds waits that long in place of its interval, failed-leg
-retry or failure hold, so an LLM configured from the dashboard starts the running ones
-within a minute, without a restart. One held at boot skips its boot stagger, which
-runs up to an interval (a week for `code_summary`): its first look comes within that
-wait, offset by its name so a save does not start them all at once. A step of theirs
-that calls no model waits with them: `link_suggestions` ends no stale job, and the
-steps of `structured_profile`, `profile_consolidation` and `code_summary` that call no
-model wait too. A pass already running when `none` takes effect (a reset that keeps
+retry or failure hold, so an LLM saved from the dashboard starts the running ones within
+a minute of being in force (for a save that queues an embedding rebuild, after the
+rebuild commits), without a restart. One held at boot skips its boot stagger, which runs
+up to an interval (a week for `code_summary`): its first look comes within that wait,
+offset by its name so an LLM coming into force does not start them all at once. A step
+of theirs that calls no model waits with them: `link_suggestions` ends no stale job, and
+the steps of `structured_profile`, `profile_consolidation` and `code_summary` that call
+no model wait too. A pass already running when `none` takes effect (a reset that keeps
 the embedding applies it at once, with no drain) takes no further item, since a client
 it built before then still sends. An item already started finishes with that client:
 `conversation_titler` writes the title, `reflection_distill` the label or reflection,

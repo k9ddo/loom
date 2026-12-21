@@ -145,7 +145,8 @@ Turning on an LLM-backed worker (`profile_consolidation`, `reflection_distill`,
    `llm_provider` line warns when the resolved provider has no key. Under
    `LOOM_LLM_PROVIDER=none` the supervisor runs no pass of a worker the table marks
    "needs a server-side LLM", including its steps that call no model, and starts its
-   passes within a minute of an LLM being configured. `conflict_resolver`, whose switch
+   passes within a minute of an LLM being in force (a Models & keys save that queues an
+   embedding rebuild, once the rebuild commits). `conflict_resolver`, whose switch
    resolves off under `none`, is started and held the same way unless
    `LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED` is set, and judges only with the key of
    `LOOM_CONFLICT_RESOLVER_MODEL`'s provider. `entity_extractor` runs under `none`: its
