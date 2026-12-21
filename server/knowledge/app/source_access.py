@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -100,8 +100,8 @@ class ReadPlan:
     # For a read that counts what the request's per-item scope leaves out when it serves
     # no item (`prepare`'s `counts_left_out`), the sources the plan would serve, as
     # `sources`. Out of the discovery scope: their copies are served to no one, and
-    # `count_left_out` counts those the reader's access admits from one bounded read
-    # beside each discovery statement.
+    # `source_search.count_left_out` counts those the reader's access admits
+    # (`check_left_out`) as a search that served them would gather them.
     left_out_sources: dict[tuple[str, str], str] = field(default_factory=dict)
     # Prepared for a read that counts what the request's per-item scope leaves out
     # (`prepare`'s `counts_left_out`): only its reads mark the request counted (`counting`).
@@ -281,17 +281,20 @@ class ReadPlan:
                 out.add((ns, sid, raw))
         return frozenset(out)
 
-    def counting(self) -> AbstractContextManager[None]:
-        """Around a read under the plan. A plan prepared to count what the request's
-        per-item scope leaves out counts from the read's start (`per_item_scope.counting`).
-        Any other plan marks nothing counted, and under a scope that serves no item, whose
-        left-out copies it does not count, the answer names no count
-        (`per_item_scope.note_uncounted`)."""
+    @contextmanager
+    def counting(self) -> Iterator[None]:
+        """Around a read under the plan, from when the read starts. A plan prepared to
+        count what the request's per-item scope leaves out counts from there
+        (`per_item_scope.counting`). Any other plan marks nothing counted, and under a
+        scope that serves no item, whose left-out copies it does not count, the answer
+        names no count (`per_item_scope.note_uncounted`)."""
         if self.counts_left_out:
-            return per_item_scope.counting()
+            with per_item_scope.counting():
+                yield
+            return
         if per_item_scope.current().items is per_item_scope.Items.NONE:
             per_item_scope.note_uncounted()
-        return nullcontext()
+        yield
 
     async def count_stale(self, candidates: list[dict[str, Any]], *, chunks: bool = False) -> None:
         """Count as `acl_stale` the copies among a bounded batch, read from the mirrors of
@@ -304,24 +307,17 @@ class ReadPlan:
             "acl_stale", [_address(i) for i in items if self.stale_counted(i)]
         )
 
-    async def count_left_out(
+    async def check_left_out(
         self, candidates: list[dict[str, Any]], *, chunks: bool = False
-    ) -> None:
-        """Count as left out by the request's per-item scope the copies among a bounded
-        batch, read from the mirrors of `left_out_sources`, that the reader's access admits
-        now and that search would show (`current`, `discoverable`), so the count names no
-        copy the reader could not read. None is served. A failed read invalidates the whole
-        plan, as one of `check` does, and the answer names no count
-        (`per_item_scope.note_uncounted`)."""
+    ) -> list[Admitted]:
+        """`check` for a count of what the request's per-item scope leaves out: the copies
+        among a bounded batch, read from the mirrors of `left_out_sources`, whose access
+        admits the reader now (`current`), with the evidence a served copy is checked on.
+        None is served. A failed read invalidates the whole plan, as one of `check` does."""
         items = await self._counted(
             candidates, "left_out_sources", "knowledge.mirror.count_left_out", chunks=chunks
         )
-        if self.failed:
-            per_item_scope.note_uncounted()
-            return
-        per_item_scope.note_left_out(
-            _address(i) for i in items if self.current(i) and self.discoverable(i)
-        )
+        return [item for item in items if self.current(item)]
 
     async def _counted(
         self,

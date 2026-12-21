@@ -1227,12 +1227,13 @@ def _namespaces_search(
     alone (`LegPools.read`). A search ordered by date reads after the position `after`,
     the one its cursor names, and records in `dropped` where its order statement
     stopped. With `left_out`, a plan whose sources the request's per-item scope leaves
-    out, each search counts the copies of theirs it would have ranked
+    out, each search counts the copies of theirs a pass over its legs would have served
     (`source_search.count_left_out`)."""
     from server.knowledge.app import bm25 as knowledge_bm25
     from server.knowledge.app import pg_serving, source_search
     from server.knowledge.app.search import HybridSearchQuery
     from server.knowledge.app.search_legs import collect
+    from server.knowledge.app.source_ranking import ordinary_families
     from server.knowledge.domain.exact_keys import query_keys
 
     words = knowledge_bm25.tokenize(input.query)
@@ -1300,7 +1301,10 @@ def _namespaces_search(
         if left_out is not None:
             legs = captured[0]
             await source_search.count_left_out(
-                left_out, legs.query, legs=tuple(legs.pools), limit=page_k
+                left_out,
+                legs.query,
+                legs=tuple(legs.pools),
+                ordinary=ordinary_families(legs.pools),
             )
         if checked is not None:
             legs = captured[0]

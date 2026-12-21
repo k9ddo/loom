@@ -37,7 +37,10 @@ The `include_per_item` entry's `served` is `{items, rows}`: which per-item docum
 read served (`none`, `admitted`) and which rows carrying per-item entries (`none`, `own`,
 `admitted`) ([which reads serve per-item
 content](../architecture/access-lists.md#which-reads-serve-per-item-content)). Its
-`left_out` is `null` when a read of the count failed.
+`left_out` is `null` when the count is not exact: a read of the count failed, a read
+that counts did not finish (a `context.pack` section that failed or that its
+`deadline_ms` cut), or another read of the call left per-item content out without
+counting it.
 
 `cut`:
 

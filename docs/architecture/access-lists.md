@@ -191,17 +191,21 @@ knowledge passages of the pack's memory stack, count what the call leaves out, a
 answer carries one `applied` entry, `{field: "include_per_item", requested, served,
 reason: "left_out", left_out}`. `served` is `{items, rows}`, the answer's items (`none`,
 `admitted`) and rows (`none`, `own`, `admitted`). `left_out` counts the left-out copies
-the search's statements rank, before the page is cut, that the caller's per-item check
-admits, with the same check a served copy takes. The entry is sent with 0 when nothing
-was left out, so an answer reads the same whether or not a copy the caller cannot open
-matched, and with `left_out: null` when a read of the count failed, since a partial count
-would read as exact; so does a read that counts and does not finish, such as a pack
-section its `deadline_ms` cuts. A call counts when it leaves per-item content out by its
-class or by sending `false` or `"own"`; one that sends `true` counts only on a `bulk` or
-`recall` op, or when the client marks the read automatic (below), and never from a
-person's dashboard session or on a person's export (`erasure.export` of a `user_id`
-scope), which no collection limit bounds. An export of a namespace or a namespace list
-is an operator's and takes the limits. Other reads count nothing and answer no entry.
+a search that served them would gather before the page is cut
+(`source_search.count_left_out`): on each leg, the first ones its statement ranks that
+the caller's per-item check admits and search would show, as many as a served leg takes,
+of no document the ordinary scan ranked. The bound falls after the check, as it does for
+a served copy, so a copy the caller cannot open takes no place in it. The entry is sent
+with 0 when nothing was left out, so an answer reads the same whether or not a copy the
+caller cannot open matched, and with `left_out: null` when a read of the count failed,
+since a partial count would read as exact; so does a read that counts and does not
+finish, such as a pack section that fails or that its `deadline_ms` cuts. A call counts
+when it leaves per-item content out by its class or by sending `false` or `"own"`; one
+that sends `true` counts only on a `bulk` or `recall` op, or when the client marks the
+read automatic (below), and never from a person's dashboard session or on a person's
+export (`erasure.export` of a `user_id` scope), which no collection limit bounds. An
+export of a namespace or a namespace list is an operator's and takes the limits. Other
+reads count nothing and answer no entry.
 Under a scope that serves no item, only a read that counts binds the sources it leaves
 out (`counts_left_out` of `source_access.prepare`), and only its plan marks the call
 counted (`ReadPlan.counting`). Any other document read reads no mirror and counts

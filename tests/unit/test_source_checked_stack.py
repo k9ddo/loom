@@ -195,8 +195,8 @@ async def test_a_stack_whose_scope_leaves_its_sources_out_counts_their_copies(wo
     count (`memory.stack`'s own) counts nothing, so another read's count names no number."""
     counted = []
 
-    async def count_left_out(plan, query, *, legs, limit):
-        counted.append((plan, query.namespaces, query.top_k, legs, limit))
+    async def count_left_out(plan, query, *, legs, ordinary):
+        counted.append((plan, query.namespaces, query.top_k, legs, ordinary))
         per_item_scope.note_left_out([(NS, URI)])
 
     monkeypatch.setattr(source_search, "count_left_out", count_left_out)
@@ -210,7 +210,9 @@ async def test_a_stack_whose_scope_leaves_its_sources_out_counts_their_copies(wo
         checked = await stack.run_checked_stack(request(), left_out)
         entry = per_item_scope.applied_entry()
     assert [e.value for e in checked.output.entries] == ["prefix", "first-a", "first-b"]
-    assert counted == [(left_out, ("docs",), 2, ("semantic",), 2)]
+    # The documents of the first width's ordinary passages shadow their copies.
+    ordinary = {("docs", "first-a"), ("docs", "first-b")}
+    assert counted == [(left_out, ("docs",), 2, ("semantic",), ordinary)]
     assert entry is not None and entry.left_out == 1
     with per_item_scope.bound(scope):
         await stack.run_checked_stack(

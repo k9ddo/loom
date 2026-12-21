@@ -387,57 +387,92 @@ async def test_a_source_whose_listing_is_stale_is_counted_from_one_bounded_read(
     ]
 
 
-async def test_the_copies_a_scope_leaves_out_are_counted_from_one_bounded_read_per_leg(
-    world, monkeypatch
-):
-    """A plan whose per-item scope serves no copy counts those of its left-out sources
-    from one statement per leg, ended at `limit` rows, and checks each chunk the legs
-    rank once (`ReadPlan.count_left_out`). Fails when a leg's statement reads past its
-    limit, when a namespace the search does not read is counted, when a chunk two legs
-    rank is checked twice, when a failed count marks the mirror unread, or when its
-    answer names a count."""
-    plan, q, _sizes, _opened, _closed, _install = world
+def _counting_scope() -> per_item_scope.PerItemScope:
+    return per_item_scope.PerItemScope(
+        per_item_scope.Items.NONE, per_item_scope.Rows.NONE, counts=True
+    )
+
+
+@pytest.mark.parametrize("hidden", [0, 500])
+async def test_a_left_out_count_bounds_each_leg_after_the_readers_check(world, monkeypatch, hidden):
+    """A plan whose per-item scope serves no copy counts those of its left-out sources as
+    a pass that served them gathers them (`collect_leg`): each leg streams its statement
+    with no row limit, 64 chunks a check, and closes it at `query.top_k` copies the
+    reader's check admits and search would show, of no document the ordinary scan
+    ranked; a copy two legs rank is counted once. Fails when copies the reader cannot
+    open ranked first change the count, when a namespace the search does not read is
+    counted, or when a leg reads on past the copies it needs."""
+    plan, q, sizes, _opened, _closed, _install = world
     plan.discovery_sources = {}
     plan.left_out_sources = {(MIRROR, SID): "docs", (STALE_MIRROR, STALE_SID): "elsewhere"}
-    counted: list[list[str]] = []
-
-    async def count_left_out(batch, *, chunks):
-        assert chunks
-        counted.append([r["source_uri"] for r in batch])
-
-    plan.count_left_out = count_left_out
-    statements: list[dict[str, object]] = []
+    plan.check_left_out = plan.check
+    plan.discoverable = lambda item: item.candidate["source_uri"] != row(1)["source_uri"]
+    statements: list[list[str]] = []
+    read: list[int] = []
 
     @asynccontextmanager
     async def candidates(sql, params):
-        assert "LIMIT {stream_k:UInt32}" in sql
-        first = len(statements)  # the second leg ranks the first's last two, then one more
-        statements.append(params)
+        assert "LIMIT {stream_k:UInt32}" not in sql
+        statements.append(params["source_tags"])
+        first = 3 if "lexical DESC" in sql else 0
 
         async def rows():
-            for i in range(first, first + params["stream_k"]):
+            for i in range(hidden):
+                read.append(i)
+                yield row(10_000 + i, admitted=False)
+            for i in range(first, first + 1_000):
+                read.append(i)
                 yield row(i)
 
         yield rows()
 
     monkeypatch.setattr(app.store, "candidates", candidates)
-    await app.count_left_out(plan, q, legs=("semantic", "lexical"), limit=3)
-    assert len(counted) == 1
-    assert sorted(counted[0]) == [row(i)["source_uri"] for i in range(4)]
-    assert [p["source_tags"] for p in statements] == [["source-id:" + SID]] * 2
+    with per_item_scope.bound(_counting_scope()):
+        await app.count_left_out(
+            plan, q, legs=("semantic", "lexical"), ordinary={("docs", "gdrive:0")}
+        )
+        entry = per_item_scope.applied_entry()
+    # Semantic: 0 is the ordinary scan's, 1 search would not show, so 2 and 3; lexical:
+    # 3 and 4.
+    assert entry is not None and entry.left_out == 3
+    assert statements == [["source-id:" + SID]] * 2
+    assert max(sizes) <= 64 and len(read) <= 2 * (hidden + 128)
+
+
+@pytest.mark.parametrize("fails", ["statement", "check"])
+async def test_a_failed_left_out_count_names_no_count_and_leaves_no_mirror_unread(
+    world, monkeypatch, fails
+):
+    """Fails when a failed count leaves a number, marks the mirror unread, or reads on
+    once its check failed."""
+    plan, q, _sizes, _opened, _closed, _install = world
+    plan.discovery_sources = {}
+    plan.left_out_sources = {(MIRROR, SID): "docs"}
+    read: list[int] = []
+
+    async def failing_check(batch, *, chunks):
+        plan.failed = True  # as a failed read of `ReadPlan.check_left_out` fails the plan
+        return []
+
+    plan.check_left_out = failing_check
 
     @asynccontextmanager
-    async def failing(sql, params):
-        raise RuntimeError("private row")
-        yield
+    async def candidates(sql, params):
+        if fails == "statement":
+            raise RuntimeError("private row")
 
-    monkeypatch.setattr(app.store, "candidates", failing)
-    scope = per_item_scope.PerItemScope(
-        per_item_scope.Items.NONE, per_item_scope.Rows.NONE, counts=True
-    )
-    with per_item_scope.bound(scope):
+        async def rows():
+            for i in range(1_000):
+                read.append(i)
+                yield row(i)
+
+        yield rows()
+
+    monkeypatch.setattr(app.store, "candidates", candidates)
+    with per_item_scope.bound(_counting_scope()):
         per_item_scope.note_left_out()
-        await app.count_left_out(plan, q, legs=("semantic",), limit=3)
+        await app.count_left_out(plan, q, legs=("semantic",))
         entry = per_item_scope.applied_entry()
     assert plan.failed and not plan.unread
     assert entry is not None and entry.left_out is None
+    assert len(read) == (0 if fails == "statement" else 64)

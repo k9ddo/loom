@@ -11,6 +11,7 @@ from server.knowledge.app.search import ChunkHit, HybridSearchQuery
 from server.knowledge.app.search_legs import LegPools
 from server.knowledge.app.source_access import ReadPlan
 from server.knowledge.app.source_corpus import LostCorpus
+from server.knowledge.app.source_ranking import ordinary_families
 from server.knowledge.app.source_search_passes import SearchPasses
 from server.knowledge.app.source_search_proofs import SearchProofs
 from server.memory.app.agent_rules import request_rule_agent, served_hits
@@ -70,7 +71,7 @@ async def collect(
 ) -> StackKnowledge:
     """Keep semantic widths distinct; marked readers collect each width once. Under a
     plan whose sources the request's per-item scope leaves out, the first width counts
-    the copies of theirs it would have ranked (`source_search.count_left_out`); the
+    the copies of theirs its pass would have served (`source_search.count_left_out`); the
     caller wraps the whole read in `ReadPlan.counting`."""
     if plan.org != org:
         raise ValueError("document read scope changed")
@@ -102,8 +103,9 @@ async def collect(
     first = await ordinary(top_k)
     if not plan.marked:
         if plan.left_out_sources:
+            legs = captured[0]
             await source_search.count_left_out(
-                plan, captured[0].query, legs=("semantic",), limit=top_k
+                plan, legs.query, legs=("semantic",), ordinary=ordinary_families(legs.pools)
             )
         selected = await served_hits(
             first, ordinary, lambda hit: hit.tags, agent, top_k, keep=not_noise()
