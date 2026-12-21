@@ -125,6 +125,9 @@ describe("loom.assistant.stream", () => {
         unknownNames: ["memory.frobnicate"],
         steps: [],
         stepsCut: false,
+        // An older server sends neither: the answer reads them as empty.
+        searched: [],
+        coverage: null,
       },
     });
     expect(out).toHaveLength(3);
@@ -162,6 +165,44 @@ describe("loom.assistant.stream", () => {
     expect(last?.type === "answer" && last.answer.steps).toEqual([step, failed]);
     expect(last?.type === "answer" && last.answer.stepsCut).toBe(true);
     expect(last?.type === "answer" && last.answer.runId).toBe("chatcmpl-1");
+  });
+
+  it("reads what the answer searched and its coverage", async () => {
+    const coverage = { complete: false, legs: [{ leg: "knowledge", state: "partial" }], summary: "Partly." };
+    const stream = sse(chunk("No answer."), {
+      object: "loom.citations",
+      id: "chatcmpl-1",
+      citations: [],
+      searched: ["team-wiki", "all sources (kind wiki; under docs/)", 7],
+      coverage,
+    });
+    const { loom } = client(() => new Response(body(stream)));
+    const last = (await collect(loom)).at(-1);
+    expect(last?.type === "answer" && last.answer.searched).toEqual([
+      "team-wiki",
+      "all sources (kind wiki; under docs/)",
+    ]);
+    expect(last?.type === "answer" && last.answer.coverage).toEqual(coverage);
+  });
+
+  it("skips a loom event it does not know, so a newer server's event changes nothing", async () => {
+    const known = [
+      chunk("Seven."),
+      { id: "chatcmpl-1", choices: [], usage: { prompt_tokens: 9, completion_tokens: 4 } },
+    ];
+    const citations = { object: "loom.citations", id: "chatcmpl-1", citations: [], searched: ["all sources"] };
+    const future = {
+      object: "loom.future",
+      id: "x",
+      model: "other",
+      choices: [{ index: 0, delta: { content: "never shown" } }],
+      usage: { prompt_tokens: 999 },
+    };
+    const answerOf = async (...events: unknown[]) => {
+      const { loom } = client(() => new Response(body(sse(...events))));
+      return collect(loom);
+    };
+    expect(await answerOf(future, ...known, future, citations, future)).toEqual(await answerOf(...known, citations));
   });
 
   it("reads every display field of a verified citation", async () => {

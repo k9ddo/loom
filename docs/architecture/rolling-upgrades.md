@@ -12980,6 +12980,19 @@ in ClickHouse as before.
      `tests/unit/test_parked_recent.py` checks that N writes and serves a version 4 list,
      and the mixed-version gate does not check this rule.
 
+595. **What an answer searched** (no migration; wire change). N's `assistant.ask`, its
+     whole chat response and its stream's `loom.citations` event carry `searched` and
+     `coverage`. N-1 sends neither, and N's Python and TypeScript SDKs read them as empty
+     and null. N's SDK readers skip a `loom.*` event they do not know, so an event a
+     later server adds changes nothing in the answer they read. The document search's
+     filters, which the model may send, are offered by the replica that runs the answer:
+     an N-1 replica offers fewer and reports nothing of them. The answer's ledger facts
+     `out_searched_count`, `out_coverage_complete` and `out_coverage_legs` are keys of the
+     row's existing map, with no DDL, and a row an N-1 replica writes lacks them. Nothing
+     is stored for an answer, so erasure is unchanged. `tests/unit/test_assistant_contract.py`
+     and `tests/unit/test_sdk_assistant_client.py` check that an answer from an older
+     server reads as empty and null, and the mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

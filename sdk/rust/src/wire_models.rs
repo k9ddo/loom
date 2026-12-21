@@ -12162,6 +12162,10 @@ pub struct AssistantAskOutput {
     pub support: String,
     #[serde(default = "default_assistant_ask_output_unknown_names")]
     pub unknown_names: Vec<String>,
+    #[serde(default = "default_assistant_ask_output_searched")]
+    pub searched: Vec<String>,
+    #[serde(default = "default_assistant_ask_output_coverage")]
+    pub coverage: Option<Coverage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116518,6 +116522,12 @@ fn default_assistant_ask_output_support() -> String {
 }
 fn default_assistant_ask_output_unknown_names() -> Vec<String> {
     serde_json::from_str("[]").expect("schema default")
+}
+fn default_assistant_ask_output_searched() -> Vec<String> {
+    serde_json::from_str("[]").expect("schema default")
+}
+fn default_assistant_ask_output_coverage() -> Option<Coverage> {
+    serde_json::from_str("null").expect("schema default")
 }
 fn default_audit_list_output_next_cursor() -> Option<String> {
     serde_json::from_str("null").expect("schema default")

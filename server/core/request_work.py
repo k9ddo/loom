@@ -168,6 +168,9 @@ class RequestWork:
     # The live legs the request ran, in the order the broker answered them
     # (`note_live_legs`). A leg holds parameters and items: kept out of the repr.
     live_legs: list[Any] = field(default_factory=list, repr=False)
+    # An assistant answer's ledger facts (`server.assistant.app.ledger_facts`): counts,
+    # states and codes, never text, each flattened onto the row as `out_<key>`.
+    answer_facts: dict[str, str] = field(default_factory=dict)
 
     def mark(self, name: str) -> float:
         now = time.perf_counter()

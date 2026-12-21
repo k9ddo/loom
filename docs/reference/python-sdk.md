@@ -377,8 +377,12 @@ or `none`; a value the SDK does not know, or none from an older server, reads as
 `unchecked`), and `steps`: what it read, one `AssistantStep` (`op`, `text`, `ok`) per tool
 call ([steps](../architecture/assistant.md#steps); empty from an older server, and when
 the server could not read the run (a run that made no call has none either)), with
-`steps_cut` when the run held more than 200 ledger rows, so `steps` lists its first ones.
-The live `loom.step` events and `loom.text_done` are skipped. `ask` returns the
+`steps_cut` when the run held more than 200 ledger rows, so `steps` lists its first ones,
+and what its searches covered: `searched`, one entry per distinct set of filters such as
+`"all sources"`, and `coverage`, the union of their coverage blocks as a mapping, or None
+when no search reported one ([what an answer searched](../architecture/assistant.md#what-an-answer-searched);
+`()` and None from an older server). The live `loom.step` events, `loom.text_done` and any
+other `loom.*` event, such as one a newer server sends, are skipped. `ask` returns the
 `AssistantAnswer` whole. The generated `client.assistant_ask` op method returns the
 server's output as it is. A refusal raises its typed error before any text, and an `error`
 event after the answer began raises the same way. An answer that began is never resent,

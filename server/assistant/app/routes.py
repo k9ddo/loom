@@ -486,6 +486,8 @@ async def _whole(chunks: AsyncIterator[bytes], held: _Held) -> JSONResponse:
             "citations": [c.model_dump() for c in answer.citations],
             "support": answer.support,
             "unknown_names": answer.unknown_names,
+            "searched": answer.searched,
+            "coverage": answer.coverage.model_dump(mode="json") if answer.coverage else None,
             "usage": {
                 "prompt_tokens": answer.prompt_tokens,
                 "completion_tokens": answer.completion_tokens,

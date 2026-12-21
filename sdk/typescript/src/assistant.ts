@@ -105,6 +105,12 @@ export interface AssistantAnswer {
   steps: AssistantStep[];
   /** The run held more ledger rows than one read takes (200), so `steps` is a part of it. */
   stepsCut: boolean;
+  /** What its searches covered, one entry per distinct set of filters, such as "all sources"
+   *  or "team-wiki (kind wiki; created since 2026-01-01)"; [] from an older server. */
+  searched: string[];
+  /** The union of its searches' coverage blocks (`complete`, `legs`, `sources`, `summary` and
+   *  the rest); null when it made no search that reports one, and from an older server. */
+  coverage: Record<string, unknown> | null;
 }
 
 export type AssistantEvent = { type: "text"; text: string } | { type: "answer"; answer: AssistantAnswer };
@@ -188,6 +194,8 @@ export function assistantChat(transport: Transport): AssistantChat {
         unknownNames: [],
         steps: [],
         stepsCut: false,
+        searched: [],
+        coverage: null,
       };
       let complete = false;
       try {
@@ -352,7 +360,8 @@ function citationOf(c: Record<string, unknown>): AssistantCitation {
   };
 }
 
-/** Fold one chunk into `answer`; the text it adds. */
+/** Fold one chunk into `answer`; the text it adds. Any other `loom.*` event, such as one a
+ *  newer server sends, adds nothing and changes nothing. */
 function fold(event: Record<string, unknown>, answer: AssistantAnswer): string {
   if (event.object === "loom.citations") {
     answer.citations = (Array.isArray(event.citations) ? event.citations : []).filter(isObject).map(citationOf);
@@ -364,10 +373,15 @@ function fold(event: Record<string, unknown>, answer: AssistantAnswer): string {
       ok: s.ok === true,
     }));
     answer.stepsCut = event.steps_cut === true;
+    answer.searched = (Array.isArray(event.searched) ? event.searched : []).filter(
+      (s): s is string => typeof s === "string",
+    );
+    answer.coverage = isObject(event.coverage) ? event.coverage : null;
     return "";
   }
-  // The steps so far, while the answer streams: the answer carries them once it ends.
-  if (event.object === "loom.step") return "";
+  // The steps so far while the answer streams, which the answer carries; the end of its
+  // text; or an event this SDK does not know.
+  if (typeof event.object === "string" && event.object.startsWith("loom.")) return "";
   answer.runId ||= String(event.id ?? "");
   answer.model ||= String(event.model ?? "");
   if (isObject(event.usage)) {

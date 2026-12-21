@@ -30,5 +30,7 @@ Ask the Loom assistant one question about this namespace and get one cited answe
 | `citations` | `list[AssistantCitation]` | Each citation in `answer`, checked when the answer ended. |
 | `support` | `str` | How far the answer rests on what Loom holds: supported, unsupported, unchecked or none (no claim, such as a greeting or an abstention); default unchecked. |
 | `unknown_names` | `list[str]` | Op names the answer writes in backticks, and LOOM_* names anywhere in it, that this build neither serves nor documents: names it may have invented. |
+| `searched` | `list[str]` | What the answer's searches covered, one entry per distinct set of filters: the sources named, else 'all sources', then the other filters in parentheses. |
+| `coverage` | `Coverage \| None` | The union of the coverage blocks of the answer's searches; null when it made no search that reports one. |
 
 <!-- prettier-ignore-end -->

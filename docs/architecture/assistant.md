@@ -18,6 +18,15 @@ does: 1 to 64 letters, digits, `.`, `_` or `-`, else a fresh UUID. The answer's 
 row, its log lines and the route's ClickHouse statements carry it, and every response
 echoes it: a stream, a whole answer, a refusal and a 401 alike.
 
+A stream may open with `{"mirrored": true}`, then interleaves `loom.step` (live answers
+only), `loom.context`, `loom.tool`, `loom.model` and the text's chunks, then sends
+`loom.text_done`, `loom.citations` and `[DONE]`; an `error` event can end it at any
+point. Both SDKs skip a `loom.*` event they do not know.
+`tests/unit/test_assistant_contract.py` pins the wire shape of the op and the chat
+route in [`tests/unit/snapshots/assistant_contract.json`](../../tests/unit/snapshots/assistant_contract.json):
+the op's input and output schemas, the request fields and headers the route reads, the
+event order, the error fields, one stream per outcome and the outcomes table.
+
 ```mermaid
 flowchart LR
     Caller["dashboard / SDK / HTTP / MCP"] --> Runtime["native assistant"]
@@ -158,6 +167,38 @@ namespace, which is never a mirror's, so no mirror row is read. A failed read le
 fields the receipt gave and notes the degradation; the citation stays verified. Nothing
 is stored: the snippet and tags leave only in the response, never on the ledger.
 
+### What an answer searched
+
+Every answer, an abstention included, reports what its searches covered. The stream's
+`loom.citations` event, the whole chat response and `assistant.ask` carry both fields
+(`server/assistant/domain/searched.py`), computed from the receipts of the calls the
+server accepted, never from the answer's text:
+
+- `searched`: one entry per distinct set of filters among the answer's document
+  searches (`knowledge.search`, `search.query` and `knowledge.grep`), in the order they
+  first ran. An entry is the sources the search named, joined by ", ", else
+  `all sources`, then its other filters in one pair of parentheses: each kind, each
+  tag, each path prefix after `under`, and the date window by the date it compares, as
+  UTC days, such as `team-wiki (kind wiki; created since 2026-01-01)`. An answer that
+  searched source `a` and then every source reports `["a", "all sources"]`. A search's
+  source filter matches the caller's readable sources by name and refuses any other as
+  `unknown_source`, which ends the answer, so a source the caller cannot read is never
+  named.
+- `coverage`: the union of the coverage blocks the answer's `memory.search`,
+  `knowledge.search`, `search.query` and `insights.query` calls returned, in the summary
+  view, or null when none returned one. A leg takes the entry that falls furthest short
+  of a whole read, with its reason, the hits summed and the longest time; a skip the
+  request narrowed falls short of nothing. A source takes its worst state, its earliest
+  sync and its largest lag bound. Withheld and trimmed counts take each reason's largest
+  count, never the sum, as two searches can withhold the same item. A source to connect
+  is noted once, and the union is incomplete when any block was.
+
+The answer's ledger row, the op's and the chat route's alike, carries
+`out_searched_count`, `out_coverage_complete` and `out_coverage_legs`
+(`server/assistant/app/ledger_facts.py`); the last holds each leg as `leg=state[:reason]`,
+as a search's own row does. They are counts and states: no source name or filter
+reaches the ledger. A failed answer's row counts the searches it made before it failed.
+
 ### Steps
 
 Host context and model-selected tools have separate `origin` values in progress events.
@@ -267,6 +308,15 @@ The host's symbol lookup is sent with `lead: false`, `include_history: false` an
 the `lead` block. The MCP listing hides `lead`, and the model is not offered it: a
 lookup the model makes without it asks for the block, and a call that names it is
 accepted.
+
+The document search offers the model `query`, `top_k` and its filters: `sources`,
+`kinds`, `tags`, `uri_prefix`, `since`, `until` and `date`. An op's row in
+`ASSISTANT_OP_INPUTS` (`server/operations/toolsets.py`) lists the inputs the model is
+offered and may send, hidden ones included; an op without a row offers the common
+inputs its schema shows. An input outside them is refused as outside the tool's schema.
+A search repeats an earlier one, and is refused as a repeat, only with the same
+normalized query and the same filters: another `top_k` or a filter sent empty searches
+the same again.
 
 An assistant call of `namespace.tune` is sent with `max_ontology_proposals: 0` and
 `draft_entity_types: false`: five ontology drafts citing five rows each nearly fill the
@@ -896,6 +946,10 @@ consumers enforce its publication boundaries. Do not restart a retired runtime t
 roll back: its durable queues may execute work. The [cutover procedure](../operations/assistant.md#retention-and-cutover)
 requires an approved maintenance window and a separately reviewed rollback plan.
 
+An answer from a build before `searched` and `coverage` carries neither, and the SDKs
+read them as empty and null; a ledger row such a build writes lacks the answer's facts
+([rule 595](rolling-upgrades.md)).
+
 The analyst's main profile is at version 11, whose statements start with the operator's
 profile. A build at version 10 never writes over it, so during the roll the inherited
 profile stays in force, and that build's `insights.query` statements run on the serving
@@ -907,6 +961,8 @@ compute until it is replaced, since it does not read `LOOM_CH_ANALYST_HOST`.
 - `server/assistant/app/agent.py`: bounded host and model orchestration.
 - `server/assistant/app/tools.py`: registry schemas and authenticated MCP dispatch.
 - `server/assistant/app/evidence.py`: citation receipts.
+- `server/assistant/domain/searched.py`, `app/ledger_facts.py`: what an answer
+  searched, its coverage and its ledger facts.
 - `server/assistant/app/search_results.py`: document reads as provider search results.
 - `server/llm/agent.py`, `agent_http.py`, `agent_bedrock.py`, `agent_vertex.py`:
   streaming model protocol.

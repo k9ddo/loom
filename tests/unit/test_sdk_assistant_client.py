@@ -360,6 +360,72 @@ def test_an_answer_from_a_server_that_sends_no_steps_has_none() -> None:
     )[-1]
     assert isinstance(answer, AssistantAnswer)
     assert (answer.steps, answer.steps_cut) == ((), False)
+    # Nor what it searched or its coverage.
+    assert (answer.searched, answer.coverage) == ((), None)
+
+
+COVERAGE = {
+    "complete": False,
+    "legs": [{"leg": "knowledge", "state": "partial", "reason": "fanout_limit", "hits": 0}],
+    "summary": "Partly searched: documents (too many namespaces).",
+}
+
+
+def test_what_the_answer_searched_and_its_coverage_ride_the_answer() -> None:
+    stream = _sse(
+        _chunk("Nothing stored answers this."),
+        {
+            "object": "loom.citations",
+            "id": "chatcmpl-1",
+            "citations": [],
+            "support": "none",
+            "searched": ["team-wiki", "all sources", 3],
+            "coverage": COVERAGE,
+        },
+    )
+    answer = _collect(_agent(lambda r: httpx.Response(200, content=stream)))[-1]
+    assert isinstance(answer, AssistantAnswer)
+    # A string is an entry; anything else is skipped.
+    assert answer.searched == ("team-wiki", "all sources")
+    assert answer.coverage == COVERAGE
+    hash(answer)  # the coverage mapping leaves the answer hashable
+
+
+def test_a_coverage_of_the_wrong_shape_reads_as_none() -> None:
+    stream = _sse(_chunk("Seven."), {"object": "loom.citations", "coverage": [], "searched": "x"})
+    answer = _collect(_agent(lambda r: httpx.Response(200, content=stream)))[-1]
+    assert isinstance(answer, AssistantAnswer)
+    assert (answer.searched, answer.coverage) == ((), None)
+
+
+def test_a_loom_event_the_reader_does_not_know_yields_nothing_and_changes_nothing() -> None:
+    """A server newer than the SDK may send a `loom.*` event this reader does not know,
+    before, between or after the known ones: it is skipped whole, even when it carries
+    text, usage or an id."""
+    future = {
+        "object": "loom.future",
+        "id": "x",
+        "model": "other",
+        "choices": [{"index": 0, "delta": {"content": "never shown"}}],
+        "usage": {"prompt_tokens": 99, "completion_tokens": 99},
+    }
+    stream = _sse(
+        future,
+        _chunk("Deploys freeze "),
+        future,
+        _chunk("on Fridays."),
+        {"id": "chatcmpl-1", "choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 4}},
+        {"object": "loom.text_done", "id": "chatcmpl-1", "choices": []},
+        future,
+        {"object": "loom.citations", "id": "chatcmpl-1", "citations": [], "support": "none"},
+        future,
+    )
+    events = _collect(_agent(lambda r: httpx.Response(200, content=stream)))
+    assert events[:2] == [AssistantText("Deploys freeze "), AssistantText("on Fridays.")]
+    answer = events[-1]
+    assert isinstance(answer, AssistantAnswer) and len(events) == 3
+    assert answer.text == "Deploys freeze on Fridays." and answer.run_id == "chatcmpl-1"
+    assert (answer.model, answer.prompt_tokens, answer.completion_tokens) == ("m", 9, 4)
 
 
 # A verified document citation as the server sends it, with every display field.

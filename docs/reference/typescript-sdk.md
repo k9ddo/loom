@@ -296,7 +296,12 @@ from an older server, reads as `"unchecked"`), and its `steps`: what it read, on
 text, ok }` per tool call ([steps](../architecture/assistant.md#steps); `[]` from an older
 server, and when the server could not read the run (a run that made no call has none
 either)), with `stepsCut` when the run held more than 200 ledger rows, so `steps` lists
-its first ones. The live `loom.step` events and `loom.text_done` are skipped. A refusal
+its first ones, and what its searches covered: `searched`, one entry per distinct set of
+filters such as `"all sources"`, and `coverage`, the union of their coverage blocks with
+the server's keys, or `null` when no search reported one
+([what an answer searched](../architecture/assistant.md#what-an-answer-searched); `[]` and
+`null` from an older server). The live `loom.step` events, `loom.text_done` and any other
+`loom.*` event, such as one a newer server sends, are skipped. A refusal
 throws its typed error before any text; an `error` event after the answer began throws the
 same way. An answer that began is never resent, nor one refused with a 429; a 401 with a
 token provider, which comes before the answer starts, is sent once more with a fresh

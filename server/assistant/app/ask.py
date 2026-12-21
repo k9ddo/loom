@@ -18,5 +18,7 @@ async def handle_assistant_ask(inp: AssistantAskInput) -> AssistantAskOutput:
         citations=answer.citations,
         support=answer.support,
         unknown_names=answer.unknown_names,
+        searched=answer.searched,
+        coverage=answer.coverage,
         model=service.current_definition().model,
     )

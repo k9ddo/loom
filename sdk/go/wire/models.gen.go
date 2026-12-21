@@ -432,6 +432,8 @@ type AssistantAskOutput struct {
 	Citations    *[]AssistantCitation `json:"citations,omitempty"`
 	Support      *string              `json:"support,omitempty"`
 	UnknownNames *[]string            `json:"unknown_names,omitempty"`
+	Searched     *[]string            `json:"searched,omitempty"`
+	Coverage     Optional[Coverage]   `json:"coverage,omitempty"`
 }
 
 // AssistantCitation is a model used by Loom operations.

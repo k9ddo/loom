@@ -1,15 +1,17 @@
 """One assistant answer played offline: a model whose turns are listed (`ScriptedModel`),
 and `run_answer`, which streams an answer through the runtime as the chat route does and
-returns the events its client reads. A turn can replay a provider stream with citations
-through the route's own parser, against the search results the answer's request sent."""
+returns the events its client reads; `whole_response` is the chat route's whole response
+for such an answer. A turn can replay a provider stream with citations through the
+route's own parser, against the search results the answer's request sent."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from server.assistant.app import runtime, tools
+from server.assistant.app import routes, runtime, tools
 from server.core.errors import LoomServerError
 from server.llm import agent as model
 from server.llm import agent_http
@@ -171,3 +173,17 @@ def run_answer(
         return answered, events
 
     return asyncio.run(answer())
+
+
+def whole_response(answer: runtime.Answer, request_id: str = "<request_id>") -> JSONResponse:
+    """The chat route's whole response for `answer`, one `run_answer` ran without `live`,
+    under `request_id`."""
+
+    async def ended() -> AsyncIterator[bytes]:
+        for chunk in ():
+            yield chunk
+
+    held = SimpleNamespace(
+        answer=answer, close=lambda _error: None, row=SimpleNamespace(request_id=request_id)
+    )
+    return asyncio.run(routes._whole(ended(), held))  # type: ignore[arg-type]

@@ -541,6 +541,17 @@ ASSISTANT_FORCED_ARGS: dict[str, dict[str, object]] = {
 # a worklist call lists one kind's rows.
 ASSISTANT_LIST_CAPS: dict[str, dict[str, int]] = {"namespace.worklist": {"kinds": 1}}
 
+# Per op, every input an assistant call of it may name, in place of the shared set
+# (`server.assistant.app.tools._INPUTS`): an op with a row offers and accepts exactly
+# these, forced and dropped arguments aside, and the op's own input model bounds each. A
+# document search offers its filters, so an answer can search one source, kind, tag,
+# folder or date range.
+ASSISTANT_OP_INPUTS: dict[str, frozenset[str]] = {
+    "knowledge.search": frozenset(
+        {"query", "top_k", "kinds", "sources", "tags", "uri_prefix", "since", "until", "date"}
+    ),
+}
+
 
 def cap_assistant_lists(op_name: str, arguments: dict[str, object]) -> str | None:
     """Set each capped list an assistant call does not carry to an empty list, in place,

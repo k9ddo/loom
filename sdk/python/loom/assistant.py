@@ -100,7 +100,13 @@ class AssistantAnswer:
 
     `steps`: what it read, oldest first, on a streamed answer; empty when the run made no
     call, when the server could not read the run, or from an older server. `steps_cut`: the
-    run held more than 200 ledger rows, so `steps` lists its first ones."""
+    run held more than 200 ledger rows, so `steps` lists its first ones.
+
+    `searched`: what its searches covered, one entry per distinct set of filters, such as
+    "all sources" or "team-wiki (kind wiki; created since 2026-01-01)". `coverage`: the
+    union of its searches' coverage blocks (`complete`, `legs`, `sources`, `summary` and
+    the rest), None when it made no search that reports one. Both are empty, and None,
+    from an older server."""
 
     text: str
     run_id: str
@@ -112,6 +118,8 @@ class AssistantAnswer:
     unknown_names: tuple[str, ...] = ()
     steps: tuple[AssistantStep, ...] = ()
     steps_cut: bool = False
+    searched: tuple[str, ...] = ()
+    coverage: dict[str, Any] | None = field(default=None, hash=False)
 
     @property
     def verified(self) -> tuple[AssistantCitation, ...]:
@@ -131,6 +139,8 @@ class _Reading:
     unknown_names: tuple[str, ...] = ()
     steps: tuple[AssistantStep, ...] = ()
     steps_cut: bool = False
+    searched: tuple[str, ...] = ()
+    coverage: dict[str, Any] | None = None
 
     def answer(self) -> AssistantAnswer:
         return AssistantAnswer(
@@ -144,6 +154,8 @@ class _Reading:
             self.unknown_names,
             self.steps,
             self.steps_cut,
+            self.searched,
+            self.coverage,
         )
 
 
@@ -273,17 +285,26 @@ class AssistantClient:
 
 
 def _read(event: dict[str, Any], reading: _Reading) -> str:
-    """Fold one chunk into `reading`; the text it adds."""
-    if event.get("object") == "loom.citations":
+    """Fold one chunk into `reading`; the text it adds. Any other `loom.*` event, such
+    as one a newer server sends, adds nothing and changes nothing."""
+    kind = event.get("object")
+    if kind == "loom.citations":
         reading.citations = _citations(event.get("citations"))
         reading.support = _support(event.get("support"))
         names = event.get("unknown_names")
         reading.unknown_names = tuple(str(n) for n in names) if isinstance(names, list) else ()
         reading.steps = _steps(event.get("steps"))
         reading.steps_cut = event.get("steps_cut") is True
+        searched, coverage = event.get("searched"), event.get("coverage")
+        reading.searched = (
+            tuple(s for s in searched if isinstance(s, str)) if isinstance(searched, list) else ()
+        )
+        reading.coverage = coverage if isinstance(coverage, dict) else None
         return ""
-    if event.get("object") == "loom.step":
-        return ""  # the steps so far, while the answer streams: the answer carries them
+    if isinstance(kind, str) and kind.startswith("loom."):
+        # The steps so far while the answer streams, which the answer carries; the end of
+        # its text; or an event this SDK does not know.
+        return ""
     reading.run_id = reading.run_id or str(event.get("id") or "")
     reading.model = reading.model or str(event.get("model") or "")
     usage = event.get("usage")

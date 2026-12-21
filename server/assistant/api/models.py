@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from server.assistant.domain.citation_fields import CITATION_TAGS_MAX, SNIPPET_CHARS, DateKind
 from server.assistant.domain.limits import MAX_HISTORY, MAX_MESSAGE_CHARS
 from server.core.content_tag import CONTENT
+from server.core.read_envelope import Coverage
 
 # What one request carries: the chat route holds its messages to the same bounds.
 
@@ -138,3 +139,17 @@ class AssistantAskOutput(BaseModel):
     # Op names the answer writes in backticks, and LOOM_* names anywhere in it, that this
     # build neither serves nor documents: names it may have invented.
     unknown_names: list[str] = Field(default_factory=list)
+    searched: list[str] = Field(
+        default_factory=list,
+        description=(
+            "What the answer's searches covered, one entry per distinct set of filters: "
+            "the sources named, else 'all sources', then the other filters in parentheses."
+        ),
+    )
+    coverage: Coverage | None = Field(
+        default=None,
+        description=(
+            "The union of the coverage blocks of the answer's searches; null when it made "
+            "no search that reports one."
+        ),
+    )

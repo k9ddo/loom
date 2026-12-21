@@ -1,0 +1,2052 @@
+{
+  "chat": {
+    "event_order": [
+      [
+        "mirrored"
+      ],
+      [
+        "loom.step",
+        "loom.context",
+        "loom.tool",
+        "loom.model",
+        "chat.completion.chunk"
+      ],
+      [
+        "loom.text_done"
+      ],
+      [
+        "loom.citations"
+      ],
+      [
+        "[DONE]"
+      ]
+    ],
+    "path": "/v1/assistant/chat/completions",
+    "request": {
+      "body": [
+        "messages",
+        "stream"
+      ],
+      "headers": [
+        "Authorization",
+        "X-Loom-Namespace",
+        "X-Loom-On-Behalf-Of",
+        "X-Request-Id"
+      ]
+    },
+    "response_headers": [
+      "X-Request-Id"
+    ],
+    "whole_keys": [
+      "choices",
+      "citations",
+      "coverage",
+      "id",
+      "model",
+      "object",
+      "searched",
+      "support",
+      "unknown_names",
+      "usage"
+    ]
+  },
+  "op": {
+    "idempotent": false,
+    "input": {
+      "$defs": {
+        "AssistantMessage": {
+          "properties": {
+            "content": {
+              "description": "What was said, as text, at most 20,000 characters.",
+              "maxLength": 20000,
+              "title": "Content",
+              "type": "string"
+            },
+            "role": {
+              "description": "Who said it: the caller (`user`) or the assistant.",
+              "enum": [
+                "user",
+                "assistant"
+              ],
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "content"
+          ],
+          "title": "AssistantMessage",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "history": {
+          "description": "Earlier turns of the conversation, oldest first, at most 50; empty by default. Loom stores none.",
+          "items": {
+            "$ref": "#/$defs/AssistantMessage"
+          },
+          "maxItems": 50,
+          "title": "History",
+          "type": "array"
+        },
+        "namespace": {
+          "title": "Namespace",
+          "type": "string"
+        },
+        "org": {
+          "title": "Org",
+          "type": "string"
+        },
+        "question": {
+          "description": "The question about this namespace, answered as the caller, at most 20,000 characters.",
+          "maxLength": 20000,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "required": [
+        "org",
+        "namespace",
+        "question"
+      ],
+      "title": "AssistantAskInput",
+      "type": "object"
+    },
+    "maturity": "experimental",
+    "name": "assistant.ask",
+    "output": {
+      "$defs": {
+        "AssistantCitation": {
+          "description": "One citation an answer wrote, as Loom checked it when the answer ended.",
+          "properties": {
+            "anchor": {
+              "default": "",
+              "title": "Anchor",
+              "type": "string"
+            },
+            "authority": {
+              "default": "",
+              "description": "How far readers may rely on the item's source, as graded.",
+              "title": "Authority",
+              "type": "string"
+            },
+            "complete": {
+              "default": false,
+              "description": "True when the read covered the cited item completely.",
+              "title": "Complete",
+              "type": "boolean"
+            },
+            "created_at": {
+              "default": "",
+              "description": "When the item was created at its source, ISO UTC.",
+              "title": "Created At",
+              "type": "string"
+            },
+            "date": {
+              "default": "",
+              "description": "The date to show, ISO UTC: the modified date, else the created one.",
+              "title": "Date",
+              "type": "string"
+            },
+            "date_kind": {
+              "default": "",
+              "description": "Which date `date` is: created, modified, or '' for none.",
+              "enum": [
+                "created",
+                "modified",
+                ""
+              ],
+              "title": "Date Kind",
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "memory",
+                "doc",
+                "help",
+                "code",
+                "sql"
+              ],
+              "title": "Kind",
+              "type": "string"
+            },
+            "link": {
+              "default": "",
+              "description": "The item's https link at its source.",
+              "title": "Link",
+              "type": "string"
+            },
+            "modified_at": {
+              "default": "",
+              "description": "When the item last changed at its source, ISO UTC.",
+              "title": "Modified At",
+              "type": "string"
+            },
+            "namespace": {
+              "default": "",
+              "description": "The namespace the read found the item in.",
+              "title": "Namespace",
+              "type": "string"
+            },
+            "origin": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Where the cited passage sits in its item (its locator).",
+              "title": "Origin"
+            },
+            "reason": {
+              "default": "",
+              "title": "Reason",
+              "type": "string"
+            },
+            "ref": {
+              "default": "",
+              "title": "Ref",
+              "type": "string"
+            },
+            "snippet": {
+              "default": "",
+              "description": "The passage of the cited item that a provider citation points at, else the start of its text, at most 200 characters.",
+              "maxLength": 200,
+              "title": "Snippet",
+              "type": "string"
+            },
+            "source": {
+              "default": "",
+              "description": "The name of the source that wrote the item.",
+              "title": "Source",
+              "type": "string"
+            },
+            "source_kind": {
+              "default": "",
+              "description": "The kind of that source, such as wiki.",
+              "title": "Source Kind",
+              "type": "string"
+            },
+            "sql_digest": {
+              "default": "",
+              "description": "For sql: the digest of the statement the read ran.",
+              "title": "Sql Digest",
+              "type": "string"
+            },
+            "status": {
+              "default": "",
+              "description": "The item's lifecycle status, such as current or archived.",
+              "title": "Status",
+              "type": "string"
+            },
+            "synced_at": {
+              "default": "",
+              "description": "When its source last confirmed the copy current, ISO UTC.",
+              "title": "Synced At",
+              "type": "string"
+            },
+            "tags": {
+              "description": "The item's tags, at most 20.",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 20,
+              "title": "Tags",
+              "type": "array"
+            },
+            "text": {
+              "title": "Text",
+              "type": "string"
+            },
+            "title": {
+              "default": "",
+              "description": "The cited item's title.",
+              "title": "Title",
+              "type": "string"
+            },
+            "verified": {
+              "default": false,
+              "title": "Verified",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "title": "AssistantCitation",
+          "type": "object"
+        },
+        "Coverage": {
+          "description": "What a read covered and what it may leave out.\n\nA block with `clock` set answers a read of another time and dumps the past-time keys;\none without dumps the present-time keys.",
+          "properties": {
+            "as_of": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "As Of"
+            },
+            "clock": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "record",
+                    "world",
+                    "both"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Clock"
+            },
+            "complete": {
+              "title": "Complete",
+              "type": "boolean"
+            },
+            "connect_to_read": {
+              "items": {
+                "$ref": "#/$defs/SourceNote"
+              },
+              "title": "Connect To Read",
+              "type": "array"
+            },
+            "delegation": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Delegation"
+            },
+            "facet_counts_scope": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Facet Counts Scope"
+            },
+            "gaps": {
+              "items": {
+                "$ref": "#/$defs/Gap"
+              },
+              "title": "Gaps",
+              "type": "array"
+            },
+            "kinds": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/KindCoverage"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Kinds"
+            },
+            "known_as_of": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Known As Of"
+            },
+            "legs": {
+              "items": {
+                "$ref": "#/$defs/LegCoverage"
+              },
+              "title": "Legs",
+              "type": "array"
+            },
+            "namespace": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Namespace"
+            },
+            "precision": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Precision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "recheck_unavailable": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Recheck Unavailable",
+              "type": "array"
+            },
+            "rechecked": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rechecked"
+            },
+            "record_defaulted": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Record Defaulted"
+            },
+            "retention_days": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Retention Days"
+            },
+            "source_notes_more": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Source Notes More"
+            },
+            "source_withheld": {
+              "items": {
+                "$ref": "#/$defs/SourceNote"
+              },
+              "title": "Source Withheld",
+              "type": "array"
+            },
+            "sources": {
+              "items": {
+                "$ref": "#/$defs/SourceCoverage"
+              },
+              "title": "Sources",
+              "type": "array"
+            },
+            "sources_current": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Sources Current"
+            },
+            "sources_more": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Sources More"
+            },
+            "summary": {
+              "title": "Summary",
+              "type": "string"
+            },
+            "todays": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Todays"
+            },
+            "trimmed": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "propertyNames": {
+                "enum": [
+                  "answer_first",
+                  "below_floor",
+                  "no_created_at",
+                  "archived"
+                ]
+              },
+              "title": "Trimmed",
+              "type": "object"
+            },
+            "valid_basis": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ValidBasis"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "withheld": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "propertyNames": {
+                "enum": [
+                  "unverified_copy",
+                  "stale_copy",
+                  "acl_stale",
+                  "audience",
+                  "label",
+                  "changed_since_page",
+                  "unplaceable"
+                ]
+              },
+              "title": "Withheld",
+              "type": "object"
+            }
+          },
+          "required": [
+            "complete",
+            "summary"
+          ],
+          "title": "Coverage",
+          "type": "object"
+        },
+        "Gap": {
+          "description": "One reason the answer may leave something out.",
+          "properties": {
+            "count": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Count"
+            },
+            "kind": {
+              "enum": [
+                "memory",
+                "shared",
+                "documents",
+                "skills",
+                "guides",
+                "receipts",
+                "graph",
+                "conversations",
+                "code",
+                "tracker"
+              ],
+              "title": "Kind",
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "before_retained_history",
+                "retention_window",
+                "not_recorded",
+                "pending",
+                "cut",
+                "date_not_stated",
+                "below_precision",
+                "todays"
+              ],
+              "title": "Reason",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "title": "Gap",
+          "type": "object"
+        },
+        "HeldBack": {
+          "description": "Hits a leg held back behind a leading answer, and why.",
+          "properties": {
+            "count": {
+              "minimum": 1,
+              "title": "Count",
+              "type": "integer"
+            },
+            "reason": {
+              "enum": [
+                "home_fact_leads",
+                "tracker_verdict_leads",
+                "loom_output",
+                "below_precision_floor"
+              ],
+              "title": "Reason",
+              "type": "string"
+            }
+          },
+          "required": [
+            "count",
+            "reason"
+          ],
+          "title": "HeldBack",
+          "type": "object"
+        },
+        "KindCoverage": {
+          "description": "How well one kind of content is answered for at the instants asked.",
+          "properties": {
+            "kind": {
+              "enum": [
+                "memory",
+                "shared",
+                "documents",
+                "skills",
+                "guides",
+                "receipts",
+                "graph",
+                "conversations",
+                "code",
+                "tracker"
+              ],
+              "title": "Kind",
+              "type": "string"
+            },
+            "level": {
+              "enum": [
+                "exact",
+                "identified",
+                "today_only",
+                "none"
+              ],
+              "title": "Level",
+              "type": "string"
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Reason"
+            },
+            "retained_from": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Retained From"
+            }
+          },
+          "required": [
+            "kind",
+            "level"
+          ],
+          "title": "KindCoverage",
+          "type": "object"
+        },
+        "LegCoverage": {
+          "description": "One corpus or source a read searched: its state and why.",
+          "properties": {
+            "held_back": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/HeldBack"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "hits": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Hits"
+            },
+            "leg": {
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Leg",
+              "type": "string"
+            },
+            "lexical": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Lexical"
+            },
+            "literal": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Literal"
+            },
+            "ms": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Ms"
+            },
+            "namespaces": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Namespaces"
+            },
+            "namespaces_more": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Namespaces More"
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Reason"
+            },
+            "rerank": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RerankLeg"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "retry_after_s": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Retry After S"
+            },
+            "state": {
+              "enum": [
+                "searched",
+                "partial",
+                "cut_off",
+                "rate_limited",
+                "unavailable",
+                "skipped",
+                "refused",
+                "not_found"
+              ],
+              "title": "State",
+              "type": "string"
+            },
+            "tier": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Tier"
+            },
+            "vector": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/VectorLeg"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Vector"
+            }
+          },
+          "required": [
+            "leg",
+            "state"
+          ],
+          "title": "LegCoverage",
+          "type": "object"
+        },
+        "Precision": {
+          "description": "The precision of the record clock the answer was read on.",
+          "properties": {
+            "documents_s": {
+              "default": 1,
+              "title": "Documents S",
+              "type": "integer"
+            },
+            "record_clock": {
+              "const": "server_stamp_ns",
+              "default": "server_stamp_ns",
+              "title": "Record Clock",
+              "type": "string"
+            },
+            "settle_s": {
+              "title": "Settle S",
+              "type": "number"
+            },
+            "settled": {
+              "title": "Settled",
+              "type": "boolean"
+            },
+            "tolerance_s": {
+              "default": 60,
+              "title": "Tolerance S",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "settle_s",
+            "settled"
+          ],
+          "title": "Precision",
+          "type": "object"
+        },
+        "RerankLeg": {
+          "description": "The second-stage reranker a leg's head went through, or why it did not.",
+          "properties": {
+            "endpoint": {
+              "title": "Endpoint",
+              "type": "string"
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Reason"
+            },
+            "state": {
+              "enum": [
+                "applied",
+                "skipped"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          "required": [
+            "endpoint",
+            "state"
+          ],
+          "title": "RerankLeg",
+          "type": "object"
+        },
+        "SourceCoverage": {
+          "description": "A source a read drew on, and how current its copy is.",
+          "properties": {
+            "kind": {
+              "title": "Kind",
+              "type": "string"
+            },
+            "lag_bound_s": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Lag Bound S"
+            },
+            "last_synced_at": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Last Synced At"
+            },
+            "mode": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Mode"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "current",
+                "behind",
+                "not_syncing",
+                "paused",
+                "unknown"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "state"
+          ],
+          "title": "SourceCoverage",
+          "type": "object"
+        },
+        "SourceNote": {
+          "additionalProperties": false,
+          "description": "A source in scope that served the caller nothing, by its name alone.\n\nA note never carries an item of the source or a count of its items.",
+          "properties": {
+            "link": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Link"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string"
+            },
+            "namespace": {
+              "title": "Namespace",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "namespace"
+          ],
+          "title": "SourceNote",
+          "type": "object"
+        },
+        "ValidBasis": {
+          "description": "How many items took their world start from each source.",
+          "properties": {
+            "anchor": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Anchor",
+              "type": "integer"
+            },
+            "first_write": {
+              "default": 0,
+              "minimum": 0,
+              "title": "First Write",
+              "type": "integer"
+            },
+            "stated": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Stated",
+              "type": "integer"
+            }
+          },
+          "title": "ValidBasis",
+          "type": "object"
+        },
+        "VectorLeg": {
+          "description": "The vector index method one namespace's leg read with.",
+          "properties": {
+            "method": {
+              "title": "Method",
+              "type": "string"
+            },
+            "namespace": {
+              "title": "Namespace",
+              "type": "string"
+            },
+            "skipped": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Skipped"
+            }
+          },
+          "required": [
+            "namespace",
+            "method"
+          ],
+          "title": "VectorLeg",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "answer": {
+          "default": "",
+          "title": "Answer",
+          "type": "string"
+        },
+        "citations": {
+          "items": {
+            "$ref": "#/$defs/AssistantCitation"
+          },
+          "title": "Citations",
+          "type": "array"
+        },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Coverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The union of the coverage blocks of the answer's searches; null when it made no search that reports one."
+        },
+        "mirrored": {
+          "default": false,
+          "description": "True when this answer is private to the caller's protected session; false by default.",
+          "title": "Mirrored",
+          "type": "boolean"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string"
+        },
+        "run_id": {
+          "default": "",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "searched": {
+          "description": "What the answer's searches covered, one entry per distinct set of filters: the sources named, else 'all sources', then the other filters in parentheses.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Searched",
+          "type": "array"
+        },
+        "support": {
+          "default": "unchecked",
+          "title": "Support",
+          "type": "string"
+        },
+        "unknown_names": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unknown Names",
+          "type": "array"
+        }
+      },
+      "title": "AssistantAskOutput",
+      "type": "object"
+    },
+    "required_role": "VIEWER"
+  },
+  "outcomes": [
+    {
+      "category": "input",
+      "next_step": "This question is already being answered; use that answer.",
+      "outcome": "duplicate",
+      "retryable": false,
+      "row": "duplicate",
+      "when": [
+        [
+          "ANSWER_ALREADY_STARTED",
+          null
+        ],
+        [
+          "ANSWER_ALREADY_STARTED",
+          "completed"
+        ],
+        [
+          "ANSWER_ALREADY_STARTED",
+          "running"
+        ]
+      ]
+    },
+    {
+      "category": "capacity",
+      "next_step": "Too many questions right now; try again in {n} s.",
+      "outcome": "rate_limited",
+      "retryable": true,
+      "row": "rate",
+      "when": [
+        [
+          "RATE_LIMITED",
+          null
+        ]
+      ]
+    },
+    {
+      "category": "capacity",
+      "next_step": "Today's answer budget is spent; try again later.",
+      "outcome": "rate_limited",
+      "retryable": true,
+      "row": "daily",
+      "when": [
+        [
+          "RATE_LIMITED",
+          "daily_cap"
+        ]
+      ]
+    },
+    {
+      "category": "capacity",
+      "next_step": "The assistant is busy; try again in {n} s.",
+      "outcome": "rate_limited",
+      "retryable": true,
+      "row": "slots",
+      "when": [
+        [
+          "OVERLOADED",
+          null
+        ],
+        [
+          "OVERLOADED",
+          "answer_slots"
+        ]
+      ]
+    },
+    {
+      "category": "input",
+      "next_step": "This question needs more reading than one answer allows; narrow it to a source, channel or date range.",
+      "outcome": "too_broad",
+      "retryable": false,
+      "row": "too_broad",
+      "when": [
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "context_bound"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "cost_ceiling"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "output_bound"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "output_token_cap"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "result_bound"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "step_budget"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "token_budget"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "tool_budget"
+        ]
+      ]
+    },
+    {
+      "category": "dependency",
+      "next_step": "This answer took too long; narrow the question or try again.",
+      "outcome": "timeout",
+      "retryable": true,
+      "row": "deadline",
+      "when": [
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "deadline"
+        ]
+      ]
+    },
+    {
+      "category": "dependency",
+      "next_step": "The answer's sources could not be checked; ask again.",
+      "outcome": "error",
+      "retryable": true,
+      "row": "unchecked",
+      "when": [
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "unknown_name"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "unverified_citation"
+        ]
+      ]
+    },
+    {
+      "category": "dependency",
+      "next_step": "A search or the model failed; try again in a minute.",
+      "outcome": "error",
+      "retryable": true,
+      "row": "failed",
+      "when": [
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          null
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "model_failed"
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "tool_failed"
+        ]
+      ]
+    },
+    {
+      "category": null,
+      "next_step": "The assistant is unavailable right now; try again in a minute.",
+      "outcome": "error",
+      "retryable": null,
+      "row": "unavailable",
+      "when": [
+        [
+          "ASSISTANT_UNAVAILABLE",
+          null
+        ],
+        [
+          "BACKEND_UNAVAILABLE",
+          null
+        ],
+        [
+          "BACKEND_UNAVAILABLE",
+          "spend_unread"
+        ],
+        [
+          "SCHEMA_PENDING",
+          null
+        ]
+      ]
+    },
+    {
+      "category": "auth",
+      "next_step": "You don't have access to these sources.",
+      "outcome": "refused",
+      "retryable": false,
+      "row": "refused",
+      "when": [
+        [
+          "AUTH_INSUFFICIENT",
+          "subject_refused"
+        ]
+      ]
+    },
+    {
+      "category": "configuration",
+      "next_step": "This conversation is not set up for answers; the team has been told.",
+      "outcome": "misconfigured",
+      "retryable": false,
+      "row": "audience",
+      "when": [
+        [
+          null,
+          "audience_required"
+        ],
+        [
+          null,
+          "audience_unresolved"
+        ]
+      ]
+    },
+    {
+      "category": "configuration",
+      "next_step": "Answers are switched off right now.",
+      "outcome": "disabled",
+      "retryable": false,
+      "row": "disabled",
+      "when": [
+        [
+          "MODEL_CALLS_DISABLED",
+          null
+        ]
+      ]
+    },
+    {
+      "category": "configuration",
+      "next_step": "The assistant is misconfigured; the team has been told.",
+      "outcome": "misconfigured",
+      "retryable": false,
+      "row": "misconfigured",
+      "when": [
+        [
+          "ASSISTANT_SELF_CALL",
+          null
+        ],
+        [
+          "ASSISTANT_UPSTREAM_FAILED",
+          "provider_refused"
+        ],
+        [
+          "AUTH_INSUFFICIENT",
+          null
+        ],
+        [
+          "AUTH_INSUFFICIENT",
+          "narrowed"
+        ],
+        [
+          "AUTH_INSUFFICIENT",
+          "no_read"
+        ],
+        [
+          "AUTH_INSUFFICIENT",
+          "org_wide"
+        ],
+        [
+          "AUTH_INSUFFICIENT",
+          "token_expires_soon"
+        ],
+        [
+          "AUTH_INVALID",
+          null
+        ],
+        [
+          "NAMESPACE_NOT_ACCESSIBLE",
+          null
+        ],
+        [
+          "ORG_MISMATCH",
+          null
+        ],
+        [
+          "UNKNOWN_ARGUMENT",
+          null
+        ],
+        [
+          "VALIDATION_FAILED",
+          null
+        ]
+      ]
+    },
+    {
+      "category": "input",
+      "next_step": "Your message is over 20,000 characters; send the relevant part.",
+      "outcome": "too_long",
+      "retryable": false,
+      "row": "too_long",
+      "when": [
+        [
+          "VALIDATION_FAILED",
+          "question_too_long"
+        ]
+      ]
+    },
+    {
+      "category": "input",
+      "next_step": "The request names too many namespaces.",
+      "outcome": "misconfigured",
+      "retryable": false,
+      "row": "namespaces",
+      "when": [
+        [
+          "VALIDATION_FAILED",
+          "namespaces_over_limit"
+        ]
+      ]
+    },
+    {
+      "category": "input",
+      "next_step": "The request's turn key is invalid.",
+      "outcome": "misconfigured",
+      "retryable": false,
+      "row": "turn_key",
+      "when": [
+        [
+          "VALIDATION_FAILED",
+          "turn_key_invalid"
+        ]
+      ]
+    },
+    {
+      "category": null,
+      "next_step": "The assistant is unavailable right now; try again in a minute.",
+      "outcome": "error",
+      "retryable": null,
+      "row": "other",
+      "when": []
+    }
+  ],
+  "streams": {
+    "error": [
+      {
+        "error": {
+          "category": "dependency",
+          "code": "ASSISTANT_UPSTREAM_FAILED",
+          "message": "an assistant tool failed or was refused",
+          "next_step": "A search or the model failed; try again in a minute.",
+          "outcome": "error",
+          "reason": "tool_failed",
+          "retry_after_s": 5,
+          "retryable": true,
+          "status": 503
+        }
+      }
+    ],
+    "misconfigured": {
+      "detail": {
+        "category": "configuration",
+        "code": "AUTH_INSUFFICIENT",
+        "message": "the caller cannot read 'acme-handbook' in 'acme'",
+        "next_step": "The assistant is misconfigured; the team has been told.",
+        "outcome": "misconfigured",
+        "reason": "no_read",
+        "retryable": false
+      },
+      "headers": {
+        "X-Request-Id": "<request_id>"
+      },
+      "status": 403
+    },
+    "no_answer": [
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.context",
+        "operation": "memory.search",
+        "origin": "host_context"
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.context",
+        "operation": "knowledge.search",
+        "origin": "host_context"
+      },
+      {
+        "choices": [
+          {
+            "delta": {
+              "content": "Nothing stored in Loom answers this."
+            },
+            "index": 0
+          }
+        ],
+        "id": "<run_id>",
+        "model": "fake-echo-1",
+        "object": "chat.completion.chunk"
+      },
+      {
+        "attempts": 1,
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.model",
+        "reasoning_tokens": null,
+        "turn": 1,
+        "usage_status": "reported"
+      },
+      {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "stop",
+            "index": 0
+          }
+        ],
+        "id": "<run_id>",
+        "model": "fake-echo-1",
+        "object": "chat.completion.chunk"
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "chat.completion.chunk",
+        "usage": {
+          "completion_tokens": 10,
+          "prompt_tokens": 100,
+          "total_tokens": 110
+        }
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.text_done"
+      },
+      {
+        "choices": [],
+        "citations": [],
+        "coverage": {
+          "complete": false,
+          "legs": [
+            {
+              "hits": 0,
+              "leg": "memory",
+              "state": "searched"
+            },
+            {
+              "hits": 0,
+              "leg": "knowledge",
+              "namespaces": [
+                "acme-archive"
+              ],
+              "reason": "fanout_limit",
+              "state": "partial"
+            }
+          ],
+          "sources": [],
+          "summary": "Searched memory. Partly searched: documents (too many namespaces). An empty result is not evidence of absence.",
+          "trimmed": {},
+          "withheld": {}
+        },
+        "id": "<run_id>",
+        "object": "loom.citations",
+        "searched": [
+          "all sources"
+        ],
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          }
+        ],
+        "support": "none",
+        "unknown_names": []
+      },
+      "[DONE]"
+    ],
+    "ok": [
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.context",
+        "operation": "memory.search",
+        "origin": "host_context"
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.context",
+        "operation": "knowledge.search",
+        "origin": "host_context"
+      },
+      {
+        "attempts": 1,
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.model",
+        "reasoning_tokens": null,
+        "turn": 1,
+        "usage_status": "reported"
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.tool",
+        "operation": "knowledge.search",
+        "origin": "model_tool"
+      },
+      {
+        "choices": [
+          {
+            "delta": {
+              "content": "Deploys freeze from Friday noon [doc:handbook/deploys.md \u00a7 Deploys > Freeze]."
+            },
+            "index": 0
+          }
+        ],
+        "id": "<run_id>",
+        "model": "fake-echo-1",
+        "object": "chat.completion.chunk"
+      },
+      {
+        "attempts": 1,
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.model",
+        "reasoning_tokens": null,
+        "turn": 2,
+        "usage_status": "reported"
+      },
+      {
+        "choices": [
+          {
+            "delta": {},
+            "finish_reason": "stop",
+            "index": 0
+          }
+        ],
+        "id": "<run_id>",
+        "model": "fake-echo-1",
+        "object": "chat.completion.chunk"
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "chat.completion.chunk",
+        "usage": {
+          "completion_tokens": 20,
+          "prompt_tokens": 200,
+          "total_tokens": 220
+        }
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.text_done"
+      },
+      {
+        "choices": [],
+        "citations": [
+          {
+            "anchor": "",
+            "authority": "",
+            "complete": false,
+            "created_at": "",
+            "date": "2026-03-02T09:30:00+00:00",
+            "date_kind": "modified",
+            "kind": "doc",
+            "link": "https://wiki.example.com/handbook/deploys",
+            "modified_at": "2026-03-02T09:30:00+00:00",
+            "namespace": "acme-handbook",
+            "origin": null,
+            "reason": "",
+            "ref": "handbook/deploys.md",
+            "snippet": "Deploys freeze from Friday noon until Monday morning.",
+            "source": "team-wiki",
+            "source_kind": "wiki",
+            "sql_digest": "",
+            "status": "",
+            "synced_at": "<time>",
+            "tags": [
+              "deploys"
+            ],
+            "text": "[doc:handbook/deploys.md \u00a7 Deploys > Freeze]",
+            "title": "Deploy handbook",
+            "verified": true
+          }
+        ],
+        "coverage": {
+          "complete": true,
+          "legs": [
+            {
+              "hits": 0,
+              "leg": "memory",
+              "state": "searched"
+            },
+            {
+              "hits": 2,
+              "leg": "knowledge",
+              "state": "searched"
+            }
+          ],
+          "sources": [],
+          "summary": "Searched memory, documents.",
+          "trimmed": {},
+          "withheld": {}
+        },
+        "id": "<run_id>",
+        "object": "loom.citations",
+        "searched": [
+          "all sources",
+          "team-wiki"
+        ],
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          }
+        ],
+        "support": "supported",
+        "unknown_names": []
+      },
+      "[DONE]"
+    ],
+    "timeout": [
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.context",
+        "operation": "memory.search",
+        "origin": "host_context"
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.context",
+        "operation": "knowledge.search",
+        "origin": "host_context"
+      },
+      {
+        "error": {
+          "category": "dependency",
+          "code": "ASSISTANT_UPSTREAM_FAILED",
+          "message": "the answer exceeded its total deadline",
+          "next_step": "This answer took too long; narrow the question or try again.",
+          "outcome": "timeout",
+          "reason": "deadline",
+          "retry_after_s": 5,
+          "retryable": true,
+          "status": 503
+        }
+      }
+    ],
+    "too_broad": [
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.context",
+        "operation": "memory.search",
+        "origin": "host_context"
+      },
+      {
+        "choices": [],
+        "id": "<run_id>",
+        "object": "loom.step",
+        "steps": [
+          {
+            "ok": true,
+            "op": "memory.search",
+            "text": "Searched memories"
+          },
+          {
+            "ok": true,
+            "op": "knowledge.search",
+            "text": "Searched documents"
+          }
+        ]
+      },
+      {
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.context",
+        "operation": "knowledge.search",
+        "origin": "host_context"
+      },
+      {
+        "attempts": 1,
+        "choices": [],
+        "duration_ms": 0,
+        "id": "<run_id>",
+        "object": "loom.model",
+        "reasoning_tokens": null,
+        "turn": 1,
+        "usage_status": "reported"
+      },
+      {
+        "error": {
+          "category": "input",
+          "code": "ASSISTANT_UPSTREAM_FAILED",
+          "message": "the answer exhausted its model step budget",
+          "next_step": "This question needs more reading than one answer allows; narrow it to a source, channel or date range.",
+          "outcome": "too_broad",
+          "reason": "step_budget",
+          "retryable": false,
+          "status": 503
+        }
+      }
+    ]
+  }
+}

@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from server.assistant.domain import context
+from server.assistant.domain.searched import SEARCH_FILTERS
 from server.clients._http import new_client
 from server.core import request_work, shielded
 from server.core.errors import AssistantUpstreamError
@@ -19,6 +20,7 @@ from server.observability.cost_accumulator import CostWatch, watch_costs
 from server.operations.toolsets import (
     ASSISTANT_DROPPED_ARGS,
     ASSISTANT_FORCED_ARGS,
+    ASSISTANT_OP_INPUTS,
     assistant_ops,
     cap_assistant_lists,
     capped_list_properties,
@@ -27,8 +29,9 @@ from server.settings import settings
 
 _app: Any = None
 
-# What a call may name, from the model or the host's plan. A name in it that the MCP
-# listing hides (`MCP_HIDDEN`) is accepted and not offered to the model (`Tools.descriptors`).
+# What a call of an op without an `ASSISTANT_OP_INPUTS` row may name, from the model or
+# the host's plan. A name in it that the MCP listing hides (`MCP_HIDDEN`) is accepted and
+# not offered to the model (`Tools.descriptors`).
 _INPUTS = frozenset(
     {
         "query",
@@ -103,6 +106,8 @@ class Tools:
             if op.name not in names:
                 continue
             schema = op.input_model.model_json_schema()
+            listed = ASSISTANT_OP_INPUTS.get(op.name)
+            inputs = _INPUTS if listed is None else listed
             hidden = {
                 "org",
                 "namespace",
@@ -111,14 +116,17 @@ class Tools:
                 *ASSISTANT_FORCED_ARGS.get(op.name, {}),
             }
             # Present the task's useful inputs, without provider overrides, secondary
-            # synthesis knobs or an input the MCP listing hides (`MCP_HIDDEN`), which a
-            # call may still name. Validation still uses the registry model.
+            # synthesis knobs or a shared input the MCP listing hides (`MCP_HIDDEN`), which
+            # a call may still name; an op's own row is offered whole. Validation still
+            # uses the registry model.
             schema["properties"] = capped_list_properties(
                 op.name,
                 {
                     k: v
                     for k, v in schema.get("properties", {}).items()
-                    if k not in hidden and k in _INPUTS and not v.get("x-mcp-hidden")
+                    if k not in hidden
+                    and k in inputs
+                    and (listed is not None or not v.get("x-mcp-hidden"))
                 },
             )
             schema["required"] = [
@@ -160,7 +168,8 @@ class Tools:
             *ASSISTANT_DROPPED_ARGS,
             *ASSISTANT_FORCED_ARGS.get(op.name, {}),
         }
-        if set(raw) - _INPUTS - (_CONTINUED & op.input_model.model_fields.keys()) - hidden:
+        inputs = ASSISTANT_OP_INPUTS.get(op.name, _INPUTS)
+        if set(raw) - inputs - (_CONTINUED & op.input_model.model_fields.keys()) - hidden:
             raise AssistantUpstreamError(
                 "a tool requested an input outside its bounded schema", reason="model_failed"
             )
@@ -201,11 +210,15 @@ class Tools:
                 and (k != "namespace" or not op.name.startswith("code."))
             }
         )
-        # A search repeats one by its query whatever its other arguments, and a page of
-        # its hits is another request.
+        # A search repeats one by its query and the filters it sets, whatever its other
+        # arguments, and a page of its hits is another request.
         dedup, page = args, {}
         if op.name.endswith(".search") and isinstance(args.get("query"), str):
-            dedup = {"query": " ".join(args["query"].casefold().split())}
+            filters = SEARCH_FILTERS.get(op.name, ())
+            dedup = {
+                "query": " ".join(args["query"].casefold().split()),
+                **{k: args[k] for k in filters if args.get(k) not in (None, [], "")},
+            }
             page = {k: args[k] for k in _PAGES if args.get(k)}
         search = _signature(op.name, dedup)
         signature = _signature(op.name, {**dedup, **page})

@@ -580,10 +580,10 @@ def _canonical(value: Any) -> str:
         return repr(value)
 
 
-def _clip(text: str) -> str:
-    if len(text) <= _MAX_IDENT_CHARS:
+def _clip(text: str, limit: int = _MAX_IDENT_CHARS) -> str:
+    if len(text) <= limit:
         return text
-    return text[: _MAX_IDENT_CHARS - 1] + "…"
+    return text[: limit - 1] + "…"
 
 
 def _identifier(value: Any) -> str | None:
@@ -851,7 +851,8 @@ def request_work_columns(work: Any) -> dict[str, str]:
     `out_document_sections`, the covering sections a memory.for_file answer printed, a
     JSON array of the same form; `out_idempotent_replay`, how the call's idempotency key
     answered it (`replayed`, `committed` or `refused`); `reply_chars` and `cut`, the reply
-    budget and its cut (`_reply_columns`); and, when the handler marked stages of its own
+    budget and its cut (`_reply_columns`); each of an assistant answer's facts as
+    `out_<key>` (`_answer_fact_columns`); and, when the handler marked stages of its own
     and the result carries no `retrieval_work` partition (memory.ask), the `out_stage_ms`
     stage columns from the bag's partition. Pure; anything odd yields
     nothing; a bag that recorded nothing yields nothing."""
@@ -906,9 +907,25 @@ def request_work_columns(work: Any) -> dict[str, str]:
         if isinstance(replay, str) and replay:
             out[RESULT_PREFIX + "idempotent_replay"] = replay
         out.update(_reply_columns(work))
+        out.update(_answer_fact_columns(work))
     except Exception:  # noqa: BLE001 — telemetry never drops the event
         return {}
     return out
+
+
+def _answer_fact_columns(work: Any) -> dict[str, str]:
+    """An assistant answer's facts (`RequestWork.answer_facts`), each `out_<key>`: a key
+    that is an identifier with a string value that is not empty, cut at `_MAX_MAP_CHARS`,
+    not at the identifier bound, so a coverage legs entry keeps its 400-character form and
+    its `,+N` tail."""
+    facts = getattr(work, "answer_facts", None)
+    if not isinstance(facts, dict):
+        return {}
+    return {
+        RESULT_PREFIX + key: _clip(value, _MAX_MAP_CHARS)
+        for key, value in facts.items()
+        if isinstance(key, str) and key.isidentifier() and isinstance(value, str) and value
+    }
 
 
 def _reply_columns(work: Any) -> dict[str, str]:
