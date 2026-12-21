@@ -551,6 +551,7 @@ def test_unsafe_root_refuses_the_env_file_named_from_home(
     """A LOOM_ENV_FILE from `~` names the file the server's settings read, so a root that
     holds it is refused: fails when `env_file_path()` returns the name as given."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # the home directory on Windows
     monkeypatch.setattr(settings, "code_repos_root", str(tmp_path / "repos"))
     monkeypatch.setattr(settings, "code_scip_checkout_dir", str(tmp_path / "checkout"))
     monkeypatch.setenv("LOOM_ENV_FILE", "~/srv/.env")

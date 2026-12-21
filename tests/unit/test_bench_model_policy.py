@@ -200,6 +200,7 @@ def test_policy_needs_env_file(
     assert "claude-unpriced-1 has no price" in capsys.readouterr().out
     # A `~` names the file the server's settings read: past the file check to the price.
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # the home directory on Windows
     monkeypatch.setenv("LOOM_ENV_FILE", "~/server.env")
     assert models_used.main(["--check-model", "claude-unpriced-1"]) == 2
     assert "claude-unpriced-1 has no price" in capsys.readouterr().out

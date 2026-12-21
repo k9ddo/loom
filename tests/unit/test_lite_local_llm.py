@@ -582,6 +582,44 @@ def test_the_whole_preset_in_lites_environment_is_not_said(
     assert (loaded.llm_provider, loaded.llm_model) == ("local", "qwen3:8b")
 
 
+@pytest.mark.parametrize("held", ["provider", "preset"])
+def test_a_yaml_settings_file_choosing_the_llm_is_named_and_its_preset_lines_count(
+    monkeypatch: pytest.MonkeyPatch,
+    data: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    held: str,
+) -> None:
+    """The YAML file LOOM_SETTINGS_FILE names is read by Lite's settings as by the
+    server's. With only `llm_provider: local` there, LOOM_LOCAL_MODELS=ollama writes
+    nothing and the note names that file beside the environment and loom.env; with every
+    preset key there, the local provider runs with the preset's lines and the start says
+    nothing. Fails when the note names only the environment and loom.env, or when the
+    preset's lines are looked for in those two alone."""
+    lines = LITE_PRESET if held == "preset" else {"LOOM_LLM_PROVIDER": "local"}
+    yaml_file = tmp_path / "loom.yaml"
+    yaml_file.write_text(
+        "version: 1\nsettings:\n"
+        + "".join(
+            f"  {k.removeprefix('LOOM_').lower()}: {json.dumps(v)}\n" for k, v in lines.items()
+        )
+    )
+    monkeypatch.setenv("LOOM_SETTINGS_FILE", str(yaml_file))
+    env = {"LOOM_LOCAL_MODELS": "ollama"}
+    started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
+    assert code == 0 and len(started) == 2
+    assert not (data / lite.SETTINGS_FILE).exists()
+    out = capsys.readouterr().out
+    if held == "preset":
+        assert "writes nothing" not in out
+    else:
+        assert (
+            "! LOOM_LOCAL_MODELS=ollama writes nothing: the environment, loom.env or the file "
+            "LOOM_SETTINGS_FILE names chooses an LLM (the `--local-llm ollama` option writes "
+            "the local-LLM preset over it)\n"
+        ) in out
+
+
 @pytest.mark.parametrize(
     ("shell", "before", "said"),
     [

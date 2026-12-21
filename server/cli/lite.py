@@ -659,11 +659,12 @@ def _file_values(env_file: str | None) -> dict[str, str | None]:
 
 def _local_chosen(settings: Any, env_file: str | None) -> bool:
     """Whether Lite's settings run the local provider with the preset's lines, edits made
-    since included: every preset key set, whatever its value, in Lite's environment or in
-    `env_file`, Lite's settings file. The preset written into the file sets them all, and
-    so does the environment once the lines are set where the LOOM_ENV_FILE refusal puts
-    them when that is empty and Lite reads no file. A bare LOOM_LLM_PROVIDER=local, in
-    either place, runs without the preset's other lines."""
+    since included: every preset key set, whatever its value, in Lite's environment, in
+    `env_file`, Lite's settings file, or in the YAML file LOOM_SETTINGS_FILE names. The
+    preset written into the file sets them all, and so does the environment once the
+    lines are set where the LOOM_ENV_FILE refusal puts them when that is empty and Lite
+    reads no file. A bare LOOM_LLM_PROVIDER=local, in any of them, runs without the
+    preset's other lines."""
     if settings.llm_provider != "local":
         return False
     keys = local_llm_preset.lite_preset()
@@ -671,9 +672,11 @@ def _local_chosen(settings: Any, env_file: str | None) -> bool:
     # environment's over the file's.
     read = {key.upper(): value for key, value in _file_values(env_file).items()}
     read |= {key: found[1] for key in keys if (found := _environ(key))}
+    # The YAML file's keys as the settings loaded them, below the other two.
+    in_yaml = {f"LOOM_{name.upper()}" for name in settings.loaded_from("settings_file")}
     # A key present, whatever its value: the user's edits to the lines count as theirs.
     # The provider those keys set is the one the settings resolved to `local` above.
-    return all(read.get(key) is not None for key in keys)
+    return all(read.get(key) is not None or key in in_yaml for key in keys)
 
 
 def _environ(key: str) -> tuple[str, str] | None:
@@ -765,7 +768,12 @@ def _llm_kept(
     elif elsewhere and (_llm_chosen(settings) or (data / "metadata").is_dir()):
         said = []  # their fix is the option, which refuses there
     elif _llm_chosen(settings):
-        said = [f"the environment or {SETTINGS_FILE} chooses an LLM ({option} over it)"]
+        # The YAML file is named where it sets the provider or the model, which the
+        # environment and loom.env may leave to it.
+        where = f"the environment or {SETTINGS_FILE}"
+        if {"llm_provider", "llm_model"} & settings.loaded_from("settings_file"):
+            where = f"the environment, {SETTINGS_FILE} or the file LOOM_SETTINGS_FILE names"
+        said = [f"{where} chooses an LLM ({option} over it)"]
     elif (data / "metadata").is_dir():
         said = [
             "Lite has served this directory, which can hold an LLM saved in Models & keys "
