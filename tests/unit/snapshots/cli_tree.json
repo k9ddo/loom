@@ -56400,7 +56400,7 @@
        "nargs": 0,
        "type": null,
        "required": false,
-       "help": "Skip the namespace's typed edges (operator_edges → relates_to); shared-entity links are still written.",
+       "help": "Skip the namespace's typed edges (operator_edges → relates_to); shared-entity links are still written. An import of such a bundle with --prune retracts no link.",
        "metavar": null
       },
       {
@@ -56657,7 +56657,7 @@
        "nargs": 0,
        "type": null,
        "required": false,
-       "help": "Lint the bundle and read the namespace, then list the rows it would write or prune; write nothing",
+       "help": "Lint the bundle and read the namespace, then list the rows it would write or prune and the links it would retract; write nothing",
        "metavar": null
       },
       {
@@ -56717,7 +56717,7 @@
        "nargs": 0,
        "type": null,
        "required": false,
-       "help": "Do not re-create the bundle's relates_to edges with memory.link.",
+       "help": "Do not re-create the bundle's relates_to edges with memory.link, and retract none with --prune.",
        "metavar": null
       },
       {
@@ -56732,7 +56732,7 @@
        "nargs": 0,
        "type": null,
        "required": false,
-       "help": "Delete the rows an earlier import wrote (this --agent, an okf: source_trace, and the token this run sends, or none when it sends none) whose key is no longer in the bundle. Refuses an empty bundle (but not a namespace's folder imported through the folder that holds it) or one that does not match its loom.corpus_digest; a bundle its export did not mark complete is written but not pruned. With --dry-run, lists the rows it would delete.",
+       "help": "Delete the rows an earlier import wrote (this --agent, an okf: source_trace, and the token this run sends, or none when it sends none) whose key is no longer in the bundle. Refuses an empty bundle (but not a namespace's folder imported through the folder that holds it) or one that does not match its loom.corpus_digest; a bundle its export did not mark complete is written but not pruned. Also retracts this caller's own row of each link an earlier import wrote, between rows the import wrote, that is no longer in the bundle, when the export marked its typed links complete. With --dry-run, lists the rows it would delete and the links it would retract.",
        "metavar": null
       }
      ]

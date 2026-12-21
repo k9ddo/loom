@@ -38,10 +38,16 @@ LOOM_API_KEY="$PUBLIC_WRITER" loom import /tmp/bundle --server-url "$PUBLIC_URL"
   whose key is no longer in the bundle. Rows anyone else wrote in the namespace stay. Give
   each bundle imported into the namespace its own `--agent` (`--prune` refuses without
   one). Pruning tombstones the row and permanently refuses its removed content.
+- **One `memory.link` with `tombstone` per retracted link.** `--prune` retracts the
+  import's own row of a link it wrote between rows it wrote, once the bundle no longer
+  has the edge: a link removed at the source leaves the copy on the next run. A link
+  another author also holds at the target stays live on that author's row, and a link
+  someone made by hand there stays
+  ([links that left the bundle](../features/integrations/okf.md#links-that-left-the-bundle)).
 
 The last line reports the counts:
 `500 rows from the bundle into namespace shared-lessons: 0 written, 500 unchanged, 0 failed …,
-0 pruned`.
+0 pruned, 0 typed edges retracted`.
 A concept refused because a
 [required regression suite](../architecture/regression-suites.md#a-batch-write) covers its
 key is one of the failed, and the line adds the count:
@@ -52,10 +58,10 @@ export and the import each end with one line for each distinct list of fields an
 for each part on standard error, with the number of calls that carried it:
 `not applied by the server: <field>, ... (in <n> calls)` or
 `degraded: <entry> (in <n> calls)`.
-Exit 1 means the target could not be read or a write, link, delete, evidence batch or
-`--verify` failed; exit 2 means the import refused before any request: a lint finding, a
-prune guard, a path that is not a directory, a missing `--agent`, a token that names no
-org with no `--org`, or an agent's run without a token.
+Exit 1 means the target could not be read or a write, link, retraction, delete, evidence
+batch or `--verify` failed; exit 2 means the import refused before any request: a lint
+finding, a prune guard, a path that is not a directory, a missing `--agent`, a token that
+names no org with no `--org`, or an agent's run without a token.
 
 ## Guards
 
@@ -89,10 +95,23 @@ org with no `--org`, or an agent's run without a token.
 - A target replica too old to know `memory.delete_version` answers 404 and deletes
   nothing; the prune counts the failure and the import exits 1. A rolling upgrade of
   either Loom needs no pause.
+- A link is retracted only from a bundle whose `index.md` carries
+  `loom.links_complete: true`, which the export writes when it marked the bundle complete
+  and read every typed edge: not with `--no-links`, and not when a page of edges was
+  answered in part or the listing ended early, which it prints. A bundle an older release
+  wrote has no marker. The import then reads the links its own token's subject authored
+  (`memory.export_evidence kind=edges` with `own: true`) and retracts one only when its
+  explanation starts with `okf bundle: `, as the import writes it, the bundle no longer
+  has the edge, and both its ends are rows the import wrote. The retraction removes that
+  author's row alone.
+- A target replica too old to know `own` lists every author's links and names the field
+  as not applied. The import trusts only an answer that says `own`, so it retracts no
+  link on that run, its last line says so, and a later run against an upgraded replica
+  retracts them.
 - The import runs only when the export exited 0 (`sh -e`), and each run writes its bundle
   to a fresh `emptyDir`, so a bundle left by an earlier run is never imported.
-- `--dry-run` lists what would be written and deleted, after the same checks, and writes
-  nothing.
+- `--dry-run` lists what would be written, deleted and retracted, after the same checks,
+  and writes nothing.
 - `concurrencyPolicy: Forbid` keeps two runs from interleaving.
 
 There is no cap on how many rows one run may prune. A source namespace that loses most of
@@ -112,17 +131,18 @@ row is audited (`memory.sensitive_read`), so with high rows under the import's i
 quiet run still adds one audit row per high row on each side that reads it by key. For a
 namespace of N rows:
 
-| Side                 | Requests                                                                                                                                                                                                                                                                                                                          |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Export, private Loom | `memory.list` pages of 100 rows (`LOOM_MEMORY_LIST_VIEWER_LIMIT` caps a viewer token's page), one `memory.keys`, one `GET /v1/health` for the build commit, one `memory.bulk_get` per 500 rows of each (agent, user, session), and one `memory.export_evidence` page per 2,000 typed edges                                        |
-| Import, public Loom  | `memory.list` pages of 1,000 rows, one `memory.bulk_get` per 500 rows, and the edge pages again; then one `memory.set` per changed row, one `memory.link` per new edge, a `memory.bulk_get` per prune candidate (a row with an `okf:` trace whose key left the bundle, kept or not), and a `memory.delete_version` per pruned row |
+| Side                 | Requests                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Export, private Loom | `memory.list` pages of 100 rows (`LOOM_MEMORY_LIST_VIEWER_LIMIT` caps a viewer token's page), one `memory.keys`, one `GET /v1/health` for the build commit, one `memory.bulk_get` per 500 rows of each (agent, user, session), and one `memory.export_evidence` page per 2,000 typed edges                                                                                                                                                                |
+| Import, public Loom  | `memory.list` pages of 1,000 rows, one `memory.bulk_get` per 500 rows, and the edge pages again; then one `memory.set` per changed row, one `memory.link` per new edge, a `memory.bulk_get` per prune candidate (a row with an `okf:` trace whose key left the bundle, kept or not), a `memory.delete_version` per pruned row, one more `memory.export_evidence` page per 2,000 links the import's token authored, and a `memory.link` per retracted link |
 
-A 501-row namespace with one writer takes 15 requests in all (6 `memory.list` calls, 1
+A 501-row namespace with one writer takes 16 requests in all (6 `memory.list` calls, 1
 `memory.keys`, 1 health read, 2 `memory.bulk_get` and 1 edge page on the export side; 1, 2
-and 1 on the import side). At 50,000 rows under one identity a run is about 750 requests,
-fewer than one a second over a 15-minute schedule; a namespace spread over many sessions,
-as hooks write it, takes one `memory.bulk_get` per session instead, and the export lists
-the source up to three times in all when it changed while it was paged.
+and 1 on the import side, then 1 page of the token's own links). At 50,000 rows under one
+identity a run is about 750 requests, fewer than one a second over a 15-minute schedule;
+a namespace spread over many sessions, as hooks write it, takes one `memory.bulk_get` per
+session instead, and the export lists the source up to three times in all when it changed
+while it was paged.
 
 ## Tokens
 
@@ -149,7 +169,8 @@ Re-mint before the TTL runs out, with the same `--subject` and kind (a service a
 the default), and replace the Secret. Prune deletes only rows its token's actor wrote
 (`process:<subject>` for a service account, `human:<subject>` for a user token), so a
 token with another subject or kind leaves the earlier copies in place (the last line
-counts them as kept); `loom revoke-token` retires a leaked one. On a server with
+counts them as kept), and the links the earlier token wrote, which the new one holds no
+row of; `loom revoke-token` retires a leaked one. On a server with
 authentication off, a row written without a token carries no actor: a run without a token
 prunes only such rows, and a run with one counts them as kept.
 

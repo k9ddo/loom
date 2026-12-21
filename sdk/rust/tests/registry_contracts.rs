@@ -3104,6 +3104,11 @@ fn memory_export_evidence() {
         serde_json::from_str::<serde_json::Value>("0").unwrap(),
         "memory.export_evidence:held_high"
     );
+    assert_eq!(
+        encoded["own"],
+        serde_json::from_str::<serde_json::Value>("false").unwrap(),
+        "memory.export_evidence:own"
+    );
 }
 #[test]
 fn memory_import_evidence() {

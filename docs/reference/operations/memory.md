@@ -1051,6 +1051,7 @@ The raw chunks and session digests behind a namespace's memories, as portable ro
 | `limit` | `int` | `500` | Rows per page (1–2000); `has_more` says whether another page follows. |
 | `cursor` | `str` | `''` | opaque keyset cursor from a previous page |
 | `include_high` | `bool` | `False` | Include high chunks and history-held digests. |
+| `own` | `bool` | `False` | With `kind: edges`: True lists only the links the caller holds a live row of (one its token's subject authored), each with that row's fields, and leaves out a link only other authors hold. |
 
 | Output field | Type | Meaning |
 | --- | --- | --- |
@@ -1060,6 +1061,7 @@ The raw chunks and session digests behind a namespace's memories, as portable ro
 | `has_more` | `bool` | True when more rows exist past this page. |
 | `next_cursor` | `str` | Pass as `cursor` for the next page; empty on the last page and always for digests. |
 | `held_high` | `int` | Chunks or digests of this page left out as 'high' (see `include_high`). |
+| `own` | `bool` | True when `edges` holds the caller's own rows alone, as `own` asked. |
 
 ## `memory.exposure_summary`
 

@@ -242,6 +242,9 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
         "expected_revision": "outcome",
         "replaces": "",
     },
+    # A server a release behind lists every author's links, as though each were the
+    # caller's own, and names `own` in `ignored_args`; one that applied it answers `own`.
+    "memory.export_evidence": {"own": "own"},
     # The documents part, whose fields are absent when empty: `ignored_args` alone tells.
     "memory.for_file": {"include_documents": ""},
     # A server a release behind answers every hit, whatever its date, any one of `tags`

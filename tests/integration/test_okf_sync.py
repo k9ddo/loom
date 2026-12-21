@@ -3,7 +3,9 @@ scheduled private → public copy runs it, with a viewer token on the source and
 token on the target (a second import of the same bundle writes no version and no audit row,
 a `high` row stays home, and `--prune` removes a copy whose source was deleted while rows
 other writers put in the target, under another agent or under the import's own agent name,
-stay); every namespace into one folder and back under each row's writer; a bundle
+stay; a link removed at the source leaves the target with the import's own row of it,
+while another author's row of that link, a link made by hand and a link between rows of
+another agent stay); every namespace into one folder and back under each row's writer; a bundle
 coming home to the namespace it was exported from; and the commands with no token on a
 server without sign-in, as Loom Lite runs."""
 
@@ -233,6 +235,119 @@ def test_reimport_writes_nothing_and_prune_removes_deleted_copies(
     assert restored.status_code == 422, restored.text
     assert restored.json()["detail"]["reason"] == "forgotten"
     assert not get("okf-sync", keys[2])["found"]
+
+
+def _links(url: str, token: str, ns: str, **asked: Any) -> list[tuple[str, str, str]]:
+    """The target's live links as `(from_key, to_key, explanation)`: every author's, each
+    once, or with `own=True` the ones the token's subject holds a row of."""
+    page = _op(
+        url, token, DST_ORG, "memory.export_evidence", {"namespace": ns, "kind": "edges"} | asked
+    )
+    assert not page["has_more"] and page["own"] is bool(asked.get("own"))
+    assert {e["relation"] for e in page["edges"]} <= {"supports"}
+    return [(e["from_key"], e["to_key"], e["explanation"]) for e in page["edges"]]
+
+
+def _link_rows(ch_client: Any, ns: str) -> list[tuple[str, str, str, bool, Any]]:
+    """Each author's row of the target's links as stored: `(from_key, to_key, author,
+    live, created_at)`. A write of a row, a tombstone included, moves its `created_at`."""
+    res = ch_client.query(
+        "SELECT from_key, to_key, author, tombstoned_at IS NULL, created_at "
+        "FROM loom.operator_edges FINAL "
+        "WHERE org = {org:String} AND namespace = {ns:String} "
+        "ORDER BY from_key, to_key, author",
+        parameters={"org": DST_ORG, "ns": ns},
+    )
+    return [(f, t, author, bool(live), at) for f, t, author, live, at in res.result_rows]
+
+
+def test_prune_retracts_its_own_row_of_a_link_that_left_the_source(
+    control_plane_url: str, mint_test_token: Any, ch_client: Any, tmp_path: Path
+) -> None:
+    """Two links are removed at the source after the first copy. The next pruning import
+    retracts its own row of each: the one only the import held is gone from the target,
+    and the one another author also holds there stays live on that author's row. A link
+    the import's token made by hand, and one it wrote between rows of another agent, stay.
+    A dry run before it and a run after it write nothing."""
+    ns = f"okf-{uuid.uuid4().hex[:6]}"
+    url = control_plane_url
+    seed = mint_test_token(org=SRC_ORG, namespaces=[ns], subject="seeder")
+    reader = mint_test_token(org=SRC_ORG, namespaces=[ns], roles=["viewer"], subject="reader")
+    writer = mint_test_token(org=DST_ORG, namespaces=[ns], subject="okf-sync-writer")
+    bot = mint_test_token(org=DST_ORG, namespaces=[ns], subject="other-bot")
+    keys = ["alert", "cause", "fix", "owner"]
+    for k in keys:
+        row = {"agent": "writer-a", "memory_key": k, "memory_type": "semantic"}
+        _op(url, seed, SRC_ORG, "memory.set", {"namespace": ns, **row, "value": f"The {k}."})
+
+    def link(token: str, org: str, from_key: str, to_key: str, **more: Any) -> None:
+        edge = {"from_key": from_key, "to_key": to_key, "relation": "supports"}
+        _op(url, token, org, "memory.link", {"namespace": ns, **edge, **more})
+
+    for from_key, to_key in (("alert", "cause"), ("alert", "fix"), ("cause", "fix")):
+        link(seed, SRC_ORG, from_key, to_key)
+
+    def export(run: int) -> str:
+        bundle = tmp_path / str(run)
+        _loom(url, reader, "export", "--org", SRC_ORG, "--namespace", ns, "--out", str(bundle))
+        return str(bundle)
+
+    def imp(bundle: str, *flags: str) -> str:
+        to = ["--org", DST_ORG, "--namespace", ns, "--agent", "okf-sync"]
+        return _loom(url, writer, "import", bundle, *to, *flags)
+
+    assert "3 typed edges linked" in imp(export(1), "--prune")
+    by_import = [
+        ("alert", "cause", "okf bundle: semantic/alert.md"),
+        ("alert", "fix", "okf bundle: semantic/alert.md"),
+        ("cause", "fix", "okf bundle: semantic/cause.md"),
+    ]
+    assert _links(url, writer, ns) == by_import
+
+    # Another author holds one of the links too; the import's token makes one by hand and
+    # writes one between rows of another agent, marked as an import of another bundle
+    # under that agent would mark it.
+    link(bot, DST_ORG, "alert", "fix", explanation="the bot checked it")
+    link(writer, DST_ORG, "cause", "owner", explanation="made by hand")
+    for k in ("bot-note", "bot-plan"):
+        row = {"agent": "bot", "memory_key": k, "value": f"The {k}."}
+        _op(url, writer, DST_ORG, "memory.set", {"namespace": ns, **row})
+    link(writer, DST_ORG, "bot-note", "bot-plan", explanation="okf bundle: semantic/bot-note.md")
+    others = [
+        ("bot-note", "bot-plan", "okf bundle: semantic/bot-note.md"),
+        ("cause", "owner", "made by hand"),
+    ]
+    kept = sorted([by_import[2], *others])
+
+    for from_key, to_key in (("alert", "cause"), ("alert", "fix")):
+        link(seed, SRC_ORG, from_key, to_key, tombstone=True)
+    bundle = export(2)
+    stored = (_audit_rows(ch_client, ns), _link_rows(ch_client, ns))
+    dry = imp(bundle, "--prune", "--dry-run")
+    assert "  would retract alert supports cause\n  would retract alert supports fix\n" in dry
+    assert "2 typed edges would be retracted (1 kept: an end is not a row this import" in dry
+    assert (_audit_rows(ch_client, ns), _link_rows(ch_client, ns)) == stored
+    assert _links(url, writer, ns, own=True) == sorted(by_import + others)
+
+    pruned = imp(bundle, "--prune")
+    assert "0 written, 4 unchanged, 0 failed" in pruned
+    assert "0 pruned, 2 typed edges retracted (1 kept: an end is not a row this import" in pruned
+    assert _links(url, writer, ns, own=True) == kept
+    assert _links(url, bot, ns, own=True) == [("alert", "fix", "the bot checked it")]
+    assert _links(url, writer, ns) == sorted([("alert", "fix", "the bot checked it"), *kept])
+    # The import's token retracted its own two rows, one audit row each, and no other row
+    # was written: the other author's row of the second link is live as it was.
+    audit, rows = _audit_rows(ch_client, ns), _link_rows(ch_client, ns)
+    gone = [("alert", "cause", "okf-sync-writer"), ("alert", "fix", "okf-sync-writer")]
+    assert audit == stored[0] + 2
+    assert [row[:3] for row in rows if not row[3]] == gone
+    assert [row for row in rows if row[3]] == [row for row in stored[1] if row[:3] not in gone]
+    assert ("alert", "fix", "other-bot", True) in [row[:4] for row in rows]
+
+    again = imp(export(3), "--prune")
+    assert "0 written, 4 unchanged, 0 failed" in again
+    assert "0 pruned, 0 typed edges retracted (1 kept: an end is not a row this import" in again
+    assert (_audit_rows(ch_client, ns), _link_rows(ch_client, ns)) == (audit, rows)
 
 
 def test_every_namespace_comes_back_under_the_identity_it_was_exported_with(

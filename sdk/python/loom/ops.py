@@ -8411,6 +8411,7 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
         "expected_revision": "outcome",
         "replaces": "",
     },
+    "memory.export_evidence": {"own": "own"},
     "memory.for_file": {"include_documents": ""},
     "memory.search": {"exclude_tags": "", "since": "", "tags_every": "", "until": ""},
     "memory.search_trace": {"exclude_tags": "", "tags_every": ""},
@@ -27970,6 +27971,7 @@ class MemoryExportEvidenceInput(TypedDict, total=False):
     limit: NotRequired[int]
     cursor: NotRequired[str]
     include_high: NotRequired[bool]
+    own: NotRequired[bool]
 
 
 class MemoryExportEvidenceBody(TypedDict, total=False):
@@ -27981,6 +27983,7 @@ class MemoryExportEvidenceBody(TypedDict, total=False):
     limit: NotRequired[int]
     cursor: NotRequired[str]
     include_high: NotRequired[bool]
+    own: NotRequired[bool]
 
 
 class MemoryExportEvidenceOutput(TypedDict, total=False):
@@ -27990,6 +27993,7 @@ class MemoryExportEvidenceOutput(TypedDict, total=False):
     has_more: NotRequired[bool]
     next_cursor: NotRequired[str]
     held_high: NotRequired[int]
+    own: NotRequired[bool]
 
 
 class EvidenceChunk(TypedDict, total=False):

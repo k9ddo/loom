@@ -102,8 +102,8 @@ async def test_export_keeps_superseded_rows_and_pages_edges() -> None:
     old = next(r for r in rows if r["memory_key"] == "old")
     assert old["superseded_by"] == "m-new" and old["source_class"] == "extracted"
 
-    edges = await cli_okf._fetch_edges(client, "o", "ns")  # type: ignore[arg-type]
-    assert [e["relation"] for e in edges] == ["supersedes", "precedes"]
+    edges, links_why = await cli_okf._fetch_edges(client, "o", "ns")  # type: ignore[arg-type]
+    assert [e["relation"] for e in edges] == ["supersedes", "precedes"] and links_why == ""
     cursors = [b.get("cursor") for op, b in client.calls if op == "memory.export_evidence"]
     assert cursors == ["", "c1"]
 
@@ -610,17 +610,24 @@ def test_an_export_ends_with_the_notes_of_its_answers(
 ) -> None:
     """Fails when an export whose reads name a field the server did not apply and a part
     it could not read ends with its counts alone (a listing served degraded is what the
-    counts rest on), or when the notes change standard output or the exit code."""
+    counts rest on), or when the notes change the exit code or standard output beyond the
+    one line that says a page of typed links answered in part leaves them unmarked."""
     import shutil
 
     args = _export_command(tmp_path, monkeypatch)
-    printed = []
+    printed, marked = [], []
     for keys in ({}, NOTED):
         answered = okf_client_over(monkeypatch, _FakeClient(), keys)
         assert int(args.func(args)) == 0
         printed.append(capsys.readouterr())
+        marked.append("links_complete: true" in (tmp_path / "b" / "index.md").read_text())
         shutil.rmtree(tmp_path / "b")  # the next export writes every file again
-    assert printed[0].err == "" and printed[1].out == printed[0].out
+    unmarked = (
+        "  typed links not marked complete: the server answered a page of typed links in "
+        "part; an import with --prune retracts no link\n"
+    )
+    assert marked == [True, False] and unmarked not in printed[0].out
+    assert printed[0].err == "" and printed[1].out.replace(unmarked, "", 1) == printed[0].out
     assert len(answered) >= 2 and printed[1].err == run_notes_of(answered)
 
 

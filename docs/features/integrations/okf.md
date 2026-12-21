@@ -78,7 +78,10 @@ The mapping lives in `server/memory/domain/okf_bundle.py` (pure functions, unit 
 are written as authoritative frontmatter `relates_to: [{path, kind}]` and mirrored in the
 body's "Related Concepts" section. Shared-entity links follow, capped and symmetric, so
 the bundle has a graph a validator can walk. Concepts that link to nothing remain orphans,
-and the CLI reports them rather than hiding them.
+and the CLI reports them rather than hiding them. An export that read every row and every
+typed edge marks the root index `loom.links_complete: true`: such a bundle also says
+which links the namespace no longer holds, and an import with `--prune`
+[retracts the ones it wrote](#links-that-left-the-bundle).
 
 **Provenance travels.** The `loom:` block carries the row's provenance tier so a round
 trip cannot turn an inference into a first-hand fact.
@@ -87,7 +90,7 @@ trip cannot turn an inference into a first-hand fact.
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--include-high`       | also export `sensitivity: high` rows, the raw chunks and digests linked to them, and raw text that holds a high shape (a credential, card number, SSN or stated PIN); the server audits each released item; `memory.bulk_get` does not serve a `high` row past its retention window, so it is named and left out. Off by default: a mirror repository is a wider audience than the namespace's grants |
 | `--no-evidence`        | concepts only; skip the raw chunks (`evidence/`) and session digests (`digests/`) the bundle carries by default                                                                                                                                                                                                                                                                                       |
-| `--no-links`           | skip the typed edges (shared-entity links are still written)                                                                                                                                                                                                                                                                                                                                          |
+| `--no-links`           | skip the typed edges (shared-entity links are still written); the bundle is not marked `loom.links_complete`, so an import of it with `--prune` retracts no link                                                                                                                                                                                                                                      |
 | `--include-tombstoned` | also export soft-deleted rows, as `status: deprecated`; one the list does not carry in full (a value past the preview, or a `high` row under `--include-high`) is named and left out                                                                                                                                                                                                                  |
 | `--limit N`            | at most N most-recent rows (smoke runs)                                                                                                                                                                                                                                                                                                                                                               |
 | `--title`, `--dry-run` | the root index title; plan without writing                                                                                                                                                                                                                                                                                                                                                            |
@@ -145,7 +148,9 @@ unless `--force-import` (`--no-lint` skips the gate). It then writes each concep
 no agent). With `--agent`, every row is written under that agent, and under `--user-id`
 and `--session-id`, or each concept's own session with `--keep-sessions`; those three
 flags need `--agent`. The actor is the token's subject, or none without a token.
-Afterwards it re-creates `relates_to` edges with `memory.link` (`--no-links` skips this).
+Afterwards it re-creates `relates_to` edges with `memory.link` (`--no-links` skips this),
+each with an explanation that starts `okf bundle: ` and names the concept file that carries
+the edge.
 
 A folder whose own `index.md`, if any, declares no `okf_version`, but whose folders have
 an `index.md` that does, is read as one bundle per folder: `loom import DIR` writes each
@@ -210,12 +215,12 @@ PIN), or a chunk that holds part of one cut at a chunk boundary, is written with
 vector and is not searchable
 ([sensitivity](../../architecture/security.md#sensitivity)).
 
-| Flag              | Effect                                                                                                                                                                                                                                        |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--verify`        | re-attest concepts whose frontmatter carries a `human:` verification, through `memory.verify`, **as the importing caller**                                                                                                                    |
-| `--keep-sessions` | write each concept under the session in its `loom.session_id`, so a key that lived under several sessions stays several rows; `--session-id` is the fallback                                                                                  |
-| `--dry-run`       | plan the writes against the target's live rows (it reads them) without sending any write                                                                                                                                                      |
-| `--prune`         | delete the rows an earlier import with this `--agent` wrote (an `okf:` `source_trace`), with the token this run sends or with none when it sends none, whose key is no longer in the bundle, through `memory.delete_version`; needs `--agent` |
+| Flag              | Effect                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--verify`        | re-attest concepts whose frontmatter carries a `human:` verification, through `memory.verify`, **as the importing caller**                                                                                                                                                                                                                              |
+| `--keep-sessions` | write each concept under the session in its `loom.session_id`, so a key that lived under several sessions stays several rows; `--session-id` is the fallback                                                                                                                                                                                            |
+| `--dry-run`       | plan the writes against the target's live rows (it reads them) without sending any write; with `--prune`, list the rows it would delete and the links it would retract                                                                                                                                                                                  |
+| `--prune`         | delete the rows an earlier import with this `--agent` wrote (an `okf:` `source_trace`), with the token this run sends or with none when it sends none, whose key is no longer in the bundle, through `memory.delete_version`; needs `--agent`; also retracts the links it wrote that are no longer in the bundle ([below](#links-that-left-the-bundle)) |
 
 Each bundle imported into a namespace with `--prune` needs an `--agent` of its own: prune
 deletes the rows of that agent with an `okf:` trace that the bundle lacks, written with the
@@ -235,6 +240,31 @@ and a target too old to know the op deletes nothing. A bundle written over an ol
 without removing its files no longer matches its digest; a complete export removes
 them. [Copying a namespace to another Loom](../../operations/okf-sync.md) runs export and
 import on a schedule.
+
+### Links that left the bundle
+
+A run that prunes also retracts the links an earlier import wrote that the bundle no
+longer has, each through `memory.link` with `tombstone: true`. That retracts the caller's
+own row of the link and no other: a link another author also holds stays live on that
+author's row. A link is retracted only when all of these hold:
+
+- The root index carries `loom.links_complete: true`. Export writes it into a bundle it
+  marks complete, when it ran without `--no-links` and the server answered every page of
+  typed edges whole; otherwise it prints why the links are not marked.
+- The caller holds a live row of the link whose explanation starts with `okf bundle: `.
+  The import reads its own rows with `memory.export_evidence kind=edges` and `own: true`:
+  the rows the token's subject authored. A link made by hand carries no such explanation
+  and stays.
+- The bundle no longer has the edge.
+- Both ends of the link are keys of rows this import wrote: live under its `--agent` with
+  an `okf:` trace, or pruned by this run. One token writes the same explanation for every
+  bundle it imports, so a link between rows of another agent stays, and the last line
+  counts it as kept.
+
+`--no-links` retracts none, and `--dry-run` lists each link it would retract. When no link
+can be retracted, the last line says why: the bundle does not mark its links complete, or
+the target is a server a release behind, which does not know `own` and lists every
+author's links. A retraction that fails is counted in the last line and the import exits 1.
 
 `--verify` never forges an attestation. The server decides the actor from the token
 (without one, the single user of a server only this machine reaches, such as Loom Lite;
@@ -318,7 +348,8 @@ The row written is then the bundle's copy: a later import puts its file back ove
 edit made to it in the dashboard ([Import](#import)).
 
 `--prune` deletes rows an earlier import with the same `--agent` wrote whose key has
-left the bundle. It needs `--agent`, and a bundle whose root index is not marked
+left the bundle, and retracts the links that import wrote between its rows that have
+left it. It needs `--agent`, and a bundle whose root index is not marked
 complete is written and not pruned. The flag table is in
 [Import](#import). Run the bundle's lint in CI so a pull request fails when a concept
 file breaks the rules. The workflow is in [CI gate](#ci-gate).
@@ -395,9 +426,10 @@ back over an edit made to it on this machine that keeps the trace ([Import](#imp
 Deletes reach the other machine only through `--prune`, which needs `--agent`: a machine
 that follows another imports every run, its first included, with the same agent, such as
 `loom import ~/loom-memory --agent from-laptop --prune`, and its copies are that agent's
-rows. A first import without `--agent` and later ones with it leave two copies of each
-row. Each export pushes only the memory one Loom holds, so several machines that write to
-one memory connect to one Loom server. Git keeps every exported version, and an erasure in
+rows. A link removed on the machine it follows leaves it the same way, on the next
+pruning import. A first import without `--agent` and later ones with it leave two copies
+of each row. Each export pushes only the memory one Loom holds, so several machines that
+write to one memory connect to one Loom server. Git keeps every exported version, and an erasure in
 Loom does not reach the repository's history. A row with `sensitivity` `high` stays home,
 as in any export, unless `--include-high`. An export that did not read every row, because
 the namespace changed while it read, leaves the files of rows that left, and an import
@@ -444,8 +476,16 @@ uv run --project .okf-lint-loom --frozen --python 3.12 loom lint <OKF_ROOT> --js
 
 - **A bundle is a snapshot.** Changes made in Loom after the export are not in it until
   the next export; re-export before editing a stale bundle.
-- **Deletions travel only with `--prune`,** and only for rows the import wrote. Edges
-  removed from the bundle are not deleted.
+- **Deletions travel only with `--prune`,** and only for rows and links the import wrote.
+  A link stays at the target when one of its ends is no longer a row the import holds
+  there: the target merged that row into another key's, or a run pruned it without
+  retracting the link (a run with `--no-links`, of a bundle not marked
+  `loom.links_complete`, or against a server that does not list a caller's own links).
+  Retract such a link with `memory.link` and `tombstone: true`, under the import's token.
+- **Two bundles imported with one token share a link's row.** When both hold the two keys
+  of a link and only one of them drops it, each run of that import retracts the link and
+  each run of the other writes it again. Import bundles that share keys with a token of
+  their own each.
 - **High-sensitivity rows stay home** unless you pass `--include-high`: a row is high by
   its `sensitivity` field or its `sensitivity:high` tag. A row whose sensitivity the export
   could not read, or read as a level it does not know, stays home too. So do the raw chunks

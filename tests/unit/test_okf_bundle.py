@@ -477,6 +477,54 @@ def test_relates_to_resolves_to_link_payloads_and_reports_foreign_targets() -> N
     assert [u["target"] for u in unresolved] == ["loom://acme/other/c", "semantic/missing.md"]
 
 
+def _own(
+    from_key: str, to_key: str, relation: str = "supports", *, why: str = "semantic/a.md"
+) -> dict[str, str]:
+    """The caller's live row of a link, as an import of the concept at `why` wrote it."""
+    marked = f"{okf.IMPORT_LINK_MARK}{why}"
+    return {"from_key": from_key, "to_key": to_key, "relation": relation, "explanation": marked}
+
+
+def test_only_a_marked_link_between_imported_rows_that_left_the_bundle_is_retracted() -> None:
+    """Fails when the selection retracts a link the bundle still wants, one without the
+    import's mark, or one with an end that is no row of this import; or when it leaves a
+    marked link between two of the import's rows that the bundle no longer holds."""
+    hand_made = {"from_key": "a", "to_key": "d", "relation": "supports", "explanation": "by hand"}
+    own = [
+        _own("a", "b"),  # left the bundle
+        _own("a", "c"),  # still in it
+        hand_made,
+        {**_own("c", "d"), "explanation": ""},  # no explanation: not the import's
+        _own("a", "x"),  # x is another bundle's row
+        _own("y", "b"),  # so is y
+        _own("b", "a", "blocked_by"),  # stored as `a blocks b`
+        _own("a", "b"),  # listed twice: once
+    ]
+    wanted = {("a", "c", "supports")}
+    gone, kept = okf.links_left_behind(own, wanted, {"a", "b", "c", "d"})
+    assert gone == [("a", "b", "blocks"), ("a", "b", "supports")]
+    assert kept == 2
+    # A bundle that still wants every link, or an import that wrote neither end, retracts none.
+    every = {("a", "b", "supports"), ("a", "b", "blocks"), ("a", "x", "supports")} | wanted
+    assert okf.links_left_behind(own, every | {("y", "b", "supports")}, {"a", "b"}) == ([], 0)
+    assert okf.links_left_behind(own, wanted, set()) == ([], 4)
+
+
+def test_links_are_marked_complete_only_in_a_bundle_whose_rows_are() -> None:
+    """Fails when a bundle that may lack rows says it holds every typed link (a link is
+    written only between two rows of the bundle), or when the marker moves the digest
+    `--prune` checks the concept files against."""
+    plan = okf.plan_bundle
+    whole = plan([_entry()], namespace="ns", exported_at=_NOW, complete=True, links_complete=True)
+    rows = plan([_entry()], namespace="ns", exported_at=_NOW, complete=True)
+    part = plan([_entry()], namespace="ns", exported_at=_NOW, links_complete=True)
+    pointers = [_root_pointer(files["index.md"]) for files in (whole, rows, part)]
+    assert pointers[0]["links_complete"] is True and pointers[0]["complete"] is True
+    assert "links_complete" not in pointers[1] and pointers[1]["complete"] is True
+    assert "links_complete" not in pointers[2] and "complete" not in pointers[2]
+    assert len({p["corpus_digest"] for p in pointers}) == 1
+
+
 def test_provenance_tier_travels_and_only_downgrades_are_declared() -> None:
     """Derived / imported / external keep their class through a
     round trip; a first-hand class is the server's to decide."""

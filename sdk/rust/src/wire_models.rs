@@ -3132,6 +3132,7 @@ pub(crate) const APPLIED_FIELDS: &[(&str, &[(&str, &str)])] = &[
             ("replaces", ""),
         ],
     ),
+    ("memory.export_evidence", &[("own", "own")]),
     ("memory.for_file", &[("include_documents", "")]),
     (
         "memory.search",
@@ -72308,6 +72309,8 @@ pub struct MemoryExportEvidenceOutput {
     pub next_cursor: String,
     #[serde(default = "default_memory_export_evidence_output_held_high")]
     pub held_high: Integer,
+    #[serde(default = "default_memory_export_evidence_output_own")]
+    pub own: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72361,6 +72364,12 @@ pub struct MemoryExportEvidenceInput {
         deserialize_with = "present_value"
     )]
     pub include_high: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub own: Option<bool>,
 }
 impl Default for MemoryExportEvidenceInput {
     fn default() -> Self {
@@ -72378,6 +72387,7 @@ impl MemoryExportEvidenceInput {
             limit: None,
             cursor: None,
             include_high: None,
+            own: None,
         }
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
@@ -72414,6 +72424,10 @@ impl MemoryExportEvidenceInput {
     }
     pub fn include_high(mut self, include_high: bool) -> Self {
         self.include_high = Some(include_high);
+        self
+    }
+    pub fn own(mut self, own: bool) -> Self {
+        self.own = Some(own);
         self
     }
     pub async fn send(
@@ -126831,6 +126845,9 @@ fn default_memory_export_evidence_output_next_cursor() -> String {
 }
 fn default_memory_export_evidence_output_held_high() -> Integer {
     serde_json::from_str("0").expect("schema default")
+}
+fn default_memory_export_evidence_output_own() -> bool {
+    serde_json::from_str("false").expect("schema default")
 }
 fn default_memory_extraction_retry_mine_output_requeued() -> Vec<String> {
     serde_json::from_str("[]").expect("schema default")

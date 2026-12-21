@@ -95,7 +95,9 @@ def _decode_edge_cursor(cursor: str) -> tuple[str, str, str] | None:
 
 async def _export_edges(input: MemoryExportEvidenceInput) -> MemoryExportEvidenceOutput:
     """`kind: edges`: the namespace's live typed links, one per edge whatever its authors,
-    paged by edge `(from_key, to_key, relation)`."""
+    paged by edge `(from_key, to_key, relation)`. With `own`, the links the caller's own
+    author row holds live, which the answer says it lists."""
+    from server.memory.app.ops import edge_author
     from server.memory.store import operator_edges as operator_edges_repo
 
     rows = await operator_edges_repo.list_live(
@@ -103,6 +105,7 @@ async def _export_edges(input: MemoryExportEvidenceInput) -> MemoryExportEvidenc
         input.namespace,
         limit=int(input.limit) + 1,
         after=_decode_edge_cursor(input.cursor),
+        author=edge_author() if input.own else None,
     )
     has_more = len(rows) > input.limit
     rows = rows[: input.limit]
@@ -121,7 +124,9 @@ async def _export_edges(input: MemoryExportEvidenceInput) -> MemoryExportEvidenc
     if has_more and edges:
         raw = json.dumps([edges[-1].from_key, edges[-1].to_key, edges[-1].relation]).encode()
         next_cursor = base64.urlsafe_b64encode(raw).decode().rstrip("=")
-    return MemoryExportEvidenceOutput(edges=edges, has_more=has_more, next_cursor=next_cursor)
+    return MemoryExportEvidenceOutput(
+        edges=edges, has_more=has_more, next_cursor=next_cursor, own=input.own
+    )
 
 
 async def handle_memory_export_evidence(

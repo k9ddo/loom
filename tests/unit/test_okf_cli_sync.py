@@ -1,6 +1,7 @@
 """`loom import` on a schedule: an unchanged concept or edge is skipped (re-sending
 it would count as a reinforcement), a changed or new one is written, and `--prune`
-deletes only the rows an earlier import wrote, from a bundle that is a complete export."""
+deletes only the rows an earlier import wrote, and retracts only its own row of a link an
+earlier import wrote between them, from a bundle that is a complete export."""
 
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from server.memory.domain import okf_bundle as okf
 from server.memory.domain import okf_lint
 from server.memory.domain.edge_relations import canonical_edge
 from server.memory.domain.graph_quality import canonical_entities
-from tests.unit.cli_notes import NOTED, okf_client_over, run_notes_of
+from tests.unit.cli_notes import NOTED, in_calls, okf_client_over, run_notes_of
 from tests.unit.login_session import empty_home
 
 _NOW = datetime(2026, 9, 1, tzinfo=UTC)
@@ -63,9 +64,17 @@ def _bundle(
     entries: list[dict[str, Any]],
     edges: list[dict[str, Any]] | None = None,
     complete: bool = True,
+    links_complete: bool = True,
 ) -> Path:
+    """The bundle an export of `entries` and `edges` writes: one that read every row and
+    every typed link, unless told otherwise."""
     files = okf.plan_bundle(
-        entries, namespace="src", exported_at=_NOW, edges=edges, complete=complete
+        entries,
+        namespace="src",
+        exported_at=_NOW,
+        edges=edges,
+        complete=complete,
+        links_complete=links_complete,
     )
     cli_okf._write_bundle(root, files)
     return root
@@ -76,7 +85,16 @@ class _FakeLoom:
 
     def __init__(self) -> None:
         self.rows: dict[tuple[str, str, str], dict[str, Any]] = {}  # (agent, session, key)
-        self.edges: list[dict[str, Any]] = []
+        # Each author's live row of an edge, as memory.link keeps them: (from_key, to_key,
+        # relation, author) → the row's explanation. An edge is live while any row of it is.
+        self.link_rows: dict[tuple[str, str, str, str], str] = {}
+        # The subject of the calling token: the author of the links it writes.
+        self.author = "okf-sync"
+        # False for a server a release behind: it does not know `own`, so it names the
+        # field in `ignored_args` and lists every author's edges.
+        self.knows_own = True
+        # More keys on an edge page's answer: `degraded`, or `has_more` with no cursor.
+        self.edge_page: dict[str, Any] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.version = 0
         # A delete reaches a replica still on the older build, which has no
@@ -92,6 +110,31 @@ class _FakeLoom:
         self.more_digests = False
         # The actor memory.set stamps: none on a server without sign-in.
         self.actor = _ACTOR
+
+    @property
+    def edges(self) -> list[dict[str, str]]:
+        """Each live edge once, whatever its authors."""
+        live = dict.fromkeys(row[:3] for row in self.link_rows)
+        return [{"from_key": f, "to_key": t, "relation": r} for f, t, r in live]
+
+    def link(self, from_key: str, to_key: str, relation: str, *, author: str, why: str) -> None:
+        """`author`'s row of an edge, as a memory.link of that token wrote it."""
+        self.link_rows[(from_key, to_key, relation, author)] = why
+
+    def _edge_page(self, body: dict[str, Any]) -> dict[str, Any]:
+        """`kind=edges`: each live edge once with the explanation of its row written last,
+        or, under `own`, the caller's rows alone, which the answer then says."""
+        own = bool(body.get("own")) and self.knows_own
+        rows: dict[tuple[str, str, str], str] = {}
+        for (f, t, r, author), why in self.link_rows.items():
+            if not own or author == self.author:
+                rows[(f, t, r)] = why
+        edges = [
+            {"from_key": f, "to_key": t, "relation": r, "explanation": why}
+            for (f, t, r), why in rows.items()
+        ]
+        told = {"own": True} if own else {"ignored_args": ["own"]} if body.get("own") else {}
+        return {"edges": edges, "has_more": False, **told, **self.edge_page}
 
     def put(self, agent: str, key: str, session_id: str = "-", **row: Any) -> None:
         self.version += 1
@@ -155,7 +198,7 @@ class _FakeLoom:
         if op == "memory.export_evidence" and body["kind"] == "digests":
             return {"digests": self.digests, "has_more": self.more_digests}
         if op == "memory.export_evidence":
-            return {"edges": self.edges, "has_more": False}
+            return self._edge_page(body)
         if op == "memory.set":
             # A target that labels the value adds its tag, as memory.set does.
             labels = (
@@ -188,9 +231,13 @@ class _FakeLoom:
             return {"status": "active"}
         if op == "memory.link":
             edge = canonical_edge(body["from_key"], body["to_key"], body["relation"])
-            self.edges.append(
-                {"from_key": edge.from_key, "to_key": edge.to_key, "relation": edge.relation}
-            )
+            row = (edge.from_key, edge.to_key, edge.relation, self.author)
+            if body.get("tombstone"):
+                # The caller's row alone: another author's row of the edge stays.
+                self.link_rows.pop(row, None)
+                others = sum(1 for held in self.link_rows if held[:3] == row[:3])
+                return {"linked": False, "other_authors": others}
+            self.link_rows[row] = body.get("explanation", "")
             return {"linked": True}
         if op == "memory.delete_version":
             if self.older_server:
@@ -314,19 +361,20 @@ def _export(
     out: Path,
     *flags: str,
     evidence: bool = False,
+    links: bool = False,
     namespace: str | None = "dst",
     token: str = _TOKEN,
     org: str | None = "acme",
 ) -> dict[str, Any]:
-    """Export namespace `dst` (every namespace with `namespace=None`) from the fake and
-    return the root index's pointer."""
+    """Export namespace `dst` (every namespace with `namespace=None`) from the fake,
+    without its typed links unless `links`, and return the root index's pointer."""
     parser = argparse.ArgumentParser()
     cli_okf.register_okf_cli(parser.add_subparsers())
     args = parser.parse_args(
         ["export", *(["--token", token] if token else [])]
         + (["--org", org] if org else [])
         + (["--namespace", namespace] if namespace else [])
-        + ["--out", str(out), "--no-links", *flags]
+        + ["--out", str(out), *([] if links else ["--no-links"]), *flags]
         + ([] if evidence else ["--no-evidence"])
     )
     assert int(args.func(args)) == 0
@@ -635,7 +683,8 @@ def test_prune_never_reaches_another_writers_row_through_the_delete_fallback(
     assert _run(_bundle(tmp_path / "2" / "b", [_entry("a")]), "--prune") == 0
     assert "memory.delete_version" not in loom.writes()
     assert ("bot", "-", "gone") in loom.rows
-    assert "0 pruned\n" in capsys.readouterr().out  # not ours any more, so not "kept"
+    # not ours any more, so not "kept"
+    assert "0 pruned, 0 typed edges retracted\n" in capsys.readouterr().out
 
 
 def test_verify_re_attests_the_row_in_its_own_session(tmp_path: Path, loom: _FakeLoom) -> None:
@@ -1793,3 +1842,209 @@ def test_an_import_ends_with_the_notes_of_its_answers(
         printed.append(capsys.readouterr())
     assert printed[0].err == "" and printed[1].out == printed[0].out
     assert len(answered) >= 2 and printed[1].err == run_notes_of(answered)
+
+
+# ---- --prune and the links that left the bundle -----------------------------------
+
+_MARK = okf.IMPORT_LINK_MARK
+_AB = {"from_key": "a", "to_key": "b", "relation": "supports", "author": "x"}
+_AC = {"from_key": "a", "to_key": "c", "relation": "supports", "author": "x"}
+
+
+def _retracted(loom: _FakeLoom) -> list[tuple[str, str, str]]:
+    """The edges the import sent a tombstone for."""
+    return [
+        (body["from_key"], body["to_key"], body["relation"])
+        for op, body in loom.calls
+        if op == "memory.link" and body.get("tombstone")
+    ]
+
+
+def _abc() -> list[dict[str, Any]]:
+    return [_entry("a"), _entry("b"), _entry("c")]
+
+
+def test_prune_retracts_only_its_own_row_of_a_link_that_left_the_bundle(
+    tmp_path: Path, loom: _FakeLoom, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when a link the import wrote stays live after it left a complete bundle, or
+    when the prune retracts a link still in the bundle, one someone made by hand, one
+    between keys this import did not write, or another author's row of the edge; or when
+    a second run of the same bundle sends a tombstone again."""
+    assert _run(_bundle(tmp_path / "1" / "b", _abc(), edges=[_AB, _AC])) == 0
+    # Another author links the same edge, the import's token links two keys by hand, and
+    # it holds a marked link between keys this import never wrote (another bundle's).
+    loom.link("a", "b", "supports", author="bo", why="bo checked it")
+    loom.link("b", "c", "refines", author=loom.author, why="made by hand")
+    loom.link("x", "y", "supports", author=loom.author, why=f"{_MARK}semantic/x.md")
+    kept = dict(loom.link_rows)
+    loom.calls.clear()
+    capsys.readouterr()
+
+    root = _bundle(tmp_path / "2" / "b", _abc(), edges=[_AC])
+    assert _run(root, "--prune") == 0
+
+    assert _retracted(loom) == [("a", "b", "supports")]
+    assert loom.writes() == ["memory.link"]
+    del kept[("a", "b", "supports", loom.author)]
+    assert loom.link_rows == kept
+    # The edge is still served: the other author's row holds it.
+    assert {"from_key": "a", "to_key": "b", "relation": "supports"} in loom.edges
+    out = capsys.readouterr().out
+    assert "1 typed edges retracted (1 kept: an end is not a row this import wrote)" in out
+
+    loom.calls.clear()
+    assert _run(root, "--prune") == 0
+    assert loom.writes() == []
+    assert "0 typed edges retracted (1 kept" in capsys.readouterr().out
+
+
+def test_a_link_whose_end_row_this_run_pruned_is_retracted(
+    tmp_path: Path, loom: _FakeLoom, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when the link of a row this run deletes outlives it: the row is no longer
+    live when the links are selected, yet it is a row this import wrote."""
+    gone = {"from_key": "a", "to_key": "gone", "relation": "supports", "author": "x"}
+    assert _run(_bundle(tmp_path / "1" / "b", [_entry("a"), _entry("gone")], edges=[gone])) == 0
+    loom.calls.clear()
+    assert _run(_bundle(tmp_path / "2" / "b", [_entry("a")]), "--prune") == 0
+    assert [b["memory_key"] for op, b in loom.calls if op == "memory.delete_version"] == ["gone"]
+    assert _retracted(loom) == [("a", "gone", "supports")]
+    assert loom.link_rows == {}
+    assert "1 pruned, 1 typed edges retracted" in capsys.readouterr().out
+
+
+def test_a_bundle_whose_links_are_not_marked_complete_retracts_none_and_says_so(
+    tmp_path: Path, loom: _FakeLoom, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when a bundle that does not say it holds every typed link (an export with
+    --no-links, one an older release wrote) drives a retraction, or when the last line
+    does not say why none was made. Its rows are still pruned."""
+    entries = [*_abc(), _entry("gone")]
+    assert _run(_bundle(tmp_path / "1" / "b", entries, edges=[_AB])) == 0
+    loom.calls.clear()
+    capsys.readouterr()
+    root = _bundle(tmp_path / "2" / "b", _abc(), links_complete=False)
+    assert "links_complete" not in okf_lint.generation_pointer(okf_lint.read_bundle(root))
+    assert _run(root, "--prune") == 0
+    assert loom.writes() == ["memory.delete_version"]
+    assert not any(body.get("own") for _, body in loom.calls)
+    out = capsys.readouterr().out
+    assert "1 pruned, no typed edge retracted: the export does not mark its typed links" in out
+
+
+def test_prune_with_no_links_retracts_none(
+    tmp_path: Path, loom: _FakeLoom, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when --no-links, which keeps the import off the target's links, still
+    reads or retracts them under --prune."""
+    assert _run(_bundle(tmp_path / "1" / "b", _abc(), edges=[_AB])) == 0
+    loom.calls.clear()
+    capsys.readouterr()
+    assert _run(_bundle(tmp_path / "2" / "b", _abc()), "--prune", "--no-links") == 0
+    assert loom.writes() == []
+    assert "memory.export_evidence" not in [op for op, _ in loom.calls]
+    assert capsys.readouterr().out.rstrip().endswith("0 pruned")
+
+
+def test_prune_dry_run_lists_the_link_it_would_retract_and_writes_nothing(
+    tmp_path: Path, loom: _FakeLoom, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(_bundle(tmp_path / "1" / "b", _abc(), edges=[_AB])) == 0
+    loom.calls.clear()
+    capsys.readouterr()
+    assert _run(_bundle(tmp_path / "2" / "b", _abc()), "--prune", "--dry-run") == 0
+    assert loom.writes() == []
+    assert ("a", "b", "supports", loom.author) in loom.link_rows
+    out = capsys.readouterr().out
+    assert "  would retract a supports b\n" in out
+    assert "1 typed edges would be retracted" in out
+
+
+def test_two_bundles_under_two_agents_never_retract_each_others_links(
+    tmp_path: Path, loom: _FakeLoom, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when a bundle imported under one agent retracts the link another bundle's
+    import wrote with the same token: both carry the same mark and the same author."""
+    assert _run(_bundle(tmp_path / "a" / "kb", _abc(), edges=[_AB]), agent="sync-a") == 0
+    loom.calls.clear()
+    capsys.readouterr()
+    root_b = _bundle(tmp_path / "b" / "kb", [_entry("from-b")])
+    assert _run(root_b, "--prune", agent="sync-b") == 0
+    assert _retracted(loom) == []
+    assert ("a", "b", "supports", loom.author) in loom.link_rows
+    out = capsys.readouterr().out
+    assert "0 typed edges retracted (1 kept: an end is not a row this import wrote)" in out
+
+
+def test_a_server_that_does_not_know_own_retracts_none_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when an import takes the links of a server a release behind, which ignores
+    `own` and lists every author's, as the caller's own: the link listed here left the
+    bundle and carries the import's mark, so a list taken as its own would retract it.
+    The run ends with the field the server did not apply."""
+    fake = _FakeLoom()
+    okf_client_over(monkeypatch, fake, {})
+    served = ("--server-url", "http://loom")
+    assert _run(_bundle(tmp_path / "1" / "b", _abc(), edges=[_AB]), *served) == 0
+    fake.knows_own = False
+    fake.calls.clear()
+    capsys.readouterr()
+    assert _run(_bundle(tmp_path / "2" / "b", _abc()), "--prune", *served) == 0
+    assert fake.writes() == []
+    assert [body.get("own") for op, body in fake.calls if op == "memory.export_evidence"] == [True]
+    printed = capsys.readouterr()
+    assert "no typed edge retracted: the server does not list a caller's own links" in printed.out
+    assert printed.err == in_calls("not applied by the server: own", 1)
+
+
+def test_a_failed_retraction_exits_1_and_is_counted(
+    tmp_path: Path,
+    loom: _FakeLoom,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _run(_bundle(tmp_path / "1" / "b", _abc(), edges=[_AB])) == 0
+    _failing(loom, monkeypatch, "memory.link")
+    capsys.readouterr()
+    assert _run(_bundle(tmp_path / "2" / "b", _abc()), "--prune") == 1
+    printed = capsys.readouterr()
+    assert "0 typed edges retracted (1 failed)" in printed.out
+    assert "✗ retract a supports b: memory.link → 503" in printed.err
+    assert ("a", "b", "supports", loom.author) in loom.link_rows
+
+
+def test_an_export_marks_its_links_complete_only_when_it_read_every_one(
+    tmp_path: Path,
+    loom: _FakeLoom,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Fails when an export that left typed links out, or could not tell it read them
+    all, writes `loom.links_complete`: an import would then retract the links it missed.
+    A bundle without it still says its rows are complete, and the export says why."""
+    monkeypatch.setattr(cli_okf, "_server_build", lambda _url: "")
+    assert _run(_bundle(tmp_path / "b", [_entry("a"), _entry("c")], edges=[_AC])) == 0
+    capsys.readouterr()
+    whole = _export(tmp_path / "whole", links=True)
+    assert (whole["complete"], whole["links_complete"]) == (True, True)
+    assert "not marked complete" not in capsys.readouterr().out
+
+    unlinked = _export(tmp_path / "unlinked")  # --no-links
+    assert unlinked["complete"] is True and "links_complete" not in unlinked
+    assert "not marked complete" not in capsys.readouterr().out
+
+    loom.edge_page = {"degraded": ["cursor_reset"]}
+    partly = _export(tmp_path / "partly", links=True)
+    assert partly["complete"] is True and "links_complete" not in partly
+    assert "typed links not marked complete: the server answered a page" in capsys.readouterr().out
+
+    loom.edge_page = {"has_more": True}  # more to read, and no cursor to read it with
+    cut = _export(tmp_path / "cut", links=True)
+    assert cut["complete"] is True and "links_complete" not in cut
+    assert "ended before its last page; an import with --prune" in capsys.readouterr().out
+
+    loom.edge_page = {}
+    capped = _export(tmp_path / "capped", "--limit", "1", links=True)
+    assert "complete" not in capped and "links_complete" not in capped

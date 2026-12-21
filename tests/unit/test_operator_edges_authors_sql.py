@@ -1,6 +1,8 @@
 """Each author's row of an operator edge, as real SQL on clickhouse-local: the rows of two
 authors survive a merge side by side, every read answers an edge once, live while any
 author's row is, and `other_authors` counts the live rows of the caller's namespace only.
+A listing of one author's own edges answers the edges that author's row holds live, with
+that row's fields, and the export answers it for the calling token's subject.
 The migration that adds `author` to the sort key first tombstones, on the old key, each
 author's link that a removal under that key retracted, changing no read under the old key,
 and a rerun writes nothing; copied as the rebuild tool copies, the new key reads live the
@@ -15,6 +17,10 @@ from typing import Any
 import pytest
 
 from scripts.ops import table_rebuild as tool
+from server.auth.context import current_auth_var
+from server.auth.jwt import AuthInfo
+from server.memory.api.models_evidence_transfer import MemoryExportEvidenceInput
+from server.memory.app import evidence_transfer
 from server.memory.domain.upstream import WATCHED
 from server.memory.store import operator_edges
 from tests.unit.clickhouse_local import CLICKHOUSE, KeptCH, ddl, migration
@@ -129,6 +135,67 @@ async def test_reads_answer_an_edge_once_while_any_authors_row_is_live(local: Ke
         "o", "team", [("a", "b", "depends_on"), ("a", "c", "depends_on")], ch=local
     )
     assert sorted(r["to_key"] for r in found) == ["b", "c"]
+
+
+# Held by two authors; removed by ana, held by bo; held by bo alone; written with no token.
+OWNED = [
+    edge("a", "b", "ana", OCT),
+    edge("a", "b", "bo", NOV),
+    edge("a", "c", "ana", OCT),
+    edge("a", "c", "ana", NOV, gone=True),
+    edge("a", "c", "bo", OCT),
+    edge("a", "d", "bo", OCT),
+    edge("a", "e", "", OCT),
+]
+
+
+async def test_an_authors_own_listing_answers_the_edges_that_authors_row_holds_live(
+    local: KeptCH,
+) -> None:
+    await local.insert("loom.operator_edges", OWNED)
+
+    async def own(author: str) -> list[tuple[str, str]]:
+        rows = await operator_edges.list_live("o", "team", limit=10, author=author, ch=local)
+        return [(r["to_key"], r["explanation"]) for r in rows]
+
+    # An edge two authors hold is listed with the asking author's row, not the newest.
+    assert await own("ana") == [("b", "ana wrote it")]
+    assert await own("bo") == [("b", "bo wrote it"), ("c", "bo wrote it"), ("d", "bo wrote it")]
+    # No token is an author of its own, never every author.
+    assert await own("") == [("e", " wrote it")]
+    assert await own("cy") == []
+    # The cursor is the edge, as in the listing of every author's.
+    rest = await operator_edges.list_live(
+        "o", "team", limit=10, after=("a", "b", "depends_on"), author="bo", ch=local
+    )
+    assert [r["to_key"] for r in rest] == ["c", "d"]
+
+
+async def test_the_export_lists_the_calling_subjects_own_edges_and_says_so(
+    local: KeptCH, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await local.insert("loom.operator_edges", OWNED)
+    monkeypatch.setattr(operator_edges, "_default_client", lambda: local)
+
+    async def export(subject: str | None, **asked: Any) -> tuple[list[tuple[str, str]], bool]:
+        claims = {"org": "o", "namespaces": ("team",), "roles": (), "is_service_account": True}
+        was = current_auth_var.set(AuthInfo(subject=subject, **claims) if subject else None)
+        try:
+            page = await evidence_transfer._export_edges(
+                MemoryExportEvidenceInput(org="o", namespace="team", kind="edges", **asked)
+            )
+        finally:
+            current_auth_var.reset(was)
+        return [(e.to_key, e.explanation) for e in page.edges], page.own
+
+    assert await export("ana", own=True) == ([("b", "ana wrote it")], True)
+    listed, own = await export("bo", own=True)
+    assert [to_key for to_key, _ in listed] == ["b", "c", "d"] and own is True
+    # A call with no token lists the edges written with none.
+    assert await export(None, own=True) == ([("e", " wrote it")], True)
+    # Without `own` every live edge is listed once, and the answer does not say `own`.
+    listed, own = await export("ana")
+    assert [to_key for to_key, _ in listed] == ["b", "c", "d", "e"] and own is False
 
 
 async def test_a_page_of_one_reads_every_authors_row(

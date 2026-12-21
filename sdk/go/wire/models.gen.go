@@ -14293,6 +14293,7 @@ type MemoryExportEvidenceInput struct {
 	Limit       *int64          `json:"limit,omitempty"`
 	Cursor      *string         `json:"cursor,omitempty"`
 	IncludeHigh *bool           `json:"include_high,omitempty"`
+	Own         *bool           `json:"own,omitempty"`
 }
 
 // MemoryExportEvidenceOutput is the response from memory.export_evidence.
@@ -14307,6 +14308,7 @@ type MemoryExportEvidenceOutput struct {
 	HasMore     *bool              `json:"has_more,omitempty"`
 	NextCursor  *string            `json:"next_cursor,omitempty"`
 	HeldHigh    *int64             `json:"held_high,omitempty"`
+	Own         *bool              `json:"own,omitempty"`
 }
 
 // MemoryExposureSummaryInput is the request to memory.exposure_summary.

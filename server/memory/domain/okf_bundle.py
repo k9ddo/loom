@@ -49,6 +49,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -57,6 +58,7 @@ import yaml  # stubs: types-PyYAML (dev extra)
 
 from server.core.hashing import sha256_value
 from server.knowledge.domain.section_split import frontmatter_block
+from server.memory.domain.edge_relations import canonical_edge
 from server.memory.domain.sensitivity import LEVELS, is_high
 
 OKF_VERSION = "0.2"
@@ -111,6 +113,9 @@ RELATED_HEADING = "# Related Concepts"
 # `bench_related` are telemetry. They stay in ClickHouse and out of the bundle.
 EXCLUDED_EDGE_RELATIONS = frozenset({"precedes", "recalled_for_review", "bench_related"})
 SUPERSEDES = "supersedes"
+# What the explanation of every link an import writes starts with, before the path of the
+# concept that carries it: a link without it is one the import did not write.
+IMPORT_LINK_MARK = "okf bundle: "
 # The provenance classes a bundle may declare on import: the
 # ones that say "not first-hand". A bundle claiming `asserted`, `extracted`
 # or `observed` is ignored — the server decides those.
@@ -720,6 +725,37 @@ def resolve_relates_to(
     return links, unresolved
 
 
+def links_left_behind(
+    own: Iterable[Mapping[str, Any]],
+    wanted: Collection[tuple[str, str, str]],
+    imported_keys: Collection[str],
+) -> tuple[list[tuple[str, str, str]], int]:
+    """The links a pruning import retracts, each `(from_key, to_key, relation)` as
+    memory.link stores it, and how many it keeps. `own` are the caller's live rows of the
+    target's links (`from_key`, `to_key`, `relation`, `explanation`). A link an import
+    wrote (its explanation starts with IMPORT_LINK_MARK) that is not among the bundle's
+    `wanted` edges has left the bundle. It is retracted when both its ends are among
+    `imported_keys`, the keys of the rows this import wrote, and kept otherwise: one token
+    writes the same mark for every bundle it imports into the namespace, so the mark
+    alone does not say which import a link belongs to."""
+    gone: set[tuple[str, str, str]] = set()
+    kept: set[tuple[str, str, str]] = set()
+    for row in own:
+        if not str(row.get("explanation") or "").startswith(IMPORT_LINK_MARK):
+            continue
+        stored = canonical_edge(
+            str(row.get("from_key") or ""),
+            str(row.get("to_key") or ""),
+            str(row.get("relation") or ""),
+        )
+        edge = (stored.from_key, stored.to_key, stored.relation)
+        if edge in wanted:
+            continue
+        ours = edge[0] in imported_keys and edge[1] in imported_keys
+        (gone if ours else kept).add(edge)
+    return sorted(gone), len(kept)
+
+
 def concept_paths_by_key(concepts: list[Concept]) -> dict[str, str]:
     """memory_key → bundle path of its first concept (the digest lineage's target)."""
     out: dict[str, str] = {}
@@ -892,13 +928,16 @@ def plan_bundle(
     edges: list[dict[str, Any]] | None = None,
     build_commit: str = "",
     complete: bool = False,
+    links_complete: bool = False,
 ) -> dict[str, str]:
     """Return {relative_path: file_text} for a complete OKF v0.2 bundle.
     `edges` are the namespace's live `operator_edges` rows.
     The root `index.md` frontmatter carries the generation pointer:
     `corpus_digest`, `concepts`, `exported_at` (a date), when known the
-    `build_commit` that rendered it, and `complete: true` when `entries` is
-    every row of the namespace (prune trusts nothing else)."""
+    `build_commit` that rendered it, `complete: true` when `entries` is
+    every row of the namespace (prune trusts nothing else), and
+    `links_complete: true` when `edges` is also every typed link of it (the
+    import retracts a link on nothing else)."""
     concepts = plan_concepts(entries, edges)
     by_id = {c.id: c for c in concepts}
     links = related_links(concepts)
@@ -924,6 +963,10 @@ def plan_bundle(
         pointer["build_commit"] = build_commit
     if complete:
         pointer["complete"] = True
+        # A typed link is written only between two rows of the bundle, so the links
+        # are every one only in a bundle that holds every row.
+        if links_complete:
+            pointer["links_complete"] = True
     root_fm = (
         yaml.safe_dump(
             {"okf_version": OKF_VERSION, "loom": pointer},

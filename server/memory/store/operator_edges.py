@@ -6,7 +6,8 @@ own row of it, which that author's re-link or tombstone replaces, so a second au
 edge stands beside the first and a tombstone retracts its author's row alone. An edge
 `(from_key, to_key, relation)` is live while any of its author rows is, and every read
 here answers an edge once, as the row `collapse` picks out of its author rows. A
-namespace's live edges are one keyed range read, keyset-paged on the edge. The
+namespace's live edges are one keyed range read, keyset-paged on the edge, of every
+author's rows or of one author's own. The
 `memory.export_evidence kind=edges` handler reads through here. The writers
 (`memory.link`, the digest chain, trajectory notes) insert in their own modules.
 
@@ -80,13 +81,19 @@ async def list_live(
     *,
     limit: int,
     after: tuple[str, str, str] | None = None,
+    author: str | None = None,
     ch: _CHClient | None = None,
 ) -> list[dict[str, Any]]:
     """Up to `limit` live edges of the namespace ordered by `(from_key, to_key, relation)`,
-    starting strictly after that cursor, each once with its newest live row's fields."""
+    starting strictly after that cursor, each once with its newest live row's fields. With
+    an `author` ('' is the author of a write with no token), only the edges that author's
+    row holds live, each with that row's fields."""
     ch = ch or _default_client()
     params: dict[str, Any] = {"org": org, "ns": namespace, "lim": int(limit)}
     where = ["org = {org:String}", "namespace = {ns:String}", "tombstoned_at IS NULL"]
+    if author is not None:
+        where.append("author = {author:String}")
+        params["author"] = author
     if after is not None:
         where.append(
             "(from_key, to_key, relation) > ({c_from:String}, {c_to:String}, {c_rel:String})"
