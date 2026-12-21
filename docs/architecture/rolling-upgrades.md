@@ -12957,11 +12957,10 @@ in ClickHouse as before.
      take `sources`, `kinds` and `date`, and `search.query` takes `order` and an empty
      `query`. N-1 names the three fields and `order` in `ignored_args` and searches
      every source by each document's date, and refuses an empty `query` with 422
-     `VALIDATION_FAILED`; the SDKs raise their not-applied error on such an answer. Both
-     new settings start where N-1's bounds are, `search_top_k_max` at 100 and
-     `search_sources_max` at 32, so a mixed fleet refuses the same `top_k`, N-1 with its
-     pydantic body and N with `reason` `limit_exceeded`. Raise `search_top_k_max` past
-     100 only once every replica runs N. N serves `knowledge.search` with
+     `VALIDATION_FAILED`; the SDKs raise their not-applied error on such an answer.
+     `search_top_k_max` starts at 100, N-1's fixed bound, so a mixed fleet refuses the
+     same `top_k`, N-1 with its pydantic body and N with `reason` `limit_exceeded`.
+     Raise it past 100 only once every replica runs N. N serves `knowledge.search` with
      `order: "recent"` in any `search_mode` and with a reranker, each served otherwise
      and named in `applied`, where N-1 refuses them with `ORDER_RECENT_NEEDS_LEXICAL`
      and `ORDER_RECENT_NO_RERANK`, which N no longer has. A cursor's digest gains the new
