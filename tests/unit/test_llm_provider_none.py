@@ -17,6 +17,8 @@
   session capture's stated fix record, a request to forget and what the user said instead,
   capture-review expiry; a `record_schema` request keeps only its turns as evidence and
   runs no pipeline; and observe.crystallize marks nothing.
+- An observation replay through the real capture handler raises under `none`, and returns
+  with an LLM in force, whether its model or the response cache answers.
 - The optional LLM legs of reads are off; their embedding and service legs stay.
 """
 
@@ -162,9 +164,12 @@ class _Embedder:
         return [[0.1] * 8 for _ in texts]
 
 
-def _fake_every_module(monkeypatch: pytest.MonkeyPatch, ch: Any, calls: list[str]) -> None:
-    """ClickHouse is `ch`, the embedder a constant, and each LLM client factory records
-    its call and raises, in every server module that imported them."""
+def _fake_every_module(
+    monkeypatch: pytest.MonkeyPatch, ch: Any, calls: list[str], *, factories: bool = True
+) -> None:
+    """ClickHouse is `ch`, the embedder a constant, and, unless `factories` is false,
+    each LLM client factory records its call and raises, in every server module that
+    imported them."""
     import server.core.ch as ch_mod
     import server.embedding as emb_mod
     import server.llm.client as llm_client
@@ -176,10 +181,11 @@ def _fake_every_module(monkeypatch: pytest.MonkeyPatch, ch: Any, calls: list[str
 
         return factory
 
+    recorders = {getattr(llm_client, name): recorded(name) for name in _FACTORIES}
     fakes: dict[Any, Any] = {
         ch_mod.get_client: lambda: ch,
         emb_mod.get_embedder: lambda *a, **k: _Embedder(),
-        **{getattr(llm_client, name): recorded(name) for name in _FACTORIES},
+        **(recorders if factories else {}),
     }
     names = ("get_client", "get_embedder", *_FACTORIES)
     for mod in list(sys.modules.values()):
@@ -623,22 +629,106 @@ async def test_a_capture_writes_its_turns_as_evidence_and_extracts_nothing(
     assert capture_env.calls == []
 
 
+_SESSION = {"org": "o", "namespace": "n", "agent": "a", "user_id": "u1", "session_id": "s1"}
+_REPLAYED = "[command_run] tool=Bash\ninput: pytest -q\noutput: 1 failed"
+
+
+async def _replay() -> int:
+    """`_extract_replay` of one replayed turn of `_SESSION`, for its org, as
+    `observe_extract` runs it."""
+    from server.llm import customer
+    from server.memory.api.models_bulk import _Message
+    from server.memory.app.observe_replay import _extract_replay
+
+    with customer.for_org("o", namespace="n", subject="a", user_id="u1"):
+        return await _extract_replay(
+            _SESSION, [_Message(role="user", content=_REPLAYED)], "2026-09-12"
+        )
+
+
 async def test_a_replay_whose_extract_step_asked_no_model_refuses(
     no_llm: Any, capture_env: Any
 ) -> None:
     """The real handler names no provider, and defers nothing, when its extract step
     asked no model; `_extract_replay` reads that answer and raises, so `observe_extract`
     marks none of the session's observations done."""
-    from server.memory.api.models_bulk import _Message
-    from server.memory.app.observe_replay import _extract_replay
-
-    session = {"org": "o", "namespace": "n", "agent": "a", "user_id": "u1", "session_id": "s1"}
-    turn = _Message(
-        role="user", content="[command_run] tool=Bash\ninput: pytest -q\noutput: 1 failed"
-    )
     with pytest.raises(LLMDisabledError):
-        await _extract_replay(session, [turn], "2026-09-12")
+        await _replay()
     assert capture_env.calls == []
+
+
+@pytest.fixture
+def replay_env(monkeypatch: pytest.MonkeyPatch, no_blacklisted_values: None) -> Iterator[Any]:
+    """A replay over a recording ClickHouse on the unit suite's `fake` provider, with the
+    real LLM client factories, keeping each answer of the real capture handler and each
+    prompt the fake client is sent."""
+    import server.llm.client as llm_client
+    from server.llm.fake import FakeLLMClient
+    from server.memory.app.extract import handler
+    from server.settings import settings
+
+    assert settings.llm_provider == "fake"
+    llm_client.reset()
+    ch = RecordingCH(strict=False)
+    _fake_every_module(monkeypatch, ch, [], factories=False)
+    monkeypatch.setattr("server.memory.store.refusals.check_intake", AsyncMock())
+    env = SimpleNamespace(ch=ch, answers=[], asked=[])
+    handle, complete = handler.handle_memory_set_from_messages, FakeLLMClient.complete
+
+    async def answered(body: Any) -> Any:
+        env.answers.append(await handle(body))
+        return env.answers[-1]
+
+    async def asked(client: Any, system: str, user: str, *a: Any, **k: Any) -> Any:
+        env.asked.append(user)
+        return await complete(client, system, user, *a, **k)
+
+    monkeypatch.setattr(handler, "handle_memory_set_from_messages", answered)
+    monkeypatch.setattr(FakeLLMClient, "complete", asked)
+    yield env
+    llm_client.reset()
+
+
+async def test_a_replay_whose_extract_step_asked_its_model_returns(replay_env: Any) -> None:
+    """The positive control: with an LLM in force the real handler names the provider its
+    extract step asked, so `_extract_replay` returns and `observe_extract` marks the
+    session done. A handler that left the provider empty on this path would make the
+    replay raise, and `observe_extract` would end each pass at the session with no failure
+    or backoff recorded."""
+    written = await _replay()
+    (out,) = replay_env.answers
+    assert (out.llm_provider, out.deferred, out.llm_cache_misses) == ("fake", False, 0)
+    assert replay_env.asked and written == len(out.written)
+
+
+async def test_a_replay_its_response_cache_answers_returns(replay_env: Any) -> None:
+    """A replay whose extract step every cached reply answers asks the provider nothing,
+    and its answer still names the provider, so `_extract_replay` returns. The extractor's
+    response cache is on for the `bench` class (`LOOM_LLM_POLICY_BY_TRAFFIC_CLASS`); the
+    first replay fills it."""
+    from server.core.traffic_context import traffic_class_var
+    from server.llm import cache
+    from tests.unit.model_cache_fake import settle
+
+    def stored(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        rows = replay_env.ch.inserted(cache.table_name())
+        return [r for r in rows if (r["model"], r["key"]) == (params["model"], params["key"])]
+
+    replay_env.ch.on(cache.read_sql(), stored)
+    token = traffic_class_var.set(("bench", ""))
+    try:
+        await _replay()
+        await settle()
+        filled = len(replay_env.asked)
+        written = await _replay()
+    finally:
+        traffic_class_var.reset(token)
+    first, out = replay_env.answers
+    assert filled and first.llm_cache_misses == filled and first.llm_cache_hits == 0
+    assert (out.llm_cache_hits, out.llm_cache_misses) == (filled, 0)
+    assert len(replay_env.asked) == filled  # the cache answered every call
+    assert (out.llm_provider, out.deferred) == ("fake", False)
+    assert written == len(out.written)
 
 
 async def test_a_record_request_never_runs_the_pipeline_whose_forget_step_would_retire_rows(
