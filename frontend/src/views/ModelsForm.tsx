@@ -236,9 +236,9 @@ export function ModelsForm({ status, onValidate, onSave }: Props) {
           )}
           {llm && environment?.provider === "none" && (
             <p className="text-sm text-text-muted sm:col-span-2">
-              Unless LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED is set, saving an LLM over the server's
-              LOOM_LLM_PROVIDER=none also turns on conflict resolution. It runs on LOOM_CONFLICT_RESOLVER_MODEL, which
-              this form does not set, and needs that model's provider key.
+              Unless LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED is set or LOOM_CONFLICT_RESOLVER_MODEL names a fake model,
+              saving an LLM over the server's LOOM_LLM_PROVIDER=none also turns on conflict resolution. It runs on
+              LOOM_CONFLICT_RESOLVER_MODEL, which this form does not set, and needs that model's provider key.
             </p>
           )}
           <Select
