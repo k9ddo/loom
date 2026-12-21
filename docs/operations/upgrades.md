@@ -787,14 +787,15 @@ Upgrading to the first release after 1.4 does not roll: it is
    copy, which alone holds the rows written since the swap. For a delete or update its
    `next:` line names the `ALTER TABLE` statements to run (once it has exchanged, a
    delete on the live table again too, for the rows a copy back wrote after it) and, for
-   a lightweight update the old layout took since the exchange, the `UPDATE` to run on
-   the copy, found in the query log; then the wait for the new layout's mutations, and
-   the command to run after it. For a cut listing it names the check by hand above and the
-   command with `--history-checked`. A statement on the old layout's copy is accepted while
-   its merges are stopped and runs once the rollback starts them; a rollback that could not
-   start them exits 7 and names the `SYSTEM START MERGES` to run before its `--since`, as a
-   later stop's `next:` line does first. A delete run again removes every row its condition
-   matches then, so run it before the application writes to that scope again.
+   a lightweight update the old layout took since the run started (a `--since` resume does
+   not see one from before it started), the `UPDATE` to run on the copy, found in the query
+   log; then the wait for the new layout's mutations, and the command to run after it. For
+   a cut listing it names the check by hand above and the command with `--history-checked`.
+   A statement on the old-layout table is accepted while its merges are stopped and runs
+   once the rollback starts them; a rollback that could not start them exits 7 and names
+   the `SYSTEM START MERGES` to run before its `--since`, as a later stop's `next:` line
+   does first. A delete run again removes every row its condition matches then, so run it
+   before the application writes to that scope again.
 
    A rebuild stops after the swap (exit 6) when its old table took a delete after the
    run's last check that the live table did not, or when the live table took one from the
