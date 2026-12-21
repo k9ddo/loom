@@ -257,6 +257,22 @@ async def _step_fetch_existing_memories(
     return state
 
 
+# What the extract step notes when LOOM_LLM_PROVIDER=none skips its extraction.
+_SKIPPED = "extraction_skipped"
+
+
+def note_extraction_skipped() -> None:
+    """The note the extract step leaves when LOOM_LLM_PROVIDER=none skips its extraction.
+    Record mode leaves it too (`extract.handler`), and a session replay reads it
+    (`extraction_skipped`)."""
+    degradations.partial("llm", _SKIPPED, "LOOM_LLM_PROVIDER=none")
+
+
+def extraction_skipped() -> bool:
+    """Whether the notes of this unit (`degradations.unit`) hold `note_extraction_skipped`'s."""
+    return any(n.startswith(f"llm: {_SKIPPED} ") for n in degradations.current())
+
+
 async def _step_llm_extract(
     state: WorkflowState,
     config: dict[str, Any],
@@ -286,7 +302,7 @@ async def _step_llm_extract(
 
     if settings.llm_disabled():
         # No extractor: a session capture is read as with its model calls off.
-        degradations.partial("llm", "extraction_skipped", "LOOM_LLM_PROVIDER=none")
+        note_extraction_skipped()
         return await _session_capture_unread(state) if _is_session_capture(state) else state
     if _is_session_capture(state) and not settings.memory_extract_session_captures:
         return await _session_capture_unread(state)

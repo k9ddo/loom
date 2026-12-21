@@ -408,9 +408,6 @@ async def test_worker_promotes_ready_observation_via_existing_extraction(monkeyp
 
     class _FakeOut:
         written = [_FakeWritten("ci_import_error", 1)]
-        # The extract step asked a model, not queued: the replay counts what it wrote.
-        llm_provider = "fake"
-        deferred = False
 
     async def _fake_extract(extract_in):
         calls["extract_in"] = extract_in

@@ -405,7 +405,9 @@ async def _record_unextracted(
     """Schema mode under LOOM_LLM_PROVIDER=none: only a model writes the record, so the
     turns are kept as evidence and nothing else is written. Record mode never runs the
     pipeline, whose forget step would retire memories a record request does not name."""
-    _degradations.partial("llm", "extraction_skipped", "LOOM_LLM_PROVIDER=none")
+    from server.memory.app.pipeline import note_extraction_skipped
+
+    note_extraction_skipped()
     return MemorySetFromMessagesOutput(
         evidence_ids=await evidence_task,
         degraded=_degradations.current(),

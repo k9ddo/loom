@@ -16,10 +16,10 @@ import pytest
 
 from server.llm import client as llm_client
 from server.memory.api.models_bulk import MemorySetFromMessagesOutput, _BulkSetResult
+from server.memory.app import pipeline
 from server.memory.domain.observation_tags import CRYSTALLIZE_DONE_TAG, CRYSTALLIZE_READY_TAG
 from server.memory.store.rows import MemoryRow, identity_key
 from server.memory.workers import observe_extract as ox
-from server.observability import degradations
 from server.settings import settings
 
 _READY = ["observation", CRYSTALLIZE_READY_TAG]
@@ -107,7 +107,7 @@ class _World:
                 # Under none the extract step asks no model: it extracts nothing and leaves
                 # the note the replay reads.
                 if settings.llm_disabled():
-                    degradations.partial("llm", "extraction_skipped", "LOOM_LLM_PROVIDER=none")
+                    pipeline.note_extraction_skipped()
                 else:
                     out.llm_provider = "openai"
                     out.written = [

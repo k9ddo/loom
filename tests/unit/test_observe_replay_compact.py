@@ -97,8 +97,9 @@ def test_the_worker_replays_under_suppression() -> None:
     # The replay runs in `_extract_replay`, which `_distill_session` calls.
     assert "_extract_replay(" in inspect.getsource(ox._distill_session)
     src = inspect.getsource(replay._extract_replay)
-    assert "with suppress_chunk_layer():" in src
-    assert src.index("with suppress_chunk_layer():") < src.index(
+    # The `with` may enter another context beside it (the replay's own notes).
+    assert "with suppress_chunk_layer()" in src
+    assert src.index("with suppress_chunk_layer()") < src.index(
         "handle_memory_set_from_messages(extract_in)"
     )
 

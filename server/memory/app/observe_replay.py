@@ -15,9 +15,6 @@ from server.core.errors import LLMDisabledError
 from server.memory.api.models_bulk import MemorySetFromMessagesInput, _Message
 from server.observability import degradations
 
-# The note the extract step leaves when LOOM_LLM_PROVIDER=none skips its extraction.
-_SKIPPED = "llm: extraction_skipped"
-
 _PAYLOAD_LINE = re.compile(r"^(input|output):\s*(.*)$", re.S)
 _KEPT_LINE = re.compile(r"^(\[[a-z_]+\]|error:|paths?:|files?:)", re.I)
 # A payload survives the replay only as plain, short text — a shell command,
@@ -155,6 +152,7 @@ async def _extract_replay(session: dict[str, Any], msgs: list[Any], observation_
         return 0
     from server.memory.app.chunk_projection import suppress_chunk_layer
     from server.memory.app.extract.handler import handle_memory_set_from_messages
+    from server.memory.app.pipeline import extraction_skipped
 
     extract_in = MemorySetFromMessagesInput(
         org=session["org"],
@@ -172,7 +170,7 @@ async def _extract_replay(session: dict[str, Any], msgs: list[Any], observation_
     # already stored as the episodic observations themselves.
     with suppress_chunk_layer(), degradations.unit():
         out = await handle_memory_set_from_messages(extract_in)
-        skipped = any(n.startswith(_SKIPPED) for n in degradations.current())
+        skipped = extraction_skipped()
     # A queued replay is the extraction queue's, as any queued window is.
     if skipped and not out.deferred:
         raise LLMDisabledError("LOOM_LLM_PROVIDER=none: the replay's turns were not extracted")

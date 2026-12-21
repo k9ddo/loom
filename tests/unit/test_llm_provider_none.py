@@ -660,9 +660,9 @@ async def test_a_replay_whose_extract_step_asked_no_model_refuses(
 async def test_a_replay_whose_answer_names_no_provider_without_the_skip_note_returns(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Fails when the replay reads an empty provider as none in force: an answer that
-    names no provider for another reason, such as every turn removed, skipped no
-    extraction, so the replay returns and `observe_extract` marks the session done."""
+    """Fails when the replay reads an empty provider as none in force: a stand-in answer
+    that names no provider, without the skip note, skipped no extraction, so the replay
+    returns and `observe_extract` marks the session done."""
     from server.memory.api.models_bulk import MemorySetFromMessagesOutput
     from server.memory.app.extract import handler
 
