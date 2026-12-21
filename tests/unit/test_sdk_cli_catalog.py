@@ -1,7 +1,8 @@
 """`loom sources catalog` over a scripted server: the cards it prints and the lists it
-sends; with --lint the findings, a refusing one exiting 1 and lint the server ignored
-said once; every page read on, a continued card printed once, and --json one array; the
-server that lacks the op; and the wire names it reads, held to the generated ops."""
+sends; an admin's spend and budget lines and a failing probe's line; with --lint the
+findings, a refusing one exiting 1 and lint the server ignored said once; every page read
+on, a continued card printed once, and --json one array; the server that lacks the op; and
+the wire names it reads, held to the generated ops."""
 
 from __future__ import annotations
 
@@ -18,8 +19,9 @@ from tests.unit.docs_cli import ScriptedServer, Wire, wiring
 
 OP = "knowledge.catalog"
 # The card parts every request asks for, with no items; with --lint, the findings too.
-PARTS = {"fields": ["items", "mode"], "include_items": False}
-LINTED = {"fields": ["items", "mode", "card_lint"], "include_items": False, "lint": True}
+PRINTED = ["items", "mode", "probe", "rate", "cost_30d"]
+PARTS = {"fields": PRINTED, "include_items": False}
+LINTED = {"fields": [*PRINTED, "card_lint"], "include_items": False, "lint": True}
 REFUSE = {
     "rule": "agent_phrase",
     "action": "refuse",
@@ -197,6 +199,60 @@ def test_a_refusal_or_a_server_without_the_op_exits_1_saying_so(
     )
 
 
+COST = {"embedding_usd": 0.42, "extraction_usd": 0.1, "includes_mirrors": True, "window_days": 30}
+RATE = {
+    "state": "paused",
+    "declared_rps": 2.0,
+    "learned_rps": 0.5,
+    "rate_rps": 0.5,
+    "paused_until": "2026-12-01T09:30:00Z",
+    "rate_limited_24h": 3,
+}
+
+
+def _probe(*outcomes: str) -> dict[str, Any]:
+    examples = [{"example": i, "outcome": o, "reason": ""} for i, o in enumerate(outcomes)]
+    failing = "no_hit" in outcomes
+    return {"ran_at": "2026-12-01T09:30:00Z", "failing": failing, "examples": examples}
+
+
+# Fails when an admin's card leaves out its spend or budget, a mirrored source's spend
+# that leaves mirror rows out does not say so, or a viewer's card prints either line.
+def test_an_admin_card_prints_its_spend_and_budget_and_a_viewer_card_neither() -> None:
+    admin = _card("runbooks", cost_30d=COST, rate=RATE)
+    assert cli_catalog.card_lines(admin, lint=False)[2:] == [
+        "  cost 30d: $0.42 embedding, $0.10 extraction",
+        "  rate: paused until 2026-12-01T09:30:00Z, 3 rate limits in 24 h, 0.5 req/s",
+    ]
+    mirrored = {**COST, "includes_mirrors": False, "embedding_usd": 0.0034}
+    calm = {**RATE, "state": "ok", "paused_until": "", "rate_limited_24h": 0, "learned_rps": None}
+    assert cli_catalog.card_lines(_card("chat", cost_30d=mirrored, rate=calm), lint=False)[2:] == [
+        "  cost 30d: $0.0034 embedding, $0.10 extraction (mirrored spend left out)",
+        "  rate: ok, 2 req/s",
+    ]
+    assert cli_catalog.card_lines(_card("runbooks", cost_30d=None, rate=None), lint=False) == [
+        "eng/runbooks  web source  mode rolling(28)  current  12 documents",
+        "  The team's runbooks.",
+    ]
+
+
+# Fails when a failing probe or a missing field prints no line, or a passing probe prints
+# one.
+def test_a_failing_probe_prints_its_counts_and_missing_fields_and_a_passing_one_nothing() -> None:
+    failing = _card(
+        "tracker", probe=_probe("ok", "no_hit", "no_hit", "ok", "unknown"), missing_fields=["label"]
+    )
+    assert cli_catalog.card_lines(failing, lint=False)[2:] == [
+        "  probe: 2 of 5 examples found nothing; missing fields: label",
+    ]
+    fields_only = _card("tracker", probe=_probe("ok"), missing_fields=["label", "state"])
+    assert cli_catalog.card_lines(fields_only, lint=False)[2:] == [
+        "  probe: missing fields: label, state",
+    ]
+    passing = _card("tracker", probe=_probe("ok", "unknown"), missing_fields=[])
+    assert cli_catalog.card_lines(passing, lint=False)[2:] == []
+
+
 def test_a_long_first_sentence_is_cut_and_a_line_break_shown_escaped() -> None:
     long = "x" * 200 + ". The rest."
     lines = cli_catalog.card_lines(_card("a\nb", description=long), lint=False)
@@ -217,7 +273,14 @@ def test_field_names_match_the_generated_ops() -> None:
         spec.output
     )
     card = {"namespace", "name", "kind", "type", "state", "documents", "description", "mode"}
-    assert card | {"card_lint", "continued"} <= _keys("CatalogCard")
+    assert card | {"card_lint", "continued", "cost_30d", "rate", "probe"} <= _keys("CatalogCard")
+    assert {"embedding_usd", "extraction_usd", "includes_mirrors", "window_days"} <= _keys(
+        "CostView"
+    )
+    assert {"state", "paused_until", "rate_limited_24h", "learned_rps", "declared_rps"} <= _keys(
+        "KnowledgeSourceRate"
+    )
+    assert {"failing", "examples"} <= _keys("ProbeView")
     assert "computed" in _keys("ModeView")
     assert {"name", "days", "ttl_s"} <= _keys("RungView")
     assert {"rule", "action", "field", "detail"} <= _keys("CardLintFinding")

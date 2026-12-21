@@ -51,6 +51,8 @@ export const PAGE_OP_MIN_ROLE = {
   "namespace.get": "viewer",
   "namespace.taxonomy": "viewer",
   "knowledge.list": "viewer",
+  // Library → Sources' Catalogue tab and a source's Overview: every reader of the namespace.
+  "knowledge.catalog": "viewer",
   // The speaker erasure page's preview: the registry's writer; the handler asks admin on
   // each namespace it names.
   "erasure.speaker_preview": "writer",

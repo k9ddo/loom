@@ -387,6 +387,10 @@ SourceAuthority = Authority
 AUTHORITIES: tuple[SourceAuthority, ...] = get_args(SourceAuthority)
 AUTHORITY_DEFAULT: SourceAuthority = "unrated"
 
+# The days a card's spend line sums, a namespace admin's: the source's ledger rows of the
+# window.
+COST_WINDOW_DAYS = 30  # not a setting: the card wire contract
+
 # ---- examples: questions a card says its source answers, and the fields they rely on
 
 EXAMPLES_MAX = 5  # not a setting: the card wire contract

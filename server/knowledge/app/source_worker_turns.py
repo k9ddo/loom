@@ -1474,7 +1474,9 @@ async def _mirror_scope(src: KnowledgeSource, home: str) -> AsyncIterator[None]:
         return
     request_work.mark_mirrored()
     with private_sync.scope():
-        async with private_sync.mirror_costs(src.org, home, "source_worker"):
+        async with private_sync.mirror_costs(
+            src.org, home, "source_worker", source_id=src.source_id
+        ):
             yield
 
 

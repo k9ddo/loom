@@ -1367,6 +1367,9 @@ type CostSummaryOutput = wire.CostSummaryOutput
 // CostSummaryRow is a model used by Loom operations.
 type CostSummaryRow = wire.CostSummaryRow
 
+// CostView is a model used by Loom operations.
+type CostView = wire.CostView
+
 // CountBlock is a model used by Loom operations.
 type CountBlock = wire.CountBlock
 

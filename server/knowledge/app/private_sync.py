@@ -25,8 +25,11 @@ def scope() -> Iterator[None]:
 
 
 @asynccontextmanager
-async def mirror_costs(org: str, mirror: str, worker: str) -> AsyncIterator[None]:
-    """File spend under the mirror, never in the enclosing pass's accumulator."""
+async def mirror_costs(
+    org: str, mirror: str, worker: str, *, source_id: str
+) -> AsyncIterator[None]:
+    """File spend under the mirror, booked to the source, never in the enclosing pass's
+    accumulator."""
     if not diagnostics.codes_only() or not is_mirror_name(mirror):
         raise ValueError("private billing requires a mirror and a private scope")
     started = time.monotonic()
@@ -35,5 +38,9 @@ async def mirror_costs(org: str, mirror: str, worker: str) -> AsyncIterator[None
             yield
         finally:
             await write_private_cost_event_for(
-                org=org, namespace=mirror, operation=f"worker.{worker}", started=started
+                org=org,
+                namespace=mirror,
+                operation=f"worker.{worker}",
+                started=started,
+                source_id=source_id,
             )

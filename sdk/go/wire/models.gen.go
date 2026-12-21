@@ -1029,6 +1029,7 @@ type CatalogCard struct {
 	Probe         Optional[ProbeView]           `json:"probe,omitempty"`
 	MissingFields *[]string                     `json:"missing_fields,omitempty"`
 	Rate          Optional[KnowledgeSourceRate] `json:"rate,omitempty"`
+	Cost30D       Optional[CostView]            `json:"cost_30d,omitempty"`
 	Continued     *bool                         `json:"continued,omitempty"`
 }
 
@@ -6075,6 +6076,14 @@ type CostSummaryRow struct {
 	IndexMemoryBytes    Optional[int64]     `json:"index_memory_bytes,omitempty"`
 	ComputeCPUS         Optional[float64]   `json:"compute_cpu_s,omitempty"`
 	EstimatedCostUsd    Optional[float64]   `json:"estimated_cost_usd,omitempty"`
+}
+
+// CostView is a model used by Loom operations.
+type CostView struct {
+	EmbeddingUsd    float64 `json:"embedding_usd"`
+	ExtractionUsd   float64 `json:"extraction_usd"`
+	IncludesMirrors bool    `json:"includes_mirrors"`
+	WindowDays      *int64  `json:"window_days,omitempty"`
 }
 
 // CountBlock is a model used by Loom operations.

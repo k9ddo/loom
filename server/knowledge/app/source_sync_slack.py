@@ -484,7 +484,7 @@ async def _mirrored_turn(
     )
     detail = await source_sync_mirror.own_state(src, mirror, json_object(state.get("detail", "")))
     src = replace(src, mirror=mirror)
-    async with private_sync.mirror_costs(src.org, mirror, sync.WORKER):
+    async with private_sync.mirror_costs(src.org, mirror, sync.WORKER, source_id=src.source_id):
         set_worker_identity(sync.WORKER, org=src.org, namespace=mirror)
         # A head whose row ClickHouse does not have yet is not among the copies the turn
         # reads, so one owed then leaves the listing vouching for nothing.

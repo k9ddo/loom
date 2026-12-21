@@ -1450,7 +1450,7 @@ function ScopedSourcesList({
             <h2 id={headingId} className="mb-2 text-sm font-semibold text-text">
               {section}
             </h2>
-            <SourcesTabs list={list} />
+            <SourcesTabs list={list} org={org} namespace={namespace} admin={manageable} />
           </section>,
           panel,
         )}

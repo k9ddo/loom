@@ -1796,6 +1796,17 @@ def test_the_kind_help_names_every_kind() -> None:
     assert "gdrive, linear, notion, recording or slack" in " ".join(text.split())
 
 
+# Fails when the item flags' help does not say where an item's KEY is read.
+def test_the_item_flags_help_names_where_a_key_comes_from() -> None:
+    parser = argparse.ArgumentParser()
+    cli.register_knowledge_source_cli(parser.add_subparsers())
+    source = parser._subparsers._group_actions[0].choices["source"]  # type: ignore[union-attr]
+    update = source._subparsers._group_actions[0].choices["update"]  # type: ignore[union-attr]
+    helps = {a.dest: " ".join((a.help or "").split()) for a in update._actions}
+    for dest in ("item_description", "item_tag"):
+        assert "`loom sources catalog --source NAME --json`" in helps[dest], dest
+
+
 @pytest.mark.parametrize(
     ("command", "then"),
     [("add", "default docs, slides, pdf, pptx"), ("update", "replacing the stored file kinds")],

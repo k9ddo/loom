@@ -18547,6 +18547,7 @@ class CatalogCard(TypedDict, total=False):
     probe: NotRequired[Optional["ProbeView"]]
     missing_fields: NotRequired[list[str]]
     rate: NotRequired[Optional["KnowledgeSourceRate"]]
+    cost_30d: NotRequired[Optional["CostView"]]
     continued: NotRequired[bool]
 
 
@@ -18635,6 +18636,15 @@ class KnowledgeSourceRate(TypedDict, total=False):
     rate_rps: NotRequired[Optional[float]]
     paused_until: NotRequired[str]
     rate_limited_24h: NotRequired[int]
+
+
+class CostView(TypedDict, total=False):
+    "A source's spend over the window, from the ledger rows booked to it, shown to"
+
+    embedding_usd: Required[float]
+    extraction_usd: Required[float]
+    includes_mirrors: Required[bool]
+    window_days: NotRequired[int]
 
 
 class PushedSet(TypedDict, total=False):

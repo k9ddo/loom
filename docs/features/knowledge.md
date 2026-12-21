@@ -2160,8 +2160,8 @@ it to choose where to search.
 - `namespace`, and up to 20 more `namespaces`: one the caller cannot read is left out
   and named nowhere, as one that does not exist. `sources` and `kinds` keep only the
   sources named. `fields` fills only the optional parts it lists (`items`, `mode`,
-  `capabilities`, `clocks`, `data_sets`, `card_lint`, `probe`, `rate`, and parts later
-  releases fill), and a part left out is not read. `include_items: false` lists no items.
+  `capabilities`, `clocks`, `data_sets`, `card_lint`, `probe`, `rate`, `cost_30d`, and
+  parts later releases fill), and a part left out is not read. `include_items: false` lists no items.
   `lint` adds the stored card's findings for a namespace admin; from anyone else it is
   named in `ignored_args`.
 - Each card names the source, its namespace and kind, its `engine` (`native` or
@@ -2172,9 +2172,16 @@ it to choose where to search.
   `quality_tier`, each capability word's state, its data sets, its `clocks` and its
   items. Nothing of a source's configuration or credential is in it. A namespace admin's
   card also holds the source's `rate`, its [upstream budget](#a-sources-upstream-rate)
-  as the Library row shows it, except a connected source's; anyone else's holds null.
-  A word's `reason`, why it is unproven, is shown to a namespace admin and is `''` for
-  any other reader.
+  as the Library row shows it, except a connected source's, and `cost_30d`, its spend
+  over the last 30 days (`window_days`) in dollars: `embedding_usd` and
+  `extraction_usd`, the model calls' share, summed from the
+  [ledger rows booked to the source](observability/cost-and-usage.md#spend-per-source).
+  `includes_mirrors` is false when a mirrored source's spend on its copies is left out:
+  those rows follow items a namespace admin may not be admitted to, so only a platform
+  admin's figure counts them. Anyone else's card holds null for both, as does a card
+  whose budget store or ledger did not answer, with `coverage` naming the `catalog` leg
+  `partial` (`cost_unread` for the ledger). A word's `reason`, why it is unproven, is
+  shown to a namespace admin and is `''` for any other reader.
 - An item answers its key, name, follow state, confirmation, listing state, description
   and tags, its copies' count and date range, and `content_state` (`behind` past the
   content bound). A chat channel's `tags` end with the `channel:<name>` facet its copies
@@ -2304,10 +2311,16 @@ item and no count.
 
 `loom sources catalog --namespace eng` prints one line a card: its namespace and name, its
 kind and type, the mode it is read at, its state and the documents you may read, then the
-first sentence of its description. The repository sets follow as cards, then one line a
-pushed set. It reads every page through `next`, asking only for the card parts it prints
+first sentence of its description. A card whose examples found nothing or whose fields
+are no longer provided adds a `probe:` line, and a namespace admin's card its `cost 30d:`
+line (with `(mirrored spend left out)` when the mirror's rows are not counted) and its
+`rate:` line. The repository sets follow as cards, then one line a pushed set. It reads every page through `next`, asking only for the card parts it prints
 and no items. `--source` and `--kind` keep the sources named, and `--json` prints the
 answers of the pages it read as one JSON array.
+
+In the dashboard, Library → Sources → **Catalogue** shows the same cards to every reader
+of the namespace ([document sources](dashboard.md#document-sources)), and a namespace admin
+edits a source's card in its **Edit card** dialog.
 
 `loom sources catalog --namespace eng --lint`, from a namespace admin, adds each card's
 findings, one line each with its action (`refuse` or `advise`), rule, field and the matched
@@ -2369,8 +2382,9 @@ read, the hits are served unlabelled, the option is served as `include` with the
 archives are read on every search, with no cache, so an admin's change shows on the next
 one. `lifecycle` is hidden from the `loom_search` MCP tool's schema and served when sent.
 In the dashboard, a Library search hit of an archived source shows an **Archived** badge
-whose tooltip names the date and the replacements, and the source's details hold an
-**Archive** section that sets both, sending only the field that changed. Its list shows
+whose tooltip names the date and the replacements, and the **Archived on** and
+**Preferred sources** fields of a source's Edit card dialog set both, sending only the
+field that changed. Its list shows
 only the replacements the admin can read, so saving a changed list drops a replacement
 in a namespace the admin cannot read; changing only the date keeps the stored list. A
 server a release behind that ignored the fields is shown as not applied.

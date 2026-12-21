@@ -37,17 +37,20 @@ _CAPPED: Final = (
 _SENTENCE_END: Final = re.compile(r"(?<=[.!?])\s")
 # The card parts the lines print, sent as `fields` with `include_items` false: the server
 # reads no other part and lists no item, each of which takes room on every page. `items`
-# keeps the documents counted.
-PRINTED_PARTS: Final = ("items", "mode")
+# keeps the documents counted; `probe` carries the missing fields, and the server fills
+# `rate` and `cost_30d` for a namespace admin alone.
+PRINTED_PARTS: Final = ("items", "mode", "probe", "rate", "cost_30d")
 
 CATALOG_HELP: Final = """\
 Each source's catalogue card in the namespaces you read (knowledge.catalog): its name, kind
 and type, the mode it is read at, how current it is, the documents you may read and the
-first sentence of its description, then the repository document sets and each namespace's
-largest pushed sets. --lint adds, for a namespace admin, the findings on each card's texts:
-`refuse` keeps a text from being saved or served, `advise` does not. --source and --kind
-keep the sources named. --json prints the operation's answers as one JSON array, one
-answer per page read, each card with only the parts this command prints and no items.
+first sentence of its description, a line when its examples found nothing or its fields
+are no longer provided, and for a namespace admin its spend over 30 days and its upstream
+budget; then the repository document sets and each namespace's largest pushed sets.
+--lint adds, for a namespace admin, the findings on each card's texts: `refuse` keeps a
+text from being saved or served, `advise` does not. --source and --kind keep the sources
+named. --json prints the operation's answers as one JSON array, one answer per page read,
+each card with only the parts this command prints and no items.
 
   loom sources catalog --namespace eng
   loom sources catalog --namespace eng --kind slack --lint
@@ -112,9 +115,59 @@ def _findings(card: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [f for f in card.get("card_lint") or [] if isinstance(f, Mapping)]
 
 
+def _usd(amount: Any) -> str:
+    """Dollars to the six places the ledger keeps, trailing zeros cut to two: `$0.42`,
+    `$0.0034`."""
+    text = f"{float(amount or 0):.6f}".rstrip("0")
+    whole, _, cents = text.partition(".")
+    return f"${whole}.{cents.ljust(2, '0')}"
+
+
+def _cost_line(cost: Mapping[str, Any]) -> str:
+    """A namespace admin's spend line; a mirrored source's mirror spend is counted for a
+    platform admin alone, and the line says when it was left out."""
+    left_out = "" if cost.get("includes_mirrors") else " (mirrored spend left out)"
+    return (
+        f"  cost {cost.get('window_days', 30)}d: {_usd(cost.get('embedding_usd'))} embedding, "
+        f"{_usd(cost.get('extraction_usd'))} extraction{left_out}"
+    )
+
+
+def _rate_line(rate: Mapping[str, Any]) -> str:
+    """A namespace admin's upstream budget: its state, until when it is paused, the rate
+    limits of the last day and the rate it keeps to."""
+    parts = [f"  rate: {rate.get('state')}"]
+    if paused := rate.get("paused_until"):
+        parts[0] += f" until {paused}"
+    if limited := rate.get("rate_limited_24h"):
+        parts.append(f"{limited} rate limits in 24 h")
+    learned, declared = rate.get("learned_rps"), rate.get("declared_rps")
+    if (rps := declared if learned is None else learned) is not None:
+        parts.append(f"{rps:g} req/s")
+    return ", ".join(parts)
+
+
+def _probe_line(card: Mapping[str, Any]) -> str | None:
+    """The examples that found nothing and the fields no longer provided; None when the
+    probe flags nothing."""
+    probe = card.get("probe") or {}
+    missing = [str(f) for f in card.get("missing_fields") or []]
+    if not probe.get("failing") and not missing:
+        return None
+    outcomes = [e.get("outcome") for e in probe.get("examples") or []]
+    parts = []
+    if found_nothing := sum(o == "no_hit" for o in outcomes):
+        parts.append(f"{found_nothing} of {len(outcomes)} examples found nothing")
+    if missing:
+        parts.append(f"missing fields: {', '.join(missing)}")
+    return f"  probe: {'; '.join(parts)}"
+
+
 def card_lines(card: Mapping[str, Any], *, lint: bool) -> list[str]:
     """One card: its name, kind and type, mode, state and documents; the first sentence of
-    its description, or why it is withheld; with `lint`, one line per finding."""
+    its description, or why it is withheld; the spend and the upstream budget when the card
+    carries them (a namespace admin's), and the examples' probe when it flags the card; with
+    `lint`, one line per finding."""
     computed = (card.get("mode") or {}).get("computed")
     documents = card.get("documents")
     head = (
@@ -128,6 +181,12 @@ def card_lines(card: Mapping[str, Any], *, lint: bool) -> list[str]:
         lines.append(f"  {_line(_first_sentence(str(description)))}")
     elif any(f.get("action") == "refuse" and f.get("field") == "description" for f in findings):
         lines.append("  (description withheld: a refusing lint finding)")
+    if isinstance(cost := card.get("cost_30d"), Mapping):
+        lines.append(_cost_line(cost))
+    if isinstance(rate := card.get("rate"), Mapping):
+        lines.append(_line(_rate_line(rate)))
+    if probe := _probe_line(card):
+        lines.append(_line(probe))
     if lint:
         lines += [
             _line(

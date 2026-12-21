@@ -740,7 +740,7 @@ async def turn(src: KnowledgeSource, state: dict[str, str], run: sync.Pass) -> s
     detail = json_object((await sync.mirror_state(src, mirror)).get("detail", ""))
     # The refresh request the turn started with, which its end clears by this stamp.
     requested = str(json_object(state.get("detail", "")).get("requested_at") or "")
-    async with private_sync.mirror_costs(src.org, mirror, sync.WORKER):
+    async with private_sync.mirror_costs(src.org, mirror, sync.WORKER, source_id=src.source_id):
         set_worker_identity(sync.WORKER, org=src.org, namespace=mirror)
         await _sync_copies(src, detail, run, result, requested=requested)
     return result

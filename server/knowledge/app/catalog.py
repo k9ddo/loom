@@ -78,6 +78,7 @@ from server.knowledge.api.models_catalog import (
 )
 from server.knowledge.app import (
     catalog_admin,
+    catalog_costs,
     catalog_page,
     catalog_probe,
     catalog_sets,
@@ -877,7 +878,7 @@ async def _namespace_cards(
     async def admin() -> bool:  # the grants `_viewer` read
         return _admin(viewer)
 
-    summaries, details, stats, probes, rates = await asyncio.gather(
+    summaries, details, stats, probes, rates, costs = await asyncio.gather(
         catalog_admin.cards_of(srcs, op=OP, admin=admin, items=want.items, item_maps_for_all=True),
         _details(org, namespace, srcs),
         _stats(org, namespace, shared, want, pin),
@@ -889,6 +890,10 @@ async def _namespace_cards(
             [s for s in srcs if s.credential_mode != "connected"],
             admin=want.has("rate") and _admin(viewer),
             op=OP,
+        ),
+        # The spend, to an admin who asked for it: one ledger read for the namespace.
+        catalog_costs.cost_views(
+            viewer, org, namespace, srcs if want.has("cost_30d") else [], op=OP
         ),
     )
     if not summaries:  # `cards_of` answers {} for sources it could not read
@@ -914,6 +919,7 @@ async def _namespace_cards(
             src, summary, held.get(src.name), seen, probes or {}, want=want, lint=lint, now=now
         )
         built.card.rate = (rates or {}).get(src.source_id)
+        built.card.cost_30d = (costs or {}).get(src.source_id)
         out.cards.append(built.card)
         if built.line is not None:
             out.lines.append(Line(namespace, src.name, built.line))

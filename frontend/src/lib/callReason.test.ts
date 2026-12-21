@@ -219,6 +219,7 @@ describe("PAGE_OP_MIN_ROLE", () => {
       "namespace.get",
       "namespace.taxonomy",
       "knowledge.list",
+      "knowledge.catalog",
       "facts.list",
       "run.list",
       "run.get",

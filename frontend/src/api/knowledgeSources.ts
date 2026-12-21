@@ -32,7 +32,7 @@ import type {
   WouldDelete,
 } from "../lib/knowledgeSources";
 import type { RuleInput } from "../lib/sourceRules";
-import type { SourceLifecycle } from "../lib/sourceArchive";
+import type { SourceCardSummary } from "./catalog";
 import { sourceAddBody } from "../lib/knowledgeSources";
 
 // Namespace-scoped requests; the server authorizes each source-management action.
@@ -82,6 +82,20 @@ export interface KnowledgeSourceUpdateChanges {
   confirm?: string;
   /** A shared source of a native kind: the options to set; one not sent stays as stored. */
   kind_options?: KnowledgeSourceKindOptions;
+  /** The card's description; "" clears it. A card field is sent apart from any other
+   *  change, beside the other card fields. */
+  description?: string;
+  /** The card's tags, each prefix:value; [] clears them. */
+  tags?: string[];
+  /** Item descriptions by item key; "" removes one. */
+  item_descriptions?: Record<string, string>;
+  /** An item's tags by item key, on a taggable item type only; [] removes them. */
+  item_tags?: Record<string, string[]>;
+  /** How far readers may rely on the source: primary, authoritative, corroborating or
+   *  unrated. */
+  authority?: string;
+  /** Questions the source answers, each checked by the server; [] clears them. */
+  examples?: unknown[];
   /** The card's archive date, YYYY-MM-DD; "" clears it. Sent apart from any other change. */
   archived_on?: string;
   /** The sources that replace it: a name in this place, or namespace/name; [] clears them. */
@@ -122,8 +136,8 @@ export interface KnowledgeSourceUpdateResult {
   author_tag_types?: string[] | null;
   /** A confirmation: the channels whose reading it started. */
   confirmed?: string[];
-  /** A card change: the card as stored, here only its archive. */
-  card?: { lifecycle?: SourceLifecycle | null } | null;
+  /** A card change: the card as stored, and this call's advice in `card_lint`. */
+  card?: Partial<SourceCardSummary> | null;
   /** The request fields the server did not know. */
   ignored_args?: string[];
 }

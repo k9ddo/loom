@@ -29,6 +29,7 @@ import { ARCHIVED_ON_LABEL, archivedText } from "../../lib/sourceArchive";
 import { NameBadge } from "../../components/AgentBadge";
 import { ColumnValue } from "../../components/ColumnValue";
 import { ListTime, MetaList, MetaRow, SectionHeading } from "../../components/ui";
+import { CardBlock } from "./CardBlock";
 import { CutList } from "./CutList";
 import { UNVERIFIED, type DetailView } from "./view";
 
@@ -44,23 +45,28 @@ function retentionShortens(detail: KnowledgeSourceDetail): string {
 }
 
 /**
- * What a source is, for every reader of its place: its kind and what it reads, who
- * connected or added it, its last sync, its archive, how to leave one's messages out of a
- * Slack source, and the documents it wrote. Where the place's administrator excludes a
- * listed document, `excludeButton` draws its control on the row; `archive` is the
- * administrator's Archive section.
+ * What a source is, for every reader of its place: its card (description, tags, authority
+ * grade, clocks and tier), its kind and what it reads, who connected or added it, its last
+ * sync, its archive, how to leave one's messages out of a Slack source, and the documents
+ * it wrote. Where the place's administrator excludes a listed document, `excludeButton`
+ * draws its control on the row; `onEditCard` (the administrator) opens the Edit card
+ * dialog.
  */
 export function Overview({
+  org,
+  namespace,
   detail,
   view,
   excludeButton,
-  archive,
+  onEditCard,
   onShowDocuments,
 }: {
+  org: string;
+  namespace: string;
   detail: KnowledgeSourceDetail;
   view: DetailView;
   excludeButton?: (uri: string, title: string) => ReactNode;
-  archive?: ReactNode;
+  onEditCard?: () => void;
   /** Lists an assigned source's documents where the dialog was opened; absent where no
    *  list of them is on the page. */
   onShowDocuments?: () => void;
@@ -83,6 +89,7 @@ export function Overview({
   const archived = detail.card?.lifecycle?.status === "archived" ? detail.card.lifecycle : null;
   return (
     <div className="space-y-4">
+      <CardBlock org={org} namespace={namespace} name={detail.name} card={detail.card} onEdit={onEditCard} />
       {detail.kind === "recording" && detail.participants === "unavailable" && (
         <p className="text-sm">{participantsUnavailableLine(detail.missing_scope ?? "")}</p>
       )}
@@ -230,12 +237,6 @@ export function Overview({
         )}
       </MetaList>
       {optout && <p className="text-sm">{optoutLine(optout)}</p>}
-      {archive && (
-        <section>
-          <SectionHeading label="Archive" level={4} />
-          {archive}
-        </section>
-      )}
       <section>
         <SectionHeading label="Documents" level={4} count={hidden || assigned ? undefined : detail.documents.length} />
         {assigned && onShowDocuments ? (

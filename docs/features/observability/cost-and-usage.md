@@ -160,6 +160,19 @@ bench by label.
   while its op's budget lasts, then answers 503 `OVERLOADED` (`reason` `group_reads_busy`,
   `retry_after_s` 1).
 
+### Spend per source
+
+A namespace admin reads each source's spend over the last 30 days on its catalogue card
+(`knowledge.catalog`'s `cost_30d`, the dashboard's Catalogue tab and `loom sources
+catalog`): the sum of the namespace's ledger rows booked to the source
+(`args['source_id']`), that is its sync turns, its mining and the source worker's calls
+that prove its turns. `embedding_usd` is the rows' `embedding` entries of
+`cost_by_model` (a row with no breakdown counts whole when it made no model call), and
+`extraction_usd` the rest, the model calls'. A mirrored source's turn writes its spend to
+its mirror's private ledger (`loom.agent_events_private`), booked to the source as well;
+only a platform admin's card counts those rows (`includes_mirrors`), since they follow
+items a namespace admin may not be admitted to.
+
 ### Storage, index memory and compute
 
 `measures` adds three figures the ledger does not hold:

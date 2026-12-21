@@ -329,10 +329,6 @@ NOT_IN_DASHBOARD: dict[str, str] = _named_once(
             f"{AGENT_READ}: the assistant agent's SQL tool, which no dashboard page calls "
             "until the Assistant page's chat"
         ),
-        "knowledge.catalog": (
-            f"{NOT_YET_IN_DASHBOARD}: Library → Sources, the Catalogue tab; the Library page "
-            "lists sources through knowledge.source.list"
-        ),
         "knowledge.source.import_archive": (
             f"{NOT_YET_IN_DASHBOARD}: Library → Sources, the source's Jobs section"
         ),

@@ -88,8 +88,11 @@ def mirror(
     monkeypatch.setattr(source_sync, "store", world.store)
 
     @contextlib.asynccontextmanager
-    async def _costs(org: str, namespace: str, worker: str) -> AsyncIterator[None]:
-        assert namespace == MIRROR
+    async def _costs(
+        org: str, namespace: str, worker: str, *, source_id: str
+    ) -> AsyncIterator[None]:
+        # The mirror's spend is booked to the source, which its catalogue card sums.
+        assert (namespace, source_id) == (MIRROR, src_id())
         yield
 
     async def _write_lists(src: KnowledgeSource, lists: dict[str, Any]) -> set[str]:

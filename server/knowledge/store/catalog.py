@@ -28,7 +28,7 @@ from server.core.repo_base import _CHClient, _default_client, query_all_sliced
 from server.core.rmt_carry import register
 from server.core.versions import next_version
 from server.knowledge.domain import card_tags
-from server.knowledge.domain.catalog_card import CHANNEL_ITEM
+from server.knowledge.domain.catalog_card import CHANNEL_ITEM, COST_WINDOW_DAYS
 from server.knowledge.domain.slack import ADDRESS_PREFIX as CHAT_PREFIX
 from server.knowledge.domain.source_fields import (
     AUTHOR_KEY,
@@ -953,3 +953,67 @@ async def contract_incidents(
         params={**scope_params, "org": org, "n": STATS_SOURCES_READ_MAX},
     )
     return [dict(r) for r in rows]
+
+
+# ---- the spend of a source: the ledger rows that book to it (`args['source_id']`): its
+# sync turns' rows, its mining legs' and its worker's puts
+
+# A row's embedding share: its embedding models' entries of `cost_by_model`; a row with no
+# entry (no model call, or a build that did not write them) is embedding when it made no
+# model call. The rest of a row's spend is its model calls', which extraction makes.
+_EMBEDDING_USD_SQL = (
+    "if(empty(cost_by_model), if(llm_calls = 0, toFloat64(upstream_cost_usd), 0),"
+    " arraySum(e -> if(tupleElement(e, 'kind') = 'embedding',"
+    " toFloat64(tupleElement(e, 'cost')), 0), cost_by_model))"
+)
+# Spend in dollars of each source: (embedding, extraction).
+SourceCosts = dict[str, tuple[float, float]]
+
+
+async def _costs(
+    table: str,
+    where: str,
+    params: Mapping[str, Any],
+    source_ids: Sequence[str],
+    ch: _CHClient | None,
+) -> SourceCosts:
+    wanted = sorted(set(source_ids))
+    if not wanted:
+        return {}
+    rows = await (ch or _default_client()).query_all(
+        "SELECT args['source_id'] AS source_id,"
+        f" sum({_EMBEDDING_USD_SQL}) AS embedding_usd,"
+        " greatest(sum(toFloat64(upstream_cost_usd)) - embedding_usd, 0) AS extraction_usd"
+        f" FROM {table}"
+        f" WHERE org = {{org:String}}{where}"
+        " AND ts >= now64(3) - toIntervalDay({days:UInt16})"
+        " AND args['source_id'] IN {ids:Array(String)} AND upstream_cost_usd > 0"
+        " GROUP BY source_id LIMIT {n:UInt32}",
+        params={**params, "days": COST_WINDOW_DAYS, "ids": wanted, "n": len(wanted)},
+    )
+    return {
+        str(r["source_id"]): (float(r["embedding_usd"]), float(r["extraction_usd"])) for r in rows
+    }
+
+
+async def source_costs(
+    org: str, namespace: str, source_ids: Sequence[str], *, ch: _CHClient | None = None
+) -> SourceCosts:
+    """{source id: (embedding, extraction) dollars} of `source_ids` over the last
+    COST_WINDOW_DAYS, from the rows of `namespace`, the sources' own; a source with no
+    spend is absent. A mirrored source's mirror rows are `mirror_costs_of`'s."""
+    return await _costs(
+        "loom.agent_events",
+        " AND namespace = {ns:String}",
+        {"org": org, "ns": namespace},
+        source_ids,
+        ch,
+    )
+
+
+async def mirror_costs_of(
+    org: str, source_ids: Sequence[str], *, ch: _CHClient | None = None
+) -> SourceCosts:
+    """`source_costs` of the org's mirror rows (loom.agent_events_private): the spend of
+    mirrored sources' copies, which shows to platform admins alone."""
+    return await _costs("loom.agent_events_private", "", {"org": org}, source_ids, ch)

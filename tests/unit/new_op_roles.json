@@ -24,7 +24,7 @@
   {"op": "insights.query", "required_role": "viewer", "scope": "namespace", "id_addressed": false, "mcp": "loom_op", "dashboard": "AGENT_READ", "doc_page": null, "kind": "changed"},
   {"op": "knowledge.access.explain", "required_role": "admin", "scope": "namespace", "id_addressed": false, "mcp": "loom_op", "dashboard": "call_site", "doc_page": "docs/features/knowledge.md", "kind": "new"},
   {"op": "knowledge.bulk_add", "required_role": "writer", "scope": "namespace", "id_addressed": false, "mcp": "loom_op", "dashboard": "CLIENT_CALL", "doc_page": null, "kind": "changed"},
-  {"op": "knowledge.catalog", "required_role": "viewer", "scope": "namespace", "id_addressed": false, "mcp": "loom_op", "dashboard": "NOT_YET_IN_DASHBOARD", "doc_page": "docs/features/knowledge.md", "kind": "new"},
+  {"op": "knowledge.catalog", "required_role": "viewer", "scope": "namespace", "id_addressed": false, "mcp": "loom_op", "dashboard": "call_site", "doc_page": "docs/features/knowledge.md", "kind": "new"},
   {"op": "knowledge.citations.check", "required_role": "viewer", "scope": "namespace", "id_addressed": false, "mcp": "loom_op", "dashboard": "call_site", "doc_page": null, "kind": "changed"},
   {"op": "knowledge.get", "required_role": "viewer", "scope": "namespace", "id_addressed": false, "mcp": "loom_op", "dashboard": "call_site", "doc_page": "docs/features/knowledge.md", "kind": "changed"},
   {"op": "knowledge.ingest", "required_role": "writer", "scope": "namespace", "id_addressed": false, "mcp": "loom_op", "dashboard": "call_site", "doc_page": null, "kind": "changed"},

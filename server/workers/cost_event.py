@@ -215,9 +215,11 @@ def emit_worker_cost_event_for(
 
 
 async def write_private_cost_event_for(
-    *, org: str, namespace: str, operation: str, started: float
+    *, org: str, namespace: str, operation: str, started: float, source_id: str = ""
 ) -> None:
-    """Drain one mirror's spend directly to its ledger, with bounded best-effort I/O."""
+    """Drain one mirror's spend directly to its ledger, with bounded best-effort I/O. With
+    `source_id`, the row books to that source (`args['source_id']`), which the catalogue's
+    cost line of a platform admin sums."""
     import asyncio
 
     from server.observability import cost_accumulator
@@ -232,7 +234,12 @@ async def write_private_cost_event_for(
         async with asyncio.timeout(5.0):
             await write_private_event(
                 _worker_event(
-                    snap, org=org, namespace=namespace, operation=operation, started=started
+                    snap,
+                    org=org,
+                    namespace=namespace,
+                    operation=operation,
+                    started=started,
+                    args={"source_id": source_id} if source_id else None,
                 )
             )
     except Exception:  # noqa: BLE001 — telemetry failure must not fail a private turn

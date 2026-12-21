@@ -1,0 +1,633 @@
+{
+  "viewer": {
+    "coverage": null,
+    "applied": [],
+    "truncated": false,
+    "cut": null,
+    "ignored_args": null,
+    "namespaces_unread_count": null,
+    "set_changed": null,
+    "sources": [
+      {
+        "type": "source",
+        "name": "runbooks",
+        "namespace": "eng",
+        "kind": "web",
+        "engine": "native",
+        "authority": "authoritative",
+        "owner": "namespace",
+        "state": "current",
+        "description": "Holds the team's runbooks since 2024; dates are edit dates.",
+        "tags": ["team:platform"],
+        "date_kind": "updated",
+        "documents": 120,
+        "facet_prefixes": ["created:", "path:"],
+        "mode": {
+          "computed": {
+            "name": "rolling",
+            "days": 28,
+            "ttl_s": null
+          },
+          "capability_ceiling": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "terms_ceiling": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "admin_choice": {
+            "name": "rolling",
+            "days": 28,
+            "ttl_s": null
+          },
+          "missing": ["list_changes"]
+        },
+        "quality_tier": "rolling",
+        "capabilities": {
+          "listing": {
+            "declared": true,
+            "proven": true,
+            "proven_at": "2026-12-01T09:30:00Z",
+            "reason": ""
+          },
+          "list_changes": {
+            "declared": true,
+            "proven": false,
+            "proven_at": null,
+            "reason": ""
+          }
+        },
+        "clocks": {
+          "content": {
+            "at": "2026-12-01T09:30:00Z",
+            "bound_s": 900,
+            "state": "current"
+          },
+          "permissions": null,
+          "discoverability": {
+            "at": null,
+            "bound_s": 0,
+            "state": "not_applicable"
+          },
+          "deletion": {
+            "at": "2026-12-01T09:30:00Z",
+            "bound_s": 259200,
+            "state": "behind"
+          }
+        },
+        "data_sets": [
+          {
+            "name": "documents",
+            "mode": {
+              "computed": {
+                "name": "rolling",
+                "days": 28,
+                "ttl_s": null
+              },
+              "capability_ceiling": {
+                "name": "index",
+                "days": null,
+                "ttl_s": null
+              },
+              "terms_ceiling": {
+                "name": "index",
+                "days": null,
+                "ttl_s": null
+              },
+              "admin_choice": {
+                "name": "rolling",
+                "days": 28,
+                "ttl_s": null
+              },
+              "missing": ["list_changes"]
+            }
+          }
+        ],
+        "items": [
+          {
+            "key": "folder:ops",
+            "name": "Operations",
+            "visibility": "full",
+            "follow_state": "",
+            "confirmation": "",
+            "listing_state": "",
+            "description": "Deploy and incident runbooks.",
+            "tags": ["topic:incidents"],
+            "documents": 80,
+            "oldest_at": "2026-12-01T09:30:00Z",
+            "newest_at": "2026-12-01T09:30:00Z",
+            "content_state": "current"
+          }
+        ],
+        "pending_notice": [],
+        "tags_pending": false,
+        "lifecycle": {
+          "status": "current",
+          "archived_on": "2027-01-31",
+          "preferred": ["eng/handbook"]
+        },
+        "card_lint": null,
+        "examples": [
+          {
+            "query": "Which runbook covers a failed deploy?",
+            "tags": ["team:platform"],
+            "fields": []
+          },
+          {
+            "query": "Who owns the paging rota?",
+            "tags": [],
+            "fields": ["label"]
+          },
+          {
+            "query": "What changed in the release checklist?",
+            "tags": [],
+            "fields": []
+          }
+        ],
+        "probe": {
+          "ran_at": "2026-12-01T09:30:00Z",
+          "failing": true,
+          "examples": [
+            {
+              "example": 0,
+              "outcome": "ok",
+              "reason": ""
+            },
+            {
+              "example": 1,
+              "outcome": "no_hit",
+              "reason": ""
+            },
+            {
+              "example": 2,
+              "outcome": "unknown",
+              "reason": "TimeoutError"
+            }
+          ]
+        },
+        "missing_fields": ["label"],
+        "rate": null,
+        "cost_30d": null
+      },
+      {
+        "type": "source",
+        "name": "private-chat",
+        "namespace": "eng",
+        "kind": "slack",
+        "engine": "native",
+        "authority": "unrated",
+        "owner": "namespace",
+        "state": "behind",
+        "description": null,
+        "tags": [],
+        "date_kind": "updated",
+        "documents": 4,
+        "facet_prefixes": ["channel:", "created:"],
+        "mode": {
+          "computed": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "capability_ceiling": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "terms_ceiling": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "admin_choice": null,
+          "missing": []
+        },
+        "quality_tier": "indexed_mirrored",
+        "capabilities": {
+          "listing": {
+            "declared": true,
+            "proven": true,
+            "proven_at": "2026-12-01T09:30:00Z",
+            "reason": ""
+          },
+          "list_changes": {
+            "declared": false,
+            "proven": false,
+            "proven_at": null,
+            "reason": ""
+          }
+        },
+        "clocks": {
+          "content": {
+            "at": "2026-12-01T09:30:00Z",
+            "bound_s": 900,
+            "state": "behind"
+          },
+          "permissions": null,
+          "discoverability": null,
+          "deletion": null
+        },
+        "data_sets": [],
+        "items": [],
+        "pending_notice": [],
+        "tags_pending": null,
+        "lifecycle": null,
+        "card_lint": null,
+        "examples": [],
+        "probe": null,
+        "missing_fields": [],
+        "rate": null,
+        "cost_30d": null
+      }
+    ],
+    "repository_sets": [
+      {
+        "type": "repository_set",
+        "name": "repo:acme-docs",
+        "namespace": "eng",
+        "kind": "repository",
+        "engine": "native",
+        "authority": "unrated",
+        "owner": "namespace",
+        "state": "unknown",
+        "description": "The design notes of the acme repository.",
+        "tags": [],
+        "date_kind": "updated",
+        "documents": 12,
+        "facet_prefixes": [],
+        "mode": null,
+        "quality_tier": null,
+        "capabilities": {},
+        "clocks": null,
+        "data_sets": [],
+        "items": [],
+        "pending_notice": [],
+        "tags_pending": null,
+        "lifecycle": null,
+        "card_lint": null,
+        "examples": [],
+        "probe": null,
+        "missing_fields": [],
+        "rate": null,
+        "cost_30d": null
+      }
+    ],
+    "pushed_sets": [
+      {
+        "namespace": "eng",
+        "tag": "release:2026.12",
+        "documents": 3,
+        "newest_at": "2026-12-01T09:30:00Z"
+      }
+    ],
+    "summary": ["eng/follow: follows 500 channels"],
+    "next": null
+  },
+  "admin": {
+    "coverage": null,
+    "applied": [],
+    "truncated": false,
+    "cut": null,
+    "ignored_args": null,
+    "namespaces_unread_count": null,
+    "set_changed": null,
+    "sources": [
+      {
+        "type": "source",
+        "name": "runbooks",
+        "namespace": "eng",
+        "kind": "web",
+        "engine": "native",
+        "authority": "authoritative",
+        "owner": "namespace",
+        "state": "current",
+        "description": "Holds the team's runbooks since 2024; dates are edit dates.",
+        "tags": ["team:platform"],
+        "date_kind": "updated",
+        "documents": 120,
+        "facet_prefixes": ["created:", "path:"],
+        "mode": {
+          "computed": {
+            "name": "rolling",
+            "days": 28,
+            "ttl_s": null
+          },
+          "capability_ceiling": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "terms_ceiling": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "admin_choice": {
+            "name": "rolling",
+            "days": 28,
+            "ttl_s": null
+          },
+          "missing": ["list_changes"]
+        },
+        "quality_tier": "rolling",
+        "capabilities": {
+          "listing": {
+            "declared": true,
+            "proven": true,
+            "proven_at": "2026-12-01T09:30:00Z",
+            "reason": ""
+          },
+          "list_changes": {
+            "declared": true,
+            "proven": false,
+            "proven_at": null,
+            "reason": "no_report"
+          }
+        },
+        "clocks": {
+          "content": {
+            "at": "2026-12-01T09:30:00Z",
+            "bound_s": 900,
+            "state": "current"
+          },
+          "permissions": null,
+          "discoverability": {
+            "at": null,
+            "bound_s": 0,
+            "state": "not_applicable"
+          },
+          "deletion": {
+            "at": "2026-12-01T09:30:00Z",
+            "bound_s": 259200,
+            "state": "behind"
+          }
+        },
+        "data_sets": [
+          {
+            "name": "documents",
+            "mode": {
+              "computed": {
+                "name": "rolling",
+                "days": 28,
+                "ttl_s": null
+              },
+              "capability_ceiling": {
+                "name": "index",
+                "days": null,
+                "ttl_s": null
+              },
+              "terms_ceiling": {
+                "name": "index",
+                "days": null,
+                "ttl_s": null
+              },
+              "admin_choice": {
+                "name": "rolling",
+                "days": 28,
+                "ttl_s": null
+              },
+              "missing": ["list_changes"]
+            }
+          }
+        ],
+        "items": [
+          {
+            "key": "folder:ops",
+            "name": "Operations",
+            "visibility": "full",
+            "follow_state": "",
+            "confirmation": "",
+            "listing_state": "",
+            "description": "Deploy and incident runbooks.",
+            "tags": ["topic:incidents"],
+            "documents": 80,
+            "oldest_at": "2026-12-01T09:30:00Z",
+            "newest_at": "2026-12-01T09:30:00Z",
+            "content_state": "current"
+          }
+        ],
+        "pending_notice": [],
+        "tags_pending": false,
+        "lifecycle": {
+          "status": "current",
+          "archived_on": "2027-01-31",
+          "preferred": ["eng/handbook"]
+        },
+        "card_lint": [
+          {
+            "rule": "missing_limits",
+            "action": "advise",
+            "field": "description",
+            "detail": "where it stops"
+          }
+        ],
+        "examples": [
+          {
+            "query": "Which runbook covers a failed deploy?",
+            "tags": ["team:platform"],
+            "fields": []
+          },
+          {
+            "query": "Who owns the paging rota?",
+            "tags": [],
+            "fields": ["label"]
+          },
+          {
+            "query": "What changed in the release checklist?",
+            "tags": [],
+            "fields": []
+          }
+        ],
+        "probe": {
+          "ran_at": "2026-12-01T09:30:00Z",
+          "failing": true,
+          "examples": [
+            {
+              "example": 0,
+              "outcome": "ok",
+              "reason": ""
+            },
+            {
+              "example": 1,
+              "outcome": "no_hit",
+              "reason": ""
+            },
+            {
+              "example": 2,
+              "outcome": "unknown",
+              "reason": "TimeoutError"
+            }
+          ]
+        },
+        "missing_fields": ["label"],
+        "rate": {
+          "state": "throttled",
+          "declared_rps": 2.0,
+          "learned_rps": 0.5,
+          "rate_rps": 0.5,
+          "paused_until": "",
+          "rate_limited_24h": 3
+        },
+        "cost_30d": {
+          "embedding_usd": 0.42,
+          "extraction_usd": 0.1,
+          "includes_mirrors": true,
+          "window_days": 30
+        }
+      },
+      {
+        "type": "source",
+        "name": "private-chat",
+        "namespace": "eng",
+        "kind": "slack",
+        "engine": "native",
+        "authority": "unrated",
+        "owner": "namespace",
+        "state": "behind",
+        "description": null,
+        "tags": [],
+        "date_kind": "updated",
+        "documents": 4,
+        "facet_prefixes": ["channel:", "created:"],
+        "mode": {
+          "computed": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "capability_ceiling": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "terms_ceiling": {
+            "name": "index",
+            "days": null,
+            "ttl_s": null
+          },
+          "admin_choice": null,
+          "missing": []
+        },
+        "quality_tier": "indexed_mirrored",
+        "capabilities": {
+          "listing": {
+            "declared": true,
+            "proven": true,
+            "proven_at": "2026-12-01T09:30:00Z",
+            "reason": ""
+          },
+          "list_changes": {
+            "declared": false,
+            "proven": false,
+            "proven_at": null,
+            "reason": ""
+          }
+        },
+        "clocks": {
+          "content": {
+            "at": "2026-12-01T09:30:00Z",
+            "bound_s": 900,
+            "state": "behind"
+          },
+          "permissions": {
+            "at": null,
+            "bound_s": 3600,
+            "state": "current"
+          },
+          "discoverability": null,
+          "deletion": {
+            "at": null,
+            "bound_s": 259200,
+            "state": "withheld"
+          }
+        },
+        "data_sets": [],
+        "items": [
+          {
+            "key": "channel:P001",
+            "name": "p",
+            "visibility": "name_only",
+            "follow_state": "ok",
+            "confirmation": "confirmed",
+            "listing_state": "stale",
+            "description": null,
+            "tags": [],
+            "documents": null,
+            "oldest_at": null,
+            "newest_at": null,
+            "content_state": null
+          }
+        ],
+        "pending_notice": [
+          {
+            "namespace": "eng",
+            "source": "private-chat",
+            "item_key": "channel:W002",
+            "name": "incident-review",
+            "private": true,
+            "pending_since": "2026-12-01T09:30:00Z",
+            "age_s": 10800
+          }
+        ],
+        "tags_pending": null,
+        "lifecycle": null,
+        "card_lint": [],
+        "examples": [],
+        "probe": null,
+        "missing_fields": [],
+        "rate": null,
+        "cost_30d": {
+          "embedding_usd": 0.0034,
+          "extraction_usd": 0.0,
+          "includes_mirrors": false,
+          "window_days": 30
+        }
+      }
+    ],
+    "repository_sets": [
+      {
+        "type": "repository_set",
+        "name": "repo:acme-docs",
+        "namespace": "eng",
+        "kind": "repository",
+        "engine": "native",
+        "authority": "unrated",
+        "owner": "namespace",
+        "state": "unknown",
+        "description": "The design notes of the acme repository.",
+        "tags": [],
+        "date_kind": "updated",
+        "documents": 12,
+        "facet_prefixes": [],
+        "mode": null,
+        "quality_tier": null,
+        "capabilities": {},
+        "clocks": null,
+        "data_sets": [],
+        "items": [],
+        "pending_notice": [],
+        "tags_pending": null,
+        "lifecycle": null,
+        "card_lint": null,
+        "examples": [],
+        "probe": null,
+        "missing_fields": [],
+        "rate": null,
+        "cost_30d": null
+      }
+    ],
+    "pushed_sets": [
+      {
+        "namespace": "eng",
+        "tag": "release:2026.12",
+        "documents": 3,
+        "newest_at": "2026-12-01T09:30:00Z"
+      }
+    ],
+    "summary": ["eng/follow: follows 500 channels"],
+    "next": null
+  }
+}

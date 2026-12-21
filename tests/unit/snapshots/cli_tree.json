@@ -20848,7 +20848,7 @@
         "catalog": {
          "prog": "loom sources catalog",
          "usage": null,
-         "description": "Each source's catalogue card in the namespaces you read (knowledge.catalog): its name, kind\nand type, the mode it is read at, how current it is, the documents you may read and the\nfirst sentence of its description, then the repository document sets and each namespace's\nlargest pushed sets. --lint adds, for a namespace admin, the findings on each card's texts:\n`refuse` keeps a text from being saved or served, `advise` does not. --source and --kind\nkeep the sources named. --json prints the operation's answers as one JSON array, one\nanswer per page read, each card with only the parts this command prints and no items.\n\n  loom sources catalog --namespace eng\n  loom sources catalog --namespace eng --kind slack --lint\n\nExit 0 when the cards printed; 1 when the server refused, did not answer, or with --lint a\ncard holds a refusing finding or the findings were not returned (they are shown to\nnamespace admins only); 2 for flags that do not go together.\n",
+         "description": "Each source's catalogue card in the namespaces you read (knowledge.catalog): its name, kind\nand type, the mode it is read at, how current it is, the documents you may read and the\nfirst sentence of its description, a line when its examples found nothing or its fields\nare no longer provided, and for a namespace admin its spend over 30 days and its upstream\nbudget; then the repository document sets and each namespace's largest pushed sets.\n--lint adds, for a namespace admin, the findings on each card's texts: `refuse` keeps a\ntext from being saved or served, `advise` does not. --source and --kind keep the sources\nnamed. --json prints the operation's answers as one JSON array, one answer per page read,\neach card with only the parts this command prints and no items.\n\n  loom sources catalog --namespace eng\n  loom sources catalog --namespace eng --kind slack --lint\n\nExit 0 when the cards printed; 1 when the server refused, did not answer, or with --lint a\ncard holds a refusing finding or the findings were not returned (they are shown to\nnamespace admins only); 2 for flags that do not go together.\n",
          "epilog": null,
          "formatter_class": "argparse:RawDescriptionHelpFormatter",
          "add_help": true,
@@ -50556,7 +50556,7 @@
                "nargs": null,
                "type": null,
                "required": false,
-               "help": "An item's description, by its item key such as channel:<id>; KEY= removes it; repeatable",
+               "help": "An item's description, by its item key such as channel:<id>; KEY= removes it; repeatable. KEY is the `key` of an `items` entry in `loom sources catalog --source NAME --json`",
                "metavar": "KEY=TEXT"
               },
               {
@@ -50571,7 +50571,7 @@
                "nargs": null,
                "type": null,
                "required": false,
-               "help": "Tag an item, KEY=TAG; repeat for more tags on one item. The tags given for an item replace its stored tags; KEY= removes them.",
+               "help": "Tag an item, KEY=TAG; repeat for more tags on one item. The tags given for an item replace its stored tags; KEY= removes them. KEY is the `key` of an `items` entry in `loom sources catalog --source NAME --json`.",
                "metavar": "KEY=TAG"
               },
               {

@@ -73,7 +73,7 @@ async def turn(src: KnowledgeSource, state: dict[str, str], run: sync.Pass) -> s
     detail.update({key: asked[key] for key in ("requested_at", "full") if key in asked})
     src = dataclasses.replace(src, mirror=mirror)
     started = datetime.now(UTC)
-    async with private_sync.mirror_costs(src.org, mirror, sync.WORKER):
+    async with private_sync.mirror_costs(src.org, mirror, sync.WORKER, source_id=src.source_id):
         set_worker_identity(sync.WORKER, org=src.org, namespace=mirror)
         # A personal mirror always lists all items. Linear refreshes team ACLs even
         # for unchanged text; Notion's owner entry is fixed by its source generation.

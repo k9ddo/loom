@@ -180,7 +180,11 @@ async def test_private_spend_is_written_under_mirror_without_shared_accounting(
                     raise asyncio.CancelledError
             finally:
                 await write_private_cost_event_for(
-                    org="org", namespace=MIRROR, operation="worker.source", started=time.monotonic()
+                    org="org",
+                    namespace=MIRROR,
+                    operation="worker.source",
+                    started=time.monotonic(),
+                    source_id="s-1",
                 )
     except asyncio.CancelledError:
         assert cancelled
@@ -198,6 +202,7 @@ async def test_private_spend_is_written_under_mirror_without_shared_accounting(
             "session_id",
             "operation",
             "embedding_tokens",
+            "args",
         )
     } == {
         "org": "org",
@@ -207,6 +212,8 @@ async def test_private_spend_is_written_under_mirror_without_shared_accounting(
         "session_id": "-",
         "operation": "worker.source",
         "embedding_tokens": 17,
+        # The source the spend books to, which a platform admin's catalogue card sums.
+        "args": {"source_id": "s-1"},
     }
     assert not diagnostics.codes_only()
 

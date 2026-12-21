@@ -42627,6 +42627,16 @@ pub struct KnowledgeSourceRate {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub struct CostView {
+    pub embedding_usd: f64,
+    pub extraction_usd: f64,
+    pub includes_mirrors: bool,
+    #[serde(default = "default_cost_view_window_days")]
+    pub window_days: Integer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CatalogCard {
     #[serde(rename = "type", default = "default_catalog_card_type")]
     pub r#type: CatalogCardType,
@@ -42676,6 +42686,8 @@ pub struct CatalogCard {
     pub missing_fields: Vec<String>,
     #[serde(default = "default_catalog_card_rate")]
     pub rate: Option<KnowledgeSourceRate>,
+    #[serde(default = "default_catalog_card_cost_30d")]
+    pub cost_30d: Option<CostView>,
     #[serde(default = "default_catalog_card_continued")]
     pub continued: bool,
 }
@@ -121864,6 +121876,12 @@ fn default_knowledge_source_rate_rate_limited_24h() -> Integer {
     serde_json::from_str("0").expect("schema default")
 }
 fn default_catalog_card_rate() -> Option<KnowledgeSourceRate> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_cost_view_window_days() -> Integer {
+    serde_json::from_str("30").expect("schema default")
+}
+fn default_catalog_card_cost_30d() -> Option<CostView> {
     serde_json::from_str("null").expect("schema default")
 }
 fn default_catalog_card_continued() -> bool {

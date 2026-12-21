@@ -187,7 +187,9 @@ async def turn(
             sync.start_waits(result, detail)
         source = dataclasses.replace(source, mirror=mirror)
         result.mirror = mirror
-        async with private_sync.mirror_costs(source.org, mirror, sync.WORKER):
+        async with private_sync.mirror_costs(
+            source.org, mirror, sync.WORKER, source_id=source.source_id
+        ):
             await _publish(
                 source,
                 authority,

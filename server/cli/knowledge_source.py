@@ -970,7 +970,8 @@ def _carding(p: argparse.ArgumentParser) -> None:
         default=[],
         metavar="KEY=TEXT",
         help="An item's description, by its item key such as channel:<id>; KEY= removes it; "
-        "repeatable",
+        "repeatable. KEY is the `key` of an `items` entry in "
+        "`loom sources catalog --source NAME --json`",
     )
     p.add_argument(
         "--item-tag",
@@ -978,7 +979,8 @@ def _carding(p: argparse.ArgumentParser) -> None:
         default=[],
         metavar="KEY=TAG",
         help="Tag an item, KEY=TAG; repeat for more tags on one item. The tags given for an "
-        "item replace its stored tags; KEY= removes them.",
+        "item replace its stored tags; KEY= removes them. KEY is the `key` of an `items` "
+        "entry in `loom sources catalog --source NAME --json`.",
     )
     p.add_argument(
         "--authority",

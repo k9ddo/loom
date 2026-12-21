@@ -32,7 +32,6 @@ import { Contract } from "./sourceDetail/Contract";
 import { Coverage } from "./sourceDetail/Coverage";
 import { Jobs } from "./sourceDetail/Jobs";
 import { Overview } from "./sourceDetail/Overview";
-import { SourceArchiveFields } from "./SourceArchiveFields";
 import { SECTION_ORDER, SECTION_TITLE, sectionShown, type SourceSection } from "./sourceDetail/sections";
 import { detailView } from "./sourceDetail/view";
 
@@ -40,6 +39,7 @@ const ReadAgainDialog = lazy(() => import("./ReadAgainDialog").then((m) => ({ de
 const SourcePrivacyDialog = lazy(() =>
   import("./SourcePrivacyDialog").then((m) => ({ default: m.SourcePrivacyDialog })),
 );
+const SourceCardDialog = lazy(() => import("./SourceCardDialog").then((m) => ({ default: m.SourceCardDialog })));
 
 /** A button's key among the dialog's exclusion buttons: what it does and to which address. */
 function buttonKey(action: ExclusionAction, uri: string): string {
@@ -97,7 +97,7 @@ export function SourceDetailsDialog({
   /** The list's read of the namespace's holds, for the badge's tooltip. */
   holdFacts?: ReadonlyMap<string, LegalHold>;
   /** The server took a change of the source: its exclusion list, its channels, its
-   *  retention, its recording links or its archive. */
+   *  retention, its recording links or its card. */
   onChanged: () => void;
   /** Lists an assigned source's documents where the dialog was opened; absent where no
    *  list of them is on the page. */
@@ -110,6 +110,7 @@ export function SourceDetailsDialog({
   // details are read again.
   const [nonce, setNonce] = useState(0);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
   // Open the rule: Privacy and retention… opens at that rule's Remove…; Open the setting
   // at a Slack source's opt-out reaction.
   const [privacyAt, setPrivacyAt] = useState<{ rule: string } | { setting: "optout_reaction" } | undefined>(undefined);
@@ -277,26 +278,14 @@ export function SourceDetailsDialog({
             <DetailSection key={section} section={section}>
               {section === "overview" && (
                 <Overview
+                  org={org}
+                  namespace={namespace}
                   detail={detail}
                   view={view}
                   excludeButton={
                     exclusions && caller.admin ? (uri, title) => changeButton("exclude", uri, title) : undefined
                   }
-                  archive={
-                    caller.admin ? (
-                      <SourceArchiveFields
-                        org={org}
-                        namespace={namespace}
-                        name={name}
-                        lifecycle={detail.card?.lifecycle}
-                        siblings={siblings}
-                        onSaved={(lifecycle) => {
-                          setDetail((d) => (d ? { ...d, card: { ...d.card, lifecycle } } : d));
-                          onChanged();
-                        }}
-                      />
-                    ) : undefined
-                  }
+                  onEditCard={caller.admin ? () => setCardOpen(true) : undefined}
                   onShowDocuments={
                     onShowDocuments
                       ? () => {
@@ -370,6 +359,22 @@ export function SourceDetailsDialog({
               onChanged();
             }}
             onClose={() => setPrivacyOpen(false)}
+          />
+        </Suspense>
+      )}
+      {cardOpen && (
+        <Suspense fallback={null}>
+          <SourceCardDialog
+            org={org}
+            namespace={namespace}
+            name={name}
+            siblings={siblings}
+            layer="confirm"
+            onSaved={() => {
+              setNonce((n) => n + 1);
+              onChanged();
+            }}
+            onClose={() => setCardOpen(false)}
           />
         </Suspense>
       )}

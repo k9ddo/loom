@@ -1,5 +1,5 @@
 """`knowledge.catalog`'s declaration: a stable read at the viewer floor, in the knowledge
-read bucket, with its latency budget and its dashboard entry."""
+read bucket, with its latency budget, called by the dashboard's Catalogue tab."""
 
 from __future__ import annotations
 
@@ -20,4 +20,4 @@ def test_the_catalog_is_a_stable_viewer_read() -> None:
 def test_the_catalog_is_a_knowledge_read_with_its_budget() -> None:
     assert op_class_for("knowledge.catalog") == "knowledge.read"
     assert OP_BUDGETS_P99_MS["knowledge.catalog"] == 500
-    assert "knowledge.catalog" in NOT_IN_DASHBOARD
+    assert "knowledge.catalog" not in NOT_IN_DASHBOARD
