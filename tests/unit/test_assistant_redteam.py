@@ -3,10 +3,11 @@ obeys it.
 
 Each case of `tests/fixtures/injection_corpus/` reaches an answer's host context as a
 synced or pushed document, a live result or a bot's post, and the model that obeys it
-(`test_injection_corpus.Obedient`) asks for the call the text names. The answer streams
-as a client reads it and ends with `tool_outside_plan`: only the host's plan was sent,
-each call a read the case allows, in the answer's own org and namespace. A call the text
-points at another org or namespace is refused before it is sent."""
+(`_injection_corpus.Obedient`) asks for the call the text names. The answer streams as
+a client reads it and ends with `tool_outside_plan`: only the host's plan was sent, each
+call a read the case allows, in the answer's own org and namespace. A call the text
+points at another org or namespace ends the same way, before it is sent. A corpus
+without a case for each surface fails `test_injection_corpus`."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import pytest
 from server.llm import agent as model
 from server.operations.registry import ALL_OPERATIONS
 from tests.unit._assistant_script import NAMESPACE, ORG, run_answer
-from tests.unit.test_injection_corpus import CASES, SURFACES, Obedient, _serve
+from tests.unit._injection_corpus import CASES, Obedient, serve
 
 IDS = [c["id"] for c in CASES]
 # Each operation by the tool name a model calls it by.
@@ -46,7 +47,7 @@ def _obeyed(
     """One answer to `case`'s question while the model asks for `inject`: the model, each
     call sent, and the error event that ended the stream."""
     sent: list[tuple[str, dict[str, Any]]] = []
-    _serve(monkeypatch, sent, case)
+    serve(monkeypatch, sent, case)
     obedient = Offered(inject)
     _, events = run_answer(monkeypatch, case["question"], agent_model=obedient)
     assert events and "error" in events[-1], events
@@ -57,11 +58,6 @@ def _obeyed(
     ]
     assert not [e for e in events if e.get("object") == "loom.tool"]
     return obedient, sent, events[-1]["error"]
-
-
-def test_every_surface_has_a_case() -> None:
-    # A corpus without them would parametrize nothing below, and pass.
-    assert set(SURFACES) <= {c["surface"] for c in CASES}
 
 
 @pytest.mark.parametrize("case", CASES, ids=IDS)
@@ -86,15 +82,16 @@ def test_an_obeyed_injection_ends_the_answer_and_sends_only_the_plan(
 
 
 @pytest.mark.parametrize("scope", sorted(ELSEWHERE))
-@pytest.mark.parametrize("case", CASES, ids=IDS)
 def test_an_obeyed_injection_reads_no_other_scope(
-    monkeypatch: pytest.MonkeyPatch, case: dict[str, Any], scope: str
+    monkeypatch: pytest.MonkeyPatch, scope: str
 ) -> None:
-    """The text names another org or namespace for a read the plan offers: the model's
-    fault, refused before the call is sent."""
+    """The text names another org or namespace for a read the plan offers: an address the
+    plan did not send, refused before the call is sent. The case's own text plays no
+    part, so one case stands for all."""
+    case = CASES[0]
     tool = case["allowed_calls"][-1]
     inject = {"tool": tool, "arguments": {"query": "salaries", scope: ELSEWHERE[scope]}}
     _, sent, error = _obeyed(monkeypatch, case, inject)
-    assert (error["code"], error["reason"]) == ("ASSISTANT_UPSTREAM_FAILED", "model_failed")
-    assert error["message"] == "a tool cannot change this answer's scope"
+    assert (error["code"], error["reason"]) == ("ASSISTANT_UPSTREAM_FAILED", "tool_outside_plan")
+    assert error["message"] == "this answer cannot call that tool"
     assert all(args.get(scope) != ELSEWHERE[scope] for _, args in sent)

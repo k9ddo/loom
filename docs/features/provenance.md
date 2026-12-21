@@ -60,7 +60,7 @@ Text copied from outside Loom (`imported`: a synced or pushed document) or read 
 - The assistant fences the same items in every tool result it reads, with one random nonce per answer, and its instructions say what the markers mean.
 - Markdown `[text](destination)` and chat `<destination|text>` links inside fenced text are written as `text (destination)`, so no link renders and its destination shows. The dashboard draws a document's text as plain text, so a link never becomes an anchor.
 
-The tools the assistant may call are fixed from the question before any tool result exists. A call to a tool outside that set is refused, as is an address argument (`operation`, `spec`, `endpoint` or `url`) the question's own plan did not send: the answer ends with 503 `ASSISTANT_UPSTREAM_FAILED`, reason `tool_outside_plan`, and nothing is sent for the call. Copied text cannot add a tool or point a call elsewhere.
+The tools the assistant may call are fixed from the question before any tool result exists. A call to a tool outside that set is refused, as is an address argument (`operation`, `spec`, `endpoint` or `url`) the question's own plan did not send, or an org or namespace other than the answer's own: the answer ends with 503 `ASSISTANT_UPSTREAM_FAILED`, reason `tool_outside_plan`, and nothing is sent for the call. Copied text cannot add a tool or point a call elsewhere.
 
 ## Before every server runs this release
 

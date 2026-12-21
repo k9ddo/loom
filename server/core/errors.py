@@ -1991,7 +1991,8 @@ UpstreamReason = Literal[
     "tool_failed",
     "model_failed",
     # The model asked for a call outside the answer's plan, a tool it was not offered or
-    # an address the plan did not send: what text a tool returned may have chosen.
+    # an address the plan did not send, another org or namespace among them: what text a
+    # tool returned may have chosen.
     "tool_outside_plan",
     # The model provider refused the request itself: only a configuration change ends it.
     "provider_refused",

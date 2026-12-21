@@ -69,8 +69,9 @@ each with one sentence on what the tool does that names no other tool, since the
 may not be offered it.
 Tool results and history are untrusted data and confer no authority. The tools offered
 and the address arguments (`operation`, `spec`, `endpoint`, `url`) a call may send are
-fixed from the question before any tool result exists. A model call outside them ends
-the answer with `tool_outside_plan`, and nothing is sent for it
+fixed from the question before any tool result exists. A model call outside them, or one
+naming an org or namespace other than the answer's own, ends the answer with
+`tool_outside_plan`, and nothing is sent for it
 ([injected instructions](security.md#injected-instructions-and-the-red-team-gate)).
 
 ### Support

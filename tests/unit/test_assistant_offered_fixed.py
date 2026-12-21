@@ -114,9 +114,15 @@ def test_a_call_a_result_names_is_refused_before_dispatch(
 
 
 def test_an_address_the_plan_sent_is_accepted() -> None:
-    planned = agent.planned_addresses([("live.query", {"operation": "issues.list"})])
-    call = model.ToolCall("c", "loom_live", '{"operation": "issues.list"}')
-    assert agent._arguments(call, {"loom_live"}, set(), planned) == {"operation": "issues.list"}
-    other = model.ToolCall("d", "loom_live", '{"operation": "issues.delete"}')
-    with pytest.raises(AssistantUpstreamError, match="cannot call that tool"):
-        agent._arguments(other, {"loom_live"}, set(), planned)
+    plan = [("live.query", {"operation": "issues.list"})]
+    planned = agent.planned_addresses(plan, "acme", "acme-handbook")
+    sent = {"operation": "issues.list", "org": "acme", "namespace": "acme-handbook"}
+    call = model.ToolCall("c", "loom_live", json.dumps(sent))
+    assert agent._arguments(call, {"loom_live"}, set(), planned) == sent
+    for i, elsewhere in enumerate(
+        ({"operation": "issues.delete"}, {"org": "globex"}, {"namespace": "acme-payroll"})
+    ):
+        other = model.ToolCall(f"d{i}", "loom_live", json.dumps(sent | elsewhere))
+        with pytest.raises(AssistantUpstreamError, match="cannot call that tool") as refused:
+            agent._arguments(other, {"loom_live"}, set(), planned)
+        assert refused.value.extra["reason"] == "tool_outside_plan"

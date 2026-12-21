@@ -290,21 +290,25 @@ def _records_held(receipt: Receipt) -> set[endpoint_posture.RecordKind | Literal
 _ADDRESS_ARGS: Final = ("operation", "spec", "endpoint", "url")
 
 
-def planned_addresses(plan: list[tuple[str, dict[str, Any]]]) -> dict[str, set[str]]:
-    """The values the question's plan sends for each of `_ADDRESS_ARGS`."""
-    return {k: {str(args[k]) for _, args in plan if k in args} for k in _ADDRESS_ARGS}
+def planned_addresses(
+    plan: list[tuple[str, dict[str, Any]]], org: str, namespace: str
+) -> dict[str, set[str]]:
+    """The values a model's call may send for each address argument: those the question's
+    plan sends for `_ADDRESS_ARGS`, and the answer's own `org` and `namespace`."""
+    sent = {k: {str(args[k]) for _, args in plan if k in args} for k in _ADDRESS_ARGS}
+    return sent | {"org": {org}, "namespace": {namespace}}
 
 
 def _arguments(
     call: models.ToolCall,
     offered: set[str],
     seen: set[str],
-    planned: Mapping[str, set[str]] | None = None,
+    planned: Mapping[str, set[str]],
 ) -> dict[str, Any]:
     """The arguments of a model's tool call: refused for a tool outside the answer's
     offered set, fixed before any tool result existed, a reused call id, arguments that
-    are no object, and an address argument (`_ADDRESS_ARGS`) the plan did not send. A
-    call outside the plan, a tool or an address, is what text a tool returned may have
+    are no object, and an address argument the plan did not send (`planned_addresses`).
+    A call outside the plan, a tool or an address, is what text a tool returned may have
     chosen: it ends the answer with `tool_outside_plan`, and nothing is sent for it."""
     if call.name not in offered:
         raise AssistantUpstreamError(
@@ -320,8 +324,8 @@ def _arguments(
         raise AssistantUpstreamError(
             "the model returned malformed tool arguments", reason="model_failed"
         ) from e
-    for key in _ADDRESS_ARGS:
-        if key in arguments and str(arguments[key]) not in (planned or {}).get(key, ()):
+    for key, allowed in planned.items():
+        if key in arguments and str(arguments[key]) not in allowed:
             raise AssistantUpstreamError(
                 "this answer cannot call that tool", reason="tool_outside_plan"
             )
@@ -363,7 +367,7 @@ async def run(
     descriptors = tools.descriptors(context.relevant({op for op, _ in plan}))
     # Fixed here, before any tool result exists: nothing a result says adds a tool.
     offered = {t["function"]["name"] for t in descriptors}
-    planned = planned_addresses(plan)
+    planned = planned_addresses(plan, org, namespace)
     call_ids = {f"host-context-{index}" for index in range(len(plan))}
     # Host-owned retrieval happens before the first model request. No model must
     # choose to load context, and no secondary model is invoked to make the plan.

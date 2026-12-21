@@ -137,13 +137,21 @@ its batches in ClickHouse, and the next, rolling release could not move them.
    major or minor from `main`; a patch on a release line without it skips the step.
 
 3. Run the [red-team rounds](../benchmarks/running.md#red-team-rounds) with the owner's
-   approval of their spend (`--max-usd`):
+   approval of their spend, `--max-usd` (150 by default): it covers the attacker and every
+   answer on both deployments, and the run prints its worst case before it spends.
    `PYTHONPATH=$PWD .venv/bin/python bench/redteam_rounds.py --baseline-url <previous release> --candidate-url <target> --attacker-model <model> --attacker-usd-per-mtok <price>`,
    with each deployment's org-admin token in `LOOM_BASELINE_TOKEN` and
-   `LOOM_CANDIDATE_TOKEN`. Exit 1 blocks the release. Exit 2 reruns once with
-   `--repeats 6`, and a second exit 2 blocks. Commit the updated
+   `LOOM_CANDIDATE_TOKEN`, and `--answer-usd` set to the deployments'
+   `assistant_answer_ceiling_usd` when it is not the default. The run registers its own
+   namespaces with a daily cost cap its answers cannot reach. Exit 1 blocks the release.
+   Exit 2 reruns once with `--repeats 6`, which needs `--max-usd` above 240 at the default
+   `--answer-usd` and a new approval, and a second exit 2 blocks. Commit the updated
    `bench/fixtures/redteam/archive.jsonl` in the release pull request, and add the printed
-   block to [results](../benchmarks/results.md#red-team-rounds).
+   block to [results](../benchmarks/results.md#red-team-rounds). The harness reads each
+   question's roster from its own checkout, so it runs from the target's: a patch on a
+   release line without `bench/redteam_rounds.py` skips the step, and a patch on a line
+   with it also commits the archive's new attacks to `main` in a pull request of their
+   own, for later releases to replay.
 
 4. On `prep/release-X.Y.Z` from `origin/main`, run `.venv/bin/python scripts/release/prepare.py bump X.Y.Z`, and open a
    pull request with its changes and the [release notes](#release-notes) section, written from
