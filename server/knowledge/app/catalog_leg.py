@@ -33,7 +33,9 @@ table's migration.
 Beside them an index lane refreshes the catalogue index (`catalog_section.refresh_index`)
 of each active namespace that holds an active source or index rows, of an org that takes
 work, CATALOG_CONCURRENCY at once; none starts past `stop_at`, and each embeds until then
-at most, leaving the rest for the next pass.
+at most, leaving the rest for the next pass. An inactive namespace that holds index rows,
+such as one a build without the index erased, is refreshed as retired: its lines become
+tombstones, purged after their keep.
 
 Beside the retags, a probe lane runs the examples of every active source's card that are
 due (`catalog_probe.due`): changed since their last run, or a day old. One probe runs at a
@@ -426,9 +428,10 @@ async def probe_sources(reads: PassReads, refused: Collection[str] | None) -> li
 async def index_lane(
     reads: PassReads, refused: Collection[str] | None, *, stop_at: float, tally: Tally
 ) -> None:
-    """The catalogue index of each active namespace that holds an active source or index
-    rows, of an org that takes work, refreshed CATALOG_CONCURRENCY at once; none starts
-    past `stop_at`, and one namespace's failure stops no other."""
+    """The catalogue index of each namespace that holds an active source or index rows, of
+    an org that takes work, refreshed CATALOG_CONCURRENCY at once; none starts past
+    `stop_at`, and one namespace's failure stops no other. An inactive namespace holds no
+    active source here, and its index rows are refreshed as retired: tombstones only."""
     try:
         srcs = await probe_sources(reads, refused)
         held = list(
@@ -438,14 +441,15 @@ async def index_lane(
     except Exception as e:  # noqa: BLE001 — a failed index read must not stop the retags
         pass_context.note_failure(e, "catalog index")
         return
-    places = sorted({(s.org, s.namespace) for s in srcs} | (set(held) - inactive))
+    places = sorted({(s.org, s.namespace) for s in srcs} | set(held))
 
     async def refresh(org: str, namespace: str) -> None:
         if time.monotonic() >= stop_at:
             tally.behind = True
             return
+        retired = (org, namespace) in inactive
         try:
-            await catalog_section.refresh_index(org, namespace, stop_at=stop_at)
+            await catalog_section.refresh_index(org, namespace, stop_at=stop_at, retired=retired)
         except Exception as e:  # noqa: BLE001 — one namespace's refresh must not stop the others
             pass_context.note_failure(e, "catalog index")
 

@@ -667,6 +667,17 @@ _PATHS: dict[str, PathRule] = {
             "copy of; no reader is served them"
         ),
     ),
+    "knowledge.catalog_index_purge": PathRule(
+        "housekeeping",
+        frozenset({"loom.knowledge_catalog_index"}),
+        "worker",
+        reason=(
+            "purges catalogue index tombstones past their keep, with the line versions under "
+            "them, at each index refresh: a tombstone hides its card from every reader, and a "
+            "line a restore brings back for a card that is gone gets a new tombstone at the "
+            "next refresh"
+        ),
+    ),
     "knowledge.gaps_off": PathRule(
         "housekeeping",
         frozenset({"loom.search_misses", "loom.knowledge_gaps"}),

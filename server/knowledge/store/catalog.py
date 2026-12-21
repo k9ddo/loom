@@ -1084,7 +1084,7 @@ async def search_exact(
     )
 
 
-async def purge_tombstones(
+async def purge_index_tombstones(
     org: str,
     namespace: str,
     keys: Sequence[tuple[str, str]],
@@ -1093,7 +1093,8 @@ async def purge_tombstones(
     ch: _CHClient | None = None,
 ) -> None:
     """Every version of the tombstoned `keys` written before `cutoff`. A line written
-    for one of them since is at or after the cutoff and stays."""
+    for one of them since is at or after the cutoff and stays. The caller runs it under
+    the `knowledge.catalog_index_purge` path (`governance_journal.not_journalled`)."""
     if keys:
         await (ch or _default_client()).execute(
             f"DELETE FROM {TABLE_INDEX} WHERE org = {{org:String}} AND namespace = {{ns:String}}"

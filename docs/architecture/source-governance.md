@@ -596,7 +596,10 @@ Beside the retags and the probes, an index lane refreshes the
 [catalogue index](../features/knowledge.md#catalogue-hits)
 (`catalog_section.refresh_index`) of each active namespace that holds an active source or
 rows of `loom.knowledge_catalog_index`, of an org that takes work, so the lines of a
-namespace whose last source was removed become tombstones too. Four namespaces refresh at
+namespace whose last source was removed become tombstones too. An inactive namespace that
+holds rows, such as one erased by a build that predates the index, is refreshed as retired:
+each of its lines becomes a tombstone, with no card read and nothing embedded, and the
+tombstones are purged 30 days later. Four namespaces refresh at
 once, each under its index lease, in no retag slot. A refresh embeds the lines whose text,
 model or emitted width changed, inside the pass, in batches of 64; it starts no batch once
 20 seconds have passed since it began or past 95% of the pass's deadline, so a batch

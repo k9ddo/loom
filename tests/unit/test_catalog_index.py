@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from server.core import leases
+from server.core import governance_journal, leases
 from server.core.datetimes import utc_now
 from server.embedding import embedder as embedder_mod
 from server.knowledge.app import catalog, catalog_section
@@ -62,6 +62,7 @@ class _IndexCH(RecordingCH):
         self.stored += [dict(r) for r in rows]
 
     async def execute(self, sql: str, params: dict[str, Any] | None = None, **kw: Any) -> None:
+        governance_journal.observe_statement(sql)  # as the client reports it
         await super().execute(sql, params, **kw)
         if sql.startswith(f"DELETE FROM {TABLE}") and params is not None:
             keys = {tuple(k) for k in params["keys"]}
@@ -296,9 +297,13 @@ def _tombstone(key: str, days: float) -> dict[str, Any]:
     return dict(row) | {"written_at": utc_now() - timedelta(days=days)}
 
 
-async def test_an_old_tombstone_is_purged_by_its_key_and_the_cutoff(world: _World) -> None:
+async def test_an_old_tombstone_is_purged_by_its_key_and_the_cutoff(
+    world: _World, strict_guard: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Fails when a tombstone past TOMBSTONE_KEEP_DAYS stays, a younger one goes, a key
-    listed again is named, or the statement holds a value that is not a parameter."""
+    listed again is named, the statement holds a value that is not a parameter, or the
+    purge runs outside its removal path, which the governance guard counts as a bypass."""
+    monkeypatch.setattr(governance_journal, "_census", frozenset({TABLE}))
     world.ch.stored = [_tombstone("old", 31), _tombstone("young", 29), _tombstone("chat", 31)]
     await _refresh()
     [purge] = world.ch.statements("DELETE FROM")
@@ -321,3 +326,28 @@ async def test_the_lines_read_and_written_are_the_namespaces_own(world: _World) 
     [read] = world.ch.statements("length(embedding) AS dim")
     assert "FINAL" in read.sql and read.params["org"] == ORG and read.params["ns"] == NS
     assert {(r["org"], r["namespace"]) for r in world.ch.rows()} == {(ORG, NS)}
+
+
+async def test_a_retired_namespace_gets_only_tombstones_and_its_old_ones_are_purged(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when the refresh of an inactive namespace reads its cards, calls the embedder,
+    leaves one of its lines live, or keeps a tombstone past TOMBSTONE_KEEP_DAYS: the lines
+    a build without the index left after erasing it would stay for good."""
+    await _refresh()
+    world.ch.stored.append(_tombstone("old", 31))
+    world.ch.calls.clear()
+    world.embedder.calls.clear()
+    world.embedder.probes, world.reads = 0, 0
+    monkeypatch.setattr(embedder_mod, "_probed_dim", None)  # a process that has not probed
+    assert await catalog_section.refresh_index(ORG, NS, retired=True)
+    assert world.reads == 0 and world.embedder.calls == [] and world.embedder.probes == 0
+    assert sorted((r["card_key"], r["removed"]) for r in world.ch.rows()) == [
+        ("chat", True),
+        ("handbook", True),
+    ]
+    [purge] = world.ch.statements("DELETE FROM")
+    assert purge.params["keys"] == [("source", "old")]
+    world.ch.calls.clear()
+    assert await catalog_section.refresh_index(ORG, NS, retired=True)
+    assert world.ch.rows() == []  # each tombstone is written once

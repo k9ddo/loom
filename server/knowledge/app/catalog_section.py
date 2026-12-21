@@ -11,9 +11,10 @@ with the same text, model and width is not embedded again, a text another card o
 namespace already embedded reuses that vector, and a card no longer listed gets a
 tombstone, purged TOMBSTONE_KEEP_DAYS later. It runs under the namespace's
 index lease, after a card's text changes and a source is added or removed, and once per
-namespace in each governance pass; one that fails or runs out of time keeps the lines it
-has, and the next goes on. Nothing is written until every live replica runs the index
-table's migration, so every build that erases a namespace deletes its lines.
+namespace in each governance pass, which turns every line of an inactive namespace into a
+tombstone; one that fails or runs out of time keeps the lines it has, and the next goes
+on. Nothing is written until every live replica runs the index table's migration, so
+every build that erases a namespace deletes its lines.
 
 The section admits a line whose card the query names exactly (its name or key is the
 query or one of its words) or whose cosine similarity to the query reaches
@@ -40,7 +41,7 @@ from datetime import timedelta
 from typing import Any
 
 from server.auth import machines
-from server.core import leases
+from server.core import governance_journal, leases
 from server.core.background import detached_task, register_deferred_task
 from server.core.ch import query_tag
 from server.core.datetimes import utc_now
@@ -328,19 +329,24 @@ async def index_leases(
         yield
 
 
-async def refresh_index(org: str, namespace: str, *, stop_at: float | None = None) -> bool:
+async def refresh_index(
+    org: str, namespace: str, *, stop_at: float | None = None, retired: bool = False
+) -> bool:
     """The namespace's index brought to its cards under its index lease, embedding until
-    REFRESH_BOUND_S from now or `stop_at` (monotonic), whichever is first. False, with
-    nothing read, until every live replica runs the index table's migration, and while
-    another refresh holds the lease. A read, an embed or a write that fails raises,
-    keeping the lines written so far."""
+    REFRESH_BOUND_S from now or `stop_at` (monotonic), whichever is first. A `retired`
+    namespace, one whose directory row is inactive, has no card: each of its lines becomes
+    a tombstone, with no card read and nothing embedded. False, with nothing read, until
+    every live replica runs the index table's migration, and while another refresh holds
+    the lease. A read, an embed or a write that fails raises, keeping the lines written so
+    far."""
     with query_tag(ROUTE), customer.for_org(org, namespace=namespace):
         if not await machines.fleet_at_cached(catalog_store.INDEX_MIGRATION):
             return False
         bound = time.monotonic() + REFRESH_BOUND_S
         try:
             async with leases.cluster_lease(index_lease(org, namespace), ttl_s=INDEX_LEASE_TTL_S):
-                await _refresh(org, namespace, bound if stop_at is None else min(bound, stop_at))
+                stop = bound if stop_at is None else min(bound, stop_at)
+                await _refresh(org, namespace, stop, retired=retired)
         except leases.LeaseBusy:
             return False
     return True
@@ -359,16 +365,12 @@ def _stored(entry: IndexEntry | None, line: catalog.IndexLine, model: str, dim: 
     )
 
 
-async def _refresh(org: str, namespace: str, stop_at: float) -> None:
+async def _refresh(org: str, namespace: str, stop_at: float, *, retired: bool) -> None:
     """Tombstones first, then the purge of old ones, then each changed line: those whose
     text has a stored vector, then the rest, one embed call and one write per
     INDEX_EMBED_BATCH texts, none started past `stop_at`."""
-    lines = (await catalog.index_lines(org, namespace))[:INDEX_LINES_MAX]
+    lines = [] if retired else (await catalog.index_lines(org, namespace))[:INDEX_LINES_MAX]
     want = {(line.card_type, line.card_key): line for line in lines}
-    embedder = get_embedder()
-    # The width the model emits, probed once in a process that did not at boot: the
-    # configured one may be stale, and a line stored at another width is embedded again.
-    model, dim = embedder.model_name, await emitted_embedding_dim()
     have = await catalog_store.read_index(org, namespace)
     gone = [k for k, entry in have.items() if k not in want and not entry.removed]
     await catalog_store.write_index(
@@ -379,7 +381,16 @@ async def _refresh(org: str, namespace: str, stop_at: float) -> None:
     )
     cutoff = utc_now() - timedelta(days=TOMBSTONE_KEEP_DAYS)
     old = [k for k, e in have.items() if e.removed and k not in want and e.written_at < cutoff]
-    await catalog_store.purge_tombstones(org, namespace, old[:PURGE_KEYS_MAX], cutoff=cutoff)
+    with governance_journal.not_journalled("knowledge.catalog_index_purge"):
+        await catalog_store.purge_index_tombstones(
+            org, namespace, old[:PURGE_KEYS_MAX], cutoff=cutoff
+        )
+    if not want:
+        return
+    embedder = get_embedder()
+    # The width the model emits, probed once in a process that did not at boot: the
+    # configured one may be stale, and a line stored at another width is embedded again.
+    model, dim = embedder.model_name, await emitted_embedding_dim()
     by_text: dict[str, list[catalog.IndexLine]] = defaultdict(list)
     for key, line in want.items():
         if not _stored(have.get(key), line, model, dim):

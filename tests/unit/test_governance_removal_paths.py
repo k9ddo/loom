@@ -88,6 +88,7 @@ DELETE_SITES: dict[str, str] = {
     "server.knowledge.store.blobs:free_bytes": "knowledge.document_purge",
     "server.knowledge.store.blobs:unwrite": "knowledge.reingest",
     "server.knowledge.store.catalog:delete_namespaces": "erasure.request",
+    "server.knowledge.store.catalog:purge_index_tombstones": "knowledge.catalog_index_purge",
     "server.knowledge.store.chunk_terms:delete_version_ids": "knowledge.retired_purge",
     "server.knowledge.store.chunks:delete_versions": "erasure.fence",
     "server.knowledge.store.connected_accounts:erase": "connected_account.remove",

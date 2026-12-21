@@ -12934,11 +12934,14 @@ in ClickHouse as before.
      earlier build stored there (`knowledge.list` with `uri_prefix` `catalog://` finds
      them, and `knowledge.delete` removes them). A rollback leaves
      the table, which N-1 neither reads nor erases: a namespace N-1 erases keeps its
-     lines until N serves again, when N's first governance pass turns each line whose
-     card is gone into a tombstone.
-     `tests/unit/test_catalog_index.py` checks the gate, and the mixed-version gate
-     checks that N-1 answers `search.query` without a `catalog` section and a
-     `catalog://` address as `found: false` (`catalog_section_across`).
+     lines, which no reader is shown since their cards are gone, until every live
+     process runs migration 318 again. N's governance pass then also visits each
+     inactive namespace that holds index rows, turns each of its lines into a tombstone
+     with nothing embedded, and purges the tombstones 30 days later.
+     `tests/unit/test_catalog_index.py` checks the gate and the tombstones of an
+     inactive namespace, `tests/unit/test_catalog_leg.py` that the pass visits it, and
+     the mixed-version gate checks that N-1 answers `search.query` without a `catalog`
+     section and a `catalog://` address as `found: false` (`catalog_section_across`).
 
 592. **A page of the hits a reply budget cut** (no migration; `search_pages.store_page`).
      A `search.query` or `knowledge.search` reply that N cuts to its budget parks the

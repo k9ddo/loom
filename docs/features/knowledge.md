@@ -2281,7 +2281,9 @@ so a sync leaves it as it is.
   only when its text, the embedding model or the width the model emits changed, and a
   refresh that fails keeps the lines it had. A removed card's line is hidden at once and
   deleted 30 days later. Nothing is indexed until every replica runs the release that adds
-  the index, and a namespace erasure deletes the namespace's lines.
+  the index, and a namespace erasure deletes the namespace's lines; the lines a deleted
+  namespace still holds, as after an erasure by an earlier release, go as a removed
+  card's do at the governance worker's next pass.
 - No tool listing reads the catalogue: adding a source changes no `tools/list` answer,
   and no source's name reaches a tool description.
 - During a rolling upgrade a replica of the previous release answers no `catalog`
