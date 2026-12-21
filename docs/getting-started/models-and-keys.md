@@ -516,12 +516,13 @@ LOOM_LLM_PROVIDER=none
 The embedder stays as configured, and the rerankers that are not an LLM, a namespace's
 `classify_endpoint`, Ask AI on `LOOM_ASSISTANT_PROVIDER` and audio and video
 transcription still run. Transcription sends the media to the transcriber that
-`LOOM_DOCUMENT_EXTRACTORS_JSON` routes `audio` or `video` to. Loom's extractor service
-recognizes speech itself; a transcriber whose backend is `openai_compatible` sends the
-media on to a remote speech model, and the server calls it only while
-`LOOM_KNOWLEDGE_STT_PRICE_PER_MINUTE_USD` is set. `LOOM_KNOWLEDGE_TRANSCRIBE_ENABLED=false`
-turns transcription off
-([transcription jobs](../architecture/document-extraction.md#transcription-jobs)). With the
+`LOOM_DOCUMENT_EXTRACTORS_JSON` routes its format or media type to. Loom's extractor
+service recognizes speech itself; a transcriber whose backend is `openai_compatible` sends
+the media on to a remote speech model, and the server sends it media only while
+`LOOM_KNOWLEDGE_STT_PRICE_PER_MINUTE_USD` is set (unset, its jobs fail `stt_unpriced`).
+With no route for an audio or video format or media type (the keys `audio` and `video`, or
+one such as `audio/mpeg`), or with `LOOM_KNOWLEDGE_TRANSCRIBE_ENABLED=false`, no media is
+sent ([transcription jobs](../architecture/document-extraction.md#transcription-jobs)). With the
 bundled local embedder, none of those set and no remote transcriber, the server calls no
 provider; on a deployment that already stores vectors, switching to it changes the vector
 space and needs a rebuild ([embedder changes](#environment-changes-on-one-server)).

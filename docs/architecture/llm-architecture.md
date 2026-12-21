@@ -892,12 +892,14 @@ endpoint, and `builtin:local`, a cross-encoder in the server process) and a name
 `classify_endpoint` still run. Each but a local embedder and `builtin:local` sends its
 text to the service it names. Audio and video transcription runs too
 (`knowledge_transcribe` needs no LLM): the server sends the media to the transcriber that
-`LOOM_DOCUMENT_EXTRACTORS_JSON` routes `audio` or `video` to. Loom's extractor service
-with `LOOM_EXTRACTOR_STT=on` recognizes speech itself (backend `local`); a transcriber
-whose backend is `openai_compatible` sends the media to a remote speech model, and the
-server calls it only while `LOOM_KNOWLEDGE_STT_PRICE_PER_MINUTE_USD` is set. With no
-route for `audio` or `video`, or with `LOOM_KNOWLEDGE_TRANSCRIBE_ENABLED=false`, no media
-is sent ([transcription jobs](document-extraction.md#transcription-jobs)).
+`LOOM_DOCUMENT_EXTRACTORS_JSON` routes its format or media type to. Loom's extractor
+service with `LOOM_EXTRACTOR_STT=on` recognizes speech itself (backend `local`); a
+transcriber whose backend is `openai_compatible` sends the media on to a remote speech
+model, and the server sends it media only while `LOOM_KNOWLEDGE_STT_PRICE_PER_MINUTE_USD`
+is set (unset, its jobs fail `stt_unpriced`). With no route for an audio or video format
+or media type (the keys `audio` and `video`, or one such as `audio/mpeg`), or with
+`LOOM_KNOWLEDGE_TRANSCRIBE_ENABLED=false`, no media is sent
+([transcription jobs](document-extraction.md#transcription-jobs)).
 
 The three client factories (`get_llm_client`, `get_llm_client_for_model`,
 `get_llm_client_without_fallback`) raise `LLMDisabledError`, 409 `LLM_DISABLED` (category
