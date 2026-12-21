@@ -791,17 +791,18 @@ class Rebuild:
         forward run stops its swap for one it did not see from then on) or a later ALTER of
         it, on the replicas' clocks. One still running on the new layout leaves its rows
         readable until it is done. Once `exchanged`, a copy back may have written rows back
-        after a delete on the old table, so that delete runs there again too. With
-        `patches`, the old table's patch parts at the exchange, a new one is a lightweight
-        update since, which `system.mutations` does not list. A listing that may be cut
-        refuses. Past `--history-checked`, one that may have dropped a mutation created since
-        the time the check by hand covers to still refuses (`dropped_since`), and one cut
-        before then cannot show that its table lacks a delete the other took, whose match it
-        may have dropped however old: the check by hand covers one from before the time it
-        covers to (`since_checked`), and one since is named to run only where the query log
-        shows the table lacks it (`_TAKEN`), after which the check covers until the listings
-        were read, the time the next step names. The drop after a rollback runs it too, as one
-        that copies nothing back (`rolled_back_change`): its next step names the drop again."""
+        after a delete on the old table, so that delete runs there again too. With `patches`,
+        the old table's patch parts at this run's exchange or at a `--since` resume's start,
+        a new one is a lightweight update since, which `system.mutations` does not list.
+        A listing that may be cut refuses. Past `--history-checked`, one that may have
+        dropped a mutation created since the time the check by hand covers to still refuses
+        (`dropped_since`), and one cut before then cannot show that its table lacks a delete
+        the other took, whose match it may have dropped however old: the check by hand covers
+        one from before the time it covers to (`since_checked`), and one since is named to run
+        only where the query log shows the table lacks it (`_TAKEN`), after which the check
+        covers until the listings were read, the time the next step names. The drop after a
+        rollback runs it too, as one that copies nothing back (`rolled_back_change`): its next
+        step names the drop again."""
         row = self.table_row(new)
         assert row is not None  # the caller found it
         bound = row[2]
@@ -1564,8 +1565,9 @@ class Rebuild:
             log("plan only: pass --yes to roll back")
             return UNCONFIRMED
         self.rollback_started, self.rollback_since = True, since
-        # The old layout's patch parts, which stay with it over the exchange: a new one after
-        # it is a lightweight update the live table took and the copy did not.
+        # The old layout's patch parts, which stay with it over the exchange: a new one since
+        # this read is a lightweight update the live table took and the copy did not. A
+        # `--since` resume reads them at its start, so it misses one from before it.
         patches = self.patch_parts(old_name)
         if not exchanged:
             tr.flush_before_exchange(self.ch, self.t)
