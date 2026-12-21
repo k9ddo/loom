@@ -81,7 +81,7 @@ _CHAT_WIRE: Final = (
     "server.llm.traits:note_hidden",
 )
 # The constants those and `achat` read: the cap's field, the fields a model may refuse,
-# the effort order, the starved floor, the refusal rounds, and the models sent no
+# the effort order, the starved floor, the re-send budget, and the models sent no
 # temperature.
 _CHAT_WIRE_CONSTANTS: Final = (
     "server.llm.chat_completions:CAP_FIELD",

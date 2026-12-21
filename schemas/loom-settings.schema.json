@@ -4974,7 +4974,7 @@
           "default": 16384,
           "minimum": 0,
           "type": "integer",
-          "description": "Most output tokens a call adds over the caller's cap for a model's hidden reasoning, a re-send of a reply cut before any text included. The reserve per model is twice the most reasoning a reply reported, or 2048 once a reply was cut in reasoning it reported no count for (or a 400 said the cap ran out), whichever is more; capped here. Vertex AI learns only from a reported count."
+          "description": "Most output tokens a call adds over the caller's cap for a model's hidden reasoning, a re-send of a reply cut before any text included. The reserve per model is twice the most reasoning a reply reported, or 2048 once a reply was cut in reasoning it showed but reported no count for (or a 400 said the cap ran out), whichever is more; capped here. Vertex AI learns only from a reported count."
         },
         "llm_max_tokens_overrides": {
           "default": "",
