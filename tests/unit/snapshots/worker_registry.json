@@ -761,6 +761,7 @@
    "max_pass_live": null,
    "max_pass_seconds": 120.0,
    "name": "ontology_code_refs",
+   "needs_llm": false,
    "owned_tables": [],
    "pass_callable": {
     "id": "server.identity.workers.ontology_refs:run_pass"
@@ -779,6 +780,7 @@
    "max_pass_live": null,
    "max_pass_seconds": 300.0,
    "name": "ontology_code_refs_reconcile",
+   "needs_llm": false,
    "owned_tables": [],
    "pass_callable": {
     "id": "server.identity.workers.ontology_refs:run_reconcile_pass"
@@ -2283,6 +2285,7 @@
    "max_pass_live": null,
    "max_pass_seconds": 120.0,
    "name": "ontology_code_refs",
+   "needs_llm": false,
    "owned_tables": [],
    "pass_callable": {
     "id": "server.identity.workers.ontology_refs:run_pass"
@@ -2301,6 +2304,7 @@
    "max_pass_live": null,
    "max_pass_seconds": 300.0,
    "name": "ontology_code_refs_reconcile",
+   "needs_llm": false,
    "owned_tables": [],
    "pass_callable": {
     "id": "server.identity.workers.ontology_refs:run_reconcile_pass"
@@ -3957,6 +3961,7 @@
    "max_pass_live": null,
    "max_pass_seconds": 120.0,
    "name": "ontology_code_refs",
+   "needs_llm": false,
    "owned_tables": [],
    "pass_callable": {
     "id": "server.identity.workers.ontology_refs:run_pass"
@@ -3975,6 +3980,7 @@
    "max_pass_live": null,
    "max_pass_seconds": 300.0,
    "name": "ontology_code_refs_reconcile",
+   "needs_llm": false,
    "owned_tables": [],
    "pass_callable": {
     "id": "server.identity.workers.ontology_refs:run_reconcile_pass"
@@ -5536,6 +5542,7 @@
    "max_pass_live": null,
    "max_pass_seconds": 120.0,
    "name": "ontology_code_refs",
+   "needs_llm": false,
    "owned_tables": [],
    "pass_callable": {
     "id": "server.identity.workers.ontology_refs:run_pass"
@@ -5554,6 +5561,7 @@
    "max_pass_live": null,
    "max_pass_seconds": 300.0,
    "name": "ontology_code_refs_reconcile",
+   "needs_llm": false,
    "owned_tables": [],
    "pass_callable": {
     "id": "server.identity.workers.ontology_refs:run_reconcile_pass"
