@@ -769,7 +769,7 @@ function ErasureDetails({
 }
 
 /** A store's note in words: why it is counted as it is. */
-export function reachNote(copy: CopyReached): string {
+function reachNote(copy: CopyReached): string {
   const note = copy.note ?? "";
   if (note.startsWith("noncurrent_days:")) {
     const days = Number(note.slice("noncurrent_days:".length));

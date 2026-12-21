@@ -27,7 +27,8 @@ from typing import Any
 from server.core import authority_copy, ch_params, object_store, pg
 from server.core.ch import class_timeout_s, decision_reads, sequential_reads, statement_timeout
 from server.core.repo_base import _CHClient, _default_client, query_all_sliced
-from server.erasure.domain.receipts import BucketReach
+from server.erasure.domain.held_scope import HeldScope
+from server.erasure.domain.receipts import NONCURRENT_RESIDUE, BucketReach
 from server.erasure.domain.scopes import SESSION_TABLES, parse_session_scope
 from server.erasure.store import steps_held
 from server.erasure.store.mutations import (
@@ -2164,26 +2165,46 @@ async def evidence_census(
     return out, errors
 
 
-async def bucket_residue(org: str, scope_value: str | Sequence[str]) -> dict[str, int]:
+async def bucket_census(
+    org: str, scope_value: str | Sequence[str]
+) -> tuple[dict[str, int], BucketReach | None]:
+    """A namespace verify step's counts of the document bucket: `bucket_residue` and,
+    with a bucket configured, `NONCURRENT_RESIDUE`, both over one reading of the scope's
+    legal holds; and what the bucket does with an erased original, None with no bucket."""
+    if not settings.document_s3_bucket:
+        return await bucket_residue(org, scope_value), None
+    held = await steps_held.held_scope(org, "namespace", scope_value)
+    out = await bucket_residue(org, scope_value, held=held)
+    out[NONCURRENT_RESIDUE], reach = await noncurrent_residue(org, scope_value, held=held)
+    return out, reach
+
+
+async def bucket_residue(
+    org: str, scope_value: str | Sequence[str], *, held: HeldScope | None = None
+) -> dict[str, int]:
     """The erased namespaces' objects left in the document bucket: their originals
     (`object_residue`) and, under the Postgres authority, their compiler-tier upload
     parts (`part_residue`)."""
-    out = {OBJECT_RESIDUE: await object_residue(org, scope_value)}
+    out = {OBJECT_RESIDUE: await object_residue(org, scope_value, held=held)}
     if pg.enabled():
         out[PART_RESIDUE] = await part_residue(org, scope_value)
     return out
 
 
-async def object_residue(org: str, scope_value: str | Sequence[str]) -> int:
+async def object_residue(
+    org: str, scope_value: str | Sequence[str], *, held: HeldScope | None = None
+) -> int:
     """Objects left under the erased namespaces' prefixes: after the step, any
     is residue. Each prefix counts up to one listing page of the scope's own keys
     (`_owned_on_first_page`), so a census that runs before the step reports "at
     least" that many rather than listing the whole namespace. With no bucket
-    configured there are none to count (a row naming one fails the step itself)."""
+    configured there are none to count (a row naming one fails the step itself).
+    `held`: the scope's legal holds, when the caller read them."""
     bucket = settings.document_s3_bucket
     if not bucket:
         return 0
-    held = await steps_held.held_scope(org, "namespace", scope_value)
+    if held is None:
+        held = await steps_held.held_scope(org, "namespace", scope_value)
     left = 0
     for n in namespaces_of(scope_value):
         prefix = object_store.namespace_prefix(org, n)
@@ -2194,33 +2215,31 @@ async def object_residue(org: str, scope_value: str | Sequence[str]) -> int:
 
 
 async def noncurrent_residue(
-    org: str, scope_value: str | Sequence[str]
-) -> tuple[int, BucketReach | None]:
+    org: str, scope_value: str | Sequence[str], *, held: HeldScope
+) -> tuple[int, BucketReach]:
     """The erased namespaces' originals a versioned document bucket keeps as noncurrent
-    versions that no lifecycle rule expires (`noncurrent_left` over their prefixes, a key
-    a legal hold keeps left out), and what the bucket does with them; (0, None) with no
-    bucket. In a bucket that is not versioned, or under a rule covering the prefix, none
-    is residue: the rule removes them by the receipt's bound. A refused versioning or
-    lifecycle read raises ObjectStoreError: the census fails, and so does the saga."""
+    versions that no lifecycle rule expires (`noncurrent_left` under each prefix, a key a
+    legal hold in `held` keeps left out), and what the bucket does with them. In a bucket
+    that is not versioned, or under a rule covering the prefix, none is residue: the rule
+    removes them by the receipt's bound. A refused versioning or lifecycle read raises
+    ObjectStoreError: the census fails, and so does the saga. The caller checks that a
+    bucket is configured."""
     bucket = settings.document_s3_bucket
-    if not bucket:
-        return 0, None
     rules = await object_store.bucket_rules_async(bucket, object_store.root_prefix())
     if rules.error:
         raise object_store.ObjectStoreError(
             f"object store read lifecycle failed ({rules.error})", operation="read lifecycle"
         )
+    reach = BucketReach(rules.versioned, rules.days, True)
     if not rules.versioned or rules.days is not None:
-        return 0, BucketReach(rules.versioned, rules.days, True, 0)
-    names = set(namespaces_of(scope_value))
-    held = await steps_held.held_scope(org, "namespace", scope_value)
-
-    def owned(key: str) -> bool:
-        return object_store.in_namespaces(key, org, names) and not _kept_key(key, held.keeps_object)
-
-    prefixes = [object_store.namespace_prefix(org, n) for n in sorted(names)]
-    left = await object_store.noncurrent_left(bucket, prefixes, owned)
-    return left, BucketReach(True, None, True, left)
+        return 0, reach
+    left = 0
+    for n in namespaces_of(scope_value):
+        prefix = object_store.namespace_prefix(org, n)
+        left += await object_store.noncurrent_left(
+            bucket, prefix, _originals_of(org, n, kept=held.keeps_object)
+        )
+    return left, reach
 
 
 async def part_residue(org: str, scope_value: str | Sequence[str]) -> int:

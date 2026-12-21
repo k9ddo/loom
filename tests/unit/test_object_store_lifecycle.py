@@ -11,7 +11,7 @@ import pytest
 
 from server.core import object_store
 from server.core.object_store import BucketRules, ObjectStoreError
-from tests.unit.s3_fake import BUCKET, FakeS3
+from tests.unit.s3_fake import BUCKET, FakeS3, client_error
 
 PREFIX = "loom/originals/acme/"
 
@@ -56,7 +56,16 @@ async def test_no_lifecycle_is_no_rule_and_a_refused_read_names_its_permission(s
     assert (rules.versioned, rules.refused) == (False, "s3:GetBucketVersioning")
 
 
-async def test_the_noncurrent_versions_of_owned_keys_are_counted_under_each_prefix(
+@pytest.mark.parametrize("code", ["NotImplemented", "MethodNotAllowed"])
+async def test_a_store_without_versioning_reads_as_not_versioned(s3: FakeS3, code: str) -> None:
+    s3.versioning = client_error(code)
+    assert await object_store.bucket_rules_async(BUCKET, PREFIX) == BucketRules(False, None)
+    # Versioned, without lifecycle rules: none expires a noncurrent version.
+    s3.versioning, s3.lifecycle[BUCKET] = "Enabled", client_error(code)
+    assert await object_store.bucket_rules_async(BUCKET, PREFIX) == BucketRules(True, None)
+
+
+async def test_the_noncurrent_versions_of_owned_keys_are_counted_under_the_prefix(
     s3: FakeS3,
 ) -> None:
     s3.versioning = "Enabled"
@@ -67,21 +76,41 @@ async def test_the_noncurrent_versions_of_owned_keys_are_counted_under_each_pref
         Bucket=BUCKET, Delete={"Objects": [{"Key": PREFIX + "a"}, {"Key": PREFIX + "held"}]}
     )
     s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": "loom/originals/other/c"}]})
+    s3.PAGE = 1000  # one page
 
-    left = await object_store.noncurrent_left(
-        BUCKET, [PREFIX, "loom/originals/acme-two/"], lambda key: not key.endswith("held")
-    )
+    left = await object_store.noncurrent_left(BUCKET, PREFIX, lambda key: not key.endswith("held"))
 
     # a's deleted original and b's overwritten one; the held key, the other namespace's
     # key, the current object and the delete markers are not counted.
     assert left == 2
-    assert s3.version_listings == [
-        {"Bucket": BUCKET, "Prefix": PREFIX, "MaxKeys": 1000},
-        {"Bucket": BUCKET, "Prefix": "loom/originals/acme-two/", "MaxKeys": 1000},
+    assert s3.version_listings == [{"Bucket": BUCKET, "Prefix": PREFIX, "MaxKeys": 1000}]
+
+
+async def test_the_listing_reads_past_pages_of_keys_it_does_not_own_and_stops_at_one_it_does(
+    s3: FakeS3,
+) -> None:
+    s3.versioning = "Enabled"
+    for key in ("a1", "a2", "b", "c"):
+        _put(s3, PREFIX + key)
+        _put(s3, PREFIX + key)  # each with one noncurrent version
+    owned = {PREFIX + "b", PREFIX + "c"}
+
+    left = await object_store.noncurrent_left(BUCKET, PREFIX, owned.__contains__)
+
+    # Two versions a page: a1's two, a2's two, then b's, where it stops (c is not read).
+    assert left == 1
+    assert [
+        (c.get("KeyMarker", ""), c.get("VersionIdMarker", "")) for c in s3.version_listings
+    ] == [
+        ("", ""),
+        (PREFIX + "a1", "v0"),
+        (PREFIX + "a2", "v0"),
     ]
+    # Nothing owned: the listing ends with none found.
+    assert await object_store.noncurrent_left(BUCKET, PREFIX, lambda key: False) == 0
 
 
 async def test_a_refused_version_listing_fails_closed(s3: FakeS3) -> None:
     s3.refuse = {"list_object_versions"}
     with pytest.raises(ObjectStoreError, match=r"list versions failed \(AccessDenied\)"):
-        await object_store.noncurrent_left(BUCKET, [PREFIX], lambda key: True)
+        await object_store.noncurrent_left(BUCKET, PREFIX, lambda key: True)

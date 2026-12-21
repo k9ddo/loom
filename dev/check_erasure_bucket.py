@@ -10,14 +10,20 @@ It reads the receipt through `erasure.status`, and lists every object version un
 namespace prefix of the scope in the document bucket (the server's `LOOM_DOCUMENT_S3_*`
 settings and the standard AWS credential chain), and in the replica bucket when one is
 given. A version written after the erasure completed is not counted: it is no copy of an
-erased original. It prints:
+erased original; nor is a key under a prefix that is another scope's original (after a
+prefix change). It prints:
 
     {"requested_at": ..., "completed_at": ..., "measured_at": ..., "bound": ...,
-     "current_left": 0, "noncurrent_left": 0, "replica_noncurrent_left": 0}
+     "current_left": 0, "held_left": 0, "noncurrent_left": 0,
+     "replica_noncurrent_left": 0}
 
 `bound` is the receipt's `gone_by` for the bucket's earlier versions, or `completed_at`
-when the bucket keeps none (not versioned). `replica_noncurrent_left` counts every
-version left in the replica, current or not (null without `--replica-bucket`).
+when the bucket keeps none (not versioned). An original a legal hold keeps stays current:
+in a namespace whose documents the receipt lists as waiting on a hold (`waiting_on_holds`,
+which needs a token that may read those holds), up to that many current versions are
+`held_left` and fail nothing; any more are `current_left`. `replica_noncurrent_left`
+counts every version left in the replica, current or not, but those held ones (null
+without `--replica-bucket`).
 
 Exit codes:
     0   nothing left, at or after the bound
@@ -66,21 +72,36 @@ def _when(value: str) -> datetime:
     return at if at.tzinfo else at.replace(tzinfo=UTC)
 
 
-def _versions(client: Any, bucket: str, prefixes: list[str], before: datetime) -> tuple[int, int]:
-    """(current, noncurrent) versions under `prefixes` written by `before`; a delete
-    marker holds no bytes and is not counted."""
-    current = noncurrent = 0
+def _versions(
+    client: Any, bucket: str, org: str, namespaces: list[str], before: datetime
+) -> dict[str, tuple[int, int]]:
+    """Each namespace's (current, noncurrent) versions of its originals written by
+    `before`; a delete marker holds no bytes and is not counted."""
+    out: dict[str, tuple[int, int]] = {}
     pages = client.get_paginator("list_object_versions")
-    for prefix in prefixes:
+    for ns in namespaces:
+        current = noncurrent = 0
+        prefix = object_store.namespace_prefix(org, ns)
         for page in pages.paginate(Bucket=bucket, Prefix=prefix):
             for v in page.get("Versions", []):
-                if v["LastModified"] > before:
+                if v["LastModified"] > before or not object_store.in_namespaces(
+                    v["Key"], org, {ns}
+                ):
                     continue
                 if v.get("IsLatest"):
                     current += 1
                 else:
                     noncurrent += 1
-    return current, noncurrent
+        out[ns] = (current, noncurrent)
+    return out
+
+
+def _left(counts: dict[str, tuple[int, int]], held: dict[str, int]) -> tuple[int, int, int]:
+    """(current, held, noncurrent) versions left: a namespace's current versions are held
+    up to the documents a hold keeps there."""
+    kept = sum(min(c, held.get(ns, 0)) for ns, (c, _) in counts.items())
+    current = sum(c for c, _ in counts.values()) - kept
+    return current, kept, sum(n for _, n in counts.values())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -116,7 +137,9 @@ def main(argv: list[str] | None = None) -> int:
     gone_by = (reached.get(NONCURRENT_RESIDUE) or {}).get("gone_by")
     bound = _when(gone_by) if gone_by else completed
     namespaces = scope_namespaces(receipt["scope_type"], receipt["scope_value"])
-    prefixes = [object_store.namespace_prefix(args.org, ns) for ns in namespaces]
+    held: dict[str, int] = {}
+    for wait in receipt.get("waiting_on_holds") or []:
+        held[wait["namespace"]] = held.get(wait["namespace"], 0) + int(wait["documents"])
 
     import boto3
 
@@ -126,10 +149,15 @@ def main(argv: list[str] | None = None) -> int:
         region_name=settings.document_s3_region or None,
     )
     measured = _now()
-    current, noncurrent = _versions(client, settings.document_s3_bucket, prefixes, completed)
+    bucket = settings.document_s3_bucket
+    current, kept, noncurrent = _left(
+        _versions(client, bucket, args.org, namespaces, completed), held
+    )
     replica = None
     if args.replica_bucket:
-        replica = sum(_versions(client, args.replica_bucket, prefixes, completed))
+        copied = _versions(client, args.replica_bucket, args.org, namespaces, completed)
+        replica_current, _, replica_noncurrent = _left(copied, held)
+        replica = replica_current + replica_noncurrent
     print(
         json.dumps(
             {
@@ -138,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
                 "measured_at": measured.isoformat(),
                 "bound": bound.isoformat(),
                 "current_left": current,
+                "held_left": kept,
                 "noncurrent_left": noncurrent,
                 "replica_noncurrent_left": replica,
             }

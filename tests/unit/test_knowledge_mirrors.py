@@ -237,7 +237,7 @@ def _counted(monkeypatch: pytest.MonkeyPatch, left_in_mirror: int) -> list[Any]:
     async def _pairs(org: str, scope_type: str, scope: Any, **_: Any) -> Any:
         return await _count(org, scope_type, scope), {}
 
-    async def _objects(org: str, scope: Any) -> int:
+    async def _objects(org: str, scope: Any, **_: Any) -> int:
         return 0
 
     monkeypatch.setattr(erasure_census, "residue_census", _count)

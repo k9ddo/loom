@@ -2664,10 +2664,10 @@ the census also counts the compiler-tier upload parts left under the namespaces'
 of `<document_s3_prefix>-scip/` (`objects.code_scip_parts`), which re-opens
 `code_index.purge`. On a versioned document bucket that no lifecycle rule expires
 noncurrent versions in, it counts the erased originals' noncurrent versions too
-(`objects.noncurrent_versions`, a first page of the version listing per namespace). No
-step can delete those, so they re-open none: a census whose only residue they are fails
-the saga with a reason that names the missing rule, and the run after an operator adds it
-passes. The registry is in
+(`objects.noncurrent_versions`, the first page of the version listing per namespace that
+holds one, past the versions a legal hold keeps). No step can delete those, so they
+re-open none: a census whose only residue they are fails the saga with a reason that
+names the missing rule, and the run after an operator adds it passes. The registry is in
 `server/erasure/store/census.py`:
 
 | List                     | Holds                                                                                                                                                                                    |
@@ -2752,9 +2752,13 @@ The terminal row carries `residue_count`, `residue` (per table, and the object c
 store), and its `detail` the record of every store the run reached (`copies_reached`,
 `server/erasure/domain/receipts.py`): each census key with what is left there and the
 step that owns it, the bucket's noncurrent versions with when a lifecycle rule removes
-them, the process caches with when the longest lifetime of a cache that expires ends, and
-the mirrors reached. A resumed saga re-runs the owning step of any table the last census found rows in,
-and always re-runs `verify.residue`. Every step deletes, none tombstones: lightweight
+them, the process caches with when the longest lifetime an entry of a cache that expires
+can have ends, and the mirrors reached. The record is stamped with the run's terminal
+time, and `erasure.status` serves it only when that time is the row's `completed_at`: a
+build N-1 run that resumes and ends the saga keeps the `detail` it read, and its row
+answers no record rather than the earlier run's. An abandoned row keeps its last run's
+record, restamped. A resumed saga re-runs the owning step of any table the last census
+found rows in, and always re-runs `verify.residue`. Every step deletes, none tombstones: lightweight
 `DELETE FROM` on the tables in `LIGHTWEIGHT_PURGE_TABLES`, `ALTER TABLE … DELETE` on the
 rest, each mutation tagged and polled to completion, and the census counts every row of the
 scope. `tests/unit/test_every_table_is_classified.py` fails on a table in none of the four

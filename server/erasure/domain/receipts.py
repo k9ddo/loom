@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final
 
+from server.core.datetimes import to_naive_utc_second
+
 # A stale unmarked writer cannot supersede a receipt that already counted mirrors.
 MIRROR_VERSION_BIT = 1 << 63
 
@@ -18,41 +20,33 @@ MIRROR_VERSION_BIT = 1 << 63
 NONCURRENT_RESIDUE: Final = "objects.noncurrent_versions"
 PROCESS_CACHES: Final = "process_caches"
 MIRRORS: Final = "mirrors"
-# The key of the record in the ledger row's `detail` JSON.
+# The keys of the record in the ledger row's `detail` JSON: the stores, and the terminal
+# time of the run that wrote them, which a reader matches against the row's `completed_at`
+# (a run of another build may have ended the saga since, leaving the record as it was).
 COPIES_REACHED: Final = "copies_reached"
+REACHED_AT: Final = "copies_reached_at"
 # not a setting: a store applies an expired lifecycle rule within a day of the expiry
 ASYNC_LIFECYCLE_S: Final = 86_400
-# Why a record's store is counted as it is: '' for a plain count; `noncurrent_days:<n>` for
-# noncurrent versions a rule of n days expires; `no_noncurrent_expiry` when no rule expires
-# them; `not_versioned` for a bucket where a delete is final; `lifecycle_unreadable` when the
-# bucket refused its rules; `keys_not_listed` when they were not counted (a user or
-# session scope, whose deleted keys cannot be listed again, or a run that stopped before
-# its census); `ttl` for copies that expire by time; `codes_only` for mirrors, whose
-# receipts are codes only.
-REACH_NOTES: Final = (
-    "",
-    "noncurrent_days",
-    "no_noncurrent_expiry",
-    "not_versioned",
-    "lifecycle_unreadable",
-    "keys_not_listed",
-    "ttl",
-    "codes_only",
-)
 
 
 @dataclass(frozen=True, slots=True)
 class CopyReached:
-    """One store an erasure's saga reached, with what it left there."""
+    """One store an erasure's saga reached, with what it left there. `note` says why the
+    store is counted as it is: '' for a plain count; `noncurrent_days:<n>` for noncurrent
+    versions a rule of n days expires; `no_noncurrent_expiry` when no rule expires them;
+    `not_versioned` for a bucket where a delete is final; `lifecycle_unreadable` when the
+    bucket refused its rules; `keys_not_listed` when they were not counted (a user scope,
+    whose deleted keys cannot be listed again, or a run that stopped before its census);
+    `ttl` for copies that expire by time; `codes_only` for mirrors, whose receipts are
+    codes only."""
 
     store: str  # a census key, or NONCURRENT_RESIDUE, PROCESS_CACHES or MIRRORS
     residue: int | None  # rows or objects left; None when not counted (`note` says why)
-    rows: int | None = (
-        None  # what the owning step removed in this run, when it owns this store alone
-    )
+    # What the owning step removed in this run, when it owns this store alone.
+    rows: int | None = None
     step: str = ""  # the saga step that owns the store; '' when none does
     gone_by: datetime | None = None  # UTC: a copy that expires by itself is gone by then
-    note: str = ""  # one of REACH_NOTES, `noncurrent_days` with `:<n>`
+    note: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +56,6 @@ class BucketReach:
     versioned: bool  # versioning Enabled or Suspended: a delete leaves a noncurrent version
     days: int | None  # the NoncurrentDays of the rule covering the prefix; None: no such rule
     readable: bool  # its versioning and lifecycle were both read
-    left: int | None  # noncurrent versions counted (a namespace scope); None elsewhere
 
 
 def receipt_version(at_ns: int, *, mirror_marked: bool) -> int:
@@ -147,11 +140,17 @@ def reach_entry(record: CopyReached) -> dict[str, Any]:
     return entry
 
 
-def with_reach(detail: str, reach: Sequence[CopyReached] | None) -> str:
-    """The ledger row's `detail` with `reach` as its `copies_reached`, or with none when
-    `reach` is None (no complete census). Every other key is kept: a speaker saga's
-    counts and times are read from it. A `detail` that is no JSON object is returned as
-    it is."""
+def reached_stamp(ended_at: datetime) -> str:
+    """The terminal time a record is stamped with: whole seconds, as the ledger's
+    `completed_at` column keeps it, ISO-8601 UTC with a `Z`."""
+    return to_naive_utc_second(ended_at).isoformat() + "Z"
+
+
+def with_reach(detail: str, reach: Sequence[CopyReached] | None, ended_at: datetime) -> str:
+    """The ledger row's `detail` with `reach` as its `copies_reached`, stamped with the
+    run's terminal time `ended_at`, or with none when `reach` is None (no complete
+    census). Every other key is kept: a speaker saga's counts and times are read from it.
+    A `detail` that is no JSON object is returned as it is."""
     try:
         parsed = json.loads(detail) if detail else {}
     except ValueError:
@@ -160,8 +159,28 @@ def with_reach(detail: str, reach: Sequence[CopyReached] | None) -> str:
         return detail
     if reach is None:
         parsed.pop(COPIES_REACHED, None)
+        parsed.pop(REACHED_AT, None)
     else:
         parsed[COPIES_REACHED] = [reach_entry(r) for r in reach]
+        parsed[REACHED_AT] = reached_stamp(ended_at)
+    return _dumped(parsed)
+
+
+def restamped(detail: str, ended_at: datetime) -> str:
+    """`detail` with its record restamped to `ended_at`: the terminal row of an abandoned
+    saga keeps its last run's record under the time it was abandoned. A `detail` with no
+    record is returned as it is."""
+    try:
+        parsed = json.loads(detail) if detail else None
+    except ValueError:
+        return detail
+    if not isinstance(parsed, dict) or COPIES_REACHED not in parsed:
+        return detail
+    parsed[REACHED_AT] = reached_stamp(ended_at)
+    return _dumped(parsed)
+
+
+def _dumped(parsed: Mapping[str, Any]) -> str:
     return json.dumps(parsed, sort_keys=True, separators=(",", ":")) if parsed else ""
 
 

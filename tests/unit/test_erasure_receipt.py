@@ -211,11 +211,11 @@ def _reached() -> str:
         [("memory.retire", 4)],
         {"memory.retire": ("loom.memory",)},
         completed_at=_AT,
-        bucket=receipts.BucketReach(True, 1, True, 0),
+        bucket=receipts.BucketReach(True, 1, True),
         cache_ttl_s=60.0,
         mirrors=0,
     )
-    return receipts.with_reach('{"counts": {"turns_removed": 1}}', reach)
+    return receipts.with_reach('{"counts": {"turns_removed": 1}}', reach, _AT)
 
 
 async def test_the_status_names_every_store_the_saga_reached(
@@ -234,7 +234,9 @@ async def test_the_status_names_every_store_the_saga_reached(
 @pytest.mark.parametrize(
     "over",
     [
-        {"status": "in_progress"},  # the detail may be an earlier run's
+        {"status": "in_progress", "completed_at": None},  # the detail is an earlier run's
+        # Another run ended the saga since: an older build's, which kept the detail.
+        {"status": "completed", "completed_at": _AT.replace(second=7)},
         {"detail": ""},  # an older build's receipt, or a replayed one
         {"detail": '{"counts": {"turns_removed": 1}}'},  # a speaker saga's counts alone
         {"detail": "not json"},

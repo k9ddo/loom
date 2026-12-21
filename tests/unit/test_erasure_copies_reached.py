@@ -25,7 +25,7 @@ OWNERS = {
     "documents.tombstone": ("loom.documents", "loom.chunks"),
     "memory.retire": ("loom.memory",),
 }
-COVERED = BucketReach(versioned=True, days=1, readable=True, left=0)
+COVERED = BucketReach(versioned=True, days=1, readable=True)
 
 
 def _reach(
@@ -77,17 +77,17 @@ def test_the_noncurrent_versions_take_their_bound_from_the_bucket_days() -> None
         note="noncurrent_days:1",
     )
     # A namespace scope with no rule counted what is left: residue.
-    [left] = _reach({NONCURRENT_RESIDUE: 4}, bucket=BucketReach(True, None, True, 4))[:1]
+    [left] = _reach({NONCURRENT_RESIDUE: 4}, bucket=BucketReach(True, None, True))[:1]
     assert (left.residue, left.note, left.gone_by) == (4, "no_noncurrent_expiry", None)
 
 
 @pytest.mark.parametrize(
     ("bucket", "note", "residue", "bounded"),
     [
-        (BucketReach(True, None, True, None), "keys_not_listed", None, False),
+        (BucketReach(True, None, True), "keys_not_listed", None, False),
         (COVERED, "noncurrent_days:1", None, True),
-        (BucketReach(False, None, True, None), "not_versioned", 0, False),
-        (BucketReach(False, None, False, None), "lifecycle_unreadable", None, False),
+        (BucketReach(False, None, True), "not_versioned", 0, False),
+        (BucketReach(False, None, False), "lifecycle_unreadable", None, False),
     ],
 )
 def test_a_scope_without_the_census_key_records_the_bucket_rules_read_at_completion(
@@ -135,15 +135,30 @@ def test_the_noncurrent_bound_counts_to_midnight_and_a_day_for_the_store(
 def test_with_reach_keeps_the_speaker_counts_and_accepts_no_detail() -> None:
     reach = _reach({"loom.memory": 0}, bucket=COVERED)
     speaker = json.dumps({"counts": {"turns_removed": 3}, "suppressed_at": "x"})
-    merged = json.loads(receipts.with_reach(speaker, reach))
+    ended = AT.replace(microsecond=250_000)
+    merged = json.loads(receipts.with_reach(speaker, reach, ended))
     assert merged["counts"] == {"turns_removed": 3} and merged["suppressed_at"] == "x"
     entries = merged[receipts.COPIES_REACHED]
     assert [e["store"] for e in entries] == [r.store for r in reach]
     assert entries[1]["gone_by"] == receipts.noncurrent_bound(AT, 1).isoformat() + ".000Z"
-    assert json.loads(receipts.with_reach("", reach))[receipts.COPIES_REACHED] == entries
+    # Stamped with the run's end to the second, as the ledger's completed_at keeps it.
+    assert merged[receipts.REACHED_AT] == "2026-03-04T10:00:00Z" == receipts.reached_stamp(AT)
+    assert json.loads(receipts.with_reach("", reach, AT))[receipts.COPIES_REACHED] == entries
     # A run with no complete census takes away an earlier run's record, and keeps the rest.
-    assert json.loads(receipts.with_reach(json.dumps(merged), None)) == json.loads(speaker)
-    assert receipts.with_reach("", None) == ""
+    assert json.loads(receipts.with_reach(json.dumps(merged), None, AT)) == json.loads(speaker)
+    assert receipts.with_reach("", None, AT) == ""
+
+
+def test_an_abandoned_row_restamps_the_last_runs_record_only() -> None:
+    later = AT + timedelta(minutes=5)
+    detail = receipts.with_reach('{"counts": {"turns_removed": 1}}', _reach({}), AT)
+    moved = json.loads(receipts.restamped(detail, later))
+    assert moved[receipts.REACHED_AT] == receipts.reached_stamp(later)
+    assert {k: v for k, v in moved.items() if k != receipts.REACHED_AT} == {
+        k: v for k, v in json.loads(detail).items() if k != receipts.REACHED_AT
+    }
+    for unrecorded in ("", '{"counts": {"turns_removed": 1}}', "not json"):
+        assert receipts.restamped(unrecorded, later) == unrecorded
 
 
 def test_a_stored_gone_by_reads_back_as_utc() -> None:

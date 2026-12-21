@@ -359,6 +359,7 @@ class TtlCache[K, V]:
         self.maxweight = int(maxweight)
         self.weight = 0  # the sum of `weigh` over the entries held
         self.evicted = 0  # live entries the bound dropped
+        self.longest_put_s = 0.0  # the longest finite TTL a `put` gave since the last clear
         self.generation = 0  # moved by each pop, pop_where and clear: see `put`
         self.is_voided: Callable[[K, V], bool] | None = None
         _CACHES.append(self)
@@ -431,6 +432,8 @@ class TtlCache[K, V]:
             return
         now = time.monotonic()
         life = self.ttl_s if ttl_s is None else float(ttl_s)
+        if life > self.longest_put_s and math.isfinite(life):
+            self.longest_put_s = life
         if started is not None:
             life -= now - started
             if life <= 0:
@@ -489,6 +492,7 @@ class TtlCache[K, V]:
         self.generation += 1
         self._items.clear()
         self.weight = 0
+        self.longest_put_s = 0.0  # no entry is left to outlive the cache's TTL
 
     def __len__(self) -> int:
         return len(self._items)
@@ -504,12 +508,14 @@ def clear_all() -> None:
 
 
 def max_finite_ttl_s() -> float:
-    """The longest TTL of the caches built so far that expire (a callable TTL read now),
-    0.0 for none: an erasure receipt's bound on what a process cache still holds of the
-    erased rows. A cache that never expires holds no memory content, serves an entry only
-    once a store read confirms it, or holds a repository's facts, the dashboard's files or
-    what a caller's own query text derives (`UNTIMED_CACHES` in tests/unit/test_ttl_cache.py)."""
-    return max((t for cache in _CACHES if math.isfinite(t := cache.ttl_s)), default=0.0)
+    """The longest TTL an entry of the caches built so far can have that expires: each
+    cache's own (a callable TTL read now), or a longer one a `put` gave; 0.0 for none. An
+    erasure receipt's bound on what a process cache still holds of the erased rows. A
+    cache that never expires holds no memory content, serves an entry only once a store
+    read confirms it, or holds a repository's facts, the dashboard's files or what a
+    caller's own query text derives (`UNTIMED_CACHES` in tests/unit/test_ttl_cache.py)."""
+    ttls = (max(cache.ttl_s, cache.longest_put_s) for cache in _CACHES)
+    return max((t for t in ttls if math.isfinite(t)), default=0.0)
 
 
 def evictions() -> list[tuple[str, int]]:

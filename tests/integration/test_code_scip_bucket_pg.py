@@ -1,6 +1,6 @@
 """Compiler-tier uploads whose parts are kept in the document bucket, under the Postgres
 authority with `document_object_store=s3`, on a database of the test's own (LOOM_PG_DSN),
-an in-memory bucket (FakeS3 of tests/unit/test_document_object_store.py) and the
+an in-memory bucket (FakeS3 of tests/unit/s3_fake.py) and the
 ClickHouse side in memory: each part an object of the prefix its job recorded, named by
 its put, the put sent too late or landing past its bound, the apply's reads, the
 retention sweep, the namespace erasure with its census, a job placed under former
@@ -42,7 +42,7 @@ from tests.integration.test_code_scip_jobs_pg import (  # noqa: F401 — the `ch
     _upload,
     ch,
 )
-from tests.unit.test_document_object_store import FakeS3
+from tests.unit.s3_fake import FakeS3
 
 pytestmark = pytest.mark.asyncio
 

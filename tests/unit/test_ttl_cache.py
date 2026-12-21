@@ -377,6 +377,20 @@ def test_the_longest_expiring_ttl_reads_a_callable_ttl_now(monkeypatch) -> None:
     assert ttl_cache.max_finite_ttl_s() == 10.0
 
 
+def test_the_longest_expiring_ttl_counts_a_put_that_names_a_longer_one(monkeypatch) -> None:
+    """An entry a `put` keeps past its cache's TTL holds the bound until the cache is
+    cleared; a shorter one or one that never expires does not move it."""
+    monkeypatch.setattr(ttl_cache, "_CACHES", [])
+    cache: TtlCache[str, int] = TtlCache(10.0, name="test")
+    cache.put("short", 1, ttl_s=5.0)
+    cache.put("forever", 1, ttl_s=math.inf)
+    assert ttl_cache.max_finite_ttl_s() == 10.0
+    cache.put("long", 1, ttl_s=3600.0)
+    assert ttl_cache.max_finite_ttl_s() == 3600.0
+    cache.clear()
+    assert ttl_cache.max_finite_ttl_s() == 10.0
+
+
 # Every cache in server/ that never expires, and why an erasure receipt's process-cache
 # bound (`max_finite_ttl_s`) need not wait for it: it holds no memory content (`none:`),
 # serves an entry only once a store read confirms it (`checked:`), holds a repository's

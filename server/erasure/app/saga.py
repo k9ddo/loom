@@ -95,6 +95,10 @@ from server.settings import settings
 
 log = logging.getLogger(__name__)
 
+# The census scopes whose steps delete document originals from the bucket; a session's
+# and a person's steps delete none, so their receipts name no bucket copy.
+_ORIGINALS_SCOPES = frozenset({"namespace", "user_id"})
+
 # Failures of the moment (a store that refused or timed out, a busy lease): one
 # warning line, no traceback.
 _TRANSIENT_FAILURES = (
@@ -742,7 +746,7 @@ async def _record_failed(run: _Run, error: Exception) -> ErasureRequestOutput:
     census = _census(run.verify)
     completed_at = datetime.now(UTC).replace(tzinfo=None)
     reach = await _reach(run, census, completed_at)
-    row["detail"] = receipts.with_reach(row.get("detail", ""), reach)
+    row["detail"] = receipts.with_reach(row.get("detail", ""), reach, completed_at)
     # a wait on another's work or a pass that progressed, not a failure to count
     if _gives_back_attempt(error):
         row["attempts"] = max(0, int(row["attempts"]) - 1)
@@ -801,7 +805,7 @@ async def _record_completed(run: _Run) -> ErasureRequestOutput:
     completed_at = datetime.now(UTC).replace(tzinfo=None)
     census = _census(run.verify)
     reach = await _reach(run, census, completed_at)
-    row["detail"] = receipts.with_reach(row.get("detail", ""), reach)
+    row["detail"] = receipts.with_reach(row.get("detail", ""), reach, completed_at)
     await checkpoint(
         row=row,
         status="completed",
@@ -838,23 +842,27 @@ async def _reach(
 ) -> tuple[receipts.CopyReached, ...] | None:
     """The stores the run reached (`receipts.copies_reached`), from its census and steps;
     None with no complete census. A namespace scope's verify step left what the document
-    bucket does with an erased original; a run without it (another scope, whose deleted
-    keys cannot be listed again, or one that stopped before that step) reads the bucket's
-    rules here. A refused read of them is noted on the record, never a failure: the
-    doctor's `document_bucket_lifecycle` line is the gate."""
+    bucket does with an erased original; a run of a scope whose steps delete originals
+    without it (a user's, whose deleted keys cannot be listed again, or a namespace's that
+    stopped before that step) reads the bucket's rules here. A refused read of them is
+    noted on the record, never a failure: the doctor's `document_bucket_lifecycle` line is
+    the gate. A person's census counts only what is left, so every table it counts is
+    named, with 0 when none is."""
     if census is None:
         return None
+    scope = census_scope_type(run.input.scope_type)
     bucket: receipts.BucketReach | None = run.verify.get("bucket")
-    if bucket is None and settings.document_s3_bucket:
+    if bucket is None and settings.document_s3_bucket and scope in _ORIGINALS_SCOPES:
         try:
             rules = await object_store.bucket_rules_async(
                 settings.document_s3_bucket, object_store.root_prefix()
             )
-            bucket = receipts.BucketReach(rules.versioned, rules.days, not rules.error, None)
+            bucket = receipts.BucketReach(rules.versioned, rules.days, not rules.error)
         except Exception as e:  # noqa: BLE001 — a receipt's record never fails the erasure
             log.warning("erasure %s: bucket rules unread: %s", run.erasure_id, error_summary(e))
-            bucket = receipts.BucketReach(False, None, False, None)
-    scope = census_scope_type(run.input.scope_type)
+            bucket = receipts.BucketReach(False, None, False)
+    if scope == "speaker":
+        census = dict.fromkeys(erasure_census.census_tables(scope), 0) | census
     return receipts.copies_reached(
         census,
         [(s.step, s.rows_affected) for s in run.steps],

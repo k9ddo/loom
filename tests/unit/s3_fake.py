@@ -4,7 +4,8 @@ bucket's versioning, lifecycle and replication rules.
 
 A versioned bucket (`versioning` "Enabled" or "Suspended") keeps the object an overwrite or
 a delete replaces as a noncurrent version, and a delete leaves a delete marker; its version
-listing names each, as `list_object_versions` does."""
+listing names each, as `list_object_versions` does. A bucket rule set to an exception
+(`versioning`, a `lifecycle` entry, `replication`) is raised by the call that reads it."""
 
 from __future__ import annotations
 
@@ -46,12 +47,13 @@ class FakeS3:
         self.objects: dict[tuple[str, str], tuple[bytes, datetime]] = {}
         self.fail: str = ""  # an operation that raises a server error
         self.refuse: set[str] = set()
-        self.versioning = ""  # "", "Enabled" or "Suspended"
+        self.versioning: str | Exception = ""  # "", "Enabled" or "Suspended"
         # (bucket, key) -> how many noncurrent versions, and delete markers, it has
         self.noncurrent: dict[tuple[str, str], int] = {}
         self.markers: dict[tuple[str, str], int] = {}
-        self.lifecycle: dict[str, dict[str, Any]] = {}  # bucket -> its configuration
-        self.replication: dict[str, Any] | None = None
+        # bucket -> its configuration; a bucket absent has none
+        self.lifecycle: dict[str, dict[str, Any] | Exception] = {}
+        self.replication: dict[str, Any] | Exception | None = None
         self.version_listings: list[dict[str, Any]] = []  # each call's arguments
 
     def _check(self, op: str) -> None:
@@ -104,38 +106,82 @@ class FakeS3:
             self.objects.pop(key, None)
         return {}
 
-    def list_object_versions(self, *, Bucket: str, Prefix: str, MaxKeys: int = 1000) -> dict:
-        """Every version under `Prefix` on one page: the current ones, the noncurrent
-        ones and the delete markers."""
+    def _versions(self, bucket: str, prefix: str) -> list[tuple[str, str]]:
+        """(key, version id) of every version under `prefix` in the store's order: by key,
+        then the latest (the current object, or a delete marker, "marker") before the
+        noncurrent ones."""
+        keys = {k for b, k in [*self.objects, *self.noncurrent, *self.markers] if b == bucket}
+        out: list[tuple[str, str]] = []
+        for k in sorted(k for k in keys if k.startswith(prefix)):
+            if (bucket, k) in self.objects:
+                out.append((k, "current"))
+            elif self.markers.get((bucket, k)):
+                out.append((k, "marker"))
+            out += [(k, f"v{i}") for i in range(self.noncurrent.get((bucket, k), 0))]
+        return out
+
+    def list_object_versions(
+        self,
+        *,
+        Bucket: str,
+        Prefix: str,
+        MaxKeys: int = 1000,
+        KeyMarker: str = "",
+        VersionIdMarker: str = "",
+    ) -> dict:
+        """The versions under `Prefix` after (`KeyMarker`, `VersionIdMarker`), a page at a
+        time: the current ones, the noncurrent ones and the delete markers."""
         self._refused("list_object_versions")
-        self.version_listings.append({"Bucket": Bucket, "Prefix": Prefix, "MaxKeys": MaxKeys})
-        versions: list[dict[str, Any]] = []
-        markers: list[dict[str, Any]] = []
-        for (b, k), n in sorted(self.noncurrent.items()):
-            if b == Bucket and k.startswith(Prefix):
-                versions += [{"Key": k, "VersionId": f"v{i}", "IsLatest": False} for i in range(n)]
-        for b, k in sorted(self.objects):
-            if b == Bucket and k.startswith(Prefix):
-                versions.append({"Key": k, "VersionId": "current", "IsLatest": True})
-        for b, k in sorted(self.markers):
-            if b == Bucket and k.startswith(Prefix) and (b, k) not in self.objects:
-                markers.append({"Key": k, "VersionId": "marker", "IsLatest": True})
-        return {"Versions": versions, "DeleteMarkers": markers, "IsTruncated": False}
+        call = {"Bucket": Bucket, "Prefix": Prefix, "MaxKeys": MaxKeys}
+        if KeyMarker:
+            call |= {"KeyMarker": KeyMarker, "VersionIdMarker": VersionIdMarker}
+        self.version_listings.append(call)
+        listed = self._versions(Bucket, Prefix)
+        if KeyMarker:
+            after = (KeyMarker, VersionIdMarker)
+            listed = (
+                listed[listed.index(after) + 1 :]
+                if after in listed
+                else [v for v in listed if v[0] > KeyMarker]
+            )
+        size = min(MaxKeys, self.PAGE)
+        page = listed[:size]
+        out: dict[str, Any] = {
+            "Versions": [
+                {"Key": k, "VersionId": v, "IsLatest": v == "current"}
+                for k, v in page
+                if v != "marker"
+            ],
+            "DeleteMarkers": [
+                {"Key": k, "VersionId": v, "IsLatest": True} for k, v in page if v == "marker"
+            ],
+            "IsTruncated": len(listed) > size,
+        }
+        if out["IsTruncated"]:
+            out |= {"NextKeyMarker": page[-1][0], "NextVersionIdMarker": page[-1][1]}
+        return out
 
     def get_bucket_versioning(self, *, Bucket: str) -> dict:
         self._refused("get_bucket_versioning")
+        if isinstance(self.versioning, Exception):
+            raise self.versioning
         return {"Status": self.versioning} if self.versioning else {}
 
     def get_bucket_lifecycle_configuration(self, *, Bucket: str) -> dict:
         self._refused("get_bucket_lifecycle_configuration")
-        if Bucket not in self.lifecycle:
+        found = self.lifecycle.get(Bucket)
+        if found is None:
             raise client_error("NoSuchLifecycleConfiguration")
-        return self.lifecycle[Bucket]
+        if isinstance(found, Exception):
+            raise found
+        return found
 
     def get_bucket_replication(self, *, Bucket: str) -> dict:
         self._refused("get_bucket_replication")
         if self.replication is None:
             raise client_error("ReplicationConfigurationNotFoundError")
+        if isinstance(self.replication, Exception):
+            raise self.replication
         return {"ReplicationConfiguration": self.replication}
 
     def expire_noncurrent(self, bucket: str, days: int, prefix: str = "") -> None:

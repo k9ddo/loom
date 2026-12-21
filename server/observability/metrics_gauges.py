@@ -84,7 +84,8 @@ _code_mirror_lock = threading.Lock()
 # long as the purge lag.
 _erasure_sagas: dict[tuple[str, str], tuple[int, float]] = {}
 _erasure_sagas_at = 0.0
-# The scope types and states the saga gauges report, each with its zero.
+# The scope types and states the saga gauges report, each with its zero; a scope type the
+# pass read beside these is reported too.
 ERASURE_SCOPE_TYPES = ("user_id", "namespace", "namespace_list", "session", "speaker")
 ERASURE_SAGA_STATES = ("failed", "in_progress")
 
@@ -1263,7 +1264,7 @@ def _register_worker_gauges(meter: Any) -> None:
     meter.create_observable_gauge(
         name="loom.erasure.sagas",
         callbacks=[_erasure_saga_counts],
-        description="Erasure sagas of the last 90 days recorded failed or in progress, by "
+        description="Erasure sagas of the last 89 days recorded failed or in progress, by "
         "scope type and state, as the erasure_recovery pass last read them. Reported for "
         "an hour after that pass, by its process.",
         unit="1",
@@ -1964,12 +1965,18 @@ def set_erasure_sagas(states: Iterable[tuple[str, str, int, float]]) -> None:
         pass
 
 
-def _erasure_saga_readings() -> tuple[dict[tuple[str, str], tuple[int, float]], float] | None:
-    """The last pass's readings and how long ago it read them; None once stale."""
+def _erasure_saga_readings() -> (
+    tuple[dict[tuple[str, str], tuple[int, float]], list[str], float] | None
+):
+    """The last pass's readings, the scope types to report (the known ones, then any other
+    the pass read) and how long ago it read them; None once stale."""
     with _worker_failure_lock:
         readings, at = dict(_erasure_sagas), _erasure_sagas_at
     since = time.time() - at
-    return (readings, max(0.0, since)) if at and since <= _PURGE_LAG_FRESH_S else None
+    if not at or since > _PURGE_LAG_FRESH_S:
+        return None
+    scopes = list(dict.fromkeys([*ERASURE_SCOPE_TYPES, *(scope for scope, _ in readings)]))
+    return readings, scopes, max(0.0, since)
 
 
 def _erasure_saga_counts(_options: Any) -> Any:
@@ -1977,13 +1984,13 @@ def _erasure_saga_counts(_options: Any) -> Any:
 
     if (read := _erasure_saga_readings()) is None:
         return []
-    readings, _ = read
+    readings, scopes, _ = read
     return [
         Observation(
             readings.get((scope, state), (0, 0.0))[0],
             attributes={"scope_type": scope, "state": state},
         )
-        for scope in ERASURE_SCOPE_TYPES
+        for scope in scopes
         for state in ERASURE_SAGA_STATES
     ]
 
@@ -1993,9 +2000,9 @@ def _erasure_oldest_in_flight(_options: Any) -> Any:
 
     if (read := _erasure_saga_readings()) is None:
         return []
-    readings, since = read
+    readings, scopes, since = read
     out = []
-    for scope in ERASURE_SCOPE_TYPES:
+    for scope in scopes:
         n, age = readings.get((scope, "in_progress"), (0, 0.0))
         out.append(Observation(age + since if n else 0.0, attributes={"scope_type": scope}))
     return out

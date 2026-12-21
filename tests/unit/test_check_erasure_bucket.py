@@ -53,6 +53,7 @@ def _run(
     now: datetime,
     gone_by: str | None = "2026-03-06T00:00:00Z",
     replica: str = "",
+    waiting: list[dict[str, Any]] | None = None,
 ) -> int:
     settings_override(document_s3_bucket="originals", document_s3_prefix="loom/originals")
     monkeypatch.setenv("LOOM_API_KEY", "t")
@@ -61,11 +62,12 @@ def _run(
         "found": True,
         "org": "acme",
         "status": "completed",
-        "scope_type": "namespace",
-        "scope_value": "docs",
+        "scope_type": "namespace_list",
+        "scope_value": '["docs", "legal"]',
         "requested_at": "2026-03-04T09:59:00Z",
         "completed_at": DONE.isoformat(),
         "copies_reached": reached,
+        "waiting_on_holds": waiting,
     }
     monkeypatch.setattr(check, "_status", lambda *_: receipt)
     monkeypatch.setitem(
@@ -76,17 +78,22 @@ def _run(
     return check.main(args + (["--replica-bucket", replica] if replica else []))
 
 
+def _original(ns: str, n: int) -> str:
+    return f"loom/originals/acme/{ns}/{str(n) * 64}/w"
+
+
 def test_a_copy_left_past_the_bound_fails(
     monkeypatch: pytest.MonkeyPatch, settings_override: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    prefix = "loom/originals/acme/docs/"
     versions = {
         "originals": [
-            _version(prefix + "a", False),
-            _version(prefix + "b", True, AFTER),  # written after the erasure: not counted
-            _version("loom/originals/acme/other/c", False),
+            _version(_original("docs", 1), False),
+            _version(_original("docs", 2), True, AFTER),  # written after the erasure
+            _version(_original("other", 3), False),
+            # Under the prefix, but no original of the namespace (another scope's key).
+            _version("loom/originals/acme/docs/x/" + "4" * 64 + "/w", True),
         ],
-        "replica": [_version(prefix + "a", True)],
+        "replica": [_version(_original("docs", 1), True)],
     }
     late = datetime(2026, 3, 7, tzinfo=UTC)
     code = _run(monkeypatch, settings_override, versions, now=late, replica="replica")
@@ -97,7 +104,28 @@ def test_a_copy_left_past_the_bound_fails(
         1,
         1,
     )
-    assert out["bound"] == "2026-03-06T00:00:00+00:00"
+    assert out["held_left"] == 0 and out["bound"] == "2026-03-06T00:00:00+00:00"
+
+
+def test_an_original_a_hold_keeps_is_held_not_left(
+    monkeypatch: pytest.MonkeyPatch, settings_override: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kept = _version(_original("legal", 5), True)
+    versions = {"originals": [kept], "replica": [kept]}
+    waiting = [{"hold_id": "H-7", "namespace": "legal", "documents": 1}]
+    late = datetime(2026, 3, 7, tzinfo=UTC)
+    args = {"now": late, "replica": "replica", "waiting": waiting}
+    assert _run(monkeypatch, settings_override, versions, **args) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (out["current_left"], out["held_left"], out["replica_noncurrent_left"]) == (0, 1, 0)
+    # Without the hold, the same current version is a copy left; so is one past the
+    # documents the hold keeps.
+    assert _run(monkeypatch, settings_override, versions, now=late) == 1
+    assert json.loads(capsys.readouterr().out)["current_left"] == 1
+    versions["originals"].append(_version(_original("legal", 6), True))
+    assert _run(monkeypatch, settings_override, versions, now=late, waiting=waiting) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert (out["current_left"], out["held_left"]) == (1, 1)
 
 
 def test_nothing_left_passes_and_a_check_before_the_bound_waits(

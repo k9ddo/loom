@@ -5,10 +5,11 @@ saga's age, a zero for each scope type and state with none."""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
+from server.erasure.api.erasure import ScopeType
 from server.erasure.store import ledger
 from server.erasure.workers import recovery
 from server.observability import metrics_gauges
@@ -81,6 +82,16 @@ def test_a_failed_and_an_overdue_saga_each_set_their_gauge(clock: list[float]) -
     # A reading no pass refreshed for an hour is not reported.
     clock[0] += metrics_gauges._PURGE_LAG_FRESH_S + 1
     assert _counts() == {} and _oldest() == {}
+
+
+def test_the_gauges_report_every_scope_type_an_erasure_takes() -> None:
+    assert set(metrics_gauges.ERASURE_SCOPE_TYPES) == set(get_args(ScopeType))
+
+
+def test_a_scope_type_the_pass_read_beside_the_known_ones_is_reported(clock: list[float]) -> None:
+    metrics_gauges.set_erasure_sagas([("organization", "failed", 1, 0.0)])
+    assert _counts()[("organization", "failed")] == 1
+    assert _oldest()["organization"] == 0.0 and len(_oldest()) == 6
 
 
 async def test_the_recovery_pass_publishes_the_sagas_it_read(

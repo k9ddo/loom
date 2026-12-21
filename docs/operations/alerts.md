@@ -616,13 +616,20 @@ the pass, and the worker stamps the receipts it clears once it has finished.
 
 ## LoomErasureBehind
 
-An erasure of the last 89 days is recorded `failed`, or one has been in progress for more
-than a day: the requester has no completed receipt, and what the saga has not removed is
-still stored. The `erasure_recovery` worker reads the erasures at each pass on the process
-that holds the workers' lease, which alone reports the gauges (`loom.erasure.sagas`,
-`loom.erasure.saga_oldest_in_flight_seconds`). `erasure.list` with `status: failed` or
-`in_progress` names them; `erasure.status` of each gives its `failure_reason`, its
-`current_step` and its residue.
+An erasure of the last 89 days has been recorded `failed` at every reading for 15
+minutes, or one has been in progress for more than a day: the requester has no completed
+receipt, and what the saga has not removed is still stored. The `erasure_recovery` worker
+reads the erasures at each pass on the process that holds the workers' lease, which alone
+reports the gauges (`loom.erasure.sagas`, `loom.erasure.saga_oldest_in_flight_seconds`).
+`erasure.list` with `status: failed` or `in_progress` names them; `erasure.status` of each
+gives its `failure_reason`, its `current_step` and its residue.
+
+The recovery pass resumes a failed erasure once its checkpoint is five minutes old. A run
+that waited on other work (another erasure's claim, a busy Postgres pool, a fence left to
+expire, unreadable legal holds, a worker-credential cleanup that deleted rows and left
+more) records `failed` until then without spending an attempt, and the resume clears it:
+the 15 minutes leave those out. One that stays failed across resumes, such as a long
+cleanup, is still behind and fires.
 
 - The failure reason says erased originals stay as earlier versions in the document
   bucket: the bucket is versioned and no lifecycle rule expires its noncurrent versions.

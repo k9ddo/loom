@@ -229,8 +229,8 @@ class CopyReachedOut(BaseModel):
     gone_by: datetime | None = None
     # Why the store is counted as it is: `noncurrent_days:<n>` (a lifecycle rule of n days
     # expires the noncurrent versions), `no_noncurrent_expiry`, `not_versioned`,
-    # `lifecycle_unreadable`, `keys_not_listed` (not counted: a user or session scope's
-    # deleted keys cannot be listed again, nor a run's that stopped before its census),
+    # `lifecycle_unreadable`, `keys_not_listed` (not counted: a user scope's deleted keys
+    # cannot be listed again, nor a run's that stopped before its census),
     # `ttl` or `codes_only` (mirrors); `""` for a count.
     note: str = ""
 
@@ -365,8 +365,9 @@ class ErasureStatusOutput(BaseModel):
     census: dict[str, int] | None = None
     # Every store the saga reached, with what it left: one entry per census key, then the
     # document bucket's noncurrent versions, the process caches and the mirrors. `None`
-    # while the saga runs, without a complete census, and for a receipt written without
-    # it or rebuilt from the Postgres ledger; `[]` for a withheld mirror receipt.
+    # while the saga runs, without a complete census, for a receipt written without it or
+    # rebuilt from the Postgres ledger, and when a run of an older build ended the saga
+    # after it was written; `[]` for a withheld mirror receipt.
     copies_reached: list[CopyReachedOut] | None = None
     # When the rows the saga deleted had left every active ClickHouse part (UTC): the first
     # time the compaction pass found every table the saga deletes rewritten since the saga

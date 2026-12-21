@@ -41,7 +41,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -682,6 +682,10 @@ async def keys_under(bucket: str, prefix: str) -> list[str]:
 _VERSIONING = "s3:GetBucketVersioning"
 _LIFECYCLE = "s3:GetLifecycleConfiguration"
 _REPLICATION = "s3:GetReplicationConfiguration"
+# The codes of an S3-compatible store that does not implement a bucket-rules read: one
+# without versioning keeps no noncurrent version, one without lifecycle rules or
+# replication has none.
+_UNSUPPORTED = frozenset({"NotImplemented", "MethodNotAllowed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -764,7 +768,9 @@ def bucket_rules(bucket: str, prefix: str, *, replicas: bool = True) -> BucketRu
     (NoSuchLifecycleConfiguration: none) and, once one covers `prefix` and `replicas` is
     set, its replication rules (ReplicationConfigurationNotFoundError: none) and each
     destination's lifecycle, with the document store's client. A bucket no rule covers
-    keeps erased originals whatever its replicas do, so its replication is not read. Never
+    keeps erased originals whatever its replicas do, so its replication is not read. A
+    store that does not implement versioning (`_UNSUPPORTED`) reads as not versioned, and
+    one that does not implement lifecycle rules or replication as having none. Never
     raises for a failed read: it sets `error`, and `refused` when the store denied it, and
     the caller grades it; a destination's failed read sets its `readable` False."""
     client = _client()
@@ -788,13 +794,15 @@ def bucket_rules(bucket: str, prefix: str, *, replicas: bool = True) -> BucketRu
     try:
         status = str(client.get_bucket_versioning(Bucket=bucket).get("Status") or "")
     except errors as e:
-        return failed(e, _VERSIONING, versioned=False)
+        if _code(e) not in _UNSUPPORTED:
+            return failed(e, _VERSIONING, versioned=False)
+        status = ""
     if status not in ("Enabled", "Suspended"):
         return BucketRules(False, None)
     try:
         days = covering_days(client.get_bucket_lifecycle_configuration(Bucket=bucket), prefix)
     except errors as e:
-        if _code(e) != "NoSuchLifecycleConfiguration":
+        if _code(e) not in ("NoSuchLifecycleConfiguration", *_UNSUPPORTED):
             return failed(e, _LIFECYCLE)
         days = None
     if days is None or not replicas:
@@ -802,7 +810,7 @@ def bucket_rules(bucket: str, prefix: str, *, replicas: bool = True) -> BucketRu
     try:
         replication = client.get_bucket_replication(Bucket=bucket)
     except errors as e:
-        if _code(e) == "ReplicationConfigurationNotFoundError":
+        if _code(e) in ("ReplicationConfigurationNotFoundError", *_UNSUPPORTED):
             return BucketRules(True, days)
         return failed(e, _REPLICATION, days=days)
     destinations = _destinations(replication.get("ReplicationConfiguration") or {}, prefix)
@@ -816,27 +824,30 @@ async def bucket_rules_async(bucket: str, prefix: str) -> BucketRules:
         return await _thread(lambda: bucket_rules(bucket, prefix, replicas=False), lease)
 
 
-async def noncurrent_left(
-    bucket: str, prefixes: Sequence[str], owned: Callable[[str], bool]
-) -> int:
+async def noncurrent_left(bucket: str, prefix: str, owned: Callable[[str], bool]) -> int:
     """The noncurrent versions (IsLatest false) of `owned` keys on the first version
-    listing page (1,000 entries) under each of `prefixes`: "at least" that many, as
-    the census counts current keys, never a listing of a whole namespace. A delete marker
-    holds no bytes and is not counted. A refused listing raises ObjectStoreError."""
-    left = 0
-    for prefix in prefixes:
+    listing page (1,000 entries) under `prefix` that holds any: "at least" that many, as
+    the census counts current keys. Held keys, or after a prefix change another scope's,
+    can fill the pages before them. A delete marker holds no bytes and is not counted. A
+    refused listing raises ObjectStoreError."""
+    markers: dict[str, str] = {}
+    while True:
         try:
             page = await _listing_or_delete(
-                "list_object_versions", Bucket=bucket, Prefix=prefix, MaxKeys=1000
+                "list_object_versions", Bucket=bucket, Prefix=prefix, MaxKeys=1000, **markers
             )
         except _store_errors() as e:
             raise _failed("list versions", f"s3://{bucket}/{prefix}", e) from e
-        left += sum(
+        found = sum(
             1
             for v in page.get("Versions", [])
             if not v.get("IsLatest") and owned(str(v.get("Key") or ""))
         )
-    return left
+        if found or not page.get("IsTruncated") or not page.get("NextKeyMarker"):
+            return found
+        markers = {"KeyMarker": page["NextKeyMarker"]}
+        if page.get("NextVersionIdMarker"):
+            markers["VersionIdMarker"] = page["NextVersionIdMarker"]
 
 
 def _destinations(replication: Mapping[str, Any], prefix: str) -> dict[str, bool]:

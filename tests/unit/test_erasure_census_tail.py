@@ -376,6 +376,45 @@ async def test_the_terminal_row_keeps_the_last_step_reason_and_the_verify_column
     assert audits[-1]["subject"]["residue_count"] == 41
 
 
+async def test_an_abandoned_row_serves_its_last_runs_stores_under_its_own_time(
+    monkeypatch,
+) -> None:
+    """The last run wrote its stores reached, stamped with its end; the terminal row keeps
+    them, restamped with the time it was abandoned, which is that row's completed_at."""
+    from server.erasure.domain import receipts
+    from server.erasure.workers import recovery as w
+
+    checkpoints: list[dict[str, Any]] = []
+    ended = datetime(2026, 3, 4, 10, 0, 0)
+    reach = (receipts.CopyReached("loom.memory", 0),)
+
+    async def fake_run_saga(*, row, **kw):
+        row["detail"] = receipts.with_reach("", reach, ended)
+        return SimpleNamespace(
+            status="failed",
+            failure_reason="x",
+            steps_completed=[],
+            verified_at=None,
+            residue_count=0,
+        )
+
+    async def fake_checkpoint(**kw):
+        checkpoints.append(kw)
+
+    async def fake_emit(**kw):
+        return None
+
+    monkeypatch.setattr(h, "run_saga", fake_run_saga)
+    monkeypatch.setattr(h, "checkpoint", fake_checkpoint)
+    monkeypatch.setattr(w.audit, "emit", fake_emit)
+    res = w.RecoveryResult()
+    await w._recover_one(row=_ledger_row(), cfg=w.RecoveryConfig(max_attempts=5), result=res)
+    (t,) = checkpoints
+    detail = json.loads(t["row"]["detail"])
+    assert detail[receipts.COPIES_REACHED] == [receipts.reach_entry(r) for r in reach]
+    assert detail[receipts.REACHED_AT] == receipts.reached_stamp(t["completed_at"])
+
+
 async def test_the_terminal_row_falls_back_to_the_ledgers_reason_when_the_saga_raises(
     monkeypatch,
 ) -> None:

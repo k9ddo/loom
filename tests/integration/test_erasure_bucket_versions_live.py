@@ -1,23 +1,28 @@
 """A namespace erasure on a versioned document bucket, against live ClickHouse and a local
 S3-compatible store (`LOOM_TEST_S3_ENDPOINT`, skipped without it): the erased originals'
-noncurrent versions fail the census until a lifecycle rule expires them, and then pass
-it with the bound the receipt names."""
+noncurrent versions fail the saga until a lifecycle rule expires them; the recovery pass
+then completes it, and its receipt names when the rule removes them."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
 from server.core import object_store
-from server.erasure.app import saga_steps
+from server.core.datetimes import as_aware_utc
+from server.erasure.api.erasure import ErasureRequestInput, ErasureStatusInput
+from server.erasure.app import saga
+from server.erasure.app.handlers import handle_erasure_status
 from server.erasure.domain.failure_reason import NONCURRENT_UNEXPIRED_REASON
-from server.erasure.domain.receipts import NONCURRENT_RESIDUE, BucketReach
-from server.erasure.store import census as erasure_census
-from server.erasure.store import steps_memory
+from server.erasure.domain.receipts import NONCURRENT_RESIDUE
+from server.erasure.store import ledger as erasure_ledger
+from server.erasure.workers import recovery
 from server.knowledge.store import blobs
 from server.settings import settings
 from tests.integration._resources import unique_org
@@ -79,29 +84,25 @@ async def ch() -> AsyncIterator[Any]:
     await c.disconnect()
 
 
-async def _verify(org: str, ns: str) -> dict[str, Any]:
-    holder: dict[str, Any] = {}
-    await saga_steps._step_verify_residue(org, "namespace", ns, holder)
-    return holder
-
-
-async def test_noncurrent_versions_fail_the_census_until_a_rule_expires_them(
-    s3: tuple[Any, str], ch: Any
+async def test_noncurrent_versions_fail_the_saga_until_a_rule_expires_them(
+    s3: tuple[Any, str], ch: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, bucket = s3
     org, ns = unique_org("versions"), "docs"
+    # The recovery pass reads every org's sagas: this case resumes its own alone.
+    live = f"{erasure_ledger.LIVE_LEDGER} AND org = '{org}'"
+    monkeypatch.setattr(erasure_ledger, "LIVE_LEDGER", live)
     await blobs.put(org, ns, b"an original of acme", uploader="alice", ch=ch)
-    await steps_memory.delete_document_blobs_by_namespace(org, ns, ch=ch)
 
-    with pytest.raises(saga_steps.NoncurrentUnexpiredError) as ei:
-        await _verify(org, ns)
-    assert str(saga_steps.ErasureStepError("verify.residue", ei.value)) == (
-        NONCURRENT_UNEXPIRED_REASON
+    request, row, erasure_id, now = await saga.begin_erasure(
+        ErasureRequestInput(org=org, scope_type="namespace", scope_value=ns, requester="it")
     )
-    assert await erasure_census.noncurrent_residue(org, ns) == (
-        1,
-        BucketReach(True, None, True, 1),
+    out = await saga.run_saga(
+        input=request, row=row, erasure_id=erasure_id, requested_at=now, previously_completed=set()
     )
+    assert out.status == "failed"
+    assert out.failure_reason == NONCURRENT_UNEXPIRED_REASON
+    assert out.residue == {NONCURRENT_RESIDUE: 1}
 
     client.put_bucket_lifecycle_configuration(
         Bucket=bucket,
@@ -116,9 +117,19 @@ async def test_noncurrent_versions_fail_the_census_until_a_rule_expires_them(
             ]
         },
     )
-    holder = await _verify(org, ns)
-    assert holder["per_table"][NONCURRENT_RESIDUE] == 0
-    assert holder["bucket"] == BucketReach(True, 1, True, 0)
+    await asyncio.sleep(1.1)  # the checkpoints keep whole seconds
+    result = await recovery.run_pass(recovery.RecoveryConfig(stale_threshold_seconds=0))
+    assert result.completed == 1, result.errors
+
+    status = await handle_erasure_status(ErasureStatusInput(erasure_id=erasure_id))
+    assert status.status == "completed" and status.completed_at is not None
+    [versions] = [c for c in status.copies_reached or [] if c.store == NONCURRENT_RESIDUE]
+    assert (versions.residue, versions.note) == (0, "noncurrent_days:1")
+    # Within 72 hours of completion, a second added for the ledger's whole seconds.
+    bound = as_aware_utc(status.completed_at) + timedelta(
+        hours=object_store.bound_hours(1), seconds=1
+    )
+    assert versions.gone_by is not None and versions.gone_by <= bound
     # No current version of the erased original is left.
     listed = client.list_object_versions(
         Bucket=bucket, Prefix=object_store.namespace_prefix(org, ns)

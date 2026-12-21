@@ -22,7 +22,7 @@ from server.erasure.domain.failure_reason import (
     LAST_REASON_SEP,
     caller_reason,
 )
-from server.erasure.domain.receipts import audit_subject
+from server.erasure.domain.receipts import audit_subject, restamped
 from server.erasure.store import stamped
 from server.erasure.store.rows import LedgerRow, ResumeRow, VerifyColumns, census_kept
 from server.observability import audit, metrics_gauges
@@ -393,7 +393,8 @@ async def _abandon(
             attempts=attempts,
             mirror_marked=bool(row.get("mirror_marked")),
             reference=str(row.get("reference") or ""),
-            detail=str(row.get("detail") or ""),
+            # The last run's stores reached, read under the abandoned row's time.
+            detail=restamped(str(row.get("detail") or ""), abandoned_at),
         ),
         status="failed",
         steps_completed=sorted(completed),

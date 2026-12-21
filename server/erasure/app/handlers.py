@@ -69,7 +69,12 @@ from server.erasure.app.saga_steps import folded_spellings
 from server.erasure.app.speaker_authz import saga_visible
 from server.erasure.domain.failure_reason import caller_audit_subject, shown_reason
 from server.erasure.domain.person_hash import person_hash
-from server.erasure.domain.receipts import COPIES_REACHED, codes_only
+from server.erasure.domain.receipts import (
+    COPIES_REACHED,
+    REACHED_AT,
+    codes_only,
+    reached_stamp,
+)
 from server.erasure.domain.scopes import (
     SESSION_ERASURE_MIGRATION,
     SPEAKER_ERASURE_MIGRATION,
@@ -885,8 +890,9 @@ async def _erasure_status(input: ErasureStatusInput) -> ErasureStatusOutput:
         purge=not may_have_tombstoned(row, completed=row["status"] == "completed"),
         reference=str(row.get("reference") or ""),
     )
-    if out.status != "in_progress":  # a running saga's detail may hold an earlier run's
-        out.copies_reached = _detail_copies(out.erasure_id, str(row.get("detail") or ""))
+    out.copies_reached = _detail_copies(
+        out.erasure_id, str(row.get("detail") or ""), row.get("completed_at")
+    )
     if str(row["scope_type"]) == "speaker":
         _set_speaker_counts(out, _detail_counts(str(row.get("detail") or "")))
     if str(row["scope_type"]) == "user_id":
@@ -1013,15 +1019,20 @@ def _detail_counts(detail: str) -> dict[str, int]:
     return {str(k): int(v) for k, v in counts.items()} if isinstance(counts, dict) else {}
 
 
-def _detail_copies(erasure_id: str, detail: str) -> list[CopyReachedOut] | None:
-    """The stores a receipt's `detail` names as reached, each labelled; None when it
-    names none (a receipt written without them, a replayed one with no detail) and when
-    any entry does not read, never a partial list."""
+def _detail_copies(
+    erasure_id: str, detail: str, completed_at: datetime | None
+) -> list[CopyReachedOut] | None:
+    """The stores a receipt's `detail` names as reached, each labelled, when the run that
+    wrote them ended the saga (their stamp is the row's `completed_at`); None when it names
+    none (a receipt written without them, a replayed one with no detail), while the saga
+    runs, when another run ended it since (an older build's, which keeps the record as it
+    was), and when any entry does not read, never a partial list."""
     try:
-        entries = json.loads(detail).get(COPIES_REACHED) if detail else None
+        parsed = json.loads(detail) if detail else {}
+        entries, stamp = parsed.get(COPIES_REACHED), parsed.get(REACHED_AT)
     except (ValueError, AttributeError):
         return None
-    if entries is None:
+    if entries is None or completed_at is None or stamp != reached_stamp(completed_at):
         return None
     try:
         return [CopyReachedOut.of(e) for e in entries]

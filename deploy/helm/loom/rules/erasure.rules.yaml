@@ -8,6 +8,11 @@
 # failed and the age of the oldest saga still in progress. A failed saga waits for its next
 # attempt or an operator's resume, and an erasure is owed within a day of its request; a
 # saga whose held documents wait for a hold's release has completed and counts in neither.
+# The recovery pass resumes a failed saga once its checkpoint is five minutes old, and a
+# run that waited on other work (a claim, a busy pool, a cleanup that made progress)
+# records failed until then: a scope type fires once it has held a failed saga at every
+# reading for 15 minutes, two resumes at the default interval. The readings are taken
+# across processes first, so a new lease holder's first reading starts no window.
 groups:
   - name: loom-erasure
     rules:
@@ -23,7 +28,7 @@ groups:
           runbook_url: __RUNBOOK_URL__#loomerasurecompactionbehind
       - alert: LoomErasureBehind
         expr: >-
-          max by (scope_type) (loom_erasure_sagas_ratio{job="__JOB__",state="failed"}) > 0
+          min_over_time((max by (scope_type) (loom_erasure_sagas_ratio{job="__JOB__",state="failed"}))[15m:1m]) > 0
           or max by (scope_type) (loom_erasure_saga_oldest_in_flight_seconds{job="__JOB__"}) > 86400
         for: 0m
         labels:
@@ -31,5 +36,5 @@ groups:
           job: __JOB__
         annotations:
           summary: "An erasure failed or is overdue"
-          description: "An erasure saga of scope type {{ $labels.scope_type }} is recorded failed, or one has been in progress for more than a day since its request. Read the saga ids from erasure.list (state failed or in_progress) and resume each as the runbook says."
+          description: "An erasure saga of scope type {{ $labels.scope_type }} has been recorded failed for 15 minutes, or one has been in progress for more than a day since its request. Read the saga ids from erasure.list (state failed or in_progress) and resume each as the runbook says."
           runbook_url: __RUNBOOK_URL__#loomerasurebehind

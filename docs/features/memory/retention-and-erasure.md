@@ -847,9 +847,12 @@ written by a build that keeps no census. The receipt's fields:
   deletes rewritten since the saga completed. Null until then, and always null where
   `purge` is false. Backups taken before it may still hold the rows, until they expire.
 - `copies_reached`: every store the saga reached and what it left there, one record per
-  `census` key in key order, then the document bucket's earlier versions, the server's
-  caches and the mirrors. Null while the saga runs, when the census does not count every
-  store, and on a receipt an older build wrote. Each record has:
+  `census` key in key order (for a person, every table its census counts, with 0 where
+  none is left), then the document bucket's earlier versions (for a namespace or a user
+  scope, whose steps delete originals), the server's caches and the mirrors. Null while
+  the saga runs, when the census does not count every store, on a receipt an older build
+  wrote, and when a run of an older build ended the saga after the record was written.
+  Each record has:
   - `store` and `label`: the census key, or `objects.noncurrent_versions` (the earlier
     versions a versioned document bucket keeps of erased originals), `process_caches`
     or `mirrors`; and the store in words, as the dashboard and `loom erasure status`
@@ -861,9 +864,9 @@ written by a build that keeps no census. The receipt's fields:
   - `note`: why the store is counted as it is: `noncurrent_days:<n>` (a lifecycle rule of
     n days expires the earlier versions), `no_noncurrent_expiry`, `not_versioned`,
     `lifecycle_unreadable`, `keys_not_listed` (the earlier versions are not counted: a user
-    or session scope's deleted keys cannot be listed again, nor those of a run that
-    stopped before its census), `ttl` (the caches), `codes_only` (the mirrors, whose
-    receipts are codes only), or empty for a count.
+    scope's deleted keys cannot be listed again, nor those of a run that stopped before
+    its census), `ttl` (the caches), `codes_only` (the mirrors, whose receipts are codes
+    only), or empty for a count.
 
   A mirror's receipt names no store (`[]`), as it shows no count.
 
@@ -871,21 +874,25 @@ written by a build that keeps no census. The receipt's fields:
   `completed_at`, `verified_at` and `storage_clear_at`.
 
 A versioned document bucket keeps an erased original as a noncurrent version. In a
-namespace scope the census counts those versions as `objects.noncurrent_versions` (a first
-listing page per namespace, as for `objects.document_originals`) unless a lifecycle rule
-expires every noncurrent version under the document prefix
+namespace scope the census counts those versions as `objects.noncurrent_versions` (the
+first listing page per namespace that holds one, as for `objects.document_originals`)
+unless a lifecycle rule expires every noncurrent version under the document prefix
 (`NoncurrentVersionExpiration`). A namespace erasure on a versioned bucket without one
 fails with a reason that says so; once an operator adds the rule (`loom doctor` names it
 on its `document_bucket_lifecycle` line), the next recovery pass completes the erasure,
 or `loom erasure-re-verify --id <id> --resume` does once recovery has stopped retrying it.
+A store that does not implement versioning reads as not versioned, and a versioned one
+that does not implement lifecycle rules as having no rule.
 Under a rule of n days the record's `gone_by` is n days after `completed_at`, counted to
 the next midnight UTC, plus a day for the store to apply the expiry: at most n + 2 days.
 The census reads the bucket's versioning and lifecycle and lists its versions, so the
 document store's credential needs `s3:GetBucketVersioning`,
 `s3:GetLifecycleConfiguration` and `s3:ListBucketVersions`; a refused read fails the
 namespace erasure, which the recovery pass retries. The caches' `gone_by` is
-`completed_at` plus the longest lifetime of a server cache that expires; a cache that
-never expires holds no memory content, or serves an entry only once its store confirms it.
+`completed_at` plus the longest lifetime an entry of a server cache that expires can have,
+its cache's own or a longer one its write named, as the completing process holds them; a
+cache that never expires holds no memory content, or serves an entry only once its store
+confirms it.
 
 The receipt is Loom's count. Keep the answer: `erasure.status` serves the ledger row for 89
 days after the request, and the `erasure.completed` audit row, which carries the census too,
@@ -993,8 +1000,10 @@ server's document bucket settings in the environment, it reads the receipt throu
 `erasure.status`, lists every object version under each namespace prefix of the scope
 (and in a replica bucket with `--replica-bucket <name>`), and prints the requested,
 completed and measured times, the bound and the counts of current and earlier versions
-left. It exits 0 when none is left at or after the bound, 1 when one is, and 2 when it runs
-before the bound:
+left. An original a legal hold keeps stays current: in a namespace whose documents the
+receipt lists under `waiting_on_holds`, up to that many current versions are counted as
+`held_left` and fail nothing. It exits 0 when none is left at or after the bound, 1 when
+one is, and 2 when it runs before the bound:
 
 ```bash
 LOOM_API_KEY=<admin token> python dev/check_erasure_bucket.py --org <org> --erasure-id <id>
@@ -1099,8 +1108,9 @@ their census and the rows of the history of shared copies stamped before it
 At each pass the `erasure_recovery` worker reads the erasures of the last 89 days that are
 `failed` or `in_progress`, by scope type, into `loom.erasure.sagas` (labels `scope_type`
 and `state`) and the seconds since the oldest in-progress one's request into
-`loom.erasure.saga_oldest_in_flight_seconds`. `LoomErasureBehind` fires for any failed
-erasure and for one in progress past a day
+`loom.erasure.saga_oldest_in_flight_seconds`. `LoomErasureBehind` fires for an erasure
+that stays failed for 15 minutes, past the resume that clears a run which only waited on
+other work, and for one in progress past a day
 ([alerts](../../operations/alerts.md#loomerasurebehind)).
 
 ### A mutation that keeps failing

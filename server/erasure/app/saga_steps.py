@@ -140,10 +140,8 @@ async def _step_verify_residue(
         org, scope_type, scope_value, spellings=spellings
     )
     if scope_type == "namespace":
-        per_table.update(await erasure_census.bucket_residue(org, scope_value))
-        left, holder["bucket"] = await erasure_census.noncurrent_residue(org, scope_value)
-        if holder["bucket"] is not None:  # a document bucket is configured
-            per_table[NONCURRENT_RESIDUE] = left
+        counts, holder["bucket"] = await erasure_census.bucket_census(org, scope_value)
+        per_table.update(counts)
         holder["mirrors"] = sum(1 for ns in namespaces_of(scope_value) if is_mirror_name(ns))
     holder["per_table"] = per_table
     holder["count"] = sum(per_table.values())

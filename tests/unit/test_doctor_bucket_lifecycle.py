@@ -7,10 +7,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import EndpointConnectionError
 
 from server.cli import doctor
 from server.core import object_store
+from tests.unit.s3_fake import FakeS3, client_error
 
 PREFIX = "loom/"
 
@@ -53,10 +54,6 @@ def test_a_rule_covers_the_prefix_only_when_it_expires_every_noncurrent_version_
     assert object_store.covering_days({"Rules": rules}, PREFIX) == days
 
 
-def _refused(code: str) -> ClientError:
-    return ClientError({"Error": {"Code": code, "Message": "no"}}, "Get")
-
-
 BUCKET, REPLICA = "acme-originals", "acme-replica"
 _COVERED = {"Rules": [_rule(1, Filter={})]}
 
@@ -74,37 +71,18 @@ def _replicated(markers: str = "Enabled", prefix: str = "") -> dict[str, Any]:
     }
 
 
-class _Bucket:
+def _bucket(
+    versioning: str | Exception,
+    lifecycle: dict[str, Any] | Exception | None = None,
+    replication: dict[str, Any] | Exception | None = None,
+    replica: dict[str, Any] | Exception | None = _COVERED,
+) -> FakeS3:
     """The document bucket and the bucket it replicates into, as the store answers them:
-    an exception is raised, a replication of None is no replication configured."""
-
-    def __init__(
-        self,
-        versioning: Any,
-        lifecycle: Any = None,
-        replication: Any = None,
-        replica: Any = _COVERED,
-    ) -> None:
-        self.versioning, self.replication = versioning, replication
-        self.lifecycles = {BUCKET: lifecycle, REPLICA: replica}
-
-    def get_bucket_versioning(self, Bucket: str) -> dict[str, str]:
-        if isinstance(self.versioning, Exception):
-            raise self.versioning
-        return {"Status": self.versioning} if self.versioning else {}
-
-    def get_bucket_lifecycle_configuration(self, Bucket: str) -> Any:
-        found = self.lifecycles[Bucket]
-        if isinstance(found, Exception):
-            raise found
-        return found
-
-    def get_bucket_replication(self, Bucket: str) -> Any:
-        if self.replication is None:
-            raise _refused("ReplicationConfigurationNotFoundError")
-        if isinstance(self.replication, Exception):
-            raise self.replication
-        return {"ReplicationConfiguration": self.replication}
+    an exception is raised, a lifecycle or a replication of None is none configured."""
+    fake = FakeS3()
+    fake.versioning, fake.replication = versioning, replication
+    fake.lifecycle = {b: c for b, c in ((BUCKET, lifecycle), (REPLICA, replica)) if c is not None}
+    return fake
 
 
 def _live_lines(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
@@ -124,52 +102,64 @@ def _live_lines(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
 @pytest.mark.parametrize(
     ("bucket", "grade", "words"),
     [
-        (_Bucket(""), "PASS", "not versioned"),
-        (_Bucket("Enabled", _COVERED), "PASS", "after 1 day(s): an erased original's last "),
-        (_Bucket("Enabled", _COVERED), "PASS", "gone within 72 h"),
+        (_bucket(""), "PASS", "not versioned"),
+        # A store that implements no versioning keeps no noncurrent version.
+        (_bucket(client_error("NotImplemented")), "PASS", "not versioned"),
+        (_bucket("Enabled", _COVERED), "PASS", "after 1 day(s): an erased original's last "),
+        (_bucket("Enabled", _COVERED), "PASS", "gone within 72 h"),
         # A longer window is the deployment's restore window: it passes, saying how long.
-        (_Bucket("Enabled", {"Rules": [_rule(30, Filter={})]}), "PASS", "within 768 h"),
-        (_Bucket("Suspended", _refused("NoSuchLifecycleConfiguration")), "FAIL", "NoncurrentDays"),
-        (_Bucket("Enabled", {"Rules": [_rule(Filter={"Prefix": "x/"})]}), "FAIL", "no noncurrent"),
-        (_Bucket(_refused("AccessDenied")), "WARN", "grant s3:GetBucketVersioning"),
+        (_bucket("Enabled", {"Rules": [_rule(30, Filter={})]}), "PASS", "within 768 h"),
         (
-            _Bucket("Enabled", _refused("AccessDenied")),
+            _bucket("Suspended", client_error("NoSuchLifecycleConfiguration")),
+            "FAIL",
+            "NoncurrentDays",
+        ),
+        (_bucket("Enabled", {"Rules": [_rule(Filter={"Prefix": "x/"})]}), "FAIL", "no noncurrent"),
+        (_bucket(client_error("AccessDenied")), "WARN", "grant s3:GetBucketVersioning"),
+        (
+            _bucket("Enabled", client_error("AccessDenied")),
             "WARN",
             "grant s3:GetLifecycleConfiguration",
         ),
         (
-            _Bucket("Enabled", _COVERED, _refused("AccessDenied")),
+            _bucket("Enabled", _COVERED, client_error("AccessDenied")),
             "WARN",
             "grant s3:GetReplicationConfiguration",
         ),
-        (_Bucket(_refused("NoSuchBucket")), "WARN", "unreadable (NoSuchBucket)"),
-        (_Bucket("Enabled", EndpointConnectionError(endpoint_url="x")), "WARN", "(EndpointConn"),
+        # A store that implements no lifecycle rules has none, and none that implements no
+        # replication replicates.
+        (_bucket("Enabled", client_error("NotImplemented")), "FAIL", "NoncurrentDays"),
+        (_bucket("Enabled", _COVERED, client_error("MethodNotAllowed")), "PASS", "within 72 h"),
+        (_bucket(client_error("NoSuchBucket")), "WARN", "unreadable (NoSuchBucket)"),
+        (_bucket("Enabled", EndpointConnectionError(endpoint_url="x")), "WARN", "(EndpointConn"),
         (
-            _Bucket("Enabled", _COVERED, _replicated()),
+            _bucket("Enabled", _COVERED, _replicated()),
             "PASS",
             "72 h; replica 1: delete markers replicated, 72 h",
         ),
         (
-            _Bucket("Enabled", _COVERED, _replicated("Disabled")),
+            _bucket("Enabled", _COVERED, _replicated("Disabled")),
             "FAIL",
             "replica 1 does not replicate delete markers",
         ),
         (
-            _Bucket("Enabled", _COVERED, _replicated(), _refused("AccessDenied")),
+            _bucket("Enabled", _COVERED, _replicated(), client_error("AccessDenied")),
             "WARN",
             "replica 1: lifecycle not readable",
         ),
         (
-            _Bucket("Enabled", _COVERED, _replicated(), _refused("NoSuchLifecycleConfiguration")),
+            _bucket(
+                "Enabled", _COVERED, _replicated(), client_error("NoSuchLifecycleConfiguration")
+            ),
             "FAIL",
             "replica 1 has no noncurrent-version expiry",
         ),
         # A rule that copies another prefix only holds no document.
-        (_Bucket("Enabled", _COVERED, _replicated("Disabled", "other/")), "PASS", "within 72 h"),
+        (_bucket("Enabled", _COVERED, _replicated("Disabled", "other/")), "PASS", "within 72 h"),
     ],
 )
 def test_the_doctor_grades_the_bucket_on_one_line_and_never_names_it(
-    monkeypatch: pytest.MonkeyPatch, bucket: _Bucket, grade: str, words: str
+    monkeypatch: pytest.MonkeyPatch, bucket: FakeS3, grade: str, words: str
 ) -> None:
     monkeypatch.setattr(object_store, "_client", lambda: bucket)
     monkeypatch.setattr(object_store, "root_prefix", lambda: PREFIX)
