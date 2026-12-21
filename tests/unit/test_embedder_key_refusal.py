@@ -605,6 +605,67 @@ async def test_a_committed_reset_to_another_embedding_space_refuses_as_its_load_
 
 
 @pytest.mark.asyncio
+async def test_a_key_saved_empty_behind_a_gateway_that_no_longer_answers_is_reset_away(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The saved-empty fix where no server runs and the gateway no longer answers, whose
+    token a save's check would send (a process without the gateway refuses such a
+    configuration: `test_a_saved_configurations_embedder_refuses_naming_that_configuration`):
+    a server started with the gateway settings boots past both checks with the key saved
+    empty, takes a reset to the environment's settings, which hold the key and the saved
+    embedding model and width, with nothing sent and no rebuild queued, and a process
+    started without the gateway settings then serves the environment's embedder with its
+    key."""
+    from collections.abc import AsyncIterator
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from server.core.model_work_gate import ModelWorkGate
+    from server.insights.api.models_provider_setup import ProviderResetInput
+    from server.insights.app import provider_reset, provider_runtime
+
+    for name, value in (
+        ("embedding_model", "text-embedding-3-large"),
+        ("embedding_dim", 3072),
+        ("embedding_base_url", ""),
+        ("embedding_send_dimensions", False),
+    ):
+        monkeypatch.setattr(settings, name, value)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-environment-not-real")
+    saved = [_sealed({"openai": ""}, config_id=str(uuid4()))]
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: True)
+    await boot.require_embedder_before_enrolling(object())
+    assert await _after_enrolling(monkeypatch, saved) is None
+
+    @asynccontextmanager
+    async def lock() -> AsyncIterator[None]:
+        yield None
+
+    written = AsyncMock()
+    monkeypatch.setattr(provider_reset, "configuration_lock", lock)
+    monkeypatch.setattr(provider_reset, "configurations", AsyncMock(return_value=saved))
+    monkeypatch.setattr(provider_reset, "write_configuration", written)
+    monkeypatch.setattr(provider_reset, "rebuild_required", AsyncMock(return_value=True))
+    monkeypatch.setattr(provider_reset, "get_model_work_gate", ModelWorkGate)
+    result = await provider_reset.reset_configuration(ProviderResetInput(expected_version="2"))
+    reset = written.await_args.args[0]
+    assert (result.state, reset["state"]) == ("active", "environment")
+    provider_reset.rebuild_required.assert_not_awaited()
+
+    # A process started without the gateway settings: the environment's settings, no key
+    # installed, nothing loaded yet.
+    provider_runtime.apply_environment_configuration()
+    for name, value in (("_environment_settings", None), ("_applied_version", "")):
+        monkeypatch.setattr(provider_runtime, name, value)
+    monkeypatch.setattr(embedder.gateway, "keyless", lambda: False)
+    await boot.require_embedder_before_enrolling(object())
+    assert await _after_enrolling(monkeypatch, [reset, *saved]) is None
+    assert embedder.applied_saved_embedder() is None
+    assert settings.embedding_model == "text-embedding-3-large"
+
+
+@pytest.mark.asyncio
 async def test_rows_that_cannot_be_read_leave_the_check_to_its_load(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

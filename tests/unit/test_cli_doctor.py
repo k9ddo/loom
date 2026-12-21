@@ -427,13 +427,18 @@ def test_the_doctor_opens_the_saved_configuration_for_the_key_its_embedder_needs
             )
             assert "environment of every server" not in detail
             # A process that loads it refuses to start: with none running, a server with
-            # the keyless gateway the empty key was saved under starts and saves it.
+            # the keyless gateway the empty key was saved under starts and saves it, or,
+            # where that gateway no longer answers the save's check, resets to the
+            # environment's settings.
             assert detail.split(" Fix: ", 1)[1] == (
                 "Save OPENAI_API_KEY in Settings → Models & keys on a server that still "
                 "runs. Where none runs, start one with the keyless inference gateway that "
                 "configuration was saved under (LOOM_INFERENCE_TOKEN_URL, or "
                 "LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer), which needs no key, and save it "
-                "there."
+                "there. That save checks the key through the gateway, so where the gateway "
+                "no longer answers, choose Use environment configuration on that server "
+                "instead, with OPENAI_API_KEY and the saved embedding model and width in the "
+                "environment, then start every process without the gateway settings."
             )
         else:
             assert "neither that configuration nor the environment holds one" in detail

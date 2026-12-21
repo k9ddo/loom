@@ -225,6 +225,9 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
     if isinstance(reason, KeysMissing) and saved.saved_empty:
         # A save takes an empty key only behind a keyless inference gateway
         # (`provider_validation`), and with that gateway a server starts without the key.
+        # A save there checks the key through the gateway; a reset to the environment's
+        # settings sends nothing and needs the key only in the environment
+        # (`provider_reset.environment_embedder_refusal`).
         return (
             "embedder_key_missing",
             f"{serves}, which needs {reason.keys[0]}, and that configuration saves an empty "
@@ -233,7 +236,10 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
             "Where none runs, start one with the keyless inference gateway that "
             "configuration was saved under (LOOM_INFERENCE_TOKEN_URL, or "
             "LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer), which needs no key, and save it "
-            "there.",
+            "there. That save checks the key through the gateway, so where the gateway no "
+            "longer answers, choose Use environment configuration on that server instead, "
+            f"with {reason.keys[0]} and the saved embedding model and width in the "
+            "environment, then start every process without the gateway settings.",
         )
     if isinstance(reason, KeysMissing):
         return (

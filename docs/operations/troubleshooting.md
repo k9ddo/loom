@@ -248,10 +248,14 @@ lists the checks that prove a call reached the intended provider.
   gateway that configuration was saved under (`LOOM_INFERENCE_TOKEN_URL`, or
   `LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer`;
   [through an inference gateway](../getting-started/models-and-keys.md#through-an-inference-gateway)),
-  which needs no key, and save it there. Or choose an embedder that needs no key
-  (`LOOM_EMBEDDING_MODEL=local`, or `compatible` at your own endpoint); that is a new
-  vector space, so rebuild stored vectors
-  ([models and keys](../getting-started/models-and-keys.md)). Vectors written under
+  which needs no key, and save it there. That save checks the key through the gateway, so
+  where the gateway no longer answers it fails with `MODEL_VALIDATION_FAILED`: choose
+  **Use environment configuration** on that server instead, with the key and the saved
+  configuration's embedding model and width in the environment, then start every process
+  without the gateway settings. The reset drops the saved configuration's LLM and keys
+  too. Or choose an embedder that needs no key (`LOOM_EMBEDDING_MODEL=local`, or
+  `compatible` at your own endpoint); that is a new vector space, so rebuild stored
+  vectors ([models and keys](../getting-started/models-and-keys.md)). Vectors written under
   `fake-ngram-*` stay out of a search by meaning until they are rebuilt under the served
   model: [embedding key at boot](./upgrades.md#embedding-key-at-boot) names the step for
   each store, the stores no command rebuilds, and the provider rebuild that covers them

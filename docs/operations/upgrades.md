@@ -442,9 +442,16 @@ Two ways through:
   configuration was saved under (`LOOM_INFERENCE_TOKEN_URL`, or
   `LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer`;
   [through an inference gateway](../getting-started/models-and-keys.md#through-an-inference-gateway)),
-  which needs no key, and save it there. The embedding settings do not change, so the
-  release rolls with no publication. Then rebuild the vectors the older build wrote under
-  `fake-ngram-<dim>`, as below; some stores have no command.
+  which needs no key, and save it there. That save checks the key through the gateway, so
+  it fails with `MODEL_VALIDATION_FAILED` where the gateway no longer answers. Then choose
+  **Use environment configuration** on that server instead
+  (`POST /v1/admin/models/reset`), with the key and the saved configuration's embedding
+  model and width in the environment, so the reset sends nothing and queues no rebuild,
+  and start every process without the gateway settings. The reset drops the saved
+  configuration, its LLM and keys included, so the environment's LLM settings serve from
+  then on. The embedding settings do not change, so the release rolls with no
+  publication. Then rebuild the vectors the older build wrote under `fake-ngram-<dim>`, as
+  below; some stores have no command.
 - Keep serving those vectors as they are: set `LOOM_EMBEDDING_MODEL=fake-ngram-<dim>` at
   the width the tables store. That is a change of embedding space, so a Compose deployment
   publishes it (`loom deployment publish --yes`) and a Helm upgrade carries a new
