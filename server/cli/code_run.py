@@ -220,9 +220,14 @@ def _run(name: str, coro: asyncio.Future[int] | Coroutine[Any, Any, int]) -> int
         # An exit says its own why. `loom` prints an error `one_line_exit` names as one line
         # and exits with its code, so this logs no traceback for it and records that code.
         one_line = None if isinstance(e, KeyboardInterrupt | SystemExit) else one_line_exit(e)
-        rc = 130 if isinstance(e, KeyboardInterrupt) else one_line[0] if one_line else 1
         if isinstance(e, Terminated):
             rc = TERMINATED_EXIT
+        elif isinstance(e, KeyboardInterrupt):
+            rc = 130
+        elif one_line is not None:
+            rc = one_line[0]
+        else:
+            rc = 1
         _stamp(span, "loom.cli.error", f"{type(e).__name__}: {e}"[:300])
         if isinstance(e, Terminated):
             log.warning("cli.code.%s: terminated", name)
