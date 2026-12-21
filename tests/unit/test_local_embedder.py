@@ -2262,6 +2262,50 @@ async def test_a_retry_takes_the_vector_its_cancelled_try_left_to_a_caller_that_
     assert _HeldQuery.calls[1:] == [[sent]]
 
 
+@pytest.mark.asyncio
+async def test_a_vector_put_back_leaves_a_newer_flight_under_its_key(
+    _held_query, _lane_clock: ManualClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bounded section is cancelled after its inference ended but before the loop
+    delivered the vector, and another section of the same request has meanwhile started a
+    newer inference of the text. The cancelled section's put-back leaves the newer flight
+    under the key: replacing it, the newer flight's turn would take the old one for its own
+    and, queued past a bound, raise into the section waiting on it."""
+    from server.core import request_work
+
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 2.0)
+    sent = "q: where is the config"
+    first, blocking = threading.Event(), threading.Event()
+    _HeldQuery.holds.update({sent: first, "q: another org's query": blocking})
+    _as_org("acme")
+    bag = request_work.RequestWork()
+    key = ("request", bag.share_key, sent)
+    with request_work.bind(bag):
+        bounded = _private_embed(e, "where is the config")
+        assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+        _HeldQuery.release.set()
+        _as_org("other")
+        blocker = asyncio.create_task(e.embed("another org's query"))
+        await _until(lambda: len(queries) == 2, "the other org's query queues")
+        _as_org("acme")
+        old = e._lane_flights[key]
+        ended = threading.Event()
+        old.future.add_done_callback(lambda _: ended.set())
+        first.set()
+        # Waited on the loop's thread, so the loop delivers nothing before the next lines.
+        assert ended.wait(timeout=30)
+        other = _private_embed(e, "where is the config")  # runs before the cancel lands
+        bounded.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await bounded
+        assert e._lane_flights[key] is not old, "the newer flight keeps the key"
+        _lane_clock.t += 3.0
+        blocking.set()
+        assert await blocker == [1.0, 0.0]
+        assert await other == [1.0, 0.0]
+
+
 @pytest.mark.parametrize(
     "outside", ["nothing bound", "an org with no request bound", "a worker pass"]
 )
