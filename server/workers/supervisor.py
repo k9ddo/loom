@@ -285,13 +285,9 @@ class WorkerSupervisor:
         self._tasks = [t for t in self._tasks if not t.done()]
 
     def publish_llm_holds(self) -> None:
-        """Publish a zero failure streak for each worker this process supervises that is
-        held for an LLM (`held_for_llm`), and nothing when LOOM_LLM_PROVIDER=none is not in
-        force. A configuration applied at runtime calls it (`provider_runtime`). Under
-        `none`, it is what zeroes a held worker in a wait (its interval, a failure hold, a
-        failed-leg retry), since its look at the setting (`_hold_back`) publishes nothing.
-        A pass already running publishes 0 if it ends while `none` still holds
-        (`_exported_streak`)."""
+        """Publish a zero failure streak for each supervised worker held for an LLM
+        (`held_for_llm`). A configuration applied at runtime calls it, since a held worker
+        in a wait publishes nothing of its own."""
         for spec in self._workers:
             if held_for_llm(spec.needs_llm):
                 _publish_streak(spec.name, 0)
@@ -481,16 +477,10 @@ def _runs_sharded(spec: WorkerSpec) -> bool:
 
 
 def _hold_back(spec: WorkerSpec) -> float | None:
-    """How long to wait before looking again when no pass may start now, else None. A
-    holder that missed its renewals (a pause, a stalled network) starts nothing until it
-    renews: another process may hold the lease by now, and its lease loop stops or resumes
-    the worker. A worker whose purpose needs an LLM (`needs_llm`) starts no pass while
-    LOOM_LLM_PROVIDER=none: it claims nothing, records no pass and looks again after its
-    idle interval, else its interval, a second at least and a minute at most
-    (`_llm_recheck_seconds`), from boot on (`_begin_loop`), so an LLM that comes into
-    force at runtime (a saved configuration once applied) starts it within a minute. The
-    process that applies `none` zeroes its streak gauge
-    (`WorkerSupervisor.publish_llm_holds`)."""
+    """How long to wait before looking again when no pass may start now, else None: a
+    holder that missed its renewals starts nothing until it renews, and a `needs_llm`
+    worker starts no pass while LOOM_LLM_PROVIDER=none, so an LLM put in force at runtime
+    starts it within a minute (`_llm_recheck_seconds`)."""
     if not _lease_fresh(spec):
         return _STALE_LEASE_RECHECK_SECONDS
     if held_for_llm(spec.needs_llm):
@@ -507,12 +497,9 @@ def _exported_streak(spec: WorkerSpec, streak: int) -> int:
 
 
 def _wait_after_pass(spec: WorkerSpec, wait: float) -> float:
-    """How long an ended pass of `spec` holds the loop: `wait` (its interval, retry or
-    failure hold), else the held wait (`_llm_recheck_seconds`) once the worker is held for
-    an LLM (`held_for_llm`). A pass running when LOOM_LLM_PROVIDER=none took effect stops
-    taking work and ends; its interval or failure hold (a week for `code_summary`) would
-    keep an LLM configured meanwhile from starting it, so the loop top looks again within
-    a minute and holds it until one is in force."""
+    """How long an ended pass of `spec` holds the loop: `wait`, else the held wait
+    (`_llm_recheck_seconds`) once the worker is held for an LLM, so its interval or
+    failure hold does not delay an LLM configured meanwhile."""
     return _llm_recheck_seconds(spec) if held_for_llm(spec.needs_llm) else wait
 
 

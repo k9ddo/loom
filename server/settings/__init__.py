@@ -296,15 +296,10 @@ class Settings(
         return not {"fake", "none"} & {self.llm_provider, self.conflict_resolver_provider()}
 
     def follow_llm_configuration(self, environment_provider: str) -> None:
-        """Resolve the conflict resolver's switch again, when no source set it and the
-        environment's LLM provider is `none`, for the LLM a Models & keys configuration
-        (or its reset) put in force at runtime, by the load's rule
-        (`_conflict_resolver_default`): it reads the providers of the LLM and of
-        `conflict_resolver_model`, which a configuration does not set, and no key. Resolved
-        only at load, it would stay off under the dashboard's LLM, at every restart too,
-        since the saved configuration is applied after the load, and no setting could turn
-        it on beside `none`. Over any other environment the switch keeps its load-time
-        answer, as an explicit LOOM_MEMORY_CONFLICT_RESOLVER_ENABLED does."""
+        """Resolve the conflict resolver's switch again by the load's rule
+        (`_conflict_resolver_default`) for the LLM a runtime configuration put in force,
+        when no source set it and the environment's provider is `none`: the saved
+        configuration is applied after the load, whose answer would keep it off."""
         if (
             environment_provider == "none"
             and "memory_conflict_resolver_enabled" in self._inferred_fields

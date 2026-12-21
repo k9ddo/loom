@@ -1028,14 +1028,14 @@ async def _bulk_contextualize(
     batch wrote, reused and added to."""
     if not pending or not bool(input.contextualize):
         return pending
-    from server.settings import settings as _cx_settings
+    from server.settings import settings
 
-    wanted = bool(_cx_settings.memory_bulk_contextualize_allowed) and len(pending) <= int(
-        _cx_settings.memory_bulk_contextualize_max_entries
+    wanted = bool(settings.memory_bulk_contextualize_allowed) and len(pending) <= int(
+        settings.memory_bulk_contextualize_max_entries
     )
     if not wanted:
         return pending  # off or over the cap: embedded as sent, with no note
-    if _cx_settings.llm_disabled():
+    if settings.llm_disabled():
         from server.observability import degradations
 
         # The entries are embedded as sent: no model writes their context line.
@@ -1061,7 +1061,7 @@ async def _bulk_contextualize(
                 get_llm_client(),
                 document,
                 excerpts,
-                concurrency=int(_cx_settings.memory_bulk_contextualize_concurrency),
+                concurrency=int(settings.memory_bulk_contextualize_concurrency),
                 operator_policy=policy,
             )
             written[memo_key] = contexts
