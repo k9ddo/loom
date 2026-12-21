@@ -64,6 +64,7 @@ from server.knowledge.domain.catalog_card import (
     rung_text,
 )
 from server.knowledge.store import catalog as catalog_store
+from server.knowledge.store import sources as source_store
 from server.knowledge.store.catalog import IndexEntry
 from server.llm import customer
 from server.memory.api.models_loom_search import CatalogSearchHit
@@ -335,10 +336,11 @@ async def refresh_index(
     """The namespace's index brought to its cards under its index lease, embedding until
     REFRESH_BOUND_S from now or `stop_at` (monotonic), whichever is first. A `retired`
     namespace, one whose directory row is inactive, has no card: each of its lines becomes
-    a tombstone, with no card read and nothing embedded. False, with nothing read, until
-    every live replica runs the index table's migration, and while another refresh holds
-    the lease. A read, an embed or a write that fails raises, keeping the lines written so
-    far."""
+    a tombstone, with no card read and nothing embedded. Its directory row is read again
+    under the lease, and a namespace active again by then is refreshed as one. False, with
+    nothing read, until every live replica runs the index table's migration, and while
+    another refresh holds the lease. A read, an embed or a write that fails raises,
+    keeping the lines written so far."""
     with query_tag(ROUTE), customer.for_org(org, namespace=namespace):
         if not await machines.fleet_at_cached(catalog_store.INDEX_MIGRATION):
             return False
@@ -346,6 +348,10 @@ async def refresh_index(
         try:
             async with leases.cluster_lease(index_lease(org, namespace), ttl_s=INDEX_LEASE_TTL_S):
                 stop = bound if stop_at is None else min(bound, stop_at)
+                # The caller read the directory row before the lease: a namespace restored
+                # since has its cards again.
+                if retired:
+                    retired = bool(await source_store.inactive_namespaces([(org, namespace)]))
                 await _refresh(org, namespace, stop, retired=retired)
         except leases.LeaseBusy:
             return False

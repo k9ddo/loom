@@ -108,6 +108,8 @@ class _World:
     held: set[str] = field(default_factory=set)
     fleet: bool = True
     reads: int = 0
+    inactive: bool = False  # the namespace's directory row, as read under the lease
+    directory_reads: int = 0
 
 
 @pytest.fixture
@@ -117,6 +119,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> _World:
     async def index_lines(org: str, namespace: str) -> list[IndexLine]:
         w.reads += 1
         return list(w.lines)
+
+    async def inactive_namespaces(pairs: list[tuple[str, str]]) -> set[tuple[str, str]]:
+        assert catalog_section.index_lease(ORG, NS) in w.held  # read under the lease
+        w.directory_reads += 1
+        return set(pairs) if w.inactive else set()
 
     async def fleet_at_cached(migration: int) -> bool:
         assert migration == catalog_store.INDEX_MIGRATION
@@ -133,6 +140,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> _World:
             w.held.discard(name)
 
     monkeypatch.setattr(catalog, "index_lines", index_lines)
+    monkeypatch.setattr(catalog_section.source_store, "inactive_namespaces", inactive_namespaces)
     monkeypatch.setattr(catalog_section.machines, "fleet_at_cached", fleet_at_cached)
     monkeypatch.setattr(catalog_section.leases, "cluster_lease", cluster_lease)
     monkeypatch.setattr(catalog_section, "get_embedder", lambda: w.embedder)
@@ -338,7 +346,7 @@ async def test_a_retired_namespace_gets_only_tombstones_and_its_old_ones_are_pur
     world.ch.stored.append(_tombstone("old", 31))
     world.ch.calls.clear()
     world.embedder.calls.clear()
-    world.embedder.probes, world.reads = 0, 0
+    world.embedder.probes, world.reads, world.inactive = 0, 0, True
     monkeypatch.setattr(embedder_mod, "_probed_dim", None)  # a process that has not probed
     assert await catalog_section.refresh_index(ORG, NS, retired=True)
     assert world.reads == 0 and world.embedder.calls == [] and world.embedder.probes == 0
@@ -351,3 +359,18 @@ async def test_a_retired_namespace_gets_only_tombstones_and_its_old_ones_are_pur
     world.ch.calls.clear()
     assert await catalog_section.refresh_index(ORG, NS, retired=True)
     assert world.ch.rows() == []  # each tombstone is written once
+
+
+async def test_a_namespace_active_again_under_the_lease_is_refreshed_as_active(
+    world: _World,
+) -> None:
+    """Fails when a refresh asked for as retired trusts the pass's earlier read of the
+    directory row: a namespace restored since would have its new lines tombstoned until the
+    next pass."""
+    await _refresh()
+    world.ch.calls.clear()
+    world.reads = 0
+    world.lines = [*world.lines, _line("wiki")]
+    assert await catalog_section.refresh_index(ORG, NS, retired=True)
+    assert world.directory_reads == 1 and world.reads == 1
+    assert [(r["card_key"], r["removed"]) for r in world.ch.rows()] == [("wiki", False)]

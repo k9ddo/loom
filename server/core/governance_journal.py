@@ -675,7 +675,9 @@ _PATHS: dict[str, PathRule] = {
             "purges catalogue index tombstones past their keep, with the line versions under "
             "them, at each index refresh: a tombstone hides its card from every reader, and a "
             "line a restore brings back for a card that is gone gets a new tombstone at the "
-            "next refresh"
+            "next refresh; run by the governance worker's pass and by the refresh that "
+            "`knowledge.source.add`, `knowledge.source.remove` and a card text edit through "
+            "`knowledge.source.update` start beside their op"
         ),
     ),
     "knowledge.gaps_off": PathRule(

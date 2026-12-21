@@ -426,9 +426,9 @@ def test_the_index_lane_refreshes_each_namespace_of_a_source_or_of_index_rows(
 
 
 def test_an_inactive_namespace_holding_index_rows_is_refreshed_as_retired(leg: _Leg) -> None:
-    """Fails when the lines of a namespace whose directory row is inactive (one that a
-    build without the index erased keeps them) are never tombstoned and purged, or when
-    the lane refreshes them as a namespace that still has cards."""
+    """Fails when the lines of a namespace whose directory row is inactive (such as one a
+    build without the index erased) are never tombstoned and purged, or when the lane
+    refreshes them as a namespace that still has cards."""
     leg.sources = [_source("decks")]
     leg.indexed = [(ORG, NS), (ORG, "erased"), ("globex", "erased")]
     leg.inactive |= {(ORG, "erased"), ("globex", "erased")}
