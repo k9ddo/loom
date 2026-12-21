@@ -144,13 +144,10 @@ def start(
     not the application's `.env`): the one already serving there, else one started on
     `port` (0: a free one) and waited for (a first start downloads the local embedding
     model and applies the schema).
-    `local_llm` is `LOOM_LOCAL_MODELS` for the Lite this call starts: "ollama" writes the
-    local-LLM preset into that `loom.env` only on the first start of a new data directory
-    with no LLM chosen, "off" never writes it, and None leaves the choice to the
-    application's `LOOM_LOCAL_MODELS`. `lite.log` says why when "ollama" writes nothing,
-    unless the preset's lines are already set, in that `loom.env` or the environment; the
-    models and keys guide's "On Loom Lite" section gives the rules. A Lite already serving
-    keeps its settings.
+    `local_llm` sets `LOOM_LOCAL_MODELS` for a Lite this call starts (None: the application's
+    own): "ollama" writes the local-LLM preset into `loom.env` only on a new directory's first
+    start with no LLM chosen, and "off" never does. `lite.log` says why when "ollama" writes
+    nothing; the models and keys guide's "On Loom Lite" section gives the rules.
     Raises ValueError for any other `local_llm`, before anything starts; RuntimeError
     when the started Lite exits instead, with its log named; and TimeoutError past
     `timeout_s`, with the checks it still failed.
