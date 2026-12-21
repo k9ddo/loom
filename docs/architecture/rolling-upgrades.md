@@ -12753,7 +12753,23 @@ in ClickHouse as before.
      `tests/unit/test_cli_ontology.py` and the Graph's tests check the not-applied paths;
      the mixed-version gate does not check this rule.
 
-587. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+587. **`namespace.tune`'s drafts from code** (no migration, no stored form; wire change):
+     N's `namespace.tune` takes `sources`, `max_code_proposals` and `code_repos` and
+     answers `code_skipped` and, on an entity type drafted from code,
+     `evidence.code_symbols` and `evidence.code_only`. N-1 names the three inputs in
+     `ignored_args` and drafts from memories alone; the SDKs raise `NotAppliedError`
+     (`APPLIED_FIELDS`), and N's dashboard says "This server does not draft from code
+     yet." N drafts from code only once `code_refs.code_refs_writable()` says every live
+     replica runs `VOCABULARY_MIGRATION` (entry 582), since accepting a draft stores its
+     code refs; until then it answers `code_skipped` `rollout_incomplete`. N's ontology
+     drafts send their drafted description in `reject` as well as `apply`, which N-1's
+     register stores as it stores any description. N-1's dashboard and CLI ignore the new
+     answer fields and decide a draft from code with its own `apply` and `reject`, as any
+     ontology draft. Nothing is stored apart from what a person accepts or rejects, so a
+     rollback leaves nothing behind. `tests/unit/test_namespace_tune_code.py` checks N's
+     side; the mixed-version gate does not check this rule.
+
+588. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `316_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
      Postgres migration `137_absorb_copies.sql`; the transfer kind `absorb`; the op
