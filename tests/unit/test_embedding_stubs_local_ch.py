@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -32,52 +30,36 @@ _ROW = "'o', 'ns', 'agent', '-', '-'"
 
 def _table() -> str:
     """The table without the vector columns' quantized codec, which refuses the empty
-    vector a stub carries."""
+    vector these rows take by default."""
     return re.sub(r"\s*CODEC\(Quantized\([^)]*\)\)", "", clickhouse_local.ddl("memory_embeddings"))
 
 
-class _LocalCH:
-    """Each statement runs on the rows kept under `path`, with merges stopped."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-
-    async def query_all(
-        self, sql: str, params: dict[str, Any] | None = None, settings: Any = None
-    ) -> list[dict[str, Any]]:
-        return clickhouse_local.run([_NO_MERGES], sql, params, path=self.path)
-
-
-def test_each_key_is_judged_by_its_newest_row_before_the_limit(tmp_path: Path) -> None:
+def test_each_key_is_judged_by_its_newest_row_before_the_limit() -> None:
     waiting, filled = 25, 400
-    clickhouse_local.run(
-        [
-            _table(),
-            _NO_MERGES,
-            # One write queues 425 stubs at versions 1 to 425 in key order.
-            f"INSERT INTO loom.memory_embeddings ({_COLUMNS}) SELECT {_ROW}, "
-            "concat('k', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 0, "
-            f"now(), number + 1 FROM numbers({waiting + filled})",
-            # The worker fills the newest 400, one version above, in a part of its own.
-            f"INSERT INTO loom.memory_embeddings ({_COLUMNS}) SELECT {_ROW}, "
-            "concat('k', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 768, "
-            f"now(), number + 2 FROM numbers({waiting}, {filled})",
-            # A stub whose calls are held until an hour from now.
-            f"INSERT INTO loom.memory_embeddings ({_COLUMNS}, embed_retry_at) VALUES "
-            f"({_ROW}, 'h0000000', 'fact', 'shared', 'm', 0, now(), 1000, "
-            "now64(3) + INTERVAL 1 HOUR)",
-            # A high write's tombstoned fence below a live stub of the same key.
-            f"INSERT INTO loom.memory_embeddings ({_COLUMNS}, tombstoned_at) VALUES "
-            f"({_ROW}, 'f0000000', 'fact', 'shared', 'm', 0, now(), 10, now())",
-            f"INSERT INTO loom.memory_embeddings ({_COLUMNS}) VALUES "
-            f"({_ROW}, 'f0000000', 'fact', 'shared', 'm', 0, now(), 20)",
-        ],
-        "SELECT 1",
-        path=tmp_path,
+    local = clickhouse_local.LocalCH(
+        _table(),
+        _NO_MERGES,
+        # One write queues 425 stubs at versions 1 to 425 in key order.
+        f"INSERT INTO loom.memory_embeddings ({_COLUMNS}) SELECT {_ROW}, "
+        "concat('k', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 0, "
+        f"now(), number + 1 FROM numbers({waiting + filled})",
+        # The worker fills the newest 400, one version above, in a part of its own.
+        f"INSERT INTO loom.memory_embeddings ({_COLUMNS}) SELECT {_ROW}, "
+        "concat('k', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 768, "
+        f"now(), number + 2 FROM numbers({waiting}, {filled})",
+        # A stub whose calls are held until an hour from now.
+        f"INSERT INTO loom.memory_embeddings ({_COLUMNS}, embed_retry_at) VALUES "
+        f"({_ROW}, 'h0000000', 'fact', 'shared', 'm', 0, now(), 1000, "
+        "now64(3) + INTERVAL 1 HOUR)",
+        # A high write's tombstoned fence below a live stub of the same key.
+        f"INSERT INTO loom.memory_embeddings ({_COLUMNS}, tombstoned_at) VALUES "
+        f"({_ROW}, 'f0000000', 'fact', 'shared', 'm', 0, now(), 10, now())",
+        f"INSERT INTO loom.memory_embeddings ({_COLUMNS}) VALUES "
+        f"({_ROW}, 'f0000000', 'fact', 'shared', 'm', 0, now(), 20)",
     )
     rows = asyncio.run(
         memory_repo.find_embedding_stubs(
-            batch_size=100, max_attempts=5, ch=_LocalCH(tmp_path), exclude_orgs=frozenset()
+            batch_size=100, max_attempts=5, ch=local, exclude_orgs=frozenset()
         )
     )
     expected = ["f0000000"] + [f"k{n:07d}" for n in range(waiting)]
