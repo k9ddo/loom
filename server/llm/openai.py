@@ -57,7 +57,7 @@ class Reply:
     hidden: int
     # In chat completions' words: "stop", "length", "content_filter", "refusal".
     stop_reason: str
-    # Whether the reply showed reasoning whatever its count: a block its text opened
+    # Whether the reply showed reasoning whatever its count: a block its content opened
     # with `<think>`, a reasoning field or item. A starved reply that reports no count
     # teaches a reserve only with it (traits.note_reply).
     reasoned: bool = False
