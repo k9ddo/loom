@@ -488,39 +488,46 @@ def test_the_first_boot_s_open_steps_are_read_on_the_postgres_named() -> None:
     assert asyncio.run(open_mode_steps(half)) == [steps[0], threads_boot.STEP, saved_boot.STEP]
 
 
+@pytest.mark.parametrize("sealed", [False, True])
 def test_an_absorb_reads_each_side_s_first_boot_steps_on_that_side_s_postgres(
-    monkeypatch: pytest.MonkeyPatch,
+    sealed: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The source's open steps come from the source's DSN and this deployment's from its
-    own, so the refusal names the side whose step is open."""
+    """The source's open steps and seal mark come from the source's DSN and this
+    deployment's open steps from its own, so the refusal names the side whose step is open;
+    this deployment's mark is not read."""
     from server import boot
     from server.cli import move_pg
+    from server.memory.app.content_seal import MARKED
 
     steps = list(boot.MODE_STEPS)
+    there, here = "postgres://loom@there/loom", "postgres://here/loom"
     conns = {
-        "postgres://loom@there/loom": _StepsConn(set(steps[1:]), threads=True, saved=True),
-        "postgres://here/loom": _StepsConn(set(steps), threads=False, saved=True),
+        there: _StepsConn(set(steps[1:]), threads=True, saved=True),
+        here: _StepsConn(set(steps), threads=False, saved=True),
     }
 
     class _Closing:
-        def __init__(self, conn: _StepsConn) -> None:
-            self.conn = conn
+        def __init__(self, dsn: str) -> None:
+            self.dsn, self.conn = dsn, conns[dsn]
 
         async def fetch(self, sql: str, steps: list[str]) -> list[dict[str, str]]:
             return await self.conn.fetch(sql, steps)
 
         async def fetchval(self, sql: str) -> bool:
+            if sql == MARKED:
+                assert self.dsn == there, "this deployment's seal mark was read"
+                return sealed
             return await self.conn.fetchval(sql)
 
         async def close(self) -> None:
             pass
 
     async def connect(dsn: str, password: str | None = None) -> _Closing:
-        return _Closing(conns[dsn])
+        return _Closing(dsn)
 
     monkeypatch.setattr(move_pg, "connect", connect)
-    side = instance_absorb._PgSide("postgres://loom@there/loom", None, "postgres://here/loom")
-    assert side.open_steps() == ([steps[0]], ["threads_copied"])
+    side = instance_absorb._PgSide(there, None, here)
+    assert side.mode_state() == ([steps[0]], ["threads_copied"], sealed)
 
 
 @pytest.mark.parametrize(
@@ -529,8 +536,8 @@ def test_an_absorb_reads_each_side_s_first_boot_steps_on_that_side_s_postgres(
         (
             ["heads_copied:records"],
             [],
-            "the source's Postgres-mode step heads_copied:records has not passed: run this "
-            "build's `loom migrate` on the source",
+            "the source's Postgres-mode step heads_copied:records has not passed: start a "
+            "server on the source and wait until it serves",
         ),
         (
             [],
@@ -557,7 +564,7 @@ def test_an_absorb_refuses_while_a_first_boot_step_is_open_on_either_side(
     monkeypatch.setattr(instance_absorb, "_source_checks", lambda client, database, pg: "d1")
     monkeypatch.setattr(instance_absorb, "_check_versions", lambda *args: None)
     monkeypatch.setattr(instance_absorb, "_held_there", unread)
-    monkeypatch.setattr(instance_absorb._PgSide, "open_steps", lambda self: (there, here))
+    monkeypatch.setattr(instance_absorb._PgSide, "mode_state", lambda self: (there, here, True))
     request = instance_absorb.Request(
         clickhouse="https://team-a:8443/loom", postgres="postgres://loom@team-a/loom"
     )
@@ -565,18 +572,15 @@ def test_an_absorb_refuses_while_a_first_boot_step_is_open_on_either_side(
         instance_absorb.source_orgs(request)
 
 
-@pytest.mark.parametrize(
-    ("there", "here", "refused"),
-    [(False, True, True), (True, True, False), (False, False, False)],
-    ids=["source-plain", "both-sealed", "neither-sealed"],
-)
-def test_an_absorb_refuses_a_source_whose_plain_rows_wait_for_a_seal_already_run_here(
-    there: bool, here: bool, refused: bool, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("sealed", "refused"), [(False, True), (True, False)])
+def test_an_absorb_refuses_a_source_whose_plain_rows_wait_for_its_seal(
+    sealed: bool, refused: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A source `loom migrate` upgraded but no server of this build booted holds memory rows
-    stored plain. This deployment's boot ran the seal once, so rows copied plain would stay
-    plain here: the absorb refuses before it reads the orgs, naming a boot on the source.
-    Where neither side sealed, this deployment's next boot seals what the copy brought."""
+    stored plain, which a boot seals once. Copied plain, they stay plain once this
+    deployment's boot has sealed, which may come between two passes, and a source sealed
+    after a pass no longer matches the copy: the absorb refuses before it reads the orgs,
+    whatever this deployment's mark, naming a boot on the source."""
 
     class Past(Exception):
         pass
@@ -590,8 +594,7 @@ def test_an_absorb_refuses_a_source_whose_plain_rows_wait_for_a_seal_already_run
     monkeypatch.setattr(instance_absorb, "_source_checks", lambda client, database, pg: "d1")
     monkeypatch.setattr(instance_absorb, "_check_versions", lambda *args: None)
     monkeypatch.setattr(instance_absorb, "_check_roll_ups", past)
-    monkeypatch.setattr(instance_absorb._PgSide, "open_steps", lambda self: ([], []))
-    monkeypatch.setattr(instance_absorb._PgSide, "seal_marks", lambda self: (there, here))
+    monkeypatch.setattr(instance_absorb._PgSide, "mode_state", lambda self: ([], [], sealed))
     request = instance_absorb.Request(
         clickhouse="https://team-a:8443/loom", postgres="postgres://loom@team-a/loom"
     )
@@ -604,34 +607,6 @@ def test_an_absorb_refuses_a_source_whose_plain_rows_wait_for_a_seal_already_run
     else:
         with pytest.raises(Past):
             instance_absorb.source_orgs(request)
-
-
-def test_an_absorb_reads_each_side_s_seal_mark_on_that_side_s_postgres(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The source's mark comes from the source's DSN and this deployment's from its own."""
-    from server.cli import move_pg
-    from server.memory.app import content_seal
-
-    class Conn:
-        def __init__(self, marked: bool) -> None:
-            self.marked = marked
-
-        async def fetchval(self, sql: str) -> bool:
-            assert sql == content_seal.MARKED
-            return self.marked
-
-        async def close(self) -> None:
-            pass
-
-    conns = {"postgres://loom@there/loom": Conn(False), "postgres://here/loom": Conn(True)}
-
-    async def connect(dsn: str, password: str | None = None) -> Conn:
-        return conns[dsn]
-
-    monkeypatch.setattr(move_pg, "connect", connect)
-    side = instance_absorb._PgSide("postgres://loom@there/loom", None, "postgres://here/loom")
-    assert side.seal_marks() == (False, True)
 
 
 @pytest.mark.parametrize("fails", ["connect", "work", "close"])

@@ -773,26 +773,18 @@ class _PgSide:
         except OSError as e:
             raise AbsorbRefused(f"a Postgres could not be reached: {e}") from None
 
-    def open_steps(self) -> tuple[list[str], list[str]]:
+    def mode_state(self) -> tuple[list[str], list[str], bool]:
         """The first Postgres-mode boot's one-time steps open on the source's Postgres and on
-        this deployment's (`_ch.open_mode_steps`)."""
+        this deployment's (`_ch.open_mode_steps`), and whether a boot sealed the source's
+        memory rows stored plain (`content_seal.MARKED`)."""
         from server.cli._ch import open_mode_steps
-
-        async def both(there: Any, here: Any) -> tuple[list[str], list[str]]:
-            return await open_mode_steps(there), await open_mode_steps(here)
-
-        got: tuple[list[str], list[str]] = self._run(both)
-        return got
-
-    def seal_marks(self) -> tuple[bool, bool]:
-        """Whether a boot sealed the memory rows stored plain (`content_seal.MARKED`), on the
-        source's Postgres and on this deployment's."""
         from server.memory.app.content_seal import MARKED
 
-        async def both(there: Any, here: Any) -> tuple[bool, bool]:
-            return bool(await there.fetchval(MARKED)), bool(await here.fetchval(MARKED))
+        async def both(there: Any, here: Any) -> tuple[list[str], list[str], bool]:
+            steps = await open_mode_steps(there), await open_mode_steps(here)
+            return (*steps, bool(await there.fetchval(MARKED)))
 
-        got: tuple[bool, bool] = self._run(both)
+        got: tuple[list[str], list[str], bool] = self._run(both)
         return got
 
     def serving(self) -> list[str]:
@@ -1058,11 +1050,14 @@ def _check_mode_steps(side: _PgSide | None) -> None:
     """Under the Postgres authority, refuse while a one-time step of the first Postgres-mode
     boot is open on either side: the copy carries the source's Postgres rows as its steps
     left them (a record head half built, say), and this deployment ran its own steps once.
-    Refuse too while the source's plain memory rows wait for the seal a boot runs once and
-    this deployment's boot already ran it: copied plain, they would stay plain here."""
+    Refuse too while no boot of this build sealed the source's memory rows stored plain
+    (`content_seal`), which `loom migrate` does not: rows copied plain stay plain once a
+    boot here has sealed, which may come between two passes, and a source sealed after a
+    pass copied them no longer matches that copy. A source of this build that has served is
+    sealed, so the source's refusals name a server start alone."""
     if side is None:
         return
-    there, here = side.open_steps()
+    there, here, sealed = side.mode_state()
     if here:
         raise AbsorbRefused(
             f"this deployment's Postgres-mode step {here[0]} has not passed: run this build's "
@@ -1070,11 +1065,10 @@ def _check_mode_steps(side: _PgSide | None) -> None:
         )
     if there:
         raise AbsorbRefused(
-            f"the source's Postgres-mode step {there[0]} has not passed: run this build's "
-            "`loom migrate` on the source, or start a server on it and wait until it serves"
+            f"the source's Postgres-mode step {there[0]} has not passed: start a server on the "
+            "source and wait until it serves"
         )
-    there_sealed, here_sealed = side.seal_marks()
-    if here_sealed and not there_sealed:
+    if not sealed:
         raise AbsorbRefused(
             "the source's Postgres holds memory rows stored plain, which a boot of this build "
             "seals once and `loom migrate` does not: start a server on the source and wait "
