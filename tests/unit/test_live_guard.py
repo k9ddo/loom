@@ -26,6 +26,7 @@ EXPECTED: dict[str, GuardPass | GuardRefusal] = {
     "dict_get": GuardRefusal("by_name_lookup", "dictGetString"),
     "join_get": GuardRefusal("by_name_lookup", "joinGet"),
     "get_setting": GuardRefusal("by_name_lookup", "getSetting"),
+    "current_user": GuardRefusal("connection_detail", "currentUser"),
     "table_not_allowed": GuardRefusal("table_not_allowed", "db.private_notes"),
     "select_one": GuardPass(frozenset()),
     "filter_where": GuardPass(frozenset({"db.events"})),
@@ -82,6 +83,24 @@ def test_a_required_filter_on_a_table_without_one_is_not_asked() -> None:
 def test_every_function_that_reads_a_setting_by_name_is_refused(name: str) -> None:
     text = (TREES / "get_setting.26.12.txt").read_text().replace("getSetting", name)
     assert _judge(text) == GuardRefusal("by_name_lookup", name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "authenticatedUser",
+        "pgGetUserById",
+        "hostName",
+        "FQDN",
+        "displayName",
+        "tcpPort",
+        "getServerPort",
+    ],
+)
+def test_every_function_that_answers_the_login_host_or_port_is_refused(name: str) -> None:
+    """The plan names each function by its own name, whatever alias the text used."""
+    text = (TREES / "current_user.26.12.txt").read_text().replace("currentUser", name)
+    assert _judge(text) == GuardRefusal("connection_detail", name)
 
 
 def test_a_system_table_other_than_system_one_is_refused() -> None:

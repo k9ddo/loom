@@ -6,6 +6,8 @@ only a holder of the role may turn it on."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from server.core.errors import AuthInsufficientError
@@ -121,18 +123,39 @@ async def test_a_move_keeps_the_flag_only_for_a_holder_of_the_role(
     )
 
 
-@pytest.mark.parametrize(("org_admin", "kept"), [(False, False), (True, True)])
-async def test_the_audit_records_the_switch_a_change_left(
-    store: Store, monkeypatch: pytest.MonkeyPatch, caller: list[bool], org_admin: bool, kept: bool
+_MOVE = {"host": "db2.example.com", "credential": "s3cret"}
+
+
+@pytest.mark.parametrize(
+    ("role", "stored", "org_admin", "change", "recorded"),
+    [
+        ("org_admin", ORG_ADMIN, False, _MOVE, 0),
+        ("org_admin", ORG_ADMIN, True, _MOVE, ORG_ADMIN),
+        # Kept through a limits edit after the role was raised: stored, though not serving.
+        ("org_admin", ADMIN, False, {"limits": {"max_series": 5}}, ADMIN),
+        ("admin", 0, False, {"ad_hoc_sql": True}, ADMIN),
+        ("admin", 0, True, {"ad_hoc_sql": True}, ORG_ADMIN),
+    ],
+)
+async def test_the_audit_records_the_switch_a_change_stored(
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+    caller: list[bool],
+    role: str,
+    stored: int,
+    org_admin: bool,
+    change: dict[str, Any],
+    recorded: int,
 ) -> None:
-    """A move that leaves the switch out of the call still records what became of it."""
-    store.seed(ad_hoc_sql=ORG_ADMIN, ad_hoc_sql_by="user:olive@example.com")
-    _role(monkeypatch, "org_admin")
+    """The audit row records the role the stored switch holds after the change, whether the
+    call sent the switch or not, where the answer shows only whether it serves."""
+    store.seed(ad_hoc_sql=stored, ad_hoc_sql_by="user:olive@example.com" if stored else "")
+    _role(monkeypatch, role)
     caller[0] = org_admin
-    sent = _add(host="db2.example.com", credential="s3cret")
+    sent = _add(**change)
     answered = await handlers.handle_add(sent)
     subject = handlers.audit_subject(sent, answered.model_dump(mode="json"))
-    assert subject["ad_hoc_sql"] is kept
+    assert subject["ad_hoc_sql"] == recorded == store.rows[-1]["ad_hoc_sql"]
 
 
 @pytest.mark.parametrize(
@@ -152,12 +175,15 @@ async def test_a_rotate_to_another_login_keeps_the_flag_only_for_a_holder_of_the
     _role(monkeypatch, "org_admin")
     store.seed(ad_hoc_sql=ORG_ADMIN, ad_hoc_sql_by="user:olive@example.com")
     caller[0] = org_admin
-    await handlers.handle_rotate(_rotate(credential="fresh", login=login))
+    sent = _rotate(credential="fresh", login=login)
+    answered = await handlers.handle_rotate(sent)
     new = store.rows[-1]
     assert new["login"] == (login or "reader")
     assert (new["ad_hoc_sql"], new["ad_hoc_sql_by"]) == (
         (ORG_ADMIN, "user:olive@example.com") if kept else (0, "")
     )
+    subject = handlers.audit_subject(sent, answered.model_dump(mode="json"))
+    assert subject["ad_hoc_sql"] == new["ad_hoc_sql"]
 
 
 async def test_turning_the_flag_on_needs_the_role_before_any_connection(

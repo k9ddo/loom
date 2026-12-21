@@ -246,11 +246,18 @@ def test_each_rule_names_its_field(change: Any, expected: tuple[str, str, str]) 
         ("SELECT {id:UInt64} AS id PARALLEL WITH SELECT 1", "more than one statement"),
         ("SELECT {id:UInt64} AS parallel ORDER BY parallel WITH FILL", None),
         ("SELECT {id:UInt64} AS id, 'open", "an unterminated string at character 26"),
+        # Text the target runs that only ad hoc SQL refuses.
+        ("SELECT {id:UInt64} AS id,\u00a0'x' AS note", None),
+        ("SELECT {id:UInt64} AS a$b", None),
+        ('SELECT {id:UInt64} AS "a\\nb", 1 AS `c\nd`', None),
+        ("SELECT {id:UInt64} AS id\u00a0FORMAT JSON", "a FORMAT clause"),
     ],
 )
 def test_a_statement_is_read_as_the_target_reads_it(sql: str, fault: str | None) -> None:
-    """A named operation's statement is read by the ad hoc guard's own reader: a `;` or a
-    keyword inside a string or comment is not the statement's."""
+    """A named operation's statement is read by the ad hoc guard's own reader, without the
+    refusals only ad hoc SQL meets: a `;` or a keyword inside a string or comment is not
+    the statement's, and a Unicode space, a `$` in a name or an escape in a quoted name,
+    which the target runs, is no fault."""
     raw = _raw()
     raw["operations"][1]["sql"] = sql
     if fault is None:

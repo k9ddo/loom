@@ -3,10 +3,10 @@ heredocs and comments are found first, so a `;`, a keyword or a placeholder insi
 never taken for the statement's own.
 
 `check` is the first half of the ad hoc SQL guard: one statement, of a form that only
-reads, with no SETTINGS or FORMAT clause, no query parameter, no table function or
-by-name lookup that the text names, and no subquery the target runs while it plans the
-statement (a scalar one, an EXISTS, an EXPLAIN in brackets), which would read a table
-before the plan is judged.
+reads, with no SETTINGS or FORMAT clause, no query parameter, no table function, by-name
+lookup or connection detail that the text names, and no subquery the target runs while it
+plans the statement (a scalar one, an EXISTS, an EXPLAIN in brackets), which would read a
+table before the plan is judged.
 The target's plan of the statement is judged next (`guard.PlanReader`), and the database
 user stays the boundary. A named operation's statement is read with the same functions.
 
@@ -20,7 +20,7 @@ from collections.abc import Container, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from server.live.domain.guard import BY_NAME_FUNCTIONS, BY_NAME_PREFIXES, GuardRefusal
+from server.live.domain.guard import GuardRefusal, function_rule
 
 TokenKind = Literal["word", "quoted_ident", "string", "number", "punct", "semicolon", "param"]
 Leading = Literal[
@@ -47,6 +47,8 @@ _PLAIN: Final = re.compile(
 )
 # A heredoc's tag, as ClickHouse reads one: ASCII letters, digits and `_` between two `$`.
 _HEREDOC: Final = re.compile(r"\$[0-9A-Za-z_]*\$")
+# The rest of a name from a `$` that opens no heredoc, as ClickHouse reads it.
+_DOLLAR_NAME: Final = re.compile(r"[\w$]+", re.ASCII)
 _BLOCK: Final = re.compile(r"/\*|\*/")
 _ENDS: Final = {q: re.compile(rf"[\\{q}]") for q in "'\"`"}
 _UNTERMINATED: Final = {
@@ -220,12 +222,18 @@ def _comment_end(text: str, start: int) -> int:
     return -1
 
 
-def lex(text: str) -> tuple[Token, ...] | GuardRefusal:
+def lex(text: str, *, strict: bool = True) -> tuple[Token, ...] | GuardRefusal:
     """The tokens of `text`, comments and whitespace dropped, or a `syntax` refusal at the
     character of an unterminated string, quoted name, heredoc or comment, a control
     character, a quoted name that holds a line break or a backslash, a `$` that opens
     no heredoc, or a character outside ASCII anywhere but in a string, quoted name,
     heredoc or comment.
+
+    `strict` False reads an admin's named operation, which the target runs to check it
+    and whose plan the guard never reads: only an unterminated string, quoted name or
+    comment and a control character are refused. A Unicode space between tokens is
+    skipped and any other character outside ASCII is punctuation, a quoted name may hold
+    a line break or a backslash, and a `$` that opens no heredoc is part of a name.
 
     ClickHouse reads a bare word in ASCII only, and between tokens it skips Unicode
     spaces (U+00A0, U+3000 and the like) as it skips ASCII ones. Read as punctuation,
@@ -247,9 +255,9 @@ def lex(text: str) -> tuple[Token, ...] | GuardRefusal:
             if end < 0:
                 return GuardRefusal("syntax", _UNTERMINATED[c], pos=at)
             raw = text[at:end]
-            if c != "'" and "\\" in raw:
+            if strict and c != "'" and "\\" in raw:
                 return GuardRefusal("syntax", "a backslash in a quoted name", pos=at)
-            if c != "'" and ("\n" in raw or "\r" in raw):
+            if strict and c != "'" and ("\n" in raw or "\r" in raw):
                 return GuardRefusal("syntax", "a line break in a quoted name", pos=at)
             out.append(Token("string" if c == "'" else "quoted_ident", raw, raw, at))
             at = end
@@ -262,20 +270,28 @@ def lex(text: str) -> tuple[Token, ...] | GuardRefusal:
                 return GuardRefusal("syntax", "an unterminated comment", pos=at)
             at = end
         elif c == "$":
-            tag = _HEREDOC.match(text, at)
-            if tag is None or (at and (text[at - 1].isalnum() or text[at - 1] == "_")):
-                return GuardRefusal("syntax", "a $ outside a heredoc", pos=at)
-            close = text.find(tag.group(), tag.end())
-            if close < 0:
-                return GuardRefusal("syntax", "an unterminated heredoc", pos=at)
-            end = close + len(tag.group())
-            out.append(Token("string", text[at:end], text[at:end], at))
-            at = end
+            glued = at > 0 and (text[at - 1].isalnum() or text[at - 1] == "_")
+            tag = None if glued else _HEREDOC.match(text, at)
+            if tag is not None and (close := text.find(tag.group(), tag.end())) >= 0:
+                end = close + len(tag.group())
+                out.append(Token("string", text[at:end], text[at:end], at))
+                at = end
+            elif not strict and (name := _DOLLAR_NAME.match(text, at)) is not None:
+                start = out.pop().pos if glued and out and out[-1].kind == "word" else at
+                at = name.end()
+                out.append(Token("word", text[start:at], text[start:at].upper(), start))
+            else:
+                found = "a $ outside a heredoc" if tag is None else "an unterminated heredoc"
+                return GuardRefusal("syntax", found, pos=at)
         elif c == ";":
             out.append(Token("semicolon", c, c, at))
             at += 1
         elif not c.isascii():
-            return GuardRefusal("syntax", "a character outside ASCII", pos=at)
+            if strict:
+                return GuardRefusal("syntax", "a character outside ASCII", pos=at)
+            if not c.isspace():
+                out.append(Token("punct", c, c, at))
+            at += 1
         elif (plain := _PLAIN.match(text, at)) is not None:
             kind = plain.lastgroup
             word = plain.group()
@@ -290,15 +306,15 @@ def lex(text: str) -> tuple[Token, ...] | GuardRefusal:
     return tuple(out)
 
 
-def lex_or_empty(text: str) -> tuple[Token, ...]:
-    """`lex(text)`, or no tokens for text it refuses."""
-    tokens = lex(text)
+def lex_or_empty(text: str, *, strict: bool = True) -> tuple[Token, ...]:
+    """`lex(text, strict=strict)`, or no tokens for text it refuses."""
+    tokens = lex(text, strict=strict)
     return () if isinstance(tokens, GuardRefusal) else tokens
 
 
 def name_of(token: Token) -> str:
-    """A word as written, or a quoted name without its quotes (`lex` refuses one that
-    holds an escape)."""
+    """A word as written, or a quoted name without its quotes, any backslash escape kept as
+    written (a strict `lex` refuses a name that holds one)."""
     if token.kind != "quoted_ident":
         return token.text
     quote = token.text[0]
@@ -509,9 +525,9 @@ def _in_position(tokens: Sequence[Token], opened: Sequence[tuple[int, bool, bool
 
 
 def _text_refusal(tokens: Sequence[Token]) -> GuardRefusal | None:
-    """A table function the query reads from, a by-name lookup it calls, or a subquery
-    the target would run while it plans the query: refused from the text, before the
-    target plans it."""
+    """A table function the query reads from, a by-name lookup or connection detail it
+    calls (`guard.function_rule`), or a subquery the target would run while it plans the
+    query: refused from the text, before the target plans it."""
     for i in _references(tokens):
         if tokens[i].text == "(":
             continue
@@ -521,8 +537,8 @@ def _text_refusal(tokens: Sequence[Token]) -> GuardRefusal | None:
     for i, t in enumerate(tokens):
         if t.kind in _NAMES and _calls(tokens, i + 1):
             name = name_of(t)
-            if name.lower() in BY_NAME_FUNCTIONS or name.lower().startswith(BY_NAME_PREFIXES):
-                return GuardRefusal("by_name_lookup", name, pos=t.pos)
+            if (rule := function_rule(name)) is not None:
+                return GuardRefusal(rule, name, pos=t.pos)
     if (at := _run_while_planned(tokens)) is not None:
         return GuardRefusal("subquery", "", pos=tokens[at].pos)
     return None
@@ -651,7 +667,8 @@ def check(
     SHOW TABLES, SHOW DATABASES, SHOW COLUMNS, SHOW CREATE and EXPLAIN ESTIMATE of a
     query, a DESCRIBE or SHOW form whose table name is not one plain name with nothing
     after it, a SETTINGS word, a FORMAT clause, a query parameter, then a table
-    function, a by-name lookup or a subquery run while planned that a query holds.
+    function, a by-name lookup, a connection detail or a subquery run while planned that
+    a query holds.
     `tokens`: `lex(text)`, when the caller holds it."""
     found = one_statement(text, tokens)
     if isinstance(found, GuardRefusal):

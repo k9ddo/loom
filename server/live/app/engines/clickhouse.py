@@ -1153,10 +1153,13 @@ async def run_sql_leg(leg: Leg, ctx: LegContext) -> EngineAnswer:
     checked when the call was resolved. A call for its estimate alone answers a query's
     once its plan passed, and any other form's, which has none, before anything is sent.
 
-    An error the target answered with a code, and a cut at the leg's deadline, are the
-    statement's own and free the breaker's probe: a caller's ad hoc statements never
-    open the breaker that the source's named operations share. A dropped connection or a
-    stalled read still counts."""
+    What the target answered for the statement is the statement's own and frees the
+    breaker's probe: an error with a code, an end at the target's own time limit, and a
+    run statement's kill at the leg's deadline that the target confirmed. A caller's ad
+    hoc statements thus never open the breaker that the source's named operations share.
+    A plan or estimate statement cut at the deadline, a kill the target did not confirm,
+    a dropped connection and a client timeout still count: they are how a hung target
+    answers."""
     lexed = leg.lexed
     if lexed is None:
         raise TypeError("an ad hoc leg runs a statement the guard's text rules passed")
@@ -1184,11 +1187,11 @@ async def run_sql_leg(leg: Leg, ctx: LegContext) -> EngineAnswer:
         )
     except LegFailure as e:
         e.sent_before = before
-        if e.code is not None or (e.state, e.reason) == ("cut_off", "deadline"):
+        if e.code is not None or (isinstance(e, _Cancelled) and e.confirmed):
             e.breaker = False
         raise
     except upstream_budget.Unavailable as e:
         raise _unanswered(before) from e
-    if (answer.state, answer.reason) == ("cut_off", "deadline"):
+    if answer.stats is not None and answer.stats.cancel_confirmed:
         return replace(answer, breaker=False)
     return answer

@@ -3,7 +3,7 @@
 statement passes when every table it reads is one the live source allows, each read of a
 table with a required filter filters on that column in the query that reads it, and it
 reads no table function and calls no function that looks a table, dictionary or setting
-up by name.
+up by name or answers the source's login, host or port.
 
 The guard is defence in depth: the database user's grants and pinned limits stay the
 boundary. A plan text this module cannot read refuses.
@@ -40,6 +40,26 @@ BY_NAME_FUNCTIONS: Final = frozenset(
 # each function that reads a setting by name (getSetting, getSettingOrDefault,
 # getServerSetting, getMergeTreeSetting), those a later release adds included.
 BY_NAME_PREFIXES: Final = ("dictget", "getsetting", "getserversetting", "getmergetreesetting")
+# Functions that answer the live source's login, host or port, which `live.source.list`
+# shows to admins only, under each name ClickHouse knows them by.
+CONNECTION_FUNCTIONS: Final = frozenset(
+    {
+        "currentuser",
+        "current_user",
+        "session_user",
+        "user",
+        "authenticateduser",
+        "authuser",
+        "pggetuserbyid",
+        "pg_get_userbyid",
+        "hostname",
+        "fqdn",
+        "fullhostname",
+        "displayname",
+        "tcpport",
+        "getserverport",
+    }
+)
 # The table a SELECT with no FROM reads.
 IMPLICIT_TABLES: Final = frozenset({"system.one"})
 # Lines under this header are a query's output columns, written as the statement names
@@ -138,6 +158,15 @@ class GuardRefusal:
             detail.get("column", ""),
             int(pos) if pos.isdigit() else 0,
         )
+
+
+def function_rule(name: str) -> GuardRule | None:
+    """The rule a call of function `name` breaks, whatever its case: a lookup by name, or
+    an answer of the live source's login, host or port; None for any other function."""
+    lower = name.lower()
+    if lower in BY_NAME_FUNCTIONS or lower.startswith(BY_NAME_PREFIXES):
+        return "by_name_lookup"
+    return "connection_detail" if lower in CONNECTION_FUNCTIONS else None
 
 
 def _attrs(text: str) -> dict[str, str] | None:
@@ -283,8 +312,8 @@ class PlanReader:
             return GuardRefusal("table_function", attrs.get("table_function_name", ""))
         if node.kind == "FUNCTION":
             name = attrs.get("function_name", "")
-            if name.lower() in BY_NAME_FUNCTIONS or name.lower().startswith(BY_NAME_PREFIXES):
-                return GuardRefusal("by_name_lookup", name)
+            if (rule := function_rule(name)) is not None:
+                return GuardRefusal(rule, name)
         elif node.kind == "TABLE":
             table = attrs.get("table_name", "")
             if table not in self._allowed and table not in IMPLICIT_TABLES:

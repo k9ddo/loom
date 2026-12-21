@@ -274,9 +274,10 @@ def statement_of(op: Operation) -> str:
 
 def _statement_fault(sql: str) -> str | None:
     """Why `sql` is not one SELECT or WITH statement the engine runs as it is, read as the
-    target reads it (`sqltext`), so a `;` or a keyword inside a string, quoted name or
-    comment is not the statement's own; None when it is."""
-    found = sqltext.one_statement(sql)
+    target reads it (`sqltext`, without the refusals only ad hoc SQL meets), so a `;` or
+    a keyword inside a string, quoted name or comment is not the statement's own; None
+    when it is."""
+    found = sqltext.one_statement(sql, sqltext.lex(sql, strict=False))
     if isinstance(found, GuardRefusal):
         return _STATEMENT_FAULTS.get(found.rule) or f"{found.subject} at character {found.pos}"
     tokens, end = found
@@ -295,7 +296,7 @@ def _placeholder_refusals(op: Operation, at: str) -> list[SpecRefusal]:
     is Nullable(...), and each parameter is in one. A placeholder is a query parameter
     the target reads (`sqltext`), never text inside a string or comment; a statement it
     cannot read has its statement fault alone."""
-    tokens = sqltext.lex(statement_of(op))
+    tokens = sqltext.lex(statement_of(op), strict=False)
     if isinstance(tokens, GuardRefusal):
         return []
     where = f"{at}.sql" if "sql" in op.body else f"{at}.view"

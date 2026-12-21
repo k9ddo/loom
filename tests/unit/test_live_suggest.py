@@ -4,6 +4,7 @@ within fixed bounds; an operation the caller's audience excludes is never offere
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
 from typing import Any
@@ -35,6 +36,11 @@ def test_a_statement_is_read_for_its_tables_and_words() -> None:
     assert _asked("SELECT 'open FROM db.daily").tables == ()
 
 
+def _ranked(sql: str, ops: list[Operation]) -> list[str]:
+    tables = suggest.operation_tables(ops, "db")
+    return [op.id for op in suggest.rank_operations(_asked(sql), ops, tables)]
+
+
 def test_table_overlap_ranks_before_words_and_the_id_breaks_ties() -> None:
     ops = [
         _op("z_errors", "SELECT 1 FROM db.daily", title="Errors by service"),
@@ -43,30 +49,30 @@ def test_table_overlap_ranks_before_words_and_the_id_breaks_ties() -> None:
         _op("events", "SELECT 1 FROM db.events", title="Event rows"),
     ]
     sql = "SELECT service, count() AS errors FROM daily GROUP BY service"
-    ranked = [op.id for op in suggest.rank_operations(_asked(sql), ops, "db")]
-    assert ranked == ["z_errors", "a_daily", "b_daily", "events"]
+    assert _ranked(sql, ops) == ["z_errors", "a_daily", "b_daily", "events"]
 
 
 def test_a_view_operation_reads_its_view() -> None:
     ops = [
-        _op("a_other", "SELECT 1 FROM db.daily"),
-        replace(_op("b_view"), body={"view": "recent"}),
+        _op("a_other", "SELECT 1 FROM daily JOIN db.events USING day"),
+        replace(_op("b_view"), body={"view": "Recent"}),
     ]
-    assert suggest.rank_operations(_asked("SELECT * FROM db.recent"), ops, "db")[0].id == "b_view"
+    assert suggest.operation_tables(ops, "db") == {
+        "a_other": frozenset({"db.daily", "db.events"}),
+        "b_view": frozenset({"db.recent"}),
+    }
+    assert _ranked("SELECT * FROM db.recent", ops)[0] == "b_view"
 
 
 def test_excerpt_tables_take_the_named_then_the_first_operations_then_the_rest() -> None:
     objects = ["db.events", "db.daily", "db.Accounts"]
-    first = _op("a", "SELECT 1 FROM db.daily")
-    assert suggest.excerpt_tables(_asked("SELECT 1 FROM db.accounts"), first, objects, "db") == [
+    first = frozenset({"db.daily"})
+    assert suggest.excerpt_tables(_asked("SELECT 1 FROM db.accounts"), first, objects) == [
         "db.Accounts",
         "db.daily",
     ]
-    assert suggest.excerpt_tables(_asked("SELECT 1"), None, objects, "db") == [
-        "db.Accounts",
-        "db.daily",
-    ]
-    assert suggest.excerpt_tables(_asked("SELECT 1 FROM db.private"), None, [], "db") == []
+    assert suggest.excerpt_tables(_asked("SELECT 1"), (), objects) == ["db.Accounts", "db.daily"]
+    assert suggest.excerpt_tables(_asked("SELECT 1 FROM db.private"), (), []) == []
 
 
 def _object(name: str, columns: int, comment: str = "") -> schema_text.ObjectSchema:
@@ -156,6 +162,30 @@ async def test_an_operation_the_audience_excludes_is_never_offered(
     assert rewrite["rule"] == "required_filter"
     assert rewrite["text"].startswith("Reads of db.events must filter on day")
     assert rewrite["excerpt"][0].startswith("Table db.events")
+
+
+async def test_a_spec_s_statements_are_read_once_per_digest(
+    spec: list[Operation], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every refusal ranks the spec's operations by the tables they read, which are read
+    from their statements once per digest, however many refusals ask at once."""
+    spec.append(_op("a_open", "SELECT 1 FROM db.events"))
+    reads: list[int] = []
+
+    def operation_tables(ops: Any, default_db: str) -> dict[str, frozenset[str]]:
+        reads.append(len(ops))
+        return real(ops, default_db)
+
+    real = suggest.operation_tables
+    monkeypatch.setattr(suggest, "operation_tables", operation_tables)
+    row = source_row(clickhouse_registration())
+
+    async def refused() -> dict[str, Any]:
+        return await query.suggestion_rewrite(row, _asked("SELECT * FROM db.events"), reach(), None)
+
+    rewrites = [*await asyncio.gather(*(refused() for _ in range(3))), await refused()]
+    assert {o["op"] for r in rewrites for o in r["operations"]} == {"team/events/a_open"}
+    assert reads == [1]
 
 
 async def test_no_open_operation_says_so_and_still_shows_the_schema(

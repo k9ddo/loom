@@ -19,6 +19,7 @@ import asyncio
 import difflib
 import heapq
 import logging
+import math
 import re
 import time
 import uuid
@@ -35,6 +36,8 @@ from server.core.errors import ValidationError
 from server.core.logging_config import request_id_var
 from server.core.naming import validate_namespace_name
 from server.core.read_envelope import LEG_CHARS, Applied, LegCoverage
+from server.core.single_flight import SingleFlight
+from server.core.ttl_cache import TtlCache
 from server.live.api.models import (
     LiveCallEstimate,
     LiveCallIn,
@@ -58,6 +61,7 @@ from server.live.domain.model import (
     Operation,
     Registration,
     SourceRow,
+    Spec,
 )
 from server.live.domain.spec import (
     Bound,
@@ -97,6 +101,15 @@ _REACH_READS: Final = 32
 _OP_CHARS: Final = 256
 _OPERATION: Final = re.compile(OPERATION_PATTERN)
 _NAME: Final = re.compile(NAME_PATTERN)
+# Each approved spec's operations' tables, by registration, digest and default database.
+# A digest names fixed text, so an entry never goes stale.
+# not a setting: a memory bound
+_OP_TABLES: TtlCache[tuple[str, str, str, str, str], Mapping[str, frozenset[str]]] = TtlCache(
+    math.inf, name="live.spec_tables", maxsize=1_000
+)
+_OP_TABLES_READS: SingleFlight[tuple[str, str, str, str, str], Mapping[str, frozenset[str]]] = (
+    SingleFlight()
+)
 
 
 class CompositeRouter(Protocol):
@@ -408,6 +421,23 @@ def _log_refusal(refusal: GuardRefusal, reg: Registration) -> None:
     )
 
 
+async def _operation_tables(row: SourceRow, spec: Spec) -> Mapping[str, frozenset[str]]:
+    """The tables each operation of `spec`, the approved spec of `row`, reads, by id
+    (`suggest.operation_tables`): read off the event loop once per digest and database,
+    as an ad hoc statement is, however many refusals ask."""
+    key = (row.org, row.namespace, row.source_name, spec.digest, row.database)
+    if (hit := _OP_TABLES.get(key)) is not None:
+        return hit
+    ops = tuple(spec.operations.values())
+
+    async def read() -> Mapping[str, frozenset[str]]:
+        found = await asyncio.to_thread(suggest.operation_tables, ops, row.database)
+        _OP_TABLES.put(key, found)
+        return found
+
+    return await _OP_TABLES_READS.run(key, read)
+
+
 async def suggestion_rewrite(
     row: SourceRow,
     named: suggest.Asked,
@@ -433,7 +463,8 @@ async def suggestion_rewrite(
         for op in (spec.operations.values() if spec is not None else ())
         if await reach.audience_admits(row.namespace, op.audience) is True
     ]
-    ranked = suggest.rank_operations(named, ops, row.database)[: suggest.OPERATIONS_MAX]
+    op_tables = await _operation_tables(row, spec) if spec is not None and ops else {}
+    ranked = suggest.rank_operations(named, ops, op_tables)[: suggest.OPERATIONS_MAX]
     if refusal is None:
         text = outcomes.SQL_DISABLED
     else:
@@ -446,8 +477,8 @@ async def suggestion_rewrite(
         )
     if read and not ranked:
         text += outcomes.NO_OPERATION_OPEN
-    first = ranked[0] if ranked else None
-    tables = suggest.excerpt_tables(named, first, row.objects, row.database)
+    first = op_tables[ranked[0].id] if ranked else ()
+    tables = suggest.excerpt_tables(named, first, row.objects)
     described = {o.object: o for o in schema_text.objects_from_json(row.objects_json)}
     prefix = f"{row.namespace}/{row.source_name}"
     return suggest.bounded_rewrite(

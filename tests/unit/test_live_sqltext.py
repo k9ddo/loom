@@ -313,6 +313,18 @@ def test_a_dollar_that_opens_no_heredoc_is_refused(sql: str, pos: int) -> None:
             "getMergeTreeSetting",
         ),
         ("SELECT current_setting('max_threads')", "by_name_lookup", "current_setting"),
+        # The source's login, host and port, under each of their names.
+        (
+            "SELECT day FROM db.events WHERE day = today() AND user() != ''",
+            "connection_detail",
+            "user",
+        ),
+        ("SELECT CURRENT_USER()", "connection_detail", "CURRENT_USER"),
+        ("SELECT authUser()", "connection_detail", "authUser"),
+        ("SELECT `hostname`()", "connection_detail", "hostname"),
+        ("SELECT fullHostName()", "connection_detail", "fullHostName"),
+        ("SELECT displayName()", "connection_detail", "displayName"),
+        ("SELECT getServerPort('http_port')", "connection_detail", "getServerPort"),
         # A comma after a join's ON condition starts the FROM list's next table.
         (
             "SELECT 1 FROM db.events AS e JOIN db.daily AS d ON e.day = d.day,"
@@ -365,6 +377,8 @@ def test_a_table_function_or_by_name_lookup_is_refused_from_the_text(
         "SELECT day FROM db.events ORDER BY day WITH FILL FROM toDate('2026-01-01')",
         "SELECT day FROM db.events WHERE day IS NOT DISTINCT FROM toDate('2026-01-01')",
         "SELECT fill FROM db.events",
+        # A column named as a connection function is no call of it.
+        "SELECT user, hostname FROM db.events",
     ],
 )
 def test_a_from_inside_a_call_or_an_expression_list_names_no_table(sql: str) -> None:
@@ -509,6 +523,35 @@ def test_each_from_of_a_query_starts_its_from_list(sql: str, tables: tuple[str, 
 
 def test_lex_or_empty_reads_no_tokens_of_an_unreadable_text() -> None:
     assert sqltext.lex_or_empty("select 'never closed") == ()
+    assert sqltext.lex_or_empty("select 'never closed", strict=False) == ()
+
+
+@pytest.mark.parametrize(
+    ("sql", "texts"),
+    [
+        ("SELECT\u00a0a$b$c, $x", ["SELECT", "a$b$c", ",", "$x"]),
+        ("SELECT $t$;$t$ AS \u201cx\u201d", ["SELECT", "$t$;$t$", "AS", "\u201c", "x", "\u201d"]),
+        ('SELECT 1 AS "a\\nb", `c\nd`', ["SELECT", "1", "AS", '"a\\nb"', ",", "`c\nd`"]),
+    ],
+)
+def test_a_named_operation_is_read_without_the_ad_hoc_refusals(sql: str, texts: list[str]) -> None:
+    """An admin's statement, which the target runs to check it, is read as the target
+    reads it: a Unicode space is skipped, another character outside ASCII is punctuation,
+    a `$` that opens no heredoc is part of a name, and a quoted name may hold a backslash
+    or a line break. Ad hoc text with any of them is refused."""
+    assert isinstance(sqltext.lex(sql), GuardRefusal)
+    tokens = sqltext.lex(sql, strict=False)
+    assert not isinstance(tokens, GuardRefusal)
+    assert [t.text for t in tokens] == texts
+
+
+@pytest.mark.parametrize(
+    ("sql", "pos"), [("select 'abc", 7), ("select 1 /* x", 9), ("select\x00", 6)]
+)
+def test_a_named_operation_the_target_cannot_read_is_still_refused(sql: str, pos: int) -> None:
+    refusal = sqltext.lex(sql, strict=False)
+    assert isinstance(refusal, GuardRefusal)
+    assert (refusal.rule, refusal.pos) == ("syntax", pos)
 
 
 def test_words_split_names_and_leave_keywords_out() -> None:

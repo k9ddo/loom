@@ -180,8 +180,9 @@ class LiveCallResult(BaseModel):
     statement_digest: str | None = None
     # The call ran a statement the caller wrote, not an approved operation.
     generated: bool = False
-    # How to fix a refusal: fixed keys per reason, and a `text` sentence for a person.
-    rewrite: dict[str, Any] | None = None
+    # How to fix a refusal: fixed keys per reason, and a `text` sentence for a person. An
+    # ad hoc refusal's `excerpt` holds the target's own table and column names and comments.
+    rewrite: Annotated[dict[str, Any] | None, CONTENT] = None
 
 
 class LiveQueryOutput(Envelope):

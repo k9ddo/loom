@@ -9,7 +9,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, PrivateAttr, field_validator
 
 from server.core.content_tag import CONTENT
 from server.core.input_bounds import ClosedModel
@@ -169,6 +169,8 @@ class LiveSourceAddInput(BaseModel):
         description="Let readers run read-only SQL on the source; left out keeps the stored "
         "value, null turns it off.",
     )
+    # Not on the wire: the ad hoc switch the add stored (0, 30 or 40), for its audit row.
+    _ad_hoc_stored: int | None = PrivateAttr(default=None)
 
     @field_validator("required_filters")
     @classmethod
@@ -196,6 +198,8 @@ class LiveSourceRotateInput(BaseModel):
         max_length=128,
         description="Another database user to log in as; default the stored one.",
     )
+    # Not on the wire: the ad hoc switch the rotate stored (0, 30 or 40), for its audit row.
+    _ad_hoc_stored: int | None = PrivateAttr(default=None)
 
 
 class LiveSourceRemoveInput(BaseModel):

@@ -390,7 +390,10 @@ the source's tables alone, and the result, read and time limits pinned with the 
 overflow modes. With only `SELECT` and `SHOW` access (item 7), the user is refused every
 write, every setting change past its constraints, and the `url`, `file` and `remote`
 table functions and dictionary reads, guard or no guard. A plan larger than the user's
-result limit is refused as `too_complex`.
+result limit is refused as `too_complex`. The guard refuses the functions that answer the
+login, host and port, which `live.source.list` shows to admins only; a reader still sees
+what the server tells any user, such as its version and the databases `SHOW DATABASES`
+lists.
 
 ## Where to use it
 

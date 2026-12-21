@@ -40,6 +40,7 @@ CASES = {
     "dict_get": "SELECT dictGetString('db.names', 'name', toUInt64(1))",
     "join_get": "SELECT joinGet('db.lookup', 'v', toUInt64(1))",
     "get_setting": "SELECT getSetting('max_threads')",
+    "current_user": "SELECT currentUser()",
     "table_not_allowed": "SELECT note FROM db.private_notes",
     "select_one": "SELECT 1",
     "filter_where": "SELECT count() FROM db.events WHERE day = today()",

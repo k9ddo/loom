@@ -104,14 +104,15 @@ _CHANGED_UNDER_CHECK = "the source changed while it was checked; nothing was sto
 
 def audit_subject(input: Any, response: Mapping[str, Any]) -> dict[str, Any]:
     """What an audit row of a registration change records: never the credential or the
-    login. `response` is the answer as the transport dumped it, whose ad hoc switch, as
-    the change left it, an add or a rotate records whether the caller sent one or not."""
+    login. `response` is the answer as the transport dumped it. An add or a rotate records
+    the ad hoc switch it stored (`ad_hoc_sql`: 0 off, else the role that turned it on),
+    whether the caller sent one or not, which the answer shows only as whether it serves."""
     out: dict[str, Any] = {"org": input.org, "namespace": input.namespace, "name": input.name}
     for f in ("source_id", "engine", "generation", "check_state"):
         if (value := response.get(f)) is not None:
             out[f] = value
-    if (switch := response.get("ad_hoc_sql_stored")) is not None:
-        out["ad_hoc_sql"] = switch
+    if (stored := getattr(input, "_ad_hoc_stored", None)) is not None:
+        out["ad_hoc_sql"] = stored
     return out
 
 
@@ -521,6 +522,7 @@ async def handle_add(input: LiveSourceAddInput) -> LiveSourceRow:
         )
         row["version"] = await sources.next_version(org, ns, name)
         await registrations.write(org, ns, started, source=row)
+    input._ad_hoc_stored = ad_hoc[0]
     log.info("live source %s/%s add: %s", ns, name, row["check_state"])
     return await _answer(SourceRow.of(row))
 
@@ -556,6 +558,7 @@ async def handle_rotate(input: LiveSourceRotateInput) -> LiveSourceRow:
             pending_spec=(head.pending_spec or head.active_spec) if moved else head.pending_spec,
             **_checked_fields(results, candidate.login, version, spec_ready=bool(head.active_spec)),
         )
+    input._ad_hoc_stored = ad_hoc_sql
     log.info("live source %s/%s rotate: %s", ns, name, row["check_state"])
     return await _answer(SourceRow.of(row))
 

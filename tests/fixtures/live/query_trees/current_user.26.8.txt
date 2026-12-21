@@ -1,0 +1,10 @@
+QUERY id: 0
+  PROJECTION COLUMNS
+    currentUser() String
+  PROJECTION
+    LIST id: 1, nodes: 1
+      CONSTANT id: 2, constant_value: 'loom', constant_value_type: String
+        EXPRESSION
+          FUNCTION id: 3, function_name: currentUser, function_type: ordinary, result_type: String
+  JOIN TREE
+    TABLE id: 4, alias: __table1, table_name: system.one

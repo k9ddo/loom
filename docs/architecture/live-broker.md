@@ -231,10 +231,12 @@ What counts:
 | `cut_off: deadline`; `unavailable: upstream_error` of no class, `timeout` or `other`                                                                                                                                                                   | failure                     |
 | an `upstream_error` the upstream gave this one request (`unknown_identifier`, `access_denied`, `limit`, `columns_mismatch`), a refusal, a skip, `not_found`, `rate_limited`, a cancellation, an answer that sent nothing upstream (`upstream_calls` 0) | no verdict: frees the probe |
 
-An ad hoc statement's error that the target answered with a code, and its cut at the
-deadline, are the statement's own and free the probe, so a reader's statements never open
-the breaker that the source's named operations share. A dropped connection or a stalled
-read still counts.
+What the target answered for an ad hoc statement is the statement's own and frees the
+probe: an error with a code, an end at the target's own time limit, and a run statement's
+kill at the deadline that the target confirmed. A reader's statements thus never open the
+breaker that the source's named operations share. A plan or estimate statement cut at the
+deadline, a kill the target did not confirm, a dropped connection and a client timeout
+still count: they are how a hung target answers.
 
 Outside [private work](#private-work), each transition is written as a `live.breaker`
 audit row with its `from` and `to` states, under the registration's name and namespace as
@@ -502,28 +504,36 @@ turns one on again. A re-add that leaves the field out keeps the stored value an
 it. A re-add or a rotate that moves the target (another host, port, TLS, login or replica
 hosts) keeps the switch only for a caller who holds `live_sql_approval_role`, and
 otherwise stores 0, as the move sends the spec back to approval. The audit row of an add
-or a rotate records the switch as the change left it (`ad_hoc_sql`), whether the call sent
-it or not. The call reads the statement's text once, off the event loop, and the leg
-carries what the text rules passed (`Leg.lexed`). An ad hoc leg (`kind` `sql`) runs
-`run_sql_leg`: the target's `EXPLAIN QUERY TREE` of a query as its `guard` statement,
-judged by `server/live/domain/guard.py`, then a `SELECT` or `WITH` query's estimate
-against the live source's `estimate_max_rows`, then the statement, killed at the leg's
-deadline as an operation's is. With `estimate_only`, a query answers its estimate once its
-plan passed, and a `DESCRIBE`, `SHOW` or `EXPLAIN ESTIMATE` form, which has none, answers
-before anything is sent. The text rules read a bare word in ASCII only, as ClickHouse
-does, and refuse any other character outside a string, quoted name, heredoc or comment:
-ClickHouse skips a Unicode space between tokens, which the rules would otherwise read as
-punctuation and so miss the `(SELECT` or `name (` it splits. The plan prints a quoted name
-raw, so the text rules refuse a name that holds a line break or an escape, and the plan
-reader refuses (`unparsed`) a line that is neither a node nor a section header ClickHouse
-prints, and a second line at the root's indent. ClickHouse runs a scalar subquery, an
-`EXISTS`, an `ANY` or `ALL` comparison and an `EXPLAIN` in brackets while it plans
-`EXPLAIN QUERY TREE`. The text rules therefore refuse every `EXPLAIN` in brackets, and
-every subquery but one right after the `FROM` or a `JOIN` of a query, the whole set of an
-`IN`, a set operation's operand or a common table expression's body in the `WITH` list
-that opens a query: a subquery there reads no table before the plan is judged. ClickHouse
-reads each of those keywords as a name after `AS`, in a dotted name and where a value
-starts (`SELECT from, (SELECT …)`, `in((SELECT …))`,
+or a rotate records the stored role the change left (`ad_hoc_sql`), whether the call sent
+the switch or not: the answer shows only whether it serves, so the handler keeps the role
+on the request, off the wire, for the row.
+
+The call reads the statement's text once, off the event loop, and the leg carries what the
+text rules passed (`Leg.lexed`). An ad hoc leg (`kind` `sql`) runs `run_sql_leg`: the
+target's `EXPLAIN QUERY TREE` of a query as its `guard` statement, judged by
+`server/live/domain/guard.py`, then a `SELECT` or `WITH` query's estimate against the live
+source's `estimate_max_rows`, then the statement, killed at the leg's deadline as an
+operation's is. With `estimate_only`, a query answers its estimate once its plan passed,
+and a `DESCRIBE`, `SHOW` or `EXPLAIN ESTIMATE` form, which has none, answers before
+anything is sent. A refusal ranks the spec's operations by the tables they read, which are
+read from their statements once per spec digest, off the event loop
+(`query._operation_tables`).
+
+The text rules read a bare word in ASCII only, as ClickHouse does, and refuse any other
+character outside a string, quoted name, heredoc or comment: ClickHouse skips a Unicode
+space between tokens, which the rules would otherwise read as punctuation and so miss the
+`(SELECT` or `name (` it splits. The plan prints a quoted name raw, so the text rules
+refuse a name that holds a line break or an escape, and the plan reader refuses
+(`unparsed`) a line that is neither a node nor a section header ClickHouse prints, and a
+second line at the root's indent.
+
+ClickHouse runs a scalar subquery, an `EXISTS`, an `ANY` or `ALL` comparison and an
+`EXPLAIN` in brackets while it plans `EXPLAIN QUERY TREE`. The text rules therefore refuse
+every `EXPLAIN` in brackets, and every subquery but one right after the `FROM` or a `JOIN`
+of a query, the whole set of an `IN`, a set operation's operand or a common table
+expression's body in the `WITH` list that opens a query: a subquery there reads no table
+before the plan is judged. ClickHouse reads each of those keywords as a name after `AS`,
+in a dotted name and where a value starts (`SELECT from, (SELECT …)`, `in((SELECT …))`,
 `substring(1 + select FROM (SELECT …))`), and parses no call `name (SELECT …`, so the
 rules take a subquery only right after the keyword, and a `FROM` or `JOIN` only at the
 statement's top or in a query's brackets: never after a comma, whose `FROM` list may open
@@ -531,14 +541,23 @@ at such a name, and never filling brackets of its own unless it is a set operati
 operand. The table function rule errs the other way: a word after `AS` may start a `FROM`
 list and ends none, and each `FROM` of a query starts one, so a name spelled `FROM` never
 hides the query's own (`SELECT DISTINCT as FROM numbers(1)` reads a column named `as`). A
-`PARALLEL WITH` joins a second statement and is refused as one. `guard.PlanReader` judges
-the plan line by line as it arrives and keeps only the open path from the root, with each
-open query's reads that need a filter and the filters on their columns, so a table read is
-held to its filter when its query ends; the first refusal stops the read. The plan's text
-counts against the process's live results (`broker.reserve_result_bytes`) as rows do, more
-than the reader holds. A failed leg counts the statements it sent before the one that
-failed (`LegFailure.sent_before`), an estimate's included. The broker caches no ad hoc
-leg.
+`PARALLEL WITH` joins a second statement and is refused as one.
+
+A function that answers the source's login, host or port (`currentUser`, `hostName`,
+`FQDN`, `tcpPort` and their other names, `guard.CONNECTION_FUNCTIONS`), which
+`live.source.list` shows to admins only, is refused by the text rules and in the plan. A
+named operation's statement is read by the same lexer with `strict=False`: the operation
+is the admin's, the target runs it when the spec is checked and no plan of it is judged,
+so it meets only the refusals of text the target cannot read, never the ASCII, `$` and
+quoted-name rules above.
+
+`guard.PlanReader` judges the plan line by line as it arrives and keeps only the open path
+from the root, with each open query's reads that need a filter and the filters on their
+columns, so a table read is held to its filter when its query ends; the first refusal
+stops the read. The plan's text counts against the process's live results
+(`broker.reserve_result_bytes`) as rows do, more than the reader holds. A failed leg
+counts the statements it sent before the one that failed (`LegFailure.sent_before`), an
+estimate's included. The broker caches no ad hoc leg.
 
 A namespace admin adds a ClickHouse target with `live.source.add`
 ([guide](../guides/live-clickhouse-registration.md)). The add runs its engine's checklist

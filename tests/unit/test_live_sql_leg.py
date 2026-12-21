@@ -616,9 +616,9 @@ def test_plan_bytes_are_utf8_reserved_once_and_bounded(monkeypatch: pytest.Monke
 async def test_an_ad_hoc_statements_own_failures_leave_the_breaker_closed(
     client: ScriptedClient, stored: list[SourceRow], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An error the target answered with a code and a cut at the deadline are the
-    statement's own: three of either leave closed the breaker that the source's named
-    operations share."""
+    """An error the target answered with a code and a cut at the deadline whose kill the
+    target confirmed are the statement's own: three of either leave closed the breaker
+    that the source's named operations share."""
     monkeypatch.setattr(settings, "live_breaker_failures", 3)
     thrown = DatabaseError("Code: 395. DB::Exception: Value passed to 'throwIf' is non-zero")
     client.bodies = [_plan("filter_where"), thrown] * 3
@@ -643,7 +643,7 @@ async def test_an_ad_hoc_statements_own_failures_leave_the_breaker_closed(
     assert broker._breaker(REG).state == "CLOSED"
 
 
-async def test_a_stalled_target_still_opens_the_breaker(
+async def test_a_target_that_does_not_connect_opens_the_breaker(
     client: ScriptedClient, stored: list[SourceRow], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A failure that names no code, here a client start-up that timed out, is the
@@ -656,6 +656,41 @@ async def test_a_stalled_target_still_opens_the_breaker(
     monkeypatch.setattr(clickhouse.remote_clickhouse, "client", stalled)
     failed = [await _run(COUNT) for _ in range(3)]
     assert {r.detail["class"] for r in failed} == {"timeout"}
+    assert (await _run(COUNT)).reason == "breaker_open"
+
+
+@pytest.mark.parametrize(
+    ("bodies", "calls"),
+    [
+        pytest.param([HANG], 1, id="plan-hangs"),
+        pytest.param([_plan("filter_where"), HANG], 3, id="run-hangs-kill-unanswered"),
+    ],
+)
+async def test_a_target_that_stops_answering_opens_the_breaker(
+    client: ScriptedClient,
+    stored: list[SourceRow],
+    monkeypatch: pytest.MonkeyPatch,
+    bodies: list[Any],
+    calls: int,
+) -> None:
+    """A target that takes a statement and never answers is cut at the leg's deadline
+    before the client's own read timeout: a plan statement cut there, or a run statement
+    whose kill goes unanswered, is the target's failure, and three open the breaker."""
+    monkeypatch.setattr(settings, "live_breaker_failures", 3)
+
+    async def draw(*_: Any, **__: Any) -> None:
+        return None
+
+    # A short deadline leaves no wait for the upstream budget, which is not under test.
+    monkeypatch.setattr(upstream_draw, "draw", draw)
+    client.bodies = bodies * 3
+    client.kill_error = TimeoutError()
+    for _ in range(3):
+        [cut] = await broker.run([_sql_leg(COUNT)], time.monotonic() + 0.6, reach())
+        assert (cut.state, cut.reason) == ("cut_off", "deadline")
+        assert cut.stats is not None and cut.stats.upstream_calls == calls
+        assert not cut.stats.cancel_confirmed
+    assert broker._breaker(REG).state == "OPEN"
     assert (await _run(COUNT)).reason == "breaker_open"
 
 

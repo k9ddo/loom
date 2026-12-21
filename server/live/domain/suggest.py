@@ -8,7 +8,7 @@ No I/O.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -45,40 +45,42 @@ def asked(sql: str, tokens: Sequence[Token], default_db: str) -> Asked:
     return Asked(tables_named(tokens, default_db), words(sql))
 
 
-def _tables_of(op: Operation, default_db: str) -> set[str]:
-    """The lower-case `db.table` names `op` reads, as `tables_named` gives them."""
-    tables = set(tables_named(lex_or_empty(op.body.get("sql", "")), default_db))
-    if (view := op.body.get("view")) is not None:
-        tables.add(qualify(view, default_db).lower())
-    return tables
+def operation_tables(ops: Iterable[Operation], default_db: str) -> dict[str, frozenset[str]]:
+    """The lower-case `db.table` names each of `ops` reads, as `tables_named` gives them,
+    a view operation's view included, by operation id. An operation's statement may be as
+    long as an ad hoc one, so a caller reads them once per approved spec."""
+    out: dict[str, frozenset[str]] = {}
+    for op in ops:
+        tables = set(tables_named(lex_or_empty(op.body.get("sql", ""), strict=False), default_db))
+        if (view := op.body.get("view")) is not None:
+            tables.add(qualify(view, default_db).lower())
+        out[op.id] = frozenset(tables)
+    return out
 
 
-def rank_operations(statement: Asked, ops: Sequence[Operation], default_db: str) -> list[Operation]:
-    """`ops`, those that read more of the tables the statement names first, then those
-    whose id, title, description and tags share more words with it, then by id."""
-    tables = set(statement.tables)
+def rank_operations(
+    statement: Asked, ops: Sequence[Operation], tables: Mapping[str, frozenset[str]]
+) -> list[Operation]:
+    """`ops`, those that read more of the tables the statement names first (`tables`: each
+    operation's, by id, from `operation_tables`), then those whose id, title, description
+    and tags share more words with it, then by id."""
+    named = set(statement.tables)
 
     def key(op: Operation) -> tuple[int, int, str]:
         text = " ".join([op.id, op.title, op.description, *op.tags])
-        return (
-            -len(tables & _tables_of(op, default_db)),
-            -len(statement.words & words(text)),
-            op.id,
-        )
+        return (-len(named & tables[op.id]), -len(statement.words & words(text)), op.id)
 
     return sorted(ops, key=key)
 
 
 def excerpt_tables(
-    statement: Asked, first_op: Operation | None, objects: Sequence[str], default_db: str
+    statement: Asked, first_tables: Iterable[str], objects: Sequence[str]
 ) -> list[str]:
     """The allowed tables an excerpt shows, as `objects` names them: those the statement
-    names, then those the first suggested operation reads, then the rest of `objects` by
-    name; the first `EXCERPT_TABLES_MAX` distinct ones."""
+    names, then `first_tables`, those the first suggested operation reads, then the rest
+    of `objects` by name; the first `EXCERPT_TABLES_MAX` distinct ones."""
     by_lower = {o.lower(): o for o in objects}
-    named = list(statement.tables)
-    if first_op is not None:
-        named += sorted(_tables_of(first_op, default_db))
+    named = [*statement.tables, *sorted(first_tables)]
     out = dict.fromkeys(by_lower[t] for t in named if t in by_lower)
     out |= dict.fromkeys(sorted(objects))
     return list(out)[:EXCERPT_TABLES_MAX]

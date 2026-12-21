@@ -157,6 +157,7 @@ async def test_the_guard_refuses_each_unsafe_shape(
         ("SELECT dictGet('d', 'v', toUInt64(1))", "by_name_lookup", []),
         ("SELECT joinGet('j', 'v', toUInt64(1))", "by_name_lookup", []),
         ("SELECT getSettingOrDefault('max_threads', 1)", "by_name_lookup", []),
+        ("SELECT currentUser(), hostName()", "connection_detail", []),
         # The target runs a scalar or EXISTS subquery while it plans the statement, so not
         # even the plan statement is sent.
         (f"SELECT (SELECT count() FROM {db}.private_notes)", "subquery", []),

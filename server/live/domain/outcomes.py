@@ -341,8 +341,8 @@ def field_invalid_text(field: str, columns: Sequence[str]) -> str:
 # ---- ad hoc SQL: why a statement was refused, and the sentence that says so
 
 # The rule an ad hoc statement broke: one the statement's text shows (the first six and
-# `syntax`, and a table function, by-name lookup or subquery the text holds), or one the
-# target's plan of it shows.
+# `syntax`, and a table function, by-name lookup, connection detail or subquery the text
+# holds), or one the target's plan of it shows.
 GuardRule = Literal[
     "multiple_statements",
     "leading_keyword",
@@ -353,6 +353,7 @@ GuardRule = Literal[
     "syntax",
     "table_function",
     "by_name_lookup",
+    "connection_detail",
     "subquery",
     "table_not_allowed",
     "table_not_attested",
@@ -393,6 +394,10 @@ GUARD_SENTENCES: Final[Mapping[GuardRule, str]] = {
     "by_name_lookup": (
         "{subject} looks up a table, dictionary or setting by name and is not run here. Join "
         "the allowed table instead."
+    ),
+    "connection_detail": (
+        "{subject} answers this live source's login, host or port, which only its admins "
+        "see, and is not run here. Leave it out of the statement."
     ),
     "subquery": (
         "A scalar or EXISTS subquery, or an EXPLAIN in brackets, runs while the source plans "
