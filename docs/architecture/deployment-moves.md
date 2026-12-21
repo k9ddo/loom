@@ -508,7 +508,7 @@ instead of replacing:
   passed on either side (`_check_mode_steps`, the steps `loom`'s commands refuse on): the
   copy carries the source's Postgres rows as those steps left them, and no step runs again
   over the copied rows. It refuses too while no boot of this build sealed the source's
-  memory rows stored plain (`content_seal.MARKED` on the source), which `loom migrate`
+  memory rows stored plain (`content_keys.MARKED` on the source), which `loom migrate`
   does not: the seal runs once, at a boot, so rows copied plain would stay plain once a
   boot here sealed, which may come between two passes, and a source sealed after a pass
   no longer matches what the pass copied. A source of this build that has served is

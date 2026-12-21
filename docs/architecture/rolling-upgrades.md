@@ -13038,7 +13038,7 @@ in ClickHouse as before.
      `vocabulary-hooks.test.mjs` check the plugin's side; the mixed-version gate does
      not check this rule.
 
-596. **Reductions of live results** (no migration, no stored form; wire change on
+597. **Reductions of live results** (no migration, no stored form; wire change on
      `live.query`): N reduces a call's result, or a stored handle, in Loom's store when
      the request sends `reduce`, storing the call's rows as a handle under rule 591's
      gate and writing `live.reduce` audit rows, which N-1 does not write. N-1 refuses a
@@ -13052,10 +13052,10 @@ in ClickHouse as before.
      `tests/unit/test_live_query_reduce.py` checks N's answer while the fleet is behind;
      the mixed-version gate does not check this rule.
 
-597. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+598. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `321_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `141_absorb_copies.sql`; the transfer kind `absorb`; the op
+     Postgres migration `142_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a

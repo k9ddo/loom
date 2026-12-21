@@ -497,7 +497,7 @@ def test_an_absorb_reads_each_side_s_first_boot_steps_on_that_side_s_postgres(
     this deployment's mark is not read."""
     from server import boot
     from server.cli import move_pg
-    from server.memory.app.content_seal import MARKED
+    from server.core.content_keys import MARKED
 
     steps = list(boot.MODE_STEPS)
     there, here = "postgres://loom@there/loom", "postgres://here/loom"

@@ -776,9 +776,9 @@ class _PgSide:
     def mode_state(self) -> tuple[list[str], list[str], bool]:
         """The first Postgres-mode boot's one-time steps open on the source's Postgres and on
         this deployment's (`_ch.open_mode_steps`), and whether a boot sealed the source's
-        memory rows stored plain (`content_seal.MARKED`)."""
+        memory rows stored plain (`content_keys.MARKED`)."""
         from server.cli._ch import open_mode_steps
-        from server.memory.app.content_seal import MARKED
+        from server.core.content_keys import MARKED
 
         async def both(there: Any, here: Any) -> tuple[list[str], list[str], bool]:
             steps = await open_mode_steps(there), await open_mode_steps(here)

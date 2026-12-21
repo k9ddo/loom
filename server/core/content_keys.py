@@ -87,6 +87,8 @@ _PAGE_ROWS = 1000
 # not a setting: the stored bytes a seal transaction reads past its first row, since a
 # document's text can be megabytes
 _PAGE_BYTES = 32 << 20
+# Whether a boot sealed this Postgres's plain rows; an absorb reads it on its source.
+MARKED = "SELECT EXISTS (SELECT 1 FROM loom.content_seal)"
 
 
 def _names(sealed: SealedTable) -> list[str]:
@@ -179,7 +181,7 @@ async def seal_at_boot(tables: Sequence[SealedTable]) -> int:
         async with pg.migration_session() as conn:
             # Held until the session closes.
             await conn.execute("SELECT pg_advisory_lock($1)", _LOCK_KEY)
-            if await conn.fetchval("SELECT EXISTS (SELECT 1 FROM loom.content_seal)"):
+            if await conn.fetchval(MARKED):
                 return 0
             for table in tables:
                 after = None
