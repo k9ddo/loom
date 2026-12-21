@@ -13,7 +13,7 @@ import difflib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from server.core.hashing import sha256_text, sha256_value
 from server.core.principals import UNMAPPED, USER
@@ -204,6 +204,7 @@ class HashedPerson:
             frozenset(scope.slack_user_ids),
             frozenset(scope.speaker_names),
             frozenset(scope.title_tokens),
+            frozenset(scope.upstream_ids),
         )
 
     @classmethod
@@ -215,6 +216,7 @@ class HashedPerson:
             frozenset(ids["emails"]),
             frozenset(ids["slack_user_ids"]),
             frozenset(ids["speaker_names"]),
+            uids=frozenset(ids["upstream_ids"]),
         )
 
     @classmethod
@@ -573,6 +575,139 @@ def leaked_windows(texts: Sequence[str], removed: Sequence[str], kept: Sequence[
     return sum(1 for t in texts for w in _windows(refusals.tokens(t)) if w in runs)
 
 
+# What a confirmation finds of one passage of the person the preview listed (`gone`).
+Gone = Literal["kept", "changed", "moved", "already_removed", "erased"]
+# The findings that refuse a confirmation `preview_stale`: the person's passage is there
+# with other words, or its words moved into another author's turn.
+STALE = frozenset({"changed", "moved"})
+IDENTITY_CHARS = 16  # not a setting: 64 bits tell one item's passages apart
+
+
+def passage_identity(turn_map: TurnMap, turn: Turn) -> str:
+    """What names a turn across revisions, hashed so a record keeps no address: its link
+    (a chat message's, an issue comment's), else a meeting turn's recording file and start
+    offset, else its time, else the body of a written item; '' for a turn with none of
+    these (a `<label>: ` paragraph map), whose absence reads as a change."""
+    if turn.permalink:
+        key = f"link:{turn.permalink}"
+    elif turn_map.kind == "meeting" and turn.offset_start_ms is not None:
+        key = f"at:{turn.recording_file}:{turn.offset_start_ms}"
+    elif turn.said_at is not None:
+        key = f"said:{turn.said_at.isoformat()}"
+    elif turn_map.kind != "meeting" and turn.turn_id == _body_turn(turn_map):
+        key = "body"
+    else:
+        return ""
+    return sha256_text(key)[:IDENTITY_CHARS]
+
+
+@dataclass(frozen=True, slots=True)
+class Passage:
+    """One passage of the person a preview listed, as its record keeps it."""
+
+    turn_sha256: str
+    identity: str  # `passage_identity`; '' when the record holds none
+    runs: frozenset[str]  # `quote_run_hashes` of its words; empty under QUOTE_RUN words
+
+
+@dataclass(frozen=True, slots=True)
+class ItemNow:
+    """What a confirmation reads of a previewed item's head: the person's turns by
+    identity and hash, and the runs other authors' turns hold."""
+
+    mine: Mapping[str, str]  # identity -> turn_sha256, of each turn with an identity
+    hashes: frozenset[str]  # turn_sha256 of every turn of the person
+    other_runs: frozenset[str]  # `quote_run_hashes` of every other author's turn
+
+
+@dataclass(frozen=True, slots=True)
+class Copies:
+    """What the item's retained revisions and its restorable head hold, as run hashes."""
+
+    runs: frozenset[str] = frozenset()
+    any: bool = False  # whether any copy holds text at all
+    # The read stopped short of every copy: one not read may hold the passage.
+    partial: bool = False
+
+    @classmethod
+    def of(cls, org: str, texts: Iterable[str], *, partial: bool = False) -> Copies:
+        held = [t for t in texts if t.strip()]
+        return cls(quote_run_hashes(org, quote_runs(held)), bool(held), partial)
+
+
+def item_now(org: str, turn_map: TurnMap, text: str, m: DocMatch) -> ItemNow:
+    """`ItemNow` of a head, `m` every turn of the person there (`match_turn_map` with no
+    selection)."""
+    mine_ids = set(m.turn_ids)
+    mine: dict[str, str] = {}
+    hashes: set[str] = set()
+    others: list[str] = []
+    for t in turn_map.turns:
+        body = turn_body(text, t)
+        if t.turn_id not in mine_ids:
+            others.append(body)
+            continue
+        h = turn_sha256(t.speaker, body)
+        hashes.add(h)
+        if ident := passage_identity(turn_map, t):
+            mine[ident] = h
+    return ItemNow(mine, frozenset(hashes), quote_run_hashes(org, quote_runs(others)))
+
+
+def gone(passage: Passage, now: ItemNow | None, copies: Copies) -> Gone:
+    """Whether a passage the preview listed is still in its item (`now`, None when the
+    item has no head), and when it is not, where its words are: `changed` when the
+    person's turn of its identity holds other words (or it has no identity), `moved`
+    when another author's turn holds one of its runs, `erased` when a retained revision
+    or the restorable head still holds one (a passage too short for a run: when any copy
+    holds text) or a copy was not read, else `already_removed`. Decided by the passage's
+    identity and its recorded runs, never by a revision number or by who made the
+    change."""
+    if now is not None:
+        if passage.turn_sha256 in now.hashes:
+            return "kept"
+        if not passage.identity or passage.identity in now.mine:
+            return "changed"
+        if passage.runs & now.other_runs:
+            return "moved"
+    held = bool(passage.runs & copies.runs) if passage.runs else copies.any
+    return "erased" if held or copies.partial else "already_removed"
+
+
+def passages_of(doc: Mapping[str, Any], runs: Mapping[str, Any]) -> list[Passage]:
+    """The passages of one document's preview record row (`turns`, each `{hash, id}`) with
+    its run row's (`runs`, and `by_turn`: a turn hash -> indexes into `runs`). A record an
+    earlier build wrote holds no `id` and no `by_turn`: its passages have no identity, so
+    an absent one reads as changed."""
+    pool = list(runs.get("runs") or ())
+    by_turn = runs.get("by_turn") or {}
+    out: list[Passage] = []
+    for t in doc.get("turns") or ():
+        h = str(t["hash"])
+        picks = by_turn.get(h) or ()
+        out.append(
+            Passage(
+                h,
+                str(t.get("id") or ""),
+                frozenset(pool[i] for i in picks if 0 <= i < len(pool)),
+            )
+        )
+    return out
+
+
+def runs_record(org: str, bodies: Mapping[str, str]) -> dict[str, Any]:
+    """A document's run row: `runs`, the keyed hashes of every run of the person's words
+    there, and `by_turn`, each turn hash's runs as indexes into `runs`. `bodies`: turn
+    hash -> the turn's words."""
+    per_turn = {h: quote_run_hashes(org, quote_runs([b])) for h, b in bodies.items()}
+    pool = sorted(set().union(*per_turn.values())) if per_turn else []
+    index = {r: i for i, r in enumerate(pool)}
+    return {
+        "runs": pool,
+        "by_turn": {h: sorted(index[r] for r in rs) for h, rs in sorted(per_turn.items()) if rs},
+    }
+
+
 REMOVED_KEY_CHARS = 16  # not a setting: 64 bits bound the items; a false match reopens a step
 
 
@@ -768,25 +903,33 @@ def _gone_line(uri: str, doc: GoneDoc | None, turns: int, revision: int | None) 
 __all__ = [
     "CHAT_KIND",
     "CODE_HOST_KIND",
+    "IDENTITY_CHARS",
     "MAX_SUGGESTIONS",
     "QUOTE_RUN",
     "SAMPLE_CHARS",
     "SIMILAR_RATIO",
+    "STALE",
     "STRONG_BASES",
     "UPSTREAM_KINDS",
     "ChangeDoc",
     "ClearPerson",
+    "Copies",
     "DocMatch",
     "DocRole",
+    "Gone",
     "GoneDoc",
     "HashedPerson",
+    "ItemNow",
     "MatchedId",
+    "Passage",
     "PersonKeys",
     "Step",
     "SuppressionEntry",
     "change_lines",
     "edits_unattributed",
     "given_tokens",
+    "gone",
+    "item_now",
     "key_basis",
     "label_hash",
     "labels_by_id",
@@ -794,6 +937,8 @@ __all__ = [
     "match_turn_map",
     "mention_count",
     "names_person",
+    "passage_identity",
+    "passages_of",
     "preview_namespace_sha256",
     "preview_sha256",
     "quote_run_hashes",
@@ -803,6 +948,7 @@ __all__ = [
     "resembles",
     "resolve",
     "role_of",
+    "runs_record",
     "turn_body",
     "turn_sha256",
     "upstream_id_of",

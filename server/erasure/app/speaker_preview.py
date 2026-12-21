@@ -590,7 +590,7 @@ async def speaker_preview(
                 raise HoldsUnreadableError(_HOLDS_UNREAD) from e
             except docs.OwedHeadsTooMany:
                 return None
-        await record.add([*rows, record.marker(ns)])
+        await record.add([*rows, *_ids_rows(ns, block), record.marker(ns)])
         return block
 
     blocks = await bounded_gather(PREVIEW_CONCURRENCY, [one(ns) for ns in searched])
@@ -910,21 +910,28 @@ def _take(
     for ident, labels in sm.labels_by_id(d.turn_map, m_all.turn_ids).items():
         block.labels_by_id.setdefault(ident, set()).update(labels)
     bodies = {t.turn_id: sm.turn_body(d.text, t) for t in d.turn_map.turns}
-    said = [bodies[i] for i in m.turn_ids]
+    chosen_ids = set(m.turn_ids)
+    said = [t for t in d.turn_map.turns if t.turn_id in chosen_ids]
+    hashes = {t.turn_id: sm.turn_sha256(t.speaker, bodies[t.turn_id]) for t in said}
     org = ctx.input.org
     value = {
         "rev": d.row.revision,
         "deleted": deleted,
         "held": bool(holds),
         "matched": label_hashes(org, m_all.labels),
-        "turns": [{"hash": h} for h in m.turn_hashes],
+        # Each selected turn's hash and identity (`passage_identity`): a confirmation tells
+        # a passage the source removed from one whose words changed.
+        "turns": [
+            {"hash": hashes[t.turn_id], "id": sm.passage_identity(d.turn_map, t)} for t in said
+        ],
     }
     facts.rows.append((speaker_items.PREVIEW_DOC, ns, d.source_uri, dumps(value)))
-    runs = facts.runs[d.source_uri] = sm.quote_runs(said)
+    runs = facts.runs[d.source_uri] = sm.quote_runs([bodies[t.turn_id] for t in said])
     if runs:
-        # A row of its own: no confirmation reads them, and they outweigh the rest.
-        runs_value = dumps({"runs": sorted(sm.quote_run_hashes(org, runs))})
-        facts.rows.append((speaker_items.PREVIEW_RUNS, ns, d.source_uri, runs_value))
+        # A row of its own: a confirmation reads it only for a passage gone from its item,
+        # and it outweighs the rest.
+        record = sm.runs_record(org, {hashes[t.turn_id]: bodies[t.turn_id] for t in said})
+        facts.rows.append((speaker_items.PREVIEW_RUNS, ns, d.source_uri, dumps(record)))
     facts.labels[d.source_uri] = frozenset(person.selection_key(n) for n in names)
     facts.turn_ids[d.source_uri] = (d.row.revision, frozenset(m.turn_ids))
     matched = frozenset(m_all.turn_ids)
@@ -1258,6 +1265,15 @@ def _elsewhere_line(repository: str, host: str) -> SpeakerUnchecked:
         hint=f"{repository} change history: its rows name their authors by {by}, not GitHub "
         "logins, so the person's rows there were not searched.",
     )
+
+
+def _ids_rows(ns: str, block: SpeakerPreviewNamespace) -> list[Item]:
+    """The record's row of the upstream ids a block matched, each as its hash with its kind
+    and step: what the erasure's receipt lists, never an id in clear."""
+    if not block.matched_ids:
+        return []
+    ids = [{"kind": m.kind, "id_sha256": m.id_sha256, "step": m.step} for m in block.matched_ids]
+    return [(speaker_items.PREVIEW_IDS, ns, "", dumps({"ids": ids}))]
 
 
 def _matched_ids(

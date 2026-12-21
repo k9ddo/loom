@@ -175,6 +175,16 @@ Check the status of an in-flight erasure request (queued, running, completed, fa
 | `found_after_preview` | `int \| None` |  |
 | `name_only_not_erased` | `int \| None` |  |
 | `deleted_documents_purged` | `int \| None` |  |
+| `copies_purged` | `int \| None` | More counts of a `speaker` erasure: listed documents whose head no longer held the person while an older version or a deleted head did (every version purged), listed documents no copy held the person's words in any more, listed documents… |
+| `already_removed` | `int \| None` |  |
+| `left_out` | `int \| None` |  |
+| `code_rows_stripped` | `int \| None` |  |
+| `matched_ids` | `list[SpeakerReceiptId] \| None` | The upstream ids the preview matched, each as its hash, never in clear. |
+| `mirror_lines` | `list[SpeakerReceiptMirror] \| None` | One line per mirror the request named, included or left. |
+| `upstream_holders` | `list[str] \| None` | The kinds of the sources the erasure covered, whose upstream system keeps its own original of what Loom erased. |
+| `held_outside` | `list[str] \| None` | The copies of the person's words Loom keeps no record of, which no erasure reaches: a table source owner's raw copy, a chat app's posted answers, conversations a browser assistant keeps, results a caller kept. |
+| `unattributed` | `str \| None` | What the erasure leaves inside a message, comment or block credited to another author; the same words on every receipt. |
+| `scope_sentence` | `str \| None` | What the erasure covers, as the reader's view words it; the same words on every receipt read from one kind of view. |
 
 ## `erasure.suppressions_list`
 

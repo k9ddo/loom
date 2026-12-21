@@ -11,6 +11,7 @@ import contextlib
 import functools
 import importlib
 import inspect
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -622,6 +623,37 @@ async def _speaker_items(ch: RecordingCH, c: dict[str, Any]) -> None:
     await store.values(ORG, _ID, "held", "n", ["doc://a", "doc://b"], ch=ch)
     await store.read_preview(ORG, _ID, "n", ch=ch)
     await store.preview_page(ORG, _ID, store.PREVIEW_DOC, "n", "doc://a", 1000, ch=ch)
+    await store.preview_values(ORG, _ID, store.PREVIEW_RUNS, "n", ["doc://a", "doc://b"], ch=ch)
+
+
+def _code_rows() -> Callable[[str, dict[str, Any]], list[dict[str, Any]]]:
+    """One change the logins authored, so the strip reaches the read-back rows, and each
+    table's rewrite count finds one row, then none once its new version is written, so
+    the insert and the delete render."""
+    counted: dict[str, int] = {}
+
+    def rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if "SELECT DISTINCT pr_number FROM loom.code_pr_history" in sql:
+            return [{"pr_number": 7}]
+        if sql.startswith("SELECT count() AS n FROM") and " FINAL WHERE " in sql:
+            counted[sql] = counted.get(sql, 0) + 1
+            return [{"n": counted[sql] % 2}]
+        return _ROWS(sql, params)
+
+    return rows
+
+
+async def _speaker_code_rows(ch: RecordingCH, c: dict[str, Any]) -> None:
+    """A person erasure's code rows: the logins found again from their upstream id
+    hashes, each table's rows of the person written again without their text and every
+    version still holding it deleted, the changes the logins authored a page at a time,
+    and the rows left holding text."""
+    from server.erasure.store import speaker_code_rows as store
+
+    await store.logins_of(ORG, ["n", "n2"], {"0" * 64}, prefix="k1:uid:github:", ch=ch)
+    await store.strip_text_rows(ORG, "n", ["octo"], ch=ch)
+    await store.authored_changes(ORG, "n", ["octo"], after=7, limit=1000, ch=ch)
+    await store.count_code_rows(ORG, ["n", "n2"], ["octo"], ch=ch)
 
 
 def _wait_rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -743,4 +775,11 @@ def cases() -> list[Case]:
             {},
         ),
         Case("erasure.speaker_items", "server.erasure.store.speaker_items", _speaker_items, {}),
+        Case(
+            "erasure.speaker_code_rows",
+            "server.erasure.store.speaker_code_rows",
+            _speaker_code_rows,
+            {},
+            rows=_code_rows(),
+        ),
     ]

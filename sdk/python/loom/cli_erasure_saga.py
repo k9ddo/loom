@@ -17,11 +17,12 @@ and exits 1 when it failed. Under --json it prints the server's answer alone on 
 
 `erase` reads a file `loom erasure speaker preview --save` wrote and sends the request
 built from it (`loom.erasure.speaker_request_from_preview`). Before it asks, it prints the
-namespaces the preview did not check, the mirrored sources it does not change, and the
+namespaces the preview did not check, the mirrors whose copies it erases too
+(`--leave-mirror CODE` leaves one), the change-history rows that lose their text, and the
 selected documents that match by name only. The file is deleted once the erasure started
 (`--keep-preview` keeps it). `--report` names the removal request the erasure answers: the
 erasure takes it, and resolves it when it finishes. Exit 0 on an answer, 1 when the server
-refuses, 2 on a usage error.
+refuses (a changed preview prints the command that previews it again), 2 on a usage error.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ import contextlib
 import json
 import os
 import sys
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from typing import Any, Final, TextIO
 
 from loom import cli_output, cli_text
@@ -81,6 +82,13 @@ def add_erase_parser(speaker_cmds: Any) -> None:
         default=[],
         metavar="NS/ADDRESS",
         help="keep this title that names the person, as a title line ends (repeatable)",
+    )
+    erase.add_argument(
+        "--leave-mirror",
+        action="append",
+        default=[],
+        metavar="CODE",
+        help="leave the copies in this mirror, as a mirror line names it (repeatable)",
     )
     erase.add_argument(
         "--no-retitle-later",
@@ -249,6 +257,15 @@ def _written_left_lines(s: Mapping[str, Any]) -> list[str]:
     ]
 
 
+# The copies of a person's words a speaker erasure's receipt names as held outside Loom.
+_HELD_OUTSIDE: Final = {
+    "owner_raw_copy": "a table source owner's raw copy",
+    "chat_app_answers": "answers the chat app posted",
+    "ask_ai_browser_conversations": "Ask AI conversations a browser keeps",
+    "caller_kept_results": "results callers kept",
+}
+
+
 def _speaker_lines(s: Mapping[str, Any]) -> list[str]:
     def n(key: str) -> int:
         return int(s.get(key) or 0)
@@ -268,11 +285,37 @@ def _speaker_lines(s: Mapping[str, Any]) -> list[str]:
     ]
     if n("deleted_documents_purged"):
         lines.append(f"Deleted documents purged for good: {n('deleted_documents_purged'):,}")
+    gone = [
+        f"versions purged where the current text no longer held them {n('copies_purged'):,}",
+        f"already removed everywhere {n('already_removed'):,}",
+        f"left out {n('left_out'):,}",
+    ]
+    if n("copies_purged") or n("already_removed") or n("left_out"):
+        lines.append("Listed documents: " + _DOT.join(gone))
+    if n("code_rows_stripped"):
+        lines.append(f"Change-history rows without their text: {n('code_rows_stripped'):,}")
+    if ids := s.get("matched_ids"):
+        kinds = sorted({_line(i.get("kind")) for i in ids})
+        lines.append(f"Accounts matched: {len(ids):,} ({', '.join(kinds)})")
+    for m in s.get("mirror_lines") or []:
+        count = "" if m.get("count") is None else f" ({int(m['count']):,} documents)"
+        verb = "included" if m.get("choice") == "include" else "left"
+        lines.append(f"Mirror {_escaped(m.get('code'))}: {verb}{count}")
     if n("decisions_outside_scope"):
         lines.append(
             "Decisions in namespaces this erasure could not reach: "
             f"{n('decisions_outside_scope'):,} (an org admin's erasure deletes them)"
         )
+    if holders := s.get("upstream_holders"):
+        lines.append(
+            f"The upstream system keeps its original: {', '.join(_line(k) for k in holders)}"
+        )
+    if outside := s.get("held_outside"):
+        words = [_HELD_OUTSIDE.get(str(k), _line(k)) for k in outside]
+        lines.append(f"Not reached, as Loom holds no record of them: {', '.join(words)}")
+    for key in ("unattributed", "scope_sentence"):
+        if s.get(key):
+            lines.append(_line(s.get(key)))
     return lines
 
 
@@ -372,9 +415,16 @@ def list_lines(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     return out or ["No erasures."]
 
 
-def warning_lines(saved: Mapping[str, Any], path: str, *, session: Sequence[str]) -> list[str]:
-    """What an erasure of this saved preview leaves, printed before it is confirmed.
-    `session` is the run's session options, which a printed command carries."""
+def warning_lines(
+    saved: Mapping[str, Any],
+    path: str,
+    *,
+    session: Sequence[str],
+    leave_mirrors: Collection[str] = (),
+) -> list[str]:
+    """What an erasure of this saved preview leaves, and what it reaches past the listed
+    documents, printed before it is confirmed. `session` is the run's session options,
+    which a printed command carries; `leave_mirrors` the mirrors `--leave-mirror` names."""
     from loom.cli_erasure import _doc_line, mirror_sources, ordered_documents
 
     answer = saved.get("answer") or {}
@@ -388,11 +438,18 @@ def warning_lines(saved: Mapping[str, Any], path: str, *, session: Sequence[str]
     for b in answer.get("namespaces") or []:
         for m in b.get("mirrors") or []:
             kept, retiring = mirror_sources(m)
-            if kept:
+            code = _escaped(m.get("code"))
+            if kept and m.get("code") in leave_mirrors:
                 out.append(
                     f"{', '.join(kept)} ({_line(b.get('namespace'))}) keeps per-item copies in "
-                    "a mirror: this erasure does not change them. Removing the source or "
-                    "erasing the namespace removes them."
+                    f"mirror {code}: left by --leave-mirror. Removing the source or erasing the "
+                    "namespace removes them."
+                )
+            elif kept:
+                out.append(
+                    f"{', '.join(kept)} ({_line(b.get('namespace'))}) keeps per-item copies in "
+                    f"mirror {code}: this erasure erases the person's words there too; "
+                    f"--leave-mirror {code} leaves them."
                 )
             if retiring:
                 one = len(retiring) == 1
@@ -404,8 +461,8 @@ def warning_lines(saved: Mapping[str, Any], path: str, *, session: Sequence[str]
         if rows := len(b.get("code_rows") or []) + int(b.get("code_rows_more") or 0):
             out.append(
                 f"{_plural(rows, 'change-history row', 'change-history rows')} by the "
-                f"person's login ({_line(b.get('namespace'))}) are listed for review: this "
-                "erasure does not change them."
+                f"person's login ({_line(b.get('namespace'))}) lose their text: each keeps "
+                "its number, files and merge commit."
             )
     by_name = [
         f"  {_doc_line(ns, d)}"
@@ -485,6 +542,7 @@ async def _erase(
             retitle_later=not args.no_retitle_later,
             reference=args.reference,
             report_id=args.report,
+            leave_mirrors=list(args.leave_mirror),
         )
 
 
@@ -498,14 +556,19 @@ def run_erase(args: argparse.Namespace, base_url: str | None) -> int:
         saved = _read_saved(path)
         requester = _requester(args, base_url)
         # Built once before the prompt, so a usage error refuses before anything is asked.
-        speaker_request_from_preview(saved, requester=requester, keep_titles=args.keep_title)
+        speaker_request_from_preview(
+            saved,
+            requester=requester,
+            keep_titles=args.keep_title,
+            leave_mirrors=args.leave_mirror,
+        )
     except (OSError, ValueError) as e:
         print(f"loom erasure: {_line(e)}", file=sys.stderr)
         return 2
     except LoomError as e:
         return _refused(e)
     session = cli_output.session_words(args)
-    if warnings := warning_lines(saved, path, session=session):
+    if warnings := warning_lines(saved, path, session=session, leave_mirrors=args.leave_mirror):
         print("\n".join(warnings))
     confirmed = _confirmed(args, sys.stdout)
     if confirmed is None:
@@ -521,6 +584,9 @@ def run_erase(args: argparse.Namespace, base_url: str | None) -> int:
             preview = ["loom", "erasure", "speaker", "preview", "--from-preview", path]
             again = cli_output.printed_command([*preview, "--save", path], session)
             print(f"{_STALE} Preview again: {again}", file=sys.stderr)
+            return 1
+        if e.detail.get("reason") == "rollout_incomplete":
+            cli_output.report("erasure speaker erase", e)
             return 1
         return _refused(e)
     line = f"Erasure {_line(answer.get('erasure_id'))}"

@@ -16644,12 +16644,38 @@ class ErasureStatusOutput(TypedDict, total=False):
     found_after_preview: NotRequired[Optional[int]]
     name_only_not_erased: NotRequired[Optional[int]]
     deleted_documents_purged: NotRequired[Optional[int]]
+    copies_purged: NotRequired[Optional[int]]
+    already_removed: NotRequired[Optional[int]]
+    left_out: NotRequired[Optional[int]]
+    code_rows_stripped: NotRequired[Optional[int]]
+    matched_ids: NotRequired[Optional[list["SpeakerReceiptId"]]]
+    mirror_lines: NotRequired[Optional[list["SpeakerReceiptMirror"]]]
+    upstream_holders: NotRequired[Optional[list[str]]]
+    held_outside: NotRequired[Optional[list[str]]]
+    unattributed: NotRequired[Optional[str]]
+    scope_sentence: NotRequired[Optional[str]]
 
 
 class SourceWithoutReader(TypedDict, total=False):
     namespace: Required[str]
     name: Required[str]
     kind: Required[str]
+
+
+class SpeakerReceiptId(TypedDict, total=False):
+    "One upstream id a person erasure's preview matched."
+
+    kind: Required[str]
+    id_sha256: Required[str]
+    step: Required[str]
+
+
+class SpeakerReceiptMirror(TypedDict, total=False):
+    "A mirror line of a person erasure: the mirror's copies are erased when included."
+
+    code: Required[str]
+    choice: Required[Literal["include", "leave"]]
+    count: NotRequired[Optional[int]]
 
 
 class ErasureSuppressionsListInput(TypedDict, total=False):

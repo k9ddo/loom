@@ -1280,10 +1280,11 @@ answers, per namespace:
   names its authors otherwise, and is answered as not checked;
 - one line per mirror of per-item sources (a Google Drive source shared per file, a
   source assigned to a worker with `access: mirrored`, or one switched to `namespace`
-  while the copies it left in the mirror wait to be retired): a person erasure leaves
-  those copies, and removing the source or erasing the namespace removes them. The line
-  names a switched source in `retiring`: its copies are being retired by the switch and
-  need no action;
+  while the copies it left in the mirror wait to be retired): a person erasure erases the
+  person's words in those copies too, whether or not the requester can read the mirror,
+  unless its request leaves the line, and removing the source or erasing the namespace
+  removes them. The line names a switched source in `retiring`: its copies are being
+  retired by the switch and need no action;
 - names the person may appear under, with a count and a sample turn, never a bot's;
 - titles that name the person, and the decisions that quote them, or name them without
   quoting them, and how many mentions by other speakers there are;
@@ -1340,29 +1341,53 @@ once.
 person's turns and participant entries in each selected document, the titles that name
 them (`Meeting · <start> UTC`; Slack keeps its channel names), every older version of
 those documents, deleted ones for good (they can no longer be restored), and the
-decisions that quote them. It keeps the person's turns out of every later sync, upload,
-turn backfill and move into those namespaces. It does not remove their memories,
+decisions that quote them. It takes the text out of the change-history rows the person's
+code-host logins wrote (each keeps its number, files and merge commit), with the decisions
+read back from those changes, and erases the person's words in the copies of each mirror
+line it includes. It keeps the person's turns out of every later sync, upload, turn
+backfill and move into those namespaces, and the person's change-history comments out of
+every later change-history pass. It does not remove their memories,
 documents or agent conversations: a user erasure does. Mentions of the person by other
 speakers stay.
 
 Build the request from the preview, never by hand: the SDK's
 `speaker_request_from_preview` and the dashboard send the preview's `preview_id`, the
 namespaces checked, only the documents left out or with names deselected, and the
-preview's `preview_sha256`, which the server checks against the preview's record. A
-preview by `upstream_ids` alone names nothing an erasure takes: the builders refuse it
-before anything is sent, and the dashboard offers no **Continue**, since the
-change-history rows and mirror copies it lists are for review only. The
-body never grows with the person's documents, and no count of them refuses a request or
-stops an erasure: the saga reads every list a page at a time. A person's words that
-changed in a selected document since the preview, or a preview Loom no longer confirms
-(more than 89 days old, or taken by an earlier release), answer `PRECONDITION_FAILED`
-`preview_stale`: preview again. A request with no `preview_id`, built by a dashboard tab
+preview's `preview_sha256`, which the server checks against the preview's record. The
+builders key the request by each account the preview matched (`upstream_ids`) and include
+every mirror line (`mirrors`) unless told to leave it: `leave_mirrors=` in the SDK,
+`--leave-mirror CODE` on the CLI, **Leave the copies** on the dashboard's confirmation. A
+preview that matched nothing and was given no email, Slack member id or name names no one:
+the builders refuse it before anything is sent, and the dashboard offers no **Continue**.
+The body never grows with the person's documents, and no count of them refuses a request
+or stops an erasure: the saga reads every list a page at a time. A previewed passage of
+the person removed since the preview refuses nothing unless its words moved into another
+author's turn: the receipt counts it as already removed when no stored version holds it,
+and the erasure purges every version of its document when one still does. A passage of
+the person that changed or moved, or a preview Loom no longer confirms (more than 89 days
+old, or taken by an earlier release), answers `PRECONDITION_FAILED` `preview_stale`,
+naming each changed document: preview again, which keeps your choices. A reply or an edit
+by someone else never refuses. A request that names an account or includes a mirror
+answers 503 `OVERLOADED`, reason `rollout_incomplete`, while a Loom server still runs the
+release before, and erases nothing: try again in a minute. A request with no `preview_id`, built by a dashboard tab
 loaded before an upgrade or an earlier CLI or SDK, answers `preview_stale` too: reload the
 dashboard, or upgrade the CLI or SDK, then preview again. A `preview_turns` key is ignored
 and named in `ignored_args`. The request answers `in_progress`; follow it with `erasure.status`, which
 counts the documents rewritten, turns removed, titles rewritten and kept, decisions
 deleted, documents found after the preview, name-only documents not erased and deleted
-documents purged.
+documents purged. Its receipt adds the listed documents whose current text no longer held
+the person (`copies_purged`, every version purged), those no stored version held any more
+(`already_removed`) and those the request left out (`left_out`); the change-history rows
+written without their text (`code_rows_stripped`); each account matched, as its hash with
+its kind and step (`matched_ids`); one line per mirror, `include` or `leave`, with the
+person's documents erased there for a platform admin only (`mirror_lines`); the source
+kinds whose upstream system keeps its own original (`upstream_holders`); the copies Loom
+holds no record of, which no erasure reaches (`held_outside`: a table source owner's raw
+copy, answers the chat app posted, Ask AI conversations a browser keeps, results callers
+kept); and two fixed sentences, the same on every receipt of their kind: what the erasure
+leaves inside a message, comment or block the source credits to another author, the
+code-host and tracker kinds named as "edits by others not checked" (`unattributed`), and
+what it covers in the reader's kind of view (`scope_sentence`).
 
 A legal hold wins: a held document keeps the person's turns, searchable, until the hold
 is released, and the release erases them; `waiting_on_holds` counts its turns. Decisions
@@ -1420,14 +1445,14 @@ A `document` exclusion rule's note that names the person is retitled as its docu
 
 **Meet exports of a mirrored Drive source.** A Google Drive source shared per file keeps
 its files in the namespace's mirror, for the people each file is shared with. A speaker
-preview names the source and does not search it, and a speaker erasure does not change
-those copies; later syncs drop the person's turns. Erasing the namespace, which covers
-its mirrors, removes the copies.
+preview names the source and does not search it, and a speaker erasure leaves those
+copies, which carry names only; later syncs drop the person's turns. Erasing the
+namespace, which covers its mirrors, removes the copies.
 
 **Copies of a mirrored worker source.** A source assigned to a worker with `access:
 mirrored` keeps its copies in the namespace's mirror too, for the readers each copy's
 access list names. The preview names it and does not search it, and a speaker erasure
-changes neither its copies nor the worker's later uploads, which carry no turns to drop.
+changes neither its copies nor the worker's later uploads, which carry no turns to match.
 Removing the source, or erasing the namespace, removes its copies
 ([access lists on worker uploads](../../architecture/access-lists.md#a-persons-erasure)).
 

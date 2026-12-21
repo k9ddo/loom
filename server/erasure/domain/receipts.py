@@ -29,6 +29,17 @@ REACHED_AT: Final = "copies_reached_at"
 ASYNC_LIFECYCLE_S: Final = 86_400
 
 
+# The copies of a person's words Loom holds no record of, which a person erasure's receipt
+# names as left: the raw copies a table source's owner keeps, the chat app's answers already
+# posted, conversations held in a browser's assistant, and results callers kept.
+HELD_OUTSIDE: Final = (
+    "owner_raw_copy",
+    "chat_app_answers",
+    "ask_ai_browser_conversations",
+    "caller_kept_results",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class CopyReached:
     """One store an erasure's saga reached, with what it left there. `note` says why the

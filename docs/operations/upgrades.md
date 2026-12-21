@@ -2092,6 +2092,27 @@ serves alone.
 There are no down-migrations. To return to an earlier schema, restore a backup taken
 before the upgrade ([backup and recovery](./backup-and-recovery.md)).
 
+### Rolling back below the keep-out of upstream ids
+
+A person erasure that names an upstream id, such as a code-host login, writes its hash into
+each keep-out entry it leaves (`uid_sha256`). Every build that runs migration 296 applies it
+to later syncs, re-reads, imports and change-history passes; a build before 296 ignores it,
+so its next sync or full re-sync would bring the person's comments and change text back.
+Before rolling back to a build that does not run migration 296, count the entries that hold
+one:
+
+```sql
+SELECT count() FROM loom.speaker_suppressions FINAL
+WHERE state = 'active' AND notEmpty(uid_sha256)
+```
+
+While the count is above 0, roll back only to a build that runs migration 296 or later. A
+rollback from a build that runs migration 321 to one that runs 296 but not 321 keeps those
+entries applied, and a person erasure that build cannot finish fails closed until the newer
+build's `loom erasure-re-verify --resume` finishes it
+([rolling upgrades](../architecture/rolling-upgrades.md), the rule for a person erasure by
+upstream ids and mirrors).
+
 ### Downgrading an installer install
 
 Each installer bundle names the ClickHouse release it was built with, so installing an

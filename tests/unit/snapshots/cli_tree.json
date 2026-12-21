@@ -17348,6 +17348,7 @@
                 "confirm",
                 "delete_naming_decisions",
                 "keep_title",
+                "leave_mirror",
                 "no_retitle_later",
                 "reference",
                 "requester",
@@ -17436,6 +17437,21 @@
                "required": false,
                "help": "keep this title that names the person, as a title line ends (repeatable)",
                "metavar": "NS/ADDRESS"
+              },
+              {
+               "option_strings": [
+                "--leave-mirror"
+               ],
+               "dest": "leave_mirror",
+               "action": "_AppendAction",
+               "default": [],
+               "const": null,
+               "choices": null,
+               "nargs": null,
+               "type": null,
+               "required": false,
+               "help": "leave the copies in this mirror, as a mirror line names it (repeatable)",
+               "metavar": "CODE"
               },
               {
                "option_strings": [

@@ -545,7 +545,7 @@ def test_upstream_ids_are_sent_and_each_matched_id_is_printed_with_its_step(
         "  review comment on #7 · 2026-11-02",
     ]
     [mirror] = [line for line in lines if "mirror acl-" in line]
-    assert "keeps per-item copies of Team Drive: a person erasure leaves them" in mirror
+    assert "keeps per-item copies of Team Drive: a person erasure erases the person's" in mirror
     assert not any(line.startswith("No match") for line in lines)
 
 
@@ -607,28 +607,31 @@ def test_a_member_id_left_out_is_sent_kept_by_from_preview_and_names_no_one(
     assert code == 2 and "name the person" in err
 
 
-def test_erase_warns_that_mirrors_and_change_history_rows_stay(
+def test_erase_warns_of_the_mirrors_and_change_history_rows_it_erases(
     erase_spy: Any, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     path = _saved(tmp_path, _answer(ADDED))
-    erase_spy({"erasure_id": "x"})
-    code, out, _ = _erase(
-        capsys,
-        "--preview-file",
-        str(path),
-        "--requester",
-        "r",
-        "--confirm",
-        "erase",
-        "--keep-preview",
-    )
+    spy = erase_spy({"erasure_id": "x"})
+    argv = ["--preview-file", str(path), "--requester", "r", "--confirm", "erase"]
+    code, out, _ = _erase(capsys, *argv, "--keep-preview")
     lines = out.splitlines()
     assert code == 0
+    code_ = "acl-0123456789abcdef0123abcd"
     assert lines[0] == (
-        "Team Drive (code-app) keeps per-item copies in a mirror: this erasure does not change "
-        "them. Removing the source or erasing the namespace removes them."
+        f"Team Drive (code-app) keeps per-item copies in mirror {code_}: this erasure erases "
+        f"the person's words there too; --leave-mirror {code_} leaves them."
     )
-    assert lines[1].startswith("5 change-history rows by the person's login (code-app) are listed")
+    assert lines[1] == (
+        "5 change-history rows by the person's login (code-app) lose their text: each keeps "
+        "its number, files and merge commit."
+    )
+    code, out, _ = _erase(capsys, *argv, "--keep-preview", "--leave-mirror", code_)
+    assert code == 0
+    assert out.splitlines()[0] == (
+        f"Team Drive (code-app) keeps per-item copies in mirror {code_}: left by "
+        "--leave-mirror. Removing the source or erasing the namespace removes them."
+    )
+    assert [c["leave_mirrors"] for c in spy.calls] == [[], [code_]]
 
 
 def test_a_mirror_line_says_a_switched_sources_copies_need_no_action() -> None:
@@ -642,16 +645,16 @@ def test_a_mirror_line_says_a_switched_sources_copies_need_no_action() -> None:
     block = _block(mirrors=[both, alone])
     assert [cli_erasure._mirror_line(block, m) for m in (both, alone)] == [
         f"eng: mirror {code} (2 documents of theirs) keeps per-item copies of Team Drive: a "
-        "person erasure leaves them; removing the source or erasing the namespace removes "
-        "them. It also holds copies of Notes, which is no longer mirrored: they are being "
-        "retired by the switch and need no action.",
+        "person erasure erases the person's words there too, unless erase leaves the mirror "
+        "(--leave-mirror). It also holds copies of Notes, which is no longer mirrored: they "
+        "are being retired by the switch and need no action.",
         f"eng: mirror {code} holds copies of Notes, Wiki, which are no longer mirrored: they "
         "are being retired by the switch and need no action.",
     ]
     saved = {"answer": _answer(block)}
     assert cli_erasure_saga.warning_lines(saved, "ana.json", session=[])[:3] == [
-        "Team Drive (eng) keeps per-item copies in a mirror: this erasure does not change "
-        "them. Removing the source or erasing the namespace removes them.",
+        f"Team Drive (eng) keeps per-item copies in mirror {code}: this erasure erases the "
+        f"person's words there too; --leave-mirror {code} leaves them.",
         "Notes (eng) is no longer mirrored: its copies in a mirror are being retired by the "
         "switch and need no action.",
         "Notes, Wiki (eng) are no longer mirrored: their copies in a mirror are being retired "
@@ -890,11 +893,11 @@ def test_erase_refuses_a_keep_title_the_preview_does_not_list(
     assert spy.calls == []
 
 
-def test_erase_refuses_a_preview_by_upstream_ids_alone(
+def test_erase_keys_a_preview_by_upstream_ids_alone_by_them(
     erase_spy: Any, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    """Fails when a preview by a code-host login alone, whose change-history rows and
-    mirror lines are listed for review only, is sent as an erasure naming no one."""
+    """Fails when a preview by a code-host login alone is refused as naming no one: the
+    login keys the erasure of the person's code rows."""
     path = tmp_path / "octo.json"
     request = {"namespaces": ["code-app"], "identifiers": {"upstream_ids": ["github:octo-ana"]}}
     path.write_text(
@@ -914,10 +917,11 @@ def test_erase_refuses_a_preview_by_upstream_ids_alone(
         )
     )
     code, _, err = _erase(capsys, *argv)
-    assert code == 2
-    assert "names the person by upstream ids alone" in err
-    assert "for review only" in err
-    assert len(spy.calls) == 1
+    assert (code, err) == (0, "")
+    from loom.erasure import speaker_request_from_preview
+
+    body = speaker_request_from_preview(spy.calls[1]["preview"], requester="dana@acme.com")
+    assert json.loads(body["scope_value"])["identifiers"]["upstream_ids"] == ["github:octo-ana"]
 
 
 def test_erase_warns_of_unchecked_namespaces_and_name_only_documents_first(
@@ -1068,6 +1072,51 @@ def test_status_prints_the_speaker_counts_and_names_the_requester_through_actor_
         "deletes them)",
         "Left behind: nothing outside legal holds · 1 document waits on H-7 (14 turns)",
     ]
+
+
+def test_status_prints_the_person_receipt_and_its_fixed_words(
+    wired: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when the receipt's outcomes, accounts, mirror lines and fixed words of a
+    person erasure are not printed, or an account is printed by more than its kind."""
+    code_ = "acl-0123456789abcdef0123abcd"
+    wired(
+        (
+            200,
+            {
+                **STATUS,
+                "waiting_on_holds": [],
+                "copies_purged": 2,
+                "already_removed": 1,
+                "left_out": 3,
+                "code_rows_stripped": 4,
+                "matched_ids": [{"kind": "github", "id_sha256": "a" * 64, "step": "supplied"}],
+                "mirror_lines": [{"code": code_, "choice": "include", "count": 5}],
+                "upstream_holders": ["github", "recording"],
+                "held_outside": ["owner_raw_copy", "caller_kept_results"],
+                "unattributed": "Words in another author's comment are not erased.",
+                "scope_sentence": "This erasure covers the namespaces its preview searched.",
+            },
+        )
+    )
+    assert cli.main(["erasure", "status", "3f1c2b7e"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[5:] == [
+        "Listed documents: versions purged where the current text no longer held them 2 · "
+        "already removed everywhere 1 · left out 3",
+        "Change-history rows without their text: 4",
+        "Accounts matched: 1 (github)",
+        f"Mirror {code_}: included (5 documents)",
+        "Decisions in namespaces this erasure could not reach: 2 (an org admin's erasure "
+        "deletes them)",
+        "The upstream system keeps its original: github, recording",
+        "Not reached, as Loom holds no record of them: a table source owner's raw copy, "
+        "results callers kept",
+        "Words in another author's comment are not erased.",
+        "This erasure covers the namespaces its preview searched.",
+        "Left behind: nothing",
+    ]
+    assert "a" * 64 not in "\n".join(lines)
 
 
 def test_status_of_a_hashed_requester_reads_the_person(

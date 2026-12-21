@@ -237,7 +237,7 @@
   },
   "request": {
     "scope_type": "speaker",
-    "scope_value": "{\"preview_id\":\"0b6f5a4e-2d1c-4f7a-9e3b-5c8d7a6f1e20\",\"namespaces\":[\"eng\",\"support\"],\"identifiers\":{\"emails\":[\"ana@acme.com\"],\"slack_user_ids\":[\"U0123\",\"U0456\",\"U0789\"],\"speaker_names\":[\"Ana R.\"]},\"selection\":{\"eng\":{\"zoom://eng/2\":[],\"zoom://eng/3\":[\"Ana Ruiz\"]}},\"titles\":{\"eng\":{\"zoom://eng/1\":\"retitle\",\"zoom://eng/3\":\"keep\"}},\"include_naming_decisions\":true,\"retitle_later\":true}",
+    "scope_value": "{\"preview_id\":\"0b6f5a4e-2d1c-4f7a-9e3b-5c8d7a6f1e20\",\"namespaces\":[\"eng\",\"support\"],\"identifiers\":{\"emails\":[\"ana@acme.com\"],\"slack_user_ids\":[\"U0123\",\"U0456\",\"U0789\"],\"speaker_names\":[\"Ana R.\"],\"upstream_ids\":[\"github:octo-ana\"]},\"selection\":{\"eng\":{\"zoom://eng/2\":[],\"zoom://eng/3\":[\"Ana Ruiz\"]}},\"titles\":{\"eng\":{\"zoom://eng/1\":\"retitle\",\"zoom://eng/3\":\"keep\"}},\"mirrors\":{\"acl-0123456789abcdef0123abcd\":\"include\"},\"include_naming_decisions\":true,\"retitle_later\":true}",
     "requester": "dana@acme.com",
     "preview_sha256": "4a77fd09b8c537a79b760c67b2f1fdc405fa678ddca8ed6c5c0f7903c0e40991",
     "reference": "PRIV-4411"

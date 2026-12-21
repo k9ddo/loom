@@ -1317,10 +1317,17 @@ async def test_the_record_keeps_addresses_and_hashes_under_the_answers_id(world:
     assert (value["rev"], value["deleted"], value["held"]) == (1, False, False)
     assert value["matched"] == sorted(sm.label_hash(ORG, n) for n in doc.matched_names)
     assert [t["hash"] for t in value["turns"]] == doc.turn_sha256s
-    # The run hashes are a row of their own, which no confirmation reads.
+    # Each turn's identity is a short hash, never the link or time it is made from.
+    assert all(len(t["id"]) in (0, sm.IDENTITY_CHARS) for t in value["turns"])
+    # The run hashes are a row of their own, which a confirmation reads only for a passage
+    # gone from its document: every run of the person's words, each turn's by index.
     said = [w for s, _r, w in _ana().turns if s.startswith("Ana")]
     runs = _rows(world, speaker_items.PREVIEW_RUNS)[("eng", "zoom://1/a")]
-    assert runs == {"runs": sorted(sm.quote_run_hashes(ORG, sm.quote_runs(said)))}
+    assert runs["runs"] == sorted(sm.quote_run_hashes(ORG, sm.quote_runs(said)))
+    assert set(runs["by_turn"]) <= set(doc.turn_sha256s)
+    assert {runs["runs"][i] for picks in runs["by_turn"].values() for i in picks} == set(
+        runs["runs"]
+    )
     dumped = json.dumps(list(world.record.values()))
     assert "ana" not in dumped.lower() and "billing" not in dumped and "@" not in dumped
 

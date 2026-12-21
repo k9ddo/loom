@@ -16,7 +16,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from server.core.naming import is_reserved_name, named
+from server.core.naming import is_mirror_name, is_reserved_name, named
 from server.erasure.domain.person_hash import (
     label_hashes,
     normalize_identifier,
@@ -58,6 +58,14 @@ HOLD_WAITS_MIGRATION = 253
 # only once every live replica runs it (rolling-upgrade rule 386).
 # tests/unit/test_erasure_census_speaker.py ties it to the file. Not a setting.
 SPEAKER_ERASURE_MIGRATION = 261
+
+# The migration whose build keys a speaker erasure by the person's upstream ids, writes
+# their hashes into the keep-out entry, strips the code plane's change-history rows
+# (`speaker.code_rows`) and rewrites the copies a mirror line includes. A confirmation that
+# does any of these waits until every live replica runs it: an older build parses no such
+# scope and has no such step. tests/unit/test_speaker_prepare_refusals.py ties it to the
+# file. Not a setting.
+PERSON_SOURCES_MIGRATION = 321
 
 # The most namespaces one speaker preview searches, and one speaker erasure names, as a
 # `namespace_list` erasure's (`NAMESPACE_LIST_MAX`).
@@ -374,6 +382,7 @@ _REQUEST_KEYS = frozenset(
         "titles",
         "include_naming_decisions",
         "retitle_later",
+        "mirrors",
     }
 )
 # A request key that is accepted, never read, and named in `ignored_args`: the preview
@@ -388,6 +397,13 @@ _STORED_KEYS = _REQUEST_KEYS | {
     "report",
 }
 _IDENTIFIER_KINDS = ("emails", "slack_user_ids", "speaker_names")
+# The person's upstream ids, `<kind>:<id>` as the source writes the id (a code-host
+# login): beside the other identifiers, and stored only when there are any, so a scope
+# without them reads on a build before PERSON_SOURCES_MIGRATION.
+_UPSTREAM_IDS = "upstream_ids"
+# What a confirmation does with the copies a mirror line names.
+MirrorChoice = Literal["include", "leave"]
+_MIRROR_CHOICES = frozenset({"include", "leave"})
 _SLACK_ID = re.compile(r"^[UW][A-Z0-9]{2,20}$")
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -423,6 +439,22 @@ class SpeakerScope:
     # stored: the documents whose labels the admin narrowed, copied to the entries
     narrowed: Mapping[str, Mapping[str, tuple[str, ...]]] = field(default_factory=dict)
     decisions_reach: DecisionReach = "scope"
+    # `<kind>:<id>` in a request, `person_hash(org, "uid", ...)` once stored.
+    upstream_ids: tuple[str, ...] = ()
+    # mirror namespace -> include | leave, per mirror line of the preview; a line not named
+    # is left: its copies stay.
+    mirrors: Mapping[str, MirrorChoice] = field(default_factory=dict)
+
+    @property
+    def included_mirrors(self) -> tuple[str, ...]:
+        """The mirrors whose copies of the person's items the erasure rewrites, by name."""
+        return tuple(sorted(m for m, choice in self.mirrors.items() if choice == "include"))
+
+    @property
+    def needs_person_sources(self) -> bool:
+        """Whether its confirmation keys the person by an upstream id or rewrites a
+        mirror's copies, which only a build at PERSON_SOURCES_MIGRATION does."""
+        return bool(self.upstream_ids or self.included_mirrors)
 
 
 def _strings(value: object, what: str) -> tuple[str, ...]:
@@ -469,16 +501,19 @@ def _speaker_namespaces(value: object) -> tuple[str, ...]:
 
 
 def _identifiers(value: object, *, hashed: bool) -> tuple[tuple[str, ...], ...]:
-    if not isinstance(value, dict) or set(value) - set(_IDENTIFIER_KINDS):
+    """(emails, slack_user_ids, speaker_names, upstream_ids)."""
+    kinds = (*_IDENTIFIER_KINDS, _UPSTREAM_IDS)
+    if not isinstance(value, dict) or set(value) - set(kinds):
         raise ValueError(
-            "speaker scope_value: identifiers holds emails, slack_user_ids and speaker_names"
+            "speaker scope_value: identifiers holds emails, slack_user_ids, speaker_names "
+            "and upstream_ids"
         )
-    found = tuple(_strings(value.get(k, []), k) for k in _IDENTIFIER_KINDS)
+    found = tuple(_strings(value.get(k, []), k) for k in kinds)
     if not any(found):
         raise ValueError("speaker scope_value: name at least one identifier")
     if any(len(ids) > MAX_IDENTIFIERS for ids in found):
         raise ValueError(f"speaker scope_value: at most {MAX_IDENTIFIERS} identifiers of a kind")
-    emails, slack, names = found
+    emails, slack, names, upstream = found
     if hashed:
         if not all(_HASH.match(h) for ids in found for h in ids):
             raise ValueError("speaker scope_value: a stored identifier is a 64-hex hash")
@@ -487,7 +522,25 @@ def _identifiers(value: object, *, hashed: bool) -> tuple[tuple[str, ...], ...]:
         raise ValueError("speaker scope_value: an email holds '@'; a Slack id is U… or W…")
     if any(not normalize_identifier("name", n) for n in names):
         raise ValueError("speaker scope_value: a speaker name is blank")
+    if any(not normalize_identifier("uid", u) for u in upstream):
+        raise ValueError("speaker scope_value: an upstream id is KIND:ID")
     return found
+
+
+def _mirrors(value: object, namespaces: Collection[str]) -> dict[str, MirrorChoice]:
+    if not isinstance(value, dict) or len(value) > MAX_SPEAKER_NAMESPACES:
+        raise ValueError(
+            f"speaker scope_value: mirrors maps at most {MAX_SPEAKER_NAMESPACES} mirrors to a "
+            "choice"
+        )
+    out: dict[str, MirrorChoice] = {}
+    for code, choice in value.items():
+        if not is_mirror_name(str(code)) or code in namespaces:
+            raise ValueError("speaker scope_value: mirrors names the mirror a preview line names")
+        if choice not in _MIRROR_CHOICES:
+            raise ValueError("speaker scope_value: a mirror choice is include or leave")
+        out[str(code)] = choice
+    return out
 
 
 def _hashes(value: Mapping[str, Mapping[str, tuple[str, ...]]], what: str) -> int:
@@ -520,7 +573,7 @@ def parse_speaker_scope(scope_value: str) -> SpeakerScope:
     if preview_id and not (isinstance(preview_id, str) and _UUID.match(preview_id)):
         raise ValueError("speaker scope_value: preview_id is the id the preview answered")
     namespaces = _speaker_namespaces(parsed.get("namespaces"))
-    emails, slack, names = _identifiers(parsed.get("identifiers"), hashed=hashed)
+    emails, slack, names, upstream = _identifiers(parsed.get("identifiers"), hashed=hashed)
     selection = _by_document(parsed.get("selection", {}), "selection", namespaces)
     if sum(len(d) for d in selection.values()) > MAX_SELECTED_DOCUMENTS:
         raise ValueError(
@@ -566,6 +619,8 @@ def parse_speaker_scope(scope_value: str) -> SpeakerScope:
         report=(str(report.get("namespace") or ""), str(report.get("report_id") or "")),
         narrowed=narrowed,
         decisions_reach=reach,
+        upstream_ids=upstream,
+        mirrors=_mirrors(parsed.get("mirrors", {}), namespaces),
     )
 
 
@@ -576,6 +631,7 @@ def hashed_identifiers(org: str, scope: SpeakerScope) -> dict[str, list[str]]:
         "emails": sorted({person_hash(org, "email", e) for e in scope.emails}),
         "slack_user_ids": sorted({person_hash(org, "slack_id", x) for x in scope.slack_user_ids}),
         "speaker_names": label_hashes(org, scope.speaker_names),
+        _UPSTREAM_IDS: sorted({person_hash(org, "uid", u) for u in scope.upstream_ids}),
     }
 
 
@@ -590,12 +646,16 @@ def hash_speaker_scope(
 ) -> str:
     """The stored form of a request's scope: every identifier and selected label as its
     `person_hash`, the title token hashes added; `narrowed` holds name hashes already.
-    Sorted keys, compact: the text the ledger and every fence reader hold."""
-    stored = {
+    Sorted keys, compact: the text the ledger and every fence reader hold. The upstream
+    ids and the mirror choices are stored only when there are any."""
+    identifiers = hashed_identifiers(org, scope)
+    if not identifiers[_UPSTREAM_IDS]:
+        del identifiers[_UPSTREAM_IDS]
+    stored: dict[str, Any] = {
         "v": _STORED,
         "preview_id": scope.preview_id,
         "namespaces": list(scope.namespaces),
-        "identifiers": hashed_identifiers(org, scope),
+        "identifiers": identifiers,
         "title_tokens": sorted(title_token_hashes(org, scope.speaker_names, scope.emails)),
         "selection": {
             ns: {uri: label_hashes(org, labels) for uri, labels in docs.items()}
@@ -613,6 +673,8 @@ def hash_speaker_scope(
         "preview_sha256": preview_sha256,
         "report": {"namespace": report[0], "report_id": report[1]},
     }
+    if scope.mirrors:
+        stored["mirrors"] = dict(scope.mirrors)
     return json.dumps(stored, sort_keys=True, separators=(",", ":"))
 
 
@@ -624,19 +686,23 @@ def speaker_summary(scope_value: str) -> str:
     except ValueError:
         return "{}"
     return speaker_summary_of(
-        scope.namespaces, len(scope.emails), len(scope.slack_user_ids), len(scope.speaker_names)
+        scope.namespaces,
+        len(scope.emails),
+        len(scope.slack_user_ids),
+        len(scope.speaker_names),
+        len(scope.upstream_ids),
     )
 
 
-def speaker_summary_of(namespaces: Sequence[str], emails: int, slack_ids: int, names: int) -> str:
-    """`speaker_summary` from its parts, as a ledger page reads them."""
-    return json.dumps(
-        {
-            "namespaces": list(namespaces),
-            "identifiers": {"emails": emails, "slack_user_ids": slack_ids, "speaker_names": names},
-        },
-        sort_keys=True,
-    )
+def speaker_summary_of(
+    namespaces: Sequence[str], emails: int, slack_ids: int, names: int, upstream: int = 0
+) -> str:
+    """`speaker_summary` from its parts, as a ledger page reads them; the upstream ids'
+    count only where there are any."""
+    identifiers = {"emails": emails, "slack_user_ids": slack_ids, "speaker_names": names}
+    if upstream:
+        identifiers[_UPSTREAM_IDS] = upstream
+    return json.dumps({"namespaces": list(namespaces), "identifiers": identifiers}, sort_keys=True)
 
 
 @dataclass(frozen=True, slots=True)

@@ -16,14 +16,27 @@ from typing import Any
 
 import pytest
 
-from server.auth import aliases
+from server.auth import aliases, machines
+from server.code.app import person_rows
 from server.core.datetimes import naive_utc_now
 from server.erasure.app import hold_waits, saga_steps, speaker_entries, speaker_saga
 from server.erasure.domain import scopes
 from server.erasure.domain import speaker_match as sm
-from server.erasure.store import speaker_items, speaker_suppressions, steps_ledgers, steps_memory
+from server.erasure.store import (
+    speaker_code_rows,
+    speaker_items,
+    speaker_suppressions,
+    steps_ledgers,
+    steps_memory,
+)
 from server.erasure.store.speaker_items import After, Item
-from server.knowledge.app import document_removals, legal_holds, source_rules, speaker_documents
+from server.knowledge.app import (
+    document_removals,
+    legal_holds,
+    mirrors,
+    source_rules,
+    speaker_documents,
+)
 from server.knowledge.app.removal_audit import address_sha256
 from server.knowledge.app.speaker_documents import LoadedDoc, Rewritten
 from server.knowledge.domain.discussion import Participant, Turn, TurnMap, normalize_name
@@ -120,6 +133,22 @@ def meeting(
     )
 
 
+def timed(
+    uri: str,
+    turns: Sequence[tuple[str, str, int]],
+    participants: Sequence[Participant] = (ANA, BEN),
+    **kw: Any,
+) -> LoadedDoc:
+    """A meeting whose turns keep their recording offsets, (speaker, words, offset ms)
+    each: every passage has an identity a later revision names it by."""
+    d = meeting(uri, [(who, words) for who, words, _ in turns], participants, **kw)
+    at = tuple(
+        dataclasses.replace(t, offset_start_ms=ms, recording_file=1)
+        for t, (_who, _words, ms) in zip(d.turn_map.turns, turns, strict=True)
+    )
+    return dataclasses.replace(d, turn_map=dataclasses.replace(d.turn_map, turns=at))
+
+
 def request(
     *,
     emails: Sequence[str] = (EMAIL,),
@@ -131,6 +160,8 @@ def request(
     retitle_later: bool = False,
     include_naming: bool = False,
     preview_id: str = "",
+    upstream_ids: Sequence[str] = (),
+    mirrors: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """A speaker scope's request form; with no `preview_id`, an earlier release's, whose
     selection names every document the erasure changes."""
@@ -141,11 +172,13 @@ def request(
             "emails": list(emails),
             "speaker_names": list(names),
             **({"slack_user_ids": list(slack_ids)} if slack_ids else {}),
+            **({"upstream_ids": list(upstream_ids)} if upstream_ids else {}),
         },
         "selection": {
             ns: {u: list(v) for u, v in d.items()} for ns, d in (selection or {}).items()
         },
         "titles": {ns: dict(d) for ns, d in (titles or {}).items()},
+        **({"mirrors": dict(mirrors)} if mirrors else {}),
         "retitle_later": retitle_later,
         "include_naming_decisions": include_naming,
     }
@@ -188,7 +221,7 @@ def run_of(
         actor="human:ada",
         reference="T-1",
         replay=replay,
-        namespaces=scope.namespaces,
+        namespaces=(*scope.namespaces, *scope.included_mirrors),
     )
 
 
@@ -269,6 +302,16 @@ class World:
     principals: set[str] = field(default_factory=set)
     receipt_rows: dict[str, int] = field(default_factory=dict)
     receipt_scopes: list[tuple[list[str], list[str]]] = field(default_factory=list)
+    # The text each address still holds below its head (or with no head at all), which a
+    # rewrite adds the replaced head's to and a purge clears.
+    copies: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    # Each namespace's live mirror, as the preview's mirror lines name them.
+    live_mirrors: dict[str, str] = field(default_factory=dict)
+    # The person's code-host logins the code rows name, and each strip's (ns, logins).
+    logins: tuple[str, ...] = ()
+    stripped: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
+    # The highest migration every live replica runs (`machines.fleet_at`).
+    fleet_runs: int = 10**6
 
     def add(self, *docs: LoadedDoc, deleted: bool = False) -> None:
         for d in docs:
@@ -309,14 +352,23 @@ class World:
             if selected is not None and d.source_uri in selected:
                 keys = frozenset(person.selection_key(x) for x in selected[d.source_uri])
                 m = sm.match_turn_map(person, d.turn_map, d.text, selected=keys)
+            said = [t for t in d.turn_map.turns if t.turn_id in set(m.turn_ids)]
+            bodies = {sm.turn_sha256(t.speaker, sm.turn_body(d.text, t)): t for t in said}
             value = {
                 "rev": d.row.revision,
                 "deleted": False,
                 "held": False,
                 "matched": sorted(sm.label_hash(ORG, x) for x in m_all.labels),
-                "turns": [{"hash": h} for h in m.turn_hashes],
+                "turns": [
+                    {"hash": h, "id": sm.passage_identity(d.turn_map, t)} for h, t in bodies.items()
+                ],
             }
             rows.append((speaker_items.PREVIEW_DOC, ns, d.source_uri, speaker_items.dumps(value)))
+            runs = sm.runs_record(ORG, {h: sm.turn_body(d.text, t) for h, t in bodies.items()})
+            if runs["runs"]:
+                rows.append(
+                    (speaker_items.PREVIEW_RUNS, ns, d.source_uri, speaker_items.dumps(runs))
+                )
         for kind, n, key, value in rows:
             self.item_store[(PREVIEW_ID, kind, n, key)] = value
 
@@ -392,6 +444,11 @@ class World:
             at = None if after is None else (namespace, after)
             return stored_page(preview_id, kind, namespace, at, limit)
 
+        async def preview_values(
+            org: str, preview_id: str, kind: str, namespace: str, keys: Sequence[str], **kw: Any
+        ) -> dict[str, str]:
+            return await values(org, preview_id, kind, namespace, keys)
+
         async def entry(org: str, ns: str, entry_id: str) -> Any:
             return w.entries.get((ns, entry_id))
 
@@ -426,7 +483,7 @@ class World:
             limit: int,
             after: str = "",
         ) -> list[str]:
-            wanted = ("name_only",) if name_only else ("email", "slack_id")
+            wanted = ("name_only",) if name_only else ("email", "uid", "slack_id")
             found = matched(ns, person, deleted)
             return sorted(u for u, basis in found.items() if basis in wanted and u > after)[:limit]
 
@@ -475,6 +532,7 @@ class World:
             )
             w.live[(ns, uri)] = dataclasses.replace(d, row=row, text=r.text, turn_map=r.turn_map)
             w.below[(ns, uri)] = w.below.get((ns, uri), 0) + 1
+            w.copies.setdefault((ns, uri), []).append(d.text)
             w.rewritten.append(uri)
             return Rewritten(
                 True, False, revision, r.turns_removed, r.participants_removed, r.retitled
@@ -493,7 +551,41 @@ class World:
             w.calls.append("purge_below:" + ",".join(sorted(below)))
             for u in below:
                 w.below[(ns, u)] = 0
+                w.copies.pop((ns, u), None)
             return PurgeResult(done=sorted(below), left=[], statements=1)
+
+        async def purge_headless(org: str, ns: str, uris: Sequence[str], **kw: Any) -> PurgeResult:
+            w.calls.append("purge_headless:" + ",".join(sorted(uris)))
+            for u in uris:
+                w.copies.pop((ns, u), None)
+            return PurgeResult(done=sorted(uris), left=[], statements=1)
+
+        async def retained_copies(
+            org: str, ns: str, heads: Mapping[str, LoadedDoc | None]
+        ) -> dict[str, sm.Copies]:
+            return {u: sm.Copies.of(org, w.copies.get((ns, u), ())) for u in heads}
+
+        async def source_kinds(org: str, namespaces: Sequence[str]) -> list[str]:
+            return ["recording"]
+
+        async def live_mirrors(org: str, namespaces: Sequence[str]) -> dict[str, str]:
+            return {ns: m for ns, m in w.live_mirrors.items() if ns in namespaces}
+
+        async def logins_of(
+            org: str, namespaces: Sequence[str], uid_hashes: Any, **kw: Any
+        ) -> list[str]:
+            return sorted(w.logins) if uid_hashes else []
+
+        async def strip_text_rows(org: str, ns: str, logins: Sequence[str], **kw: Any) -> int:
+            w.calls.append(f"strip:{ns}")
+            w.stripped.append((ns, tuple(logins)))
+            return len(logins)
+
+        async def count_code_rows(org: str, namespaces: Any, logins: Any, **kw: Any) -> Any:
+            return {}
+
+        async def fleet_at(ch: Any, migration: int) -> bool:
+            return migration <= w.fleet_runs
 
         async def remove_deleted(
             org: str, ns: str, uris: Sequence[str], **kw: Any
@@ -512,6 +604,7 @@ class World:
             done = sorted(u for u in docs if (ns, u) in w.privacy)
             for u in done:
                 w.gone.pop((ns, u), None)
+                w.copies.pop((ns, u), None)
             return PurgeResult(done=done, left=sorted(set(docs) - set(done)), statements=1)
 
         async def deleted_residue(org: str, ns: str, docs: Mapping[str, str]) -> dict[str, int]:
@@ -631,6 +724,17 @@ class World:
         monkeypatch.setattr(speaker_items, "page", page)
         monkeypatch.setattr(speaker_items, "values", values)
         monkeypatch.setattr(speaker_items, "preview_page", preview_page)
+        monkeypatch.setattr(speaker_items, "preview_values", preview_values)
+        monkeypatch.setattr(speaker_documents, "purge_headless", purge_headless)
+        monkeypatch.setattr(speaker_documents, "retained_copies", retained_copies)
+        monkeypatch.setattr(speaker_documents, "source_kinds", source_kinds)
+        monkeypatch.setattr(mirrors, "live_mirrors", live_mirrors)
+        monkeypatch.setattr(speaker_code_rows, "logins_of", logins_of)
+        monkeypatch.setattr(speaker_code_rows, "strip_text_rows", strip_text_rows)
+        monkeypatch.setattr(speaker_code_rows, "count_code_rows", count_code_rows)
+        monkeypatch.setattr(person_rows, "citation_repositories", lambda org: {})
+        monkeypatch.setattr(machines, "fleet_at", fleet_at)
+        monkeypatch.setattr(speaker_saga, "get_client", lambda: None)
         monkeypatch.setattr(speaker_saga.pg, "enabled", lambda: False)
         monkeypatch.setattr(speaker_suppressions, "entry", entry)
         monkeypatch.setattr(speaker_suppressions, "active_count", active_count)

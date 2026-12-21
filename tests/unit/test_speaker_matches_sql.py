@@ -264,8 +264,9 @@ _ANA = "email:ana@acme.com"
 _BEN = "email:ben@acme.com"
 
 
-def _s6(setup: list[str], kind: str = "") -> list[tuple[str, int]]:
-    """S6's email and Slack hits for Ana over `setup`, live heads only, maps of `kind`."""
+def _s6(setup: list[str], kind: str = "", *, uids: list[str] = ()) -> list[tuple[str, int]]:
+    """S6's strong hits for Ana over `setup` (her email, and the upstream-id keys `uids`),
+    live heads only, maps of `kind`."""
     p = key_prefix("acme")
     params = {
         "org": "acme",
@@ -273,6 +274,7 @@ def _s6(setup: list[str], kind: str = "") -> list[tuple[str, int]]:
         "p": p,
         "emails": [hashlib.sha256(f"{p}{_ANA}".encode()).hexdigest()],
         "slack": [],
+        "uids": [hashlib.sha256(f"{p}{k}".encode()).hexdigest() for k in uids],
         "names": [],
         "name_only": False,
         "deleted": False,
@@ -324,6 +326,19 @@ def test_s6_with_a_kind_keeps_the_maps_of_that_kind(kind: str, matched: list[str
         _doc("eng", "zoom://b", 1),
     ]
     assert _s6(setup, kind) == [(u, 1) for u in matched]
+
+
+def test_s6_matches_a_head_by_an_upstream_id_alone() -> None:
+    """A code-host item's map names its author by login only: the login's hash finds it,
+    and another login's does not."""
+    setup = [
+        _map("eng", "gh://a", 1, 1, ["uid:github:Ana-R"], kind="chat"),
+        _map("eng", "gh://b", 1, 1, ["uid:github:ben"], kind="chat"),
+        _doc("eng", "gh://a", 1),
+        _doc("eng", "gh://b", 1),
+    ]
+    assert _s6(setup, uids=["uid:github:Ana-R"]) == [("gh://a", 1)]
+    assert _s6(setup) == []
 
 
 _ANA_NAME = "name:ana ruiz"

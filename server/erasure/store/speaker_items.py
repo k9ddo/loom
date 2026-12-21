@@ -25,17 +25,23 @@ from server.core.repo_base import _CHClient, _default_client
 from server.memory.domain.lineage import MemoryKey
 
 TABLE = "loom.speaker_erasure_items"
-KINDS = ("document", "deleted", "held", "decision", "title_kept")
+# A saga's lists: documents rewritten, deleted ones removed, held ones, decision keys, kept
+# titles, and listed documents whose head no longer held the person (`erased`: every
+# version below it purged, a deleted head removed for good; `already_removed`: no copy
+# held their words).
+KINDS = ("document", "deleted", "held", "decision", "title_kept", "erased", "already_removed")
 # The preview record: one marker row per namespace the preview answered, one row per
 # document it listed, one with the keyed hashes of the person's words in each listed
 # document that holds any, one per derived row it found (listed, past its cap or outside
-# the requester's reach). A saga copies them under its own erasure id, the marker last.
+# the requester's reach), and one with the hashes of the upstream ids it matched there. A
+# saga copies them under its own erasure id, the marker last.
 PREVIEW_NAMESPACE = "preview_namespace"
 PREVIEW_DOC = "preview_doc"
 PREVIEW_RUNS = "preview_runs"
 PREVIEW_DERIVED = "preview_derived"
+PREVIEW_IDS = "preview_ids"
 # The record's rows a saga copies before the namespace's marker.
-PREVIEW_ROWS = (PREVIEW_DOC, PREVIEW_RUNS, PREVIEW_DERIVED)
+PREVIEW_ROWS = (PREVIEW_DOC, PREVIEW_RUNS, PREVIEW_DERIVED, PREVIEW_IDS)
 # not a setting: rows one insert or one page read carries
 WRITE_PAGE = 1000
 # not a setting: value bytes one insert of the record carries (a document's run hashes
@@ -368,6 +374,27 @@ async def preview_page(
     return await _page_ch(org, preview_id, kind, namespace, at, limit, ch or _default_client())
 
 
+async def preview_values(
+    org: str,
+    preview_id: str,
+    kind: str,
+    namespace: str,
+    keys: Sequence[str],
+    *,
+    ch: _CHClient | None = None,
+) -> dict[str, str]:
+    """key -> value of a preview record's rows of `kind` for `keys` (a page's addresses)
+    in `namespace`."""
+    if not keys:
+        return {}
+    found = await (ch or _default_client()).query_all(
+        f"SELECT key, value FROM {TABLE} FINAL WHERE {_ch_where(namespace)}"
+        " AND key IN {keys:Array(String)}",
+        {"org": org, "id": preview_id, "kind": kind, "ns": namespace, "keys": sorted(set(keys))},
+    )
+    return {str(r["key"]): str(r["value"]) for r in found}
+
+
 def _younger(marker: str, age: timedelta) -> bool:
     """Whether a marker's record was written less than `age` ago; a marker with no
     readable stamp was not."""
@@ -423,6 +450,7 @@ __all__ = [
     "PREVIEW_COPYABLE",
     "PREVIEW_DERIVED",
     "PREVIEW_DOC",
+    "PREVIEW_IDS",
     "PREVIEW_NAMESPACE",
     "PREVIEW_ROWS",
     "PREVIEW_RUNS",
@@ -441,6 +469,7 @@ __all__ = [
     "page",
     "preview_marker",
     "preview_page",
+    "preview_values",
     "read_preview",
     "values",
     "write_preview",

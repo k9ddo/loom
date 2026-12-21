@@ -5968,6 +5968,18 @@ export interface SourceWithoutReader {
   kind: string;
 }
 
+export interface SpeakerReceiptId {
+  kind: string;
+  id_sha256: string;
+  step: string;
+}
+
+export interface SpeakerReceiptMirror {
+  code: string;
+  choice: "include" | "leave";
+  count?: number | null;
+}
+
 export interface ErasureStatusOutput {
   found: boolean;
   erasure_id: string;
@@ -6004,6 +6016,16 @@ export interface ErasureStatusOutput {
   found_after_preview?: number | null;
   name_only_not_erased?: number | null;
   deleted_documents_purged?: number | null;
+  copies_purged?: number | null;
+  already_removed?: number | null;
+  left_out?: number | null;
+  code_rows_stripped?: number | null;
+  matched_ids?: SpeakerReceiptId[] | null;
+  mirror_lines?: SpeakerReceiptMirror[] | null;
+  upstream_holders?: string[] | null;
+  held_outside?: string[] | null;
+  unattributed?: string | null;
+  scope_sentence?: string | null;
 }
 
 export interface ErasureSuppressionsListInput {

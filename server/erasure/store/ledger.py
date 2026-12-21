@@ -349,7 +349,7 @@ async def list_requests(
                e.mirror_marked AS mirror_marked, e.reference AS reference,
                JSONExtract(e.detail, 'counts', 'Map(String, UInt64)') AS speaker_counts,
                e.speaker_namespaces AS speaker_namespaces, e.n_emails AS n_emails,
-               e.n_slack AS n_slack, e.n_names AS n_names
+               e.n_slack AS n_slack, e.n_names AS n_names, e.n_upstream AS n_upstream
         FROM (
             -- A speaker scope is read as its fence form and identifier counts: a page
             -- never carries a selection map.
@@ -359,7 +359,8 @@ async def list_requests(
                    JSONExtract(scope_value, 'namespaces', 'Array(String)') AS speaker_namespaces,
                    JSONLength(scope_value, 'identifiers', 'emails') AS n_emails,
                    JSONLength(scope_value, 'identifiers', 'slack_user_ids') AS n_slack,
-                   JSONLength(scope_value, 'identifiers', 'speaker_names') AS n_names
+                   JSONLength(scope_value, 'identifiers', 'speaker_names') AS n_names,
+                   JSONLength(scope_value, 'identifiers', 'upstream_ids') AS n_upstream
             FROM loom.erasure_requests FINAL
             WHERE {where}
             ORDER BY requested_at DESC, id DESC

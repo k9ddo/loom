@@ -3585,7 +3585,8 @@
           "include_naming_decisions",
           "retitle_later",
           "reference",
-          "report_id"
+          "report_id",
+          "leave_mirrors"
         ],
         "request_user_id": [
           "user_id",

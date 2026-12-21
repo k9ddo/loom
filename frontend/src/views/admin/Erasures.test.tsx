@@ -1051,6 +1051,46 @@ describe("ErasuresPanel", () => {
       expect(within(dialog).queryByRole("button", { name: "Words kept out" })).toBeNull();
     });
 
+    // Fails when a receipt field a person erasure answers is not shown, or a mirror's count
+    // shows for a reader the server answered none.
+    it("details a speaker erasure's receipt past its counts", async () => {
+      const dialog = await openDetails(SPEAKER_ROW, {
+        ...userStatus(),
+        scope_type: "speaker",
+        scope_value: scope,
+        copies_purged: 2,
+        already_removed: 1,
+        left_out: 3,
+        code_rows_stripped: 4,
+        matched_ids: [
+          { kind: "github", id_sha256: "b".repeat(64), step: "supplied" },
+          { kind: "slack", id_sha256: "c".repeat(64), step: "email" },
+        ],
+        mirror_lines: [
+          { code: "acl-0123456789abcdef0123abcd", choice: "include", count: null },
+          { code: "acl-fedcba9876543210fedcabcd", choice: "leave", count: null },
+        ],
+        upstream_holders: ["github"],
+        held_outside: ["owner_raw_copy", "caller_kept_results"],
+        unattributed: "The person's words inside a message are not erased.",
+        scope_sentence: "This erasure covers the namespaces its preview searched.",
+      });
+      expect(
+        within(dialog).getByText("2 erased from older versions · 1 already removed everywhere · 3 left out"),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByText(/^4 rows without their text/)).toBeInTheDocument();
+      expect(within(dialog).getByText("Mirror acl-0123456789abcdef0123abcd")).toBeInTheDocument();
+      expect(within(dialog).getByText("included")).toBeInTheDocument();
+      expect(within(dialog).getByText("left")).toBeInTheDocument();
+      expect(
+        within(dialog).getByText(
+          "Loom holds no record of these: a table source owner's raw copy, results callers kept",
+        ),
+      ).toBeInTheDocument();
+      expect(within(dialog).getByText("The person's words inside a message are not erased.")).toBeInTheDocument();
+      expect(within(dialog).getByText("This erasure covers the namespaces its preview searched.")).toBeInTheDocument();
+    });
+
     it("takes a namespace admin from a speaker erasure's Details to the words it keeps out", async () => {
       signIn(["writer"], "admin");
       const dialog = await openDetails(SPEAKER_ROW, { ...userStatus(), scope_type: "speaker", scope_value: scope });

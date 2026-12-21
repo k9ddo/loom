@@ -27,6 +27,7 @@ from server.core.ch import sequential_reads
 from server.core.pg_lease import PublicationPending
 from server.erasure.domain.person_hash import key_prefix
 from server.erasure.domain.speaker_match import (
+    Copies,
     DocMatch,
     HashedPerson,
     leaked_windows,
@@ -649,8 +650,8 @@ async def matching_by_hash(
     limit: int,
     after: str = "",
 ) -> list[str]:
-    """S6: the heads of `ns` whose map names the person by email or Slack id, or
-    (`name_only`) by a name alone, by address after `after`."""
+    """S6: the heads of `ns` whose map names the person by email, Slack id or upstream id,
+    or (`name_only`) by a name alone, by address after `after`."""
     found = await store.matching_by_hash(
         org,
         ns,
@@ -658,12 +659,37 @@ async def matching_by_hash(
         emails=person.emails,
         slack_ids=person.slack_ids,
         names=person.names,
+        uids=person.uids,
         name_only=name_only,
         deleted=deleted,
         limit=limit,
         after=after,
     )
     return [u for u, _ in found]
+
+
+RETAINED_ROWS = 64  # not a setting: rows below a head one confirmation reads an address
+RETAINED_CHARS = 1_000_000  # not a setting: characters of one such row it reads
+
+
+async def retained_copies(
+    org: str, ns: str, heads: Mapping[str, LoadedDoc | None]
+) -> dict[str, Copies]:
+    """What each address of `heads` (address -> its head, live or deleted, None for none)
+    still holds below its head, as `Copies`: an address no row holds holds none. A read
+    that stopped short (RETAINED_ROWS rows, a row past RETAINED_CHARS) is `partial`."""
+    floors = {u: (d.row.revision, d.row.version) if d else None for u, d in heads.items()}
+    found = await store.retained_text(org, ns, floors, per=RETAINED_ROWS, cap=RETAINED_CHARS)
+    out = dict.fromkeys(heads, Copies())
+    for uri, (texts, partial) in found.items():
+        out[uri] = Copies.of(org, texts, partial=partial)
+    return out
+
+
+async def source_kinds(org: str, namespaces: Sequence[str]) -> list[str]:
+    """The kinds of the active sources of `namespaces`, sorted, in one read: the upstream
+    systems that keep their own originals of what a speaker erasure there removes."""
+    return sorted({s.kind for s in await sources_store.active_sources_in(org, list(namespaces))})
 
 
 async def version_heads(org: str, ns: str, uris: Sequence[str]) -> dict[str, int]:
@@ -930,6 +956,28 @@ async def purge_older_versions(
         actor=actor,
     )
     return res
+
+
+# The floor a purge of an address with no head reads: every version, none spared.
+HEADLESS = document_purge.FULL - 1
+
+
+async def purge_headless(
+    org: str, ns: str, uris: Sequence[str], *, pass_id: str, actor: str
+) -> PurgeResult:
+    """Every version of each address of `uris`, read with no head: what is left below
+    where a head would be. A head written since stays (`purge_older_versions` floors a
+    live head at its revision)."""
+    return await purge_older_versions(
+        org, ns, dict.fromkeys(uris, HEADLESS), pass_id=pass_id, actor=actor
+    )
+
+
+async def erased_residue(org: str, ns: str, uris: Sequence[str]) -> dict[str, int]:
+    """The rows still stored of addresses whose every copy of the person's words a
+    speaker erasure purged: below a live head, and every row of an address with none."""
+    heads = await version_heads(org, ns, uris)
+    return await version_residue(org, ns, {u: heads.get(u, HEADLESS) for u in uris})
 
 
 async def version_residue(org: str, ns: str, below: Mapping[str, int]) -> dict[str, int]:

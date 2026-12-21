@@ -5,6 +5,7 @@ import type { WhoAmI } from "../../api";
 import type { SpeakerPreview, SpeakerPreviewDocument, SpeakerPreviewNamespace } from "../../api/speakerErasure";
 import { useStore } from "../../lib/state";
 import { ApiError } from "../../lib/errors";
+import { ROLLOUT_LINE } from "../../lib/errorWords";
 import { axeViolations } from "../../test/axe";
 import {
   GROUP_PAGE,
@@ -566,34 +567,17 @@ describe("SpeakerErasure", () => {
     ).toBeInTheDocument();
   });
 
-  // Fails when a preview by accounts in other sources alone offers Continue: the request
-  // would name no one, and the server refuses it.
-  it("offers no erasure for a preview by accounts in other sources alone", async () => {
-    vi.mocked(speakerPreview).mockResolvedValueOnce(
-      answer(
-        block({
-          matched_ids: [
-            {
-              kind: "github",
-              id: "octo-ana",
-              id_sha256: "b".repeat(64),
-              step: "supplied",
-              display_names: [],
-              current_name: "",
-              no_display_name: false,
-            },
-          ],
-          code_rows: [{ repository: "acme/app", number: 7, row_kind: "change", time: "2026-11-03T10:00:00" }],
-        }),
-      ),
-    );
+  // Fails when a preview that matched no account, given no other identifier, offers
+  // Continue: the request would name no one, and the server refuses it.
+  it("offers no erasure for a preview that matched no identifier", async () => {
+    vi.mocked(speakerPreview).mockResolvedValueOnce(answer(block()));
     render(<SpeakerErasure onBack={() => undefined} />);
     await userEvent.type(screen.getByLabelText("Accounts in other sources"), "github:octo-ana");
     await userEvent.click(screen.getByRole("button", { name: "Preview" }));
     const next = await screen.findByRole("button", { name: "Continue" });
     expect(next).toBeDisabled();
     expect(next).toHaveAccessibleDescription(
-      "This preview names the person by accounts in other sources alone, which an erasure does not take: the change-history rows and mirror copies it lists are for review only.",
+      "This preview matched no account and was given no email, Slack member ID or name, so an erasure would name no one. Preview again with one of them.",
     );
   });
 
@@ -659,16 +643,17 @@ describe("SpeakerErasure", () => {
     expect(screen.getByText("Review comment on #7 · 2026-11-03")).toBeVisible();
     expect(
       screen.getByText(
-        "Team Drive keeps per-item copies in a mirror: this erasure does not change them. Removing the source or erasing the namespace removes them.",
+        "Team Drive keeps per-item copies in a mirror: this erasure erases this person's words there too, whether or not you can read the mirror.",
       ),
     ).toBeInTheDocument();
     const lines = confirmSummary(answer(added), {
       keepTitles: [],
       includeNamingDecisions: false,
       retitleLater: true,
+      leaveMirrors: [],
     });
     expect(lines).toContain(
-      "3 change-history rows by this person's login in eng are listed for review: this erasure does not change them.",
+      "3 change-history rows by this person's login in eng lose their text: each keeps its number, files and merge commit.",
     );
   });
 
@@ -678,16 +663,19 @@ describe("SpeakerErasure", () => {
   it("says a switched source's copies in a mirror need no action", () => {
     const line = { sources: ["Notes", "Team Drive"], retiring: ["Notes"] };
     expect(mirrorLine(line, 2)).toBe(
-      "Team Drive keeps per-item copies in a mirror holding 2 documents of this person's: this erasure does not change them. Removing the source or erasing the namespace removes them. Notes is no longer mirrored: its copies there are being retired by the switch and need no action.",
+      "Team Drive keeps per-item copies in a mirror holding 2 documents of this person's: this erasure erases this person's words there too, whether or not you can read the mirror. Notes is no longer mirrored: its copies there are being retired by the switch and need no action.",
     );
     expect(mirrorLine(line)).toBe(
-      "Team Drive keeps per-item copies in a mirror: this erasure does not change them. Removing the source or erasing the namespace removes them. Notes is no longer mirrored: its copies there are being retired by the switch and need no action.",
+      "Team Drive keeps per-item copies in a mirror: this erasure erases this person's words there too, whether or not you can read the mirror. Notes is no longer mirrored: its copies there are being retired by the switch and need no action.",
     );
     expect(mirrorLine({ sources: ["Notes", "Wiki"], retiring: ["Notes", "Wiki"] }, 1)).toBe(
       "Notes, Wiki are no longer mirrored: their copies in a mirror holding 1 document of this person's are being retired by the switch and need no action.",
     );
     expect(mirrorLine({ sources: ["Team Drive"] })).toBe(
-      "Team Drive keeps per-item copies in a mirror: this erasure does not change them. Removing the source or erasing the namespace removes them.",
+      "Team Drive keeps per-item copies in a mirror: this erasure erases this person's words there too, whether or not you can read the mirror.",
+    );
+    expect(mirrorLine({ sources: ["Team Drive"] }, null, true)).toBe(
+      "Team Drive keeps per-item copies in a mirror: this erasure leaves them. Removing the source or erasing the namespace removes them.",
     );
   });
 
@@ -758,6 +746,7 @@ describe("SpeakerErasure", () => {
       keepTitles: [],
       includeNamingDecisions: false,
       retitleLater: true,
+      leaveMirrors: [],
     });
     expect(lines.filter((l) => /change-history|mirror/.test(l))).toEqual([]);
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
@@ -931,6 +920,7 @@ describe("SpeakerErasure", () => {
         keepTitles: [],
         includeNamingDecisions: false,
         retitleLater: true,
+        leaveMirrors: [],
       });
       expect(lines[0]).toBe(
         "Erase this person's words? Their turns are removed from 4 documents, 1 title is rewritten, older versions are purged, and 1 decision is deleted. Later syncs will not bring them back. This cannot be undone.",
@@ -949,6 +939,7 @@ describe("SpeakerErasure", () => {
         keepTitles: ["eng/zoom://a"],
         includeNamingDecisions: false,
         retitleLater: true,
+        leaveMirrors: [],
       });
       expect(kept[0]).toContain("0 titles are rewritten");
       expect(kept).toContain("1 title that names them is kept, and the erasure record lists it.");
@@ -1093,6 +1084,60 @@ describe("SpeakerErasure", () => {
         ),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+    });
+
+    // Fails when a mirror the admin leaves is still sent as included, so its copies are
+    // erased, or when an included one is sent as left.
+    it("sends each mirror line as included unless the admin leaves it", async () => {
+      const code = "acl-0123456789abcdef0123abcd";
+      vi.mocked(speakerPreview).mockResolvedValueOnce(
+        answer(block({ documents: [doc("zoom://a")], mirrors: [{ code, sources: ["Team Drive"], count: null }] })),
+      );
+      vi.mocked(requestSpeakerErasure).mockResolvedValueOnce({ erasure_id: "e1", status: "in_progress" });
+      render(<SpeakerErasure onBack={() => undefined} />);
+      await preview();
+      await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+      expect(
+        screen.getByText(
+          "Team Drive keeps per-item copies in a mirror: this erasure erases this person's words there too, whether or not you can read the mirror.",
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: `Leave the copies Team Drive keeps in mirror ${code}` }),
+      );
+      expect(
+        screen.getByText(
+          "Team Drive keeps per-item copies in a mirror: this erasure leaves them. Removing the source or erasing the namespace removes them.",
+        ),
+      ).toBeInTheDocument();
+      await userEvent.type(screen.getByRole("textbox", { name: "Type erase to confirm." }), "erase");
+      await userEvent.click(screen.getByRole("button", { name: "Erase" }));
+      await waitFor(() => expect(requestSpeakerErasure).toHaveBeenCalledTimes(1));
+      const [, body] = vi.mocked(requestSpeakerErasure).mock.calls[0];
+      expect(JSON.parse(body.scope_value).mirrors).toEqual({ [code]: "leave" });
+    });
+
+    // Fails when the refusal that waits for every server to run the release reads as a
+    // busy server, drops the confirmation and its choices, or is sent again by itself.
+    it("keeps the confirmation and says Loom is finishing an upgrade while a server runs the release before", async () => {
+      vi.mocked(speakerPreview).mockResolvedValueOnce(titled());
+      vi.mocked(requestSpeakerErasure).mockRejectedValueOnce(
+        new ApiError({
+          status: 503,
+          code: "OVERLOADED",
+          message: "not every Loom server runs this version yet; try again in a minute",
+          detail: { code: "OVERLOADED", reason: "rollout_incomplete", retry_after_s: 30 },
+        }),
+      );
+      render(<SpeakerErasure onBack={() => undefined} />);
+      await preview();
+      await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "Keep “Interview: Ana Ruiz”" }));
+      await userEvent.type(screen.getByRole("textbox", { name: "Type erase to confirm." }), "erase");
+      await userEvent.click(screen.getByRole("button", { name: "Erase" }));
+      expect(await screen.findByText(ROLLOUT_LINE)).toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "Keep “Interview: Ana Ruiz”" })).toBeChecked();
+      expect(requestSpeakerErasure).toHaveBeenCalledTimes(1);
     });
 
     it("names the namespace and the setting when the namespace keeps out as many people as it allows", async () => {

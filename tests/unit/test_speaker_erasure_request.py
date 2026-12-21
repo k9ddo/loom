@@ -309,16 +309,14 @@ async def test_another_speakers_reply_and_the_persons_new_turn_are_accepted(
     await speaker_saga.prepare(_body(world), decisions_reach="scope")
 
 
-async def test_a_document_deleted_since_is_accepted_and_one_with_no_row_is_stale(
-    world: World,
-) -> None:
+async def test_a_document_deleted_or_purged_since_is_accepted(world: World) -> None:
+    """Fails when a source's removal of the person's passage refuses the confirmation:
+    the passage is gone, whether a deleted head still holds it or no row does."""
     d = sw.meeting(PLANNING, [("Ana Ruiz", SHIP)])
     gone = sw.meeting(STANDUP, [("Ana Ruiz", DEMO)])
     world.preview(d, gone)
     world.add(d, deleted=True)
-    with pytest.raises(PreconditionFailedError) as e:
-        await speaker_saga.prepare(_body(world), decisions_reach="scope")
-    assert e.value.extra.get("documents") == [{"namespace": NS, "source_uri": STANDUP}]
+    await speaker_saga.prepare(_body(world), decisions_reach="scope")
 
 
 async def test_narrowed_holds_the_deselected_documents_and_the_ones_with_a_name_left_out(

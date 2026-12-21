@@ -285,6 +285,16 @@ async def residue(org: str, keys: Sequence[MemoryKey]) -> dict[str, int]:
     return {t: n for t, n in out.items() if n}
 
 
+async def read_back(org: str, doc_namespace: str, uris: Sequence[str]) -> list[MemoryKey]:
+    """The decisions read back from the change descriptions `uris` cite (`pr_citation`) in
+    `doc_namespace`, in any namespace, while an edge serves them: a person erasure purges
+    those of the changes the person authored."""
+    if not uris:
+        return []
+    edges = await store.edges_of_documents(org, doc_namespace, uris)
+    return sorted({e.key for e in edges if e.state in _SERVED_EDGES})
+
+
 async def edge_clock() -> datetime:
     """The clock an edge's `changed_at` is stamped on (the store's), for a `since` that
     `late_edges` compares with it."""

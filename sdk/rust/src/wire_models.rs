@@ -37000,6 +37000,32 @@ pub struct SourceWithoutReader {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub struct SpeakerReceiptId {
+    pub kind: String,
+    pub id_sha256: String,
+    pub step: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SpeakerReceiptMirrorChoice {
+    #[serde(rename = "include")]
+    Include,
+    #[serde(rename = "leave")]
+    Leave,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct SpeakerReceiptMirror {
+    pub code: String,
+    pub choice: SpeakerReceiptMirrorChoice,
+    #[serde(default = "default_speaker_receipt_mirror_count")]
+    pub count: Option<Integer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ErasureStatusOutput {
     pub found: bool,
     pub erasure_id: String,
@@ -37069,6 +37095,26 @@ pub struct ErasureStatusOutput {
     pub name_only_not_erased: Option<Integer>,
     #[serde(default = "default_erasure_status_output_deleted_documents_purged")]
     pub deleted_documents_purged: Option<Integer>,
+    #[serde(default = "default_erasure_status_output_copies_purged")]
+    pub copies_purged: Option<Integer>,
+    #[serde(default = "default_erasure_status_output_already_removed")]
+    pub already_removed: Option<Integer>,
+    #[serde(default = "default_erasure_status_output_left_out")]
+    pub left_out: Option<Integer>,
+    #[serde(default = "default_erasure_status_output_code_rows_stripped")]
+    pub code_rows_stripped: Option<Integer>,
+    #[serde(default = "default_erasure_status_output_matched_ids")]
+    pub matched_ids: Option<Vec<SpeakerReceiptId>>,
+    #[serde(default = "default_erasure_status_output_mirror_lines")]
+    pub mirror_lines: Option<Vec<SpeakerReceiptMirror>>,
+    #[serde(default = "default_erasure_status_output_upstream_holders")]
+    pub upstream_holders: Option<Vec<String>>,
+    #[serde(default = "default_erasure_status_output_held_outside")]
+    pub held_outside: Option<Vec<String>>,
+    #[serde(default = "default_erasure_status_output_unattributed")]
+    pub unattributed: Option<String>,
+    #[serde(default = "default_erasure_status_output_scope_sentence")]
+    pub scope_sentence: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -120451,6 +120497,39 @@ fn default_erasure_status_output_name_only_not_erased() -> Option<Integer> {
     serde_json::from_str("null").expect("schema default")
 }
 fn default_erasure_status_output_deleted_documents_purged() -> Option<Integer> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_copies_purged() -> Option<Integer> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_already_removed() -> Option<Integer> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_left_out() -> Option<Integer> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_code_rows_stripped() -> Option<Integer> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_matched_ids() -> Option<Vec<SpeakerReceiptId>> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_speaker_receipt_mirror_count() -> Option<Integer> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_mirror_lines() -> Option<Vec<SpeakerReceiptMirror>> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_upstream_holders() -> Option<Vec<String>> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_held_outside() -> Option<Vec<String>> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_unattributed() -> Option<String> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_erasure_status_output_scope_sentence() -> Option<String> {
     serde_json::from_str("null").expect("schema default")
 }
 fn default_suppression_identifier_counts_upstream_ids() -> Integer {

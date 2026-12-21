@@ -9462,6 +9462,56 @@ fn erasure_status() {
         serde_json::from_str::<serde_json::Value>("null").unwrap(),
         "erasure.status:deleted_documents_purged"
     );
+    assert_eq!(
+        encoded["copies_purged"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:copies_purged"
+    );
+    assert_eq!(
+        encoded["already_removed"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:already_removed"
+    );
+    assert_eq!(
+        encoded["left_out"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:left_out"
+    );
+    assert_eq!(
+        encoded["code_rows_stripped"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:code_rows_stripped"
+    );
+    assert_eq!(
+        encoded["matched_ids"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:matched_ids"
+    );
+    assert_eq!(
+        encoded["mirror_lines"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:mirror_lines"
+    );
+    assert_eq!(
+        encoded["upstream_holders"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:upstream_holders"
+    );
+    assert_eq!(
+        encoded["held_outside"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:held_outside"
+    );
+    assert_eq!(
+        encoded["unattributed"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:unattributed"
+    );
+    assert_eq!(
+        encoded["scope_sentence"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "erasure.status:scope_sentence"
+    );
 }
 #[test]
 fn erasure_export() {

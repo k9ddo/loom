@@ -279,10 +279,11 @@ queues no removal entry, so the switch's entry is what finishes its namespace co
 
 ## A person's erasure
 
-A speaker erasure neither searches nor changes a mirrored assignment's copies: they are
-kept apart for the readers each copy's list admits, as a mirrored Drive source's files
-are. The preview names such a source among what it could not check, with no count, and
-says so. A worker's upload carries no turns, so its later uploads are stored as sent: an
+A speaker erasure changes no copy of a mirrored assignment: one that includes the
+namespace's mirror line rewrites the person's turns in the mirror, and a worker's upload
+carries none. The copies are kept apart for the readers each copy's list admits, as a
+mirrored Drive source's files are. The preview names such a source among what it could
+not check, with no count, and says so. A worker's upload carries no turns, so its later uploads are stored as sent: an
 upload is kept out only where an erasure removed the same document of the namespace
 whole, read from the namespace's entries under the document's namespace address, as the
 exclusion list names it. Removing the source, or erasing the namespace, removes its

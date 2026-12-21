@@ -55,6 +55,8 @@ from server.erasure.api.erasure import (
     ErasureStatusOutput,
     MemoriesWrittenLeft,
     SourceWithoutReader,
+    SpeakerReceiptId,
+    SpeakerReceiptMirror,
     WaitingOnHold,
 )
 from server.erasure.app import hold_waits, speaker_saga
@@ -71,10 +73,12 @@ from server.erasure.domain.failure_reason import caller_audit_subject, shown_rea
 from server.erasure.domain.person_hash import person_hash
 from server.erasure.domain.receipts import (
     COPIES_REACHED,
+    HELD_OUTSIDE,
     REACHED_AT,
     codes_only,
     reached_stamp,
 )
+from server.erasure.domain.scope_sentences import SCOPE_SENTENCES, UNATTRIBUTED_CLAUSE, View
 from server.erasure.domain.scopes import (
     SESSION_ERASURE_MIGRATION,
     SPEAKER_ERASURE_MIGRATION,
@@ -223,7 +227,14 @@ def _require_encodable_names(input: ErasureRequestInput) -> None:
         names = parse_namespace_list(input.scope_value)
     elif input.scope_type == "speaker":
         scope = parse_speaker_scope(input.scope_value)
-        names = [*scope.namespaces, *scope.emails, *scope.slack_user_ids, *scope.speaker_names]
+        names = [
+            *scope.namespaces,
+            *scope.emails,
+            *scope.slack_user_ids,
+            *scope.speaker_names,
+            *scope.upstream_ids,
+            *scope.mirrors,
+        ]
         # Every address the scope names: the saga hashes each one before it writes.
         for by_uri in (scope.selection, scope.titles):
             names += [u for docs in by_uri.values() for u in docs]
@@ -895,6 +906,7 @@ async def _erasure_status(input: ErasureStatusInput) -> ErasureStatusOutput:
     )
     if str(row["scope_type"]) == "speaker":
         _set_speaker_counts(out, _detail_counts(str(row.get("detail") or "")))
+        _set_speaker_receipt(out, row, auth)
     if str(row["scope_type"]) == "user_id":
         out.sources_without_reader, out.sources_without_reader_truncated = await _sources_left(
             str(row["org"])
@@ -1007,6 +1019,9 @@ _SPEAKER_COUNTS = (
     "found_after_preview",
     "name_only_not_erased",
     "deleted_documents_purged",
+    "copies_purged",
+    "already_removed",
+    "code_rows_stripped",
 )
 
 
@@ -1039,6 +1054,53 @@ def _detail_copies(
     except (TypeError, AttributeError, pydantic.ValidationError):
         log.warning("erasure.status: unreadable copies_reached on %s", erasure_id)
         return None
+
+
+def _set_speaker_receipt(
+    out: ErasureStatusOutput, row: Mapping[str, Any], auth: AuthInfo | None
+) -> None:
+    """A speaker erasure's receipt fields, from its stored scope and its saga's detail: the
+    upstream ids matched, the listed documents the request left out, its mirror lines (a
+    count for a platform admin only), the source kinds whose upstream keeps an original,
+    the copies no erasure reaches, and the fixed words for what it leaves and covers: a
+    namespace admin's when the requester's decisions reach was its namespaces, else an
+    org-wide admin's, worded for the reader's role (the scope stores no other)."""
+    try:
+        detail = json.loads(str(row.get("detail") or "")) if row.get("detail") else {}
+    except ValueError:
+        detail = {}
+    detail = detail if isinstance(detail, dict) else {}
+    try:
+        scope = parse_speaker_scope(str(row["scope_value"]))
+    except ValueError:
+        scope = None
+    chosen = scope.mirrors if scope else {}
+    if scope:
+        out.left_out = sum(
+            not labels for docs in scope.narrowed.values() for labels in docs.values()
+        )
+    platform = auth is None or authz.is_platform_admin(auth)
+    erased = detail.get("mirror_lines") or {}
+    out.matched_ids = [SpeakerReceiptId.model_validate(i) for i in detail.get("matched_ids") or ()]
+    out.mirror_lines = [
+        SpeakerReceiptMirror(
+            code=code,
+            choice=choice,
+            count=int(erased.get(code, 0)) if platform and choice == "include" else None,
+        )
+        for code, choice in sorted(chosen.items())
+    ]
+    out.upstream_holders = [str(k) for k in detail.get("upstream_holders") or ()]
+    out.held_outside = list(HELD_OUTSIDE)
+    out.unattributed = UNATTRIBUTED_CLAUSE
+    view: View = (
+        "namespace_admin"
+        if scope is None or scope.decisions_reach != "org"
+        else "platform_admin"
+        if platform
+        else "org_admin"
+    )
+    out.scope_sentence = SCOPE_SENTENCES[view]
 
 
 def _set_speaker_counts(
@@ -1226,6 +1288,7 @@ def _shown_scope_of_row(auth: AuthInfo | None, r: Mapping[str, Any]) -> str:
             int(r.get("n_emails") or 0),
             int(r.get("n_slack") or 0),
             int(r.get("n_names") or 0),
+            int(r.get("n_upstream") or 0),
         )
     return _scope_for_reader(auth, str(r["scope_type"]), str(r["scope_value"]))
 

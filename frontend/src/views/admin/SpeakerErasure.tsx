@@ -26,7 +26,7 @@ import {
 import { useIdentity, useStore } from "../../lib/state";
 import { hasOrgAdminClaim } from "../../lib/role";
 import { ApiError } from "../../lib/errors";
-import { humanizeError } from "../../lib/errorWords";
+import { humanizeError, isRolloutIncomplete } from "../../lib/errorWords";
 import { confirmAction } from "../../components/ConfirmDialog";
 import { toast } from "../../components/Toast";
 import { Alert, ChoiceGroup, Chip, SectionHeading, TipTarget, type AlertProps } from "../../components/ui";
@@ -62,7 +62,7 @@ const LEFT_OUT_HELP =
 const UNCHECKED_WHY =
   "A namespace goes unchecked when the preview ran out of time, past the first 500 namespaces, past the first 200 mirrors whose copies it counts, when its chats store more than 100 Slack member IDs beside the emails, when more than 1,000 of its documents wait for delivery to ClickHouse, or when the Slack member IDs found for the emails there, with those of the namespaces checked before it, would pass the 20 one erasure takes. Documents waiting for delivery land in a moment: preview again then. One still unchecked when previewed alone holds more member IDs for the emails than one erasure takes: preview it by the person's member IDs or names without the email, which leaves out what matches only by the email.";
 const NOTHING_TO_ERASE =
-  "This preview names the person by accounts in other sources alone, which an erasure does not take: the change-history rows and mirror copies it lists are for review only.";
+  "This preview matched no account and was given no email, Slack member ID or name, so an erasure would name no one. Preview again with one of them.";
 const BASIS: Record<SpeakerPreviewDocument["match_basis"], string> = {
   email: "email",
   uid: "account",
@@ -205,6 +205,8 @@ interface Choices {
   keepTitles: string[];
   includeNamingDecisions: boolean;
   retitleLater: boolean;
+  /** The mirror codes whose copies the erasure leaves; every other mirror line is included. */
+  leaveMirrors: string[];
 }
 
 /** The confirm step's summary, from the answer on screen and the choices made against it. */
@@ -252,11 +254,11 @@ export function confirmSummary(answer: SpeakerPreview, choices: Choices): string
     );
   }
   for (const b of answer.namespaces) {
-    for (const m of b.mirrors ?? []) lines.push(mirrorLine(m));
+    for (const m of b.mirrors ?? []) lines.push(mirrorLine(m, null, choices.leaveMirrors.includes(m.code)));
     const rows = (b.code_rows ?? []).length + (b.code_rows_more ?? 0);
     if (rows > 0) {
       lines.push(
-        `${plural(rows, "change-history row", "change-history rows")} by this person's login in ${b.namespace} ${rows === 1 ? "is" : "are"} listed for review: this erasure does not change them.`,
+        `${plural(rows, "change-history row", "change-history rows")} by this person's login in ${b.namespace} ${rows === 1 ? "loses its" : "lose their"} text: each keeps its number, files and merge commit.`,
       );
     }
   }
@@ -269,9 +271,14 @@ export function confirmSummary(answer: SpeakerPreview, choices: Choices): string
   return lines;
 }
 
-/** What a mirror line says: the per-item copies a person erasure leaves, and those of a
- *  source no longer mirrored, which the switch is retiring. */
-export function mirrorLine(line: Pick<SpeakerMirrorLine, "sources" | "retiring">, count?: number | null): string {
+/** What a mirror line says: the per-item copies a person erasure erases the person's words
+ *  in, or leaves when `left`, and those of a source no longer mirrored, which the switch is
+ *  retiring. */
+export function mirrorLine(
+  line: Pick<SpeakerMirrorLine, "sources" | "retiring">,
+  count?: number | null,
+  left = false,
+): string {
   const retiring = new Set(line.retiring ?? []);
   const kept = line.sources.filter((s) => !retiring.has(s));
   const switched = line.sources.filter((s) => retiring.has(s));
@@ -281,7 +288,10 @@ export function mirrorLine(line: Pick<SpeakerMirrorLine, "sources" | "retiring">
   const said: string[] = [];
   if (kept.length > 0) {
     said.push(
-      `${kept.join(", ")} ${kept.length === 1 ? "keeps" : "keep"} per-item copies in ${mirror}: this erasure does not change them. Removing the source or erasing the namespace removes them.`,
+      `${kept.join(", ")} ${kept.length === 1 ? "keeps" : "keep"} per-item copies in ${mirror}: ` +
+        (left
+          ? "this erasure leaves them. Removing the source or erasing the namespace removes them."
+          : "this erasure erases this person's words there too, whether or not you can read the mirror."),
     );
   }
   if (switched.length > 0) {
@@ -377,6 +387,8 @@ export function erasureRefusal(e: unknown): { text: string; stale: boolean } {
         stale: false,
       };
     }
+    // A refusal that waits for every server to run the release reads as an upgrade, never as load.
+    if (isRolloutIncomplete(e)) return { text: humanizeError(e), stale: false };
     if (e.code === "OVERLOADED") return { text: e.serverMessage || e.message, stale: false };
     if (e.code === "AUTH_INSUFFICIENT") return { text: "Erasing across namespaces needs an org admin.", stale: false };
   }
@@ -435,6 +447,7 @@ export function SpeakerErasure({
     keepTitles: [],
     includeNamingDecisions: false,
     retitleLater: true,
+    leaveMirrors: [],
   });
   // The namespaces and names the answer's request named, and the namespaces an earlier
   // answer left unchecked past them: Preview again sends the namespaces again, keeps the
@@ -505,7 +518,13 @@ export function SpeakerErasure({
       const titles = new Set(
         next.namespaces.flatMap((b) => b.titles_naming.map((t) => `${b.namespace}/${t.source_uri}`)),
       );
-      setChoices((c) => ({ ...c, keepTitles: c.keepTitles.filter((t) => titles.has(t)) }));
+      // So is a left mirror it no longer answers.
+      const codes = new Set(next.namespaces.flatMap((b) => (b.mirrors ?? []).map((m) => m.code)));
+      setChoices((c) => ({
+        ...c,
+        keepTitles: c.keepTitles.filter((t) => titles.has(t)),
+        leaveMirrors: c.leaveMirrors.filter((m) => codes.has(m)),
+      }));
       requestAnimationFrame(() => document.getElementById(headingId)?.focus());
     } catch (e) {
       // Cancel returns to where it came from, every entry and choice kept, with no message.
@@ -550,6 +569,7 @@ export function SpeakerErasure({
         reference: reference.trim(),
         requester: start.requester || whoami?.subject || "dashboard",
         reportId: start.reportId,
+        leaveMirrors: choices.leaveMirrors,
       });
       await requestSpeakerErasure(identity.org, body);
       const first = identifiers.emails[0];
@@ -969,6 +989,9 @@ function ConfirmStep({
     b.titles_naming.filter((t) => t.can_retitle).map((t) => ({ token: `${b.namespace}/${t.source_uri}`, ...t })),
   );
   const naming = answer.namespaces.reduce((n, b) => n + b.decisions_naming.length, 0);
+  const mirrors = answer.namespaces.flatMap((b) =>
+    (b.mirrors ?? []).filter((m) => m.sources.some((src) => !(m.retiring ?? []).includes(src))),
+  );
   return (
     <div className="space-y-4">
       {confirmSummary(answer, choices).map((line) => (
@@ -989,6 +1012,25 @@ function ConfirmStep({
                 change({
                   keepTitles:
                     on === true ? [...choices.keepTitles, t.token] : choices.keepTitles.filter((x) => x !== t.token),
+                })
+              }
+            />
+          ))}
+        </fieldset>
+      )}
+      {mirrors.length > 0 && (
+        <fieldset className="space-y-1">
+          <legend className="text-sm font-medium">Mirrors of per-item sources</legend>
+          {mirrors.map((m) => (
+            <Checkbox
+              key={m.code}
+              label={`Leave the copies ${m.sources.join(", ")} ${m.sources.length === 1 ? "keeps" : "keep"} in mirror ${m.code}`}
+              checked={choices.leaveMirrors.includes(m.code)}
+              disabled={busy}
+              onCheckedChange={(on) =>
+                change({
+                  leaveMirrors:
+                    on === true ? [...choices.leaveMirrors, m.code] : choices.leaveMirrors.filter((x) => x !== m.code),
                 })
               }
             />

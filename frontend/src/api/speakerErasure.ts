@@ -109,7 +109,8 @@ export interface SpeakerCodeRow {
 }
 
 /** The copies a namespace's per-item sources keep in a mirror, answered whether or not the
- *  person has items there; a person erasure leaves them. */
+ *  person has items there; a person erasure erases the person's words there too unless its
+ *  request leaves the mirror. */
 export interface SpeakerMirrorLine {
   code: string;
   sources: string[];
@@ -227,6 +228,8 @@ export interface SpeakerErasureChoices {
   /** The removal request the erasure answers: it takes the request, and resolves it when it
    *  finishes. */
   reportId?: string;
+  /** The mirror codes whose copies the erasure leaves; every other mirror line is included. */
+  leaveMirrors?: string[];
 }
 
 /** The `erasure.request` body of a speaker erasure, without `org`. */
@@ -242,23 +245,27 @@ export interface ErasureRequestBody {
 /** A matched id of this kind is a chat member id the erasure keys. */
 export const CHAT_KIND = "slack";
 
-/** Why a preview by upstream ids alone erases nothing, as the Python SDK's builder says it. */
-export const NO_IDENTIFIER =
-  "this preview names the person by upstream ids alone: an erasure needs an email, a Slack member id or a name, and the change-history rows and mirror copies the preview lists are for review only";
+/** Why a preview that matched no identifier erases nothing, as the Python SDK's builder says it. */
+export const NO_IDENTIFIER = "this preview names the person by no identifier an erasure takes";
 
 function namesAnyone(ids: SpeakerIdentifiers): boolean {
-  return (ids.emails ?? []).length + (ids.slack_user_ids ?? []).length + (ids.speaker_names ?? []).length > 0;
+  return (
+    (ids.emails ?? []).length +
+      (ids.slack_user_ids ?? []).length +
+      (ids.speaker_names ?? []).length +
+      (ids.upstream_ids ?? []).length >
+    0
+  );
 }
 
 /** Whether an erasure built from `answer` names the person by anything it takes: an email,
- *  a Slack member ID or a name given, or a chat member ID the answer matched. */
+ *  a Slack member ID or a name given, or an id the answer matched. An upstream id given
+ *  counts only where the answer matched it. */
 export function erasable(answer: SpeakerPreview, ids: SpeakerIdentifiers): boolean {
   return (
-    namesAnyone(ids) ||
+    namesAnyone({ ...ids, upstream_ids: [] }) ||
     answer.namespaces.some(
-      (b) =>
-        (b.matched_ids ?? []).some((m) => m.kind === CHAT_KIND) ||
-        (b.resolved ?? []).some((r) => r.member_ids.length > 0),
+      (b) => (b.matched_ids ?? []).length > 0 || (b.resolved ?? []).some((r) => r.member_ids.length > 0),
     )
   );
 }
@@ -276,10 +283,11 @@ function added(values: string[], more: string[]): string[] {
  *  names ([] leaves it out), so the body never grows with the person's documents; and a
  *  choice per title it may rewrite (a Slack channel's name is never sent). Each matched
  *  chat member id joins `slack_user_ids`, as it keyed every block the request names; one
- *  the preview left out is matched in no block. The other matched ids, the change-history
- *  rows and the mirror lines enter no request. Throws for a kept title the answer does not
- *  list, and for a preview by upstream ids alone, which names no identifier an erasure
- *  takes. */
+ *  the preview left out is matched in no block. Each other matched id (a code-host login)
+ *  joins `upstream_ids` as `KIND:ID`: the erasure strips the change-history rows it wrote
+ *  and keeps it out of later syncs. Each mirror line is included (`mirrors`), its copies
+ *  erased too, unless `leaveMirrors` names its code. Throws for a kept title or a left
+ *  mirror the answer does not list, and for a preview that names no identifier. */
 export function speakerRequestFromPreview(answer: SpeakerPreview, choices: SpeakerErasureChoices): ErasureRequestBody {
   const identifiers: SpeakerIdentifiers = {
     emails: added(choices.identifiers.emails ?? [], []),
@@ -290,14 +298,23 @@ export function speakerRequestFromPreview(answer: SpeakerPreview, choices: Speak
   const selection: PerDocument<string[]> = {};
   const titles: PerDocument<"keep" | "retitle"> = {};
   const listed = new Set<string>();
+  const leave = choices.leaveMirrors ?? [];
+  let upstream: string[] = [];
+  const mirrors: Record<string, "include" | "leave"> = {};
   for (const block of answer.namespaces) {
     const ns = block.namespace;
     namespaces.push(ns);
     for (const r of block.resolved ?? []) {
       identifiers.slack_user_ids = added(identifiers.slack_user_ids, r.member_ids ?? []);
     }
-    const chat = (block.matched_ids ?? []).filter((m) => m.kind === CHAT_KIND).map((m) => m.id);
+    const matched = block.matched_ids ?? [];
+    const chat = matched.filter((m) => m.kind === CHAT_KIND).map((m) => m.id);
     identifiers.slack_user_ids = added(identifiers.slack_user_ids, chat);
+    upstream = added(
+      upstream,
+      matched.filter((m) => m.kind !== CHAT_KIND).map((m) => `${m.kind}:${m.id}`),
+    );
+    for (const line of block.mirrors ?? []) mirrors[line.code] = leave.includes(line.code) ? "leave" : "include";
     for (const d of block.documents ?? []) {
       const names = [...(d.selected_names ?? [])];
       const chosen = new Set(names);
@@ -314,13 +331,20 @@ export function speakerRequestFromPreview(answer: SpeakerPreview, choices: Speak
   for (const token of choices.keepTitles) {
     if (!listed.has(token)) throw new Error(`keep_titles names no title of this preview: ${token}`);
   }
+  for (const code of leave) {
+    if (!(code in mirrors)) throw new Error(`leave_mirrors names no mirror line of this preview: ${code}`);
+  }
+  if (upstream.length > 0) identifiers.upstream_ids = upstream;
   if (!namesAnyone(identifiers)) throw new Error(NO_IDENTIFIER);
+  const codes = Object.keys(mirrors).sort();
   const scope = {
     preview_id: answer.preview_id ?? "",
     namespaces,
     identifiers,
     selection,
     titles,
+    // Sorted by code, and only when there is one, as the Python SDK sends it.
+    ...(codes.length > 0 ? { mirrors: Object.fromEntries(codes.map((c) => [c, mirrors[c]])) } : {}),
     include_naming_decisions: choices.includeNamingDecisions,
     retitle_later: choices.retitleLater,
   };

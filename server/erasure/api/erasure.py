@@ -325,6 +325,22 @@ class SourceWithoutReader(BaseModel):
     kind: str
 
 
+class SpeakerReceiptId(BaseModel):
+    """One upstream id a person erasure's preview matched."""
+
+    kind: str  # the source kind, `github` for a code-host login, `slack` for a chat member id
+    id_sha256: str  # person_hash(org, "uid", "<kind>:<id>")
+    step: str  # how the preview found it: `email`, `slack_id` or `supplied`
+
+
+class SpeakerReceiptMirror(BaseModel):
+    """A mirror line of a person erasure: the mirror's copies are erased when included."""
+
+    code: str  # the mirror's namespace
+    choice: Literal["include", "leave"]
+    count: int | None = None  # the person's documents erased there: for a platform admin only
+
+
 class ErasureStatusOutput(BaseModel):
     # False for an unknown id and for a saga the caller may not read (the two look alike).
     found: bool
@@ -422,6 +438,32 @@ class ErasureStatusOutput(BaseModel):
     found_after_preview: int | None = None
     name_only_not_erased: int | None = None
     deleted_documents_purged: int | None = None
+    # More counts of a `speaker` erasure: listed documents whose head no longer held the
+    # person while an older version or a deleted head did (every version purged), listed
+    # documents no copy held the person's words in any more, listed documents the request
+    # left out, and the code plane's rows by the person's code-host logins written again
+    # without their text.
+    copies_purged: int | None = None
+    already_removed: int | None = None
+    left_out: int | None = None
+    code_rows_stripped: int | None = None
+    # The upstream ids the preview matched, each as its hash, never in clear.
+    matched_ids: list[SpeakerReceiptId] | None = None
+    # One line per mirror the request named, included or left.
+    mirror_lines: list[SpeakerReceiptMirror] | None = None
+    # The kinds of the sources the erasure covered, whose upstream system keeps its own
+    # original of what Loom erased.
+    upstream_holders: list[str] | None = None
+    # The copies of the person's words Loom keeps no record of, which no erasure reaches:
+    # a table source owner's raw copy, a chat app's posted answers, conversations a
+    # browser assistant keeps, results a caller kept.
+    held_outside: list[str] | None = None
+    # What the erasure leaves inside a message, comment or block credited to another
+    # author; the same words on every receipt.
+    unattributed: str | None = None
+    # What the erasure covers, as the reader's view words it; the same words on every
+    # receipt read from one kind of view.
+    scope_sentence: str | None = None
 
     @model_serializer(mode="wrap")
     def _omit_hold_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
