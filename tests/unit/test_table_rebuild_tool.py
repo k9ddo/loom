@@ -2485,23 +2485,20 @@ def test_a_flagged_rollback_or_drop_names_the_drop_with_the_time_its_check_cover
     assert _dropped(ch)
 
 
-def test_a_flagged_drop_of_a_kept_swap_names_the_rollback_with_its_own_start(
+def test_a_flagged_drop_of_a_kept_swap_names_the_rollback_without_the_flag(
     capsys: Any,
 ) -> None:
-    """With the new layout live, a drop given `--history-checked` bare that a signal stops
-    names the rollback with the drop's start, until which the flag vouched for the check by
-    hand, never bare: a bare flag on the rollback would vouch for a check until the
-    rollback's own start, which nobody made."""
+    """With the new layout live, a drop compares no listing, so a `--history-checked` given
+    to it vouches for no check by hand: a signal that stops it names the rollback without
+    the flag, whose own check then asks for one where a listing may be cut."""
     ch = _Stopped(
         "DROP TABLE",
         code_test_facets=_table(NEW, 5),
         code_test_facets_pre_rebuild=_table(OLD, 5),
     )
-    ch.clock = iter([_at(30)])
     assert _run(ch, "--drop-pre-rebuild", "--history-checked", "--yes") == tr.INTERRUPTED
     step = _next(capsys.readouterr().out)
-    assert f"{_ROLLBACK} --history-checked {_at(30)} --yes` undoes it" in step
-    assert "--rollback --history-checked --yes" not in step
+    assert f"{_ROLLBACK} --yes` undoes it" in step and "--history-checked" not in step
 
 
 def _cut(on_live: list[tuple[Any, ...]], on_copy: list[tuple[Any, ...]]) -> _CH:

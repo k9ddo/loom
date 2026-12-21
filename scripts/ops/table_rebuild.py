@@ -148,7 +148,8 @@ come from the replicas' clocks, which it takes to agree. A table keeps its
 last `finished_mutations_to_keep` finished mutations (0 keeps all), so it
 refuses when one it needs may have dropped out: a table that lists that many,
 a new layout whose setting changed since its creation (raising it does not
-bring back what a lower value dropped), a Replicated one whose oldest listed
+bring back what a lower value dropped, and one lowered and then reset to its
+default reads as unchanged), a Replicated one whose oldest listed
 mutation id is not 0000000000 (one dropped or killed), or an old table altered
 since that creation, which a setting lowered and raised again leaves.
 `--history-checked` says each delete since the time the swapping run's `swap:`
@@ -1082,9 +1083,9 @@ class Rebuild:
                 settled=self.settled,
                 rolled_back=False if self.rollback_started else None,
                 since=self.rollback_since,
-                rollback_flags=(
-                    self.checked_flag() if self.a.rollback or self.a.drop_pre_rebuild else ""
-                ),
+                # A drop compares the listings only after a rollback's exchange: on a kept swap
+                # its flag vouches for no check, so the rollback it names asks for one.
+                rollback_flags=self.checked_flag() if self.a.rollback or self.started else "",
             )
         )
 
@@ -1651,12 +1652,10 @@ class Rebuild:
         if live is None:
             log(f"REFUSED: no loom.{self.t}; loom.{self.pre} may be the only copy")
             return REFUSED
-        # Before the listings a rollback's checks compare, and what a bare `--history-checked`
-        # covers to in the rollback the next step may name.
-        self.started = self.server_now()
         # The old layout live: a rollback ran its exchange, and only its log shows whether it
         # finished.
         if live != self.target:
+            self.started = self.server_now()  # before the listings it compares
             if why := self.rolled_back_change(live):
                 log(f"REFUSED: {why}; loom.{self.pre} is kept")
                 return REFUSED
