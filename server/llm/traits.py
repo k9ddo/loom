@@ -31,9 +31,8 @@ are learned from provider responses, once per model:
   would and no more, whatever cap it was cut at (`note_reply`): that cap holds
   the reserve earlier cuts taught, so a reserve taken from it would double at
   every cut. One that showed none, such as a run of whitespace, teaches nothing.
-  Two senders differ: Vertex AI re-sends only a cut reply that reports its count
-  and learns nothing from one that reports none, and the bench agent loop
-  rebuilds a refused re-send with the re-send's room, not a first send's cap.
+  Vertex AI differs: it re-sends only a cut reply that reports its count and
+  learns nothing from one that reports none.
 * **Starved by an error.** Some endpoints answer a cap spent on reasoning with a
   400 ("could not finish the message because max_tokens …") instead of a
   `length` stop. It reports no count either, so it is read as a cut reply that

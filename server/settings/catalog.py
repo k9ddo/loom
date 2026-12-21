@@ -6860,10 +6860,8 @@ class ProviderSettings(ModelSettings):
     # does not take it refuses it once and is not sent it again.
     llm_anthropic_effort: str = ""
     # Most output tokens a call adds over the caller's cap for a model's hidden
-    # reasoning, a re-send of a reply cut before any text included. The reserve per
-    # model is twice the most reasoning a reply reported, or 2048 once a reply was cut in
-    # reasoning it showed but reported no count for (or a 400 said the cap ran out),
-    # whichever is more; capped here. Vertex AI learns only from a reported count.
+    # reasoning, a cut reply's re-send included; server/llm/traits.py says how the
+    # reserve per model is learned.
     llm_hidden_reasoning_reserve_max: int = Field(16384, ge=0)
     # Seconds an LLM call waits for its reply. Generous for hosted models, where only a
     # hung connection reaches it; a model server on a CPU can need longer (the local
