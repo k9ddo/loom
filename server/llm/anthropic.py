@@ -143,15 +143,27 @@ def _thinking_starved(data: dict[str, Any]) -> bool:
     )
 
 
-def _noted(model: str, data: dict[str, Any]) -> bool:
-    """Whether the reply was thinking-starved, once what it teaches the model's reserve is
-    noted: such a reply through `traits.note_starved` (its thinking blocks are reasoning it
-    showed), any other through `traits.note_hidden`."""
+def _note(model: str, data: dict[str, Any]) -> None:
+    """What the reply teaches the model's reserve: a thinking-starved reply through
+    `traits.note_starved` (its thinking blocks are reasoning it showed), any other through
+    `traits.note_hidden`."""
     if _thinking_starved(data):
         traits.note_starved(model, _thinking_tokens(data), reasoned=True)
-        return True
-    traits.note_hidden(model, _thinking_tokens(data))
-    return False
+    else:
+        traits.note_hidden(model, _thinking_tokens(data))
+
+
+def _resend_cut(model: str, cap: int, data: dict[str, Any], payload: dict[str, Any]) -> bool:
+    """Whether `data`, the answer to `payload`, was thinking-starved and `payload` now
+    re-sends it, its `max_tokens` set by `traits.starved_cap` from `cap`, the caller's own.
+    False when that returns None, because `payload` already had the room."""
+    if not _thinking_starved(data):
+        return False
+    room = traits.starved_cap(model, cap, int(payload["max_tokens"]))
+    if room is None:
+        return False
+    payload["max_tokens"] = room
+    return True
 
 
 def _payload(
@@ -361,29 +373,31 @@ class AnthropicLLMClient:
             with attempt:
                 gen.note_attempt()
                 r = await _post(client, self.model, key, payload, who)
-                for _ in range(traits.MAX_NEGOTIATION):
-                    # A refused field: re-send without it.
+                # Each answer but the last may be re-sent: a refusal rebuilt, a
+                # thinking-starved reply with room. The negotiation's rounds, and one for it.
+                for _ in range(traits.MAX_NEGOTIATION + 1):
                     refused = _refusal(self.model, r, payload)
                     if refused is None:
-                        break
-                    if refused == _SCHEMA_REJECTED:
-                        schema = None  # the directive still names it
-                    # At a first send's cap, without the re-send's room.
-                    payload = _payload(self.model, system, user, max_tokens, temperature, schema)
+                        data = self._read(r, payload, billed)
+                        if not _resend_cut(self.model, max_tokens, data, payload):
+                            return data
+                    else:
+                        if refused == _SCHEMA_REJECTED:
+                            schema = None  # the directive still names it
+                        # Without what it refused, at a first send's cap.
+                        payload = _payload(
+                            self.model, system, user, max_tokens, temperature, schema
+                        )
                     r = await _post(client, self.model, key, payload, who)
-                _raise_for_status(r, "anthropic:messages")
-                data: dict[str, Any] = r.json()
-                billed.add(_usage(data, _asked_one_hour(payload)))
-                if not _noted(self.model, data):
-                    return data
-                room = traits.starved_cap(self.model, max_tokens, int(payload["max_tokens"]))
-                if room is not None:
-                    # Thinking used the whole cap: once more with room.
-                    payload["max_tokens"] = room
-                    r = await _post(client, self.model, key, payload, who)
-                    _raise_for_status(r, "anthropic:messages")
-                    data = r.json()
-                    billed.add(_usage(data, _asked_one_hour(payload)))
-                    _noted(self.model, data)
-                return data
+                return self._read(r, payload, billed)
         raise RuntimeError("LLM retry loop exited without result")
+
+    def _read(self, r: httpx.Response, payload: dict[str, Any], billed: Billed) -> dict[str, Any]:
+        """The body of an answer that is no HTTP error to `payload`. Every reply read is
+        billed and teaches the model's reserve, so it is added to `billed` and noted
+        (`_note`) here."""
+        _raise_for_status(r, "anthropic:messages")
+        data: dict[str, Any] = r.json()
+        billed.add(_usage(data, _asked_one_hour(payload)))
+        _note(self.model, data)
+        return data

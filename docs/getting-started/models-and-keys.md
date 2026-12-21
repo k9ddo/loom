@@ -511,10 +511,12 @@ setting names the same model.
   reasoning in a field of its own or in a block it opened with `<think>`, is sent once
   more with the call's cap plus `LOOM_LLM_HIDDEN_REASONING_RESERVE_MAX` (16,384 tokens by
   default), so on a CPU the call holds one request cut at its cap and a second that can
-  run to the request timeout (`LOOM_LLM_REQUEST_TIMEOUT_S`). The model's later calls ask
-  for 2,048 tokens of room over their cap (that setting, when it is lower), however often
-  a reply is cut; on a server that reports reasoning tokens, the room is twice the most a
-  reply spent when that is more, up to that setting. A call whose first request already
+  run to the request timeout (`LOOM_LLM_REQUEST_TIMEOUT_S`). A 400 to the second that
+  names the model's output limit in the words OpenAI's API uses sends the call again
+  within that limit. The model's later calls ask for 2,048 tokens of room over their cap
+  (that setting, when it is lower), however often a reply is cut; on a server that
+  reports reasoning tokens, the room is twice the most a reply spent when that is more,
+  up to that setting. A call whose first request already
   carries the whole setting is not sent again when cut. Each Loom process keeps the room
   it learned (the server, and the worker process it starts by default) until that process
   restarts, and Loom fits no request to the model server's context window: on a server

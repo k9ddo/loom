@@ -187,15 +187,27 @@ def resend_starved(
     return True
 
 
-def _noted(model: str, reply: Reply) -> bool:
-    """Whether the reply hit its cap with no visible text, once what it teaches the model's
-    reserve is noted: such a reply through `traits.note_starved`, any other through
-    `traits.note_hidden`."""
+def _resend_cut(wire: Wire, model: str, cap: int, reply: Reply, payload: dict[str, Any]) -> bool:
+    """Whether `reply`, the answer to `payload`, hit its cap with no visible text and
+    `payload` now re-sends it, its cap set by `traits.starved_cap` from `cap`, the caller's
+    own. False when that returns None, because `payload` already had the room."""
+    cap_field = wire.cap_field(payload)
+    if cap_field is None or not reply.starved:
+        return False
+    room = traits.starved_cap(model, cap, int(payload[cap_field]))
+    if room is None:
+        return False
+    payload[cap_field] = room
+    return True
+
+
+def _note(model: str, reply: Reply) -> None:
+    """What the reply teaches the model's reserve: a reply that hit its cap with no visible
+    text through `traits.note_starved`, any other through `traits.note_hidden`."""
     if reply.starved:
         traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
-        return True
-    traits.note_hidden(model, reply.hidden)
-    return False
+    else:
+        traits.note_hidden(model, reply.hidden)
 
 
 # The Responses API refuses a smaller `max_output_tokens`.
@@ -433,32 +445,29 @@ class OpenAILLMClient:
             with attempt:
                 gen.note_attempt()
                 r = await _post(client, url, headers, payload)
-                for _ in range(traits.MAX_NEGOTIATION):
+                # Each answer but the last may be re-sent: a starved 400 or a cut reply with
+                # room, a refusal rebuilt. The negotiation's rounds, and one for a cut reply.
+                for _ in range(traits.MAX_NEGOTIATION + 1):
                     if not resend_starved(wire, model, call.max_tokens, r, payload):
-                        if not learn_from_refusal(wire, model, r, payload):
-                            break
-                        # Without what it refused, at a first send's cap.
-                        payload = wire.payload(model, call)
+                        if learn_from_refusal(wire, model, r, payload):
+                            # Without what it refused, at a first send's cap.
+                            payload = wire.payload(model, call)
+                        else:
+                            reply = self._read(url, r, billed)
+                            if not _resend_cut(wire, model, call.max_tokens, reply, payload):
+                                return reply
                     r = await _post(client, url, headers, payload)
-                reply = self._read(url, r)
-                billed.add(reply.usage)
-                cap_field = wire.cap_field(payload)
-                if not (_noted(model, reply) and cap_field):
-                    return reply
-                room = traits.starved_cap(model, call.max_tokens, int(payload[cap_field]))
-                if room is not None:
-                    # Reasoning spent the whole cap: once more with room.
-                    payload[cap_field] = room
-                    r = await _post(client, url, headers, payload)
-                    reply = self._read(url, r)
-                    billed.add(reply.usage)
-                    _noted(model, reply)
-                return reply
+                return self._read(url, r, billed)
         raise RuntimeError("LLM retry loop exited without result")
 
-    def _read(self, url: str, r: httpx.Response) -> Reply:
-        """The reply of an answer that is neither an HTTP error nor a failed response."""
+    def _read(self, url: str, r: httpx.Response, billed: Billed) -> Reply:
+        """The reply of an answer that is neither an HTTP error nor a failed response. Every
+        reply read is billed and teaches the model's reserve, so it is added to `billed`
+        and noted (`_note`) here."""
         _raise_for_status(r, self._source)
         data = r.json()
         _raise_for_failed(data, url, self._source)
-        return self._wire.reply(data)
+        reply = self._wire.reply(data)
+        billed.add(reply.usage)
+        _note(self.model, reply)
+        return reply

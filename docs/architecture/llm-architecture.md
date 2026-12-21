@@ -534,23 +534,20 @@ traits once per model per process:
   that already carried the whole ceiling is not re-sent, and so a re-send cut again, or a
   retry of a failed re-send cut again, ends the call. A 400 that refuses a field or an
   effort, or names the model's output limit, rebuilds the request at a first send's cap,
-  the caller's cap plus the learned reserve, without the re-send's room, so a cut reply to
-  it is re-sent under the same rule. When a cut reply reports no reasoning tokens but
-  showed reasoning (a block it opened with `<think>`, a `reasoning` or
-  `reasoning_content` field, a Responses reasoning item, thinking blocks), it raises the
-  reserve to 2,048 tokens, at most the ceiling, when the reserve is lower, whatever cap
-  the reply was cut at, a re-send's included: with no count the cut says the cap ran out,
-  not what the model needs, and the re-send gives that call its room. A reply cut with
-  nothing to show, such as a run of whitespace, is re-sent but teaches nothing;
+  the caller's cap plus the learned reserve, without the re-send's room, also when it
+  answers a re-send, so a cut reply to it is re-sent under the same rule. When a cut
+  reply reports no reasoning tokens but showed reasoning (a block it opened with
+  `<think>`, a `reasoning` or `reasoning_content` field, a Responses reasoning item,
+  thinking blocks), it raises the reserve to 2,048 tokens, at most the ceiling, when the
+  reserve is lower, whatever cap the reply was cut at, a re-send's included: with no
+  count the cut says the cap ran out, not what the model needs, and the re-send gives
+  that call its room. A reply cut with nothing to show, such as a run of whitespace, is
+  re-sent but teaches nothing;
 - a 400 that says the cap ran out before the reply finished reports no count either, and
   is read as a cut reply that showed reasoning: it raises the reserve to 2,048 tokens, at
   most the ceiling, when the reserve is lower, and the request is re-sent at the caller's
-  cap plus the ceiling. A starved 400 to a request that already had that much, the re-send
-  among them, is raised. The re-send goes out within the negotiation: a 400 to it that
-  refuses a field or an effort, or names the output limit, rebuilds the request at a first
-  send's cap, so a starved 400 to the rebuilt request is re-sent under the same rule. A
-  cut reply's re-send goes out after the negotiation, and a 400 to it is raised. The
-  Messages API never sends a starved 400.
+  cap plus the ceiling. A starved 400 to a request that already had that much, a re-send
+  among them, is raised. The Messages API never sends a starved 400.
 
 On a local server the lowest effort, `none`, is the thinking switch, on the servers and
 versions the [local-model guide](../getting-started/models-and-keys.md#a-model-server-on-your-machine-no-api-key)
@@ -561,7 +558,10 @@ in a block that opens with `<think>`: that reply is re-sent with room, and the m
 later calls carry the reserve it taught.
 
 The Vertex AI client sends an output cap with the same hidden-reasoning reserve, sends
-no reasoning effort and learns no other traits from its responses.
+no reasoning effort and learns no other traits from its responses. It re-sends a cut
+reply only when the reply reports its reasoning count, and a cut reply that reports none
+teaches no reserve. The benchmark agent loop (`bench/agent_loop.py`) follows the rules
+above but rebuilds a refused re-send with the re-send's room.
 
 The native Bedrock client sends the caller's cap as `maxTokens` and learns only a
 rejected `temperature` field. It does not add the reasoning reserves or negotiate

@@ -816,13 +816,16 @@ async def test_a_cut_request_that_already_carried_the_ceiling_is_not_sent_again(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("no_retry_wait")
-async def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(
-    monkeypatch: pytest.MonkeyPatch, keyed
+@pytest.mark.parametrize(
+    "failure", [None, httpx.ConnectError("connection reset")], ids=["unretried", "transport"]
+)
+async def test_a_re_send_rebuilt_by_a_400_is_a_first_send_again(
+    monkeypatch: pytest.MonkeyPatch, keyed, failure: object
 ) -> None:
-    """The retry of a failed re-send learns the model's output limit from a 400 and is
-    rebuilt at a first send's cap (10 plus the reserve the cut taught), so it no longer
-    carries the re-send's room: starved, it is re-sent at that limit, and the re-sent
-    reply's count sets the reserve."""
+    """A thinking-starved reply's re-send, or the retry of one that failed, learns the
+    model's output limit from a 400 and is rebuilt at a first send's cap (10 plus the
+    reserve the cut taught), so it no longer carries the re-send's room: starved, it is
+    re-sent at that limit, and the re-sent reply's count sets the reserve."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
@@ -837,7 +840,7 @@ async def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(
     stub = _Replies(
         [
             _Response(_thought("", 10, stop="max_tokens")),
-            httpx.ConnectError("connection reset"),
+            *([failure] if failure else []),
             _Response(limit, status=400),
             _Response(_thought("", 30, stop="max_tokens")),
             _Response(_thought("yes", 60)),
@@ -847,7 +850,8 @@ async def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(
 
     result = await AnthropicLLMClient(model="claude-thinker").complete("", "q", max_tokens=10)
 
-    assert [c["max_tokens"] for c in stub.calls] == [10, 16394, 16394, 10 + 2 * 10, 8192]
+    retried = [16394] if failure else []
+    assert [c["max_tokens"] for c in stub.calls] == [10, 16394, *retried, 10 + 2 * 10, 8192]
     assert (result.text, result.stop_reason) == ("yes", "end_turn")
     assert (result.tokens_in, result.tokens_out) == (150, 10 + 30 + 63)
     learned = traits.traits("claude-thinker")

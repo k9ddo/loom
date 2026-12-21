@@ -82,8 +82,9 @@ async def achat(
     `count_usage`): each billed reply is counted as it is read, before a re-send or a
     later error, and the call counts once, with the tokens of both requests when a reply
     starved by reasoning is re-sent with room.
-    The re-send follows `server.llm.traits` as the OpenAI client's does: a starved 400
-    is re-sent within the negotiation, and one to a cut reply's re-send is raised.
+    The re-sends follow `server.llm.traits` as the OpenAI client's do: a starved 400 and a
+    cut reply are re-sent within the negotiation, so a 400 to either re-send that teaches
+    a trait rebuilds the request at a first send's cap.
     `json_object` asks an OpenAI-compatible model for a JSON object; the Messages API
     has no such switch, so a Claude model is asked by the prompt alone.
     An HTTP error the model's traits do not explain raises `httpx.HTTPStatusError`."""
@@ -159,31 +160,37 @@ async def achat(
         def cap_field(sent: dict[str, Any]) -> str | None:
             return wire.cap_field(sent)
 
-    payload = build()
-    r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-    for _ in range(traits.MAX_NEGOTIATION):
-        if not resend(r, payload):
-            if not learn(model, r, payload):
-                break
-            payload = build()
-        r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-    r.raise_for_status()
-    reply = read(r.json())
-    count_usage(usage, reply.usage)
-    field = cap_field(payload)
-    if not (reply.starved and field):
-        traits.note_hidden(model, reply.hidden)
-        return reply.text.strip()
-    traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
-    room = traits.starved_cap(model, max_tokens, int(payload[field]))
-    if room is not None:
-        payload[field] = room
-        r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
-        r.raise_for_status()
-        reply = read(r.json())
-        count_usage(usage, reply.usage, calls=0)
+    calls = 1  # the call counts once, with its first billed reply
+
+    def take(resp: httpx.Response) -> _Reply:
+        """The reply of an answer that is no HTTP error, counted and noted as it is read."""
+        nonlocal calls
+        resp.raise_for_status()
+        reply = read(resp.json())
+        count_usage(usage, reply.usage, calls=calls)
+        calls = 0
         if reply.starved:
             traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
         else:
             traits.note_hidden(model, reply.hidden)
-    return reply.text.strip()
+        return reply
+
+    payload = build()
+    r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
+    for _ in range(traits.MAX_NEGOTIATION + 1):
+        if not resend(r, payload):
+            if learn(model, r, payload):
+                payload = build()
+            else:
+                reply = take(r)
+                field = cap_field(payload)
+                room = (
+                    traits.starved_cap(model, max_tokens, int(payload[field]))
+                    if reply.starved and field
+                    else None
+                )
+                if room is None:
+                    return reply.text.strip()
+                payload[field] = room
+        r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
+    return take(r).text.strip()

@@ -319,7 +319,7 @@ server/knowledge/app/vector_reuse.py::_lookup::1                                
 server/knowledge/app/vector_search_option.py::_read::1                                 noted_by_caller  # a fact that decides whether `hnsw` may be set: unreadable refuses it, and the status answers the sentence that names the unread fact as `refusal`
 server/knowledge/app/writes.py::_drop_own_chunks::1                                    write  # cleanup of an erased write's chunks; the write's own error answers
 server/knowledge/app/writes.py::_drop_own_chunks::2                                    write  # retiring a failed write's unpublished chunks; the write's own error answers
-server/llm/anthropic.py::_refusal::1                                                   noted_by_caller  # None sends the 400 on: AnthropicLLMClient._send raises it in _raise_for_status
+server/llm/anthropic.py::_refusal::1                                                   noted_by_caller  # None sends the 400 on: AnthropicLLMClient._read raises it in _raise_for_status
 server/llm/bedrock.py::_record::1                                                      telemetry  # cost and content capture of the call
 server/llm/billing.py::Billed.add::1                                                   telemetry  # the ledger entry of one request of the call
 server/llm/cache.py::CachedLLMClient._get::1                                           cache_fallback  # a failed cache read calls the provider

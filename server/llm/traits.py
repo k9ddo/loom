@@ -22,24 +22,24 @@ are learned from provider responses, once per model:
   reserve the cut request carried, unless that request already had as much
   (`starved_cap`), so a re-send or a retry of one, cut again, is not sent again;
   the ceiling bounds the re-send, and a reply bills only the tokens it used. A
-  request that a refused field, effort or output limit rebuilds goes out at a
-  first send's cap.
+  re-send is negotiated as a first send is: a 400 to it that refuses a field or
+  effort, or names the output limit, rebuilds the request at a first send's cap,
+  and a cut reply to the rebuilt request is re-sent by the same rule.
   Every reply sets the reserve by its reasoning count. A cut reply that reports
   no count but showed reasoning (a block it opened with `<think>`, a reasoning
   field or item, thinking blocks) teaches the reserve a count of `STARVED_FLOOR`
   would and no more, whatever cap it was cut at (`note_starved`): that cap holds
   the reserve earlier cuts taught, so a reserve taken from it would double at
   every cut. One that showed none, such as a run of whitespace, teaches nothing.
+  Two senders differ: Vertex AI re-sends only a cut reply that reports its count
+  and learns nothing from one that reports none, and the bench agent loop
+  rebuilds a refused re-send with the re-send's room, not a first send's cap.
 * **Starved by an error.** Some endpoints answer a cap spent on reasoning with a
   400 ("could not finish the message because max_tokens …") instead of a
   `length` stop. It reports no count either, so it is read as a cut reply that
   showed reasoning: it teaches the floor's reserve, and the request is re-sent
   at the caller's cap plus the ceiling, unless it already had that much: then
-  the 400 is raised. The OpenAI and local clients send this re-send within their
-  negotiation, so a 400 to it that refuses a field or effort, or names the
-  output limit, rebuilds the request at a first send's cap. A cut reply's
-  re-send goes out after the negotiation, and the clients raise any 400 to it.
-  The Messages API stops at the cap and sends no starved 400.
+  the 400 is raised. The Messages API stops at the cap and sends no starved 400.
 * **Output limit.** A 400 that says the cap is over the model's maximum names
   the maximum; caps are clamped to it from then on.
 
@@ -58,7 +58,9 @@ from typing import Any
 # Reasoning efforts from least to most; the lowest a model accepts is used
 # unless a deployment pins one.
 EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh")
-# Re-sends one call may spend learning what its model takes.
+# Re-sends one attempt may spend learning what its model takes. The clients and the
+# bench judge re-send at most once more per attempt, for a refusal, a starved 400 or a
+# cut reply alike.
 MAX_NEGOTIATION = 4
 
 _PARTIAL_STOPS = frozenset(

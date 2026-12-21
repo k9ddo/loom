@@ -452,7 +452,8 @@ async def _send(
     requests.append(_usage(data, request.forced))
     heads.append(_head(payload, request))
     # Every reply sets the reserve, as Loom's client does.
-    if not _anthropic._noted(model, data):
+    _anthropic._note(model, data)
+    if not _anthropic._thinking_starved(data):
         return data
     # The reply spent its whole cap on thinking: send the same turn again with room,
     # unless its cap already had all the room a re-send adds.
@@ -472,7 +473,7 @@ async def _send(
         return data
     requests.append(replace(_usage(data, request.forced), resent=True))
     heads.append(_head(payload, request))
-    _anthropic._noted(model, data)
+    _anthropic._note(model, data)
     return data
 
 

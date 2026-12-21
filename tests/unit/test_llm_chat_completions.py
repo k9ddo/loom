@@ -318,14 +318,21 @@ def test_starved_400s_are_re_sent_with_room_and_keep_the_floors_reserve(monkeypa
 @pytest.mark.usefixtures("no_retry_wait")
 @pytest.mark.parametrize(
     "case",
-    ["re-send-refused", "re-send-refused-naming-the-cap", "at-the-ceiling", "retried-re-send"],
+    [
+        "re-send-refused",
+        "re-send-refused-naming-the-cap",
+        "at-the-ceiling",
+        "cut-re-send",
+        "retried-re-send",
+    ],
 )
 def test_a_starved_400_with_no_more_room_to_give_is_raised(monkeypatch, case: str) -> None:
     """A starved 400 to the re-send, or to a request that already carried the caller's cap
     plus the ceiling, is not sent again: the call raises it. One whose `param` names the
-    cap field refuses no field, so the re-send is not rebuilt on `max_tokens`. One to the
-    retry of a failed re-send carries that cap too, and teaches the floor's reserve as any
-    starved 400 does, here after a cut in whitespace that taught nothing."""
+    cap field refuses no field, so the re-send is not rebuilt on `max_tokens`. One to a cut
+    reply's re-send, or to the retry of one that failed, carries that cap too, and teaches
+    the floor's reserve as any starved 400 does, here after a cut in whitespace that taught
+    nothing."""
     from server.settings import settings
 
     ceiling = settings.llm_hidden_reasoning_reserve_max
@@ -338,6 +345,10 @@ def test_a_starved_400_with_no_more_room_to_give_is_raised(monkeypatch, case: st
         "re-send-refused": ([starved, starved], 2 * traits.STARVED_FLOOR),
         "re-send-refused-naming-the-cap": ([starved, starved], 2 * traits.STARVED_FLOOR),
         "at-the-ceiling": ([starved], ceiling),
+        "cut-re-send": (
+            [_Resp(200, _content("\n\n", "length", _NO_COUNT)), starved],
+            2 * traits.STARVED_FLOOR,
+        ),
         "retried-re-send": (
             [
                 _Resp(200, _content("\n\n", "length", _NO_COUNT)),
@@ -688,11 +699,14 @@ def test_a_cut_request_that_already_carried_the_ceiling_is_not_sent_again(monkey
 
 
 @pytest.mark.usefixtures("no_retry_wait")
-def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(monkeypatch) -> None:
-    """The retry of a failed re-send learns the model's output limit from a 400 and is
-    rebuilt at a first send's cap (100 plus the reserve the cut taught), so it no longer
-    carries the re-send's room: cut, it is re-sent at that limit, and the cut reply's
-    count sets the reserve."""
+@pytest.mark.parametrize(
+    "failure", [None, httpx.ConnectError("connection reset")], ids=["unretried", "transport"]
+)
+def test_a_re_send_rebuilt_by_a_400_is_a_first_send_again(monkeypatch, failure) -> None:
+    """A cut reply's re-send, or the retry of one that failed, learns the model's output
+    limit from a 400 and is rebuilt at a first send's cap (100 plus the reserve the cut
+    taught), so it no longer carries the re-send's room: cut, it is re-sent at that limit,
+    and the cut reply's count sets the reserve."""
     from server.settings import settings
 
     monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 16384)
@@ -704,14 +718,15 @@ def test_a_retried_re_send_rebuilt_by_a_400_is_a_first_send_again(monkeypatch) -
     }
     replies = [
         _Resp(200, _content("", "length", _usage(40, 100, 100))),
-        httpx.ConnectError("connection reset"),
+        *([failure] if failure else []),
         _Resp(400, limit),
         _Resp(200, _content("", "length", _usage(40, 300, 300))),
         _Resp(200, _content("ok", "stop", _usage(40, 7, 5))),
     ]
     client = _local("a-thinking-model")
     sent, (result,) = _complete_results("a-thinking-model", monkeypatch, replies, 1, client)
-    assert [s["max_tokens"] for s in sent] == [100, 16484, 16484, 100 + 2 * 100, 8192]
+    retried = [16484] if failure else []
+    assert [s["max_tokens"] for s in sent] == [100, 16484, *retried, 100 + 2 * 100, 8192]
     assert (result.text, result.stop_reason) == ("ok", "stop")
     assert (result.tokens_in, result.tokens_out) == (120, 407)
     learned = _learned(client)
@@ -1027,6 +1042,59 @@ def test_a_judge_re_send_rebuilt_by_a_400_is_a_first_send_again() -> None:
         8 + ceiling,
     ]
     assert "temperature" not in sent[2]
+
+
+def _thinking_cut(thinking: int) -> dict:
+    """A thinking-starved Messages reply that reports `thinking` thinking tokens."""
+    usage = {"input_tokens": 40, "output_tokens": thinking}
+    return {
+        **_THINKING_STARVED,
+        "usage": {**usage, "output_tokens_details": {"thinking_tokens": thinking}},
+    }
+
+
+@pytest.mark.parametrize(
+    ("model", "limit", "cut", "again", "answer", "cap_field"),
+    [
+        (
+            "a-thinking-judge",
+            "max_tokens is too large: 16392. This model supports at most 4096 completion tokens.",
+            _content("", "length", _usage(40, 8, 8)),
+            _content("", "length", _usage(40, 24, 24)),
+            _content("yes", "stop", _usage(40, 3)),
+            "max_completion_tokens",
+        ),
+        (
+            "claude-thinking-judge",
+            "max_tokens: 16392 > 4096, which is the maximum allowed number of output tokens",
+            _thinking_cut(8),
+            _thinking_cut(24),
+            _THINKING_ANSWER,
+            "max_tokens",
+        ),
+    ],
+    ids=["chat-completions", "messages"],
+)
+def test_a_judge_cut_verdicts_re_send_rebuilt_by_a_400_is_a_first_send_again(
+    model: str, limit: str, cut: dict, again: dict, answer: dict, cap_field: str
+) -> None:
+    """A cut verdict's re-send that a 400 names the output limit for is rebuilt at a first
+    send's cap (the caller's 8 plus the 16 the cut taught), within that limit: cut again,
+    it is re-sent at the limit, and the call counts its three billed replies once."""
+    from server.settings import settings
+
+    ceiling = settings.llm_hidden_reasoning_reserve_max
+    replies = [
+        httpx.Response(200, json=cut),
+        httpx.Response(400, json={"error": {"message": limit}}),
+        httpx.Response(200, json=again),
+        httpx.Response(200, json=answer),
+    ]
+    text, usage, sent = _achat(model, replies)
+    assert (text, usage) == ("yes", {"tin": 120, "tout": 8 + 24 + 3, "calls": 1})
+    assert [s[cap_field] for s in sent] == [8, 8 + ceiling, 8 + 2 * 8, 4096]
+    learned = traits.traits(model)
+    assert (learned.reserve, learned.max_output) == (2 * 24, 4096)
 
 
 @pytest.mark.parametrize(
