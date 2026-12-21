@@ -629,7 +629,9 @@ async def _search_with_live_sources(input: KnowledgeSearchInput) -> KnowledgeSea
         name="knowledge.search.live",
     )
     try:
-        plan = await prepare(request.input.org, list(request.namespaces), keeps_stale=True)
+        plan = await prepare(
+            request.input.org, list(request.namespaces), keeps_stale=True, counts_left_out=True
+        )
         checked, sources = await beside(
             run_checked_search(request, plan),
             plan.org,
@@ -782,7 +784,9 @@ async def checked_knowledge_search(
     from server.knowledge.app.source_access import prepare
 
     request = dataclasses.replace(await resolve_search(input), gaps=gaps)
-    plan = await prepare(request.input.org, list(request.namespaces), keeps_stale=True)
+    plan = await prepare(
+        request.input.org, list(request.namespaces), keeps_stale=True, counts_left_out=True
+    )
     # The source states of the coverage are read while the search runs.
     checked, sources = await beside(
         run_checked_search(request, plan),

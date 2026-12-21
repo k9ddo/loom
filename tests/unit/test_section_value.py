@@ -718,7 +718,7 @@ def test_a_reranked_page_keeps_noise_below_an_admitted_repository_hit(
             await _search(request.input), None, SimpleNamespace(marked=False), [], 0
         )
 
-    async def prepare(org, namespaces, *, keeps_stale=False):
+    async def prepare(org, namespaces, *, keeps_stale=False, counts_left_out=False):
         return source_access.ReadPlan(org, keeps_stale=keeps_stale)
 
     monkeypatch.setattr(knowledge_search, "resolve_search", resolve)

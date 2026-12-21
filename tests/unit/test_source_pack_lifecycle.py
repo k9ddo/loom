@@ -28,7 +28,7 @@ def world(monkeypatch):
             await state.resolve_gate.wait()
         return knowledge_search.SearchRequest(input, (input.namespace, "other"), ())
 
-    async def prepare(org, namespaces, *, keeps_stale=False):
+    async def prepare(org, namespaces, *, keeps_stale=False, counts_left_out=False):
         events.append(("prepare", tuple(namespaces)))
         if state.marked:
             assert request_work.mark_mirrored()

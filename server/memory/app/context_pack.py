@@ -2782,7 +2782,9 @@ async def run_checked_pack(input: ContextPackInput) -> CheckedPack:
         scopes.add(input.namespace)
     # The knowledge section counts the copies a stale list holds back (`ReadPlan.keeps_stale`).
     plan = (
-        await source_access.prepare(input.org, sorted(scopes), keeps_stale=request is not None)
+        await source_access.prepare(
+            input.org, sorted(scopes), keeps_stale=request is not None, counts_left_out=True
+        )
         if scopes
         else source_access.ReadPlan(input.org)
     )

@@ -37,7 +37,7 @@ def install(monkeypatch, *, ordinary_needs_widen=False, fail_ordinary_wider=Fals
     async def resolve(inp):
         return knowledge_search.SearchRequest(inp.model_copy(deep=True), (inp.namespace,), ())
 
-    async def prepare(org, namespaces, *, keeps_stale=False):
+    async def prepare(org, namespaces, *, keeps_stale=False, counts_left_out=False):
         events.append("prepare")
         return source_access.ReadPlan(org, marked=True, keeps_stale=keeps_stale)
 

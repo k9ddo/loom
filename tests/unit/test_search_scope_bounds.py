@@ -2186,12 +2186,12 @@ async def test_search_query_drops_its_memory_leg_on_a_refusal_and_names_it(
     async def resolve(inp: Any) -> knowledge_search.SearchRequest:
         return knowledge_search.SearchRequest(inp.model_copy(deep=True), (inp.namespace,), ())
 
-    kept: list[bool] = []
+    kept: list[tuple[bool, bool]] = []
 
     async def prepare(
-        org: str, namespaces: Any, *, keeps_stale: bool = False
+        org: str, namespaces: Any, *, keeps_stale: bool = False, counts_left_out: bool = False
     ) -> source_access.ReadPlan:
-        kept.append(keeps_stale)
+        kept.append((keeps_stale, counts_left_out))
         return source_access.ReadPlan(org, keeps_stale=keeps_stale)
 
     async def leaf(request: Any, plan: Any) -> knowledge_search.CheckedSearch:
@@ -2253,5 +2253,7 @@ async def test_search_query_drops_its_memory_leg_on_a_refusal_and_names_it(
     assert payload["memory"]["results"] == []
     assert payload["memory"]["error"].startswith("RATE_LIMITED")
     assert payload["knowledge"]["results"] == [] and "error" not in payload["knowledge"]
-    assert kept == [True]  # the knowledge section counts the copies a stale list holds back
+    # The knowledge section counts the copies a stale list holds back, and those the
+    # request's per-item scope leaves out.
+    assert kept == [(True, True)]
     assert any("loom_search: memory_leg_dropped" in d for d in degradations.current())

@@ -185,7 +185,7 @@ async def test_the_glossary_pass_hands_the_notes_of_its_passages_to_the_answer(
     async def resolve(input: KnowledgeSearchInput) -> Any:
         return knowledge_search.SearchRequest(input, ("team",), ())
 
-    async def prepare(org: str, namespaces: list[str]) -> None:
+    async def prepare(org: str, namespaces: list[str], *, counts_left_out: bool = False) -> None:
         return None
 
     async def run(request: Any, plan: Any) -> Any:

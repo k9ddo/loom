@@ -76,7 +76,9 @@ def legs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         legs["knowledge"].append(inp)
         return knowledge_search.SearchRequest(inp.model_copy(deep=True), (inp.namespace,), ())
 
-    async def prepare(org: str, _ns: Any, *, keeps_stale: bool = False) -> Any:
+    async def prepare(
+        org: str, _ns: Any, *, keeps_stale: bool = False, counts_left_out: bool = False
+    ) -> Any:
         return source_access.ReadPlan(org, keeps_stale=keeps_stale)
 
     async def knowledge(_request: Any, _plan: Any) -> knowledge_search.CheckedSearch:

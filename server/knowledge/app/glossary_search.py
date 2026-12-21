@@ -278,7 +278,8 @@ async def _added(
     request = dataclasses.replace(
         await resolve_search(extra), gaps=False, query_vec=tuple(output.query_vec)
     )
-    checked = await run_checked_search(request, await prepare(input.org, list(request.namespaces)))
+    plan = await prepare(input.org, list(request.namespaces), counts_left_out=True)
+    checked = await run_checked_search(request, plan)
     prepared = [(n, Name.of(n)) for n in names]
     seen = {_passage(h, input.collapse_sections) for h in served}
     added: list[_SearchHit] = []

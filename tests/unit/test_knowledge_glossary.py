@@ -433,7 +433,8 @@ async def test_the_pass_reuses_the_query_vector(monkeypatch: pytest.MonkeyPatch)
     async def resolve(input: KnowledgeSearchInput) -> Any:
         return knowledge_search.SearchRequest(input=input, namespaces=("n",), skipped=())
 
-    async def prepare(org: str, namespaces: list[str]) -> Any:
+    async def prepare(org: str, namespaces: list[str], *, counts_left_out: bool = False) -> Any:
+        assert counts_left_out  # the pass's hits are served in the search's answer
         return None
 
     async def run(request: Any, plan: Any) -> Any:

@@ -36,7 +36,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> Any:
         return knowledge_search.SearchRequest(input.model_copy(deep=True), ("docs",), ())
 
     async def prepare(
-        org: str, namespaces: Any, *, keeps_stale: bool = False
+        org: str, namespaces: Any, *, keeps_stale: bool = False, counts_left_out: bool = False
     ) -> source_access.ReadPlan:
         return source_access.ReadPlan(org, keeps_stale=keeps_stale)
 

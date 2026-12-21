@@ -21,7 +21,7 @@ def install_repo_search(monkeypatch, handler):
             asyncio.get_running_loop().time() + settings.knowledge_repo_docs_timeout_s,
         )
 
-    async def prepare(org, namespaces, *, keeps_stale=False):
+    async def prepare(org, namespaces, *, keeps_stale=False, counts_left_out=False):
         return ReadPlan(org, keeps_stale=keeps_stale)
 
     async def run(request, plan):

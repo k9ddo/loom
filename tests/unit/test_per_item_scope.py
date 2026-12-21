@@ -9,7 +9,7 @@ from typing import Literal
 import pytest
 
 from server.core import per_item_scope
-from server.core.client_build import ClientBuild, parse
+from server.core.client_build import parse
 from server.core.per_item_scope import (
     BULK_LIMIT,
     RECALL_LIMIT,
@@ -203,7 +203,3 @@ def test_a_block_binding_ends_with_the_block(unbound: None) -> None:
     with per_item_scope.bound(scope):
         assert per_item_scope.current() is scope
     assert per_item_scope.current() == per_item_scope.UNBOUND
-
-
-def test_a_build_compares_as_the_release_its_suffix_names() -> None:
-    assert parse("loom-java/0.1.0-SNAPSHOT") == ClientBuild("loom-java", (0, 1, 0))

@@ -806,7 +806,9 @@ def _mirrored(
         discoverable=lambda _item: True,
     )
 
-    async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False) -> Any:
+    async def prepare(
+        org: str, namespaces: list[str], *, keeps_stale: bool = False, counts_left_out: bool = False
+    ) -> Any:
         return plan
 
     monkeypatch.setattr(source_access, "prepare", prepare)

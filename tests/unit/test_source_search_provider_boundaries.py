@@ -57,6 +57,7 @@ async def test_lost_provider_proof_rebuilds_the_whole_ordinary_search_reply(
         org="acme",
         discovery_sources={},
         searched_sources={},
+        left_out_sources={},
         marked=True,
         failed=False,
         unread=False,

@@ -182,8 +182,9 @@ read scope, from the op's class, the field, the client's build and the automatic
 and binds the answer for the request (`server/core/per_item_scope.py`); every read takes
 it from there and never reads the field. A mirrored copy follows the answer's items in
 the read plan (`source_access.prepare`), on every document read and in the knowledge
-section and the memory stack of `context.pack`. The answer's rows name which rows carrying per-item entries a
-read serves; no stored row carries any, so they leave no row out.
+section and the memory stack of `context.pack`. The resolved `rows` say which
+rows carrying per-item entries a read serves; no stored row carries any yet, so none is
+left out.
 
 The document search of `knowledge.search`, `search.query` and `context.pack`, and the
 knowledge passages of the pack's memory stack, count what the call leaves out, and the
@@ -197,9 +198,11 @@ matched, and with `left_out: null` when a read of the count failed, since a part
 would read as exact. A call counts when it leaves per-item content out by its class or by
 sending `false` or `"own"`; one that sends `true` counts only on a `bulk` or `recall` op,
 or when the client marks the read automatic (below), and never from a person's dashboard
-session or on `erasure.export`. Other reads count nothing and answer no entry.
+session or on `erasure.export`. Other reads count nothing and answer no entry. Under a
+scope that serves no item, only a read that counts binds the sources it leaves out
+(`counts_left_out` of `source_access.prepare`); any other document read reads no mirror.
 
-Two facts beside the body change the default of a `read` op:
+Two request headers change how a `read` op resolves:
 
 - `X-Loom-Read: automatic` marks a read a client makes on its own, as a plugin hook or
   an SDK recall callback does. A marked call that sends `true` answers the entry as a
@@ -232,12 +235,11 @@ copy is downloaded under its list, as `knowledge.get` reads it.
 
 A person's dashboard session is the token one of the dashboard's three sign-ins minted,
 the identity provider's, the password one and self sign-up, each with the claim
-`cl: "dashboard"`
-(`server/auth/sign_in_client.py`); no other mint writes it, and a token minted from
-another does not inherit it. The claim says how a token was minted, not which program
-holds it: a program given such a token, or a person's password to mint one, reads as that
-person's dashboard. A token without it, from a CLI login, a service account, an agent, a
-delegation or an earlier server, is no dashboard session.
+`cl: "dashboard"` (`server/auth/sign_in_client.py`); no other mint writes it, and a
+token minted from another does not inherit it. The claim says how a token was minted, not
+which program holds it: a program given such a token, or a person's password to mint one,
+reads as that person's dashboard. A token without it, from a CLI login, a service account,
+an agent, a delegation or an earlier server, is no dashboard session.
 
 ## The fleet gate
 

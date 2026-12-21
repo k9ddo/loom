@@ -96,11 +96,11 @@ class ReadPlan:
     # of the discovery scope: their copies are served to no one, and `count_stale`
     # counts them from one bounded read beside each discovery statement.
     stale_sources: dict[tuple[str, str], str] = field(default_factory=dict)
-    # For a request whose per-item scope serves no item and counts what it leaves out
-    # (`per_item_scope.Items.NONE`), the sources the plan would serve, as `sources`. Out
-    # of the discovery scope: their copies are served to no one, and `count_left_out`
-    # counts those the reader's access admits from one bounded read beside each
-    # discovery statement.
+    # For a read that counts what the request's per-item scope leaves out when it serves
+    # no item (`prepare`'s `counts_left_out`), the sources the plan would serve, as
+    # `sources`. Out of the discovery scope: their copies are served to no one, and
+    # `count_left_out` counts those the reader's access admits from one bounded read
+    # beside each discovery statement.
     left_out_sources: dict[tuple[str, str], str] = field(default_factory=dict)
     # The (mirror, source id) of each bound source that sets `discover_org_wide`, whose
     # admitted copies search and listing show whatever their class (`discoverable`).
@@ -601,13 +601,17 @@ async def has_active_mirrored_sources(org: str, namespace: str) -> bool:
     return bool(await store.active_sources(org, [namespace], workers=_worker_copies()))
 
 
-async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False) -> ReadPlan:
+async def prepare(
+    org: str, namespaces: list[str], *, keeps_stale: bool = False, counts_left_out: bool = False
+) -> ReadPlan:
     """Read public registrations first, then bind one marked, fail-closed mirror plan.
-    `keeps_stale` for a read that counts what it holds back (`ReadPlan.keeps_stale`).
+    `keeps_stale` for a read that counts what it holds back (`ReadPlan.keeps_stale`),
+    `counts_left_out` for one that counts what the request's per-item scope leaves out (a
+    search, a pack's knowledge).
 
     The plan follows the items of the request's per-item scope (`per_item_scope.current`).
-    Under `Items.NONE` it serves no mirrored copy: it reads nothing, or, when the scope
-    counts what it leaves out, binds the sources it would serve to `left_out_sources`
+    Under `Items.NONE` it serves no mirrored copy: it reads nothing, or, for a read that
+    counts when the scope counts, binds the sources it would serve to `left_out_sources`
     without marking the request, which it serves nothing from. A failed read then binds
     none, and the answer names no count."""
     scope = per_item_scope.current()
@@ -616,7 +620,7 @@ async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False)
     auth = current_auth()
     plan._auth = auth
     if (
-        not (serves or scope.counts)
+        not (serves or (counts_left_out and scope.counts))
         or auth is None
         or not settings.auth_actually_required()
         or any(is_reserved_name(ns) for ns in namespaces)

@@ -41,11 +41,14 @@ jobs:
           cache: false
       - name: Check for incompatible exported API changes
         run: |
+          set -o pipefail
           GOBIN="$RUNNER_TEMP" go install golang.org/x/exp/cmd/apidiff@e1094eeca1b508317bb24413555d977dea6bb30c
           module=github.com/ClickHouse/loom/sdk/go
           (cd release-baseline/sdk/go && "$RUNNER_TEMP/apidiff" -m -w "$RUNNER_TEMP/old.api" "$module")
           (cd sdk/go && "$RUNNER_TEMP/apidiff" -m -w "$RUNNER_TEMP/new.api" "$module")
-          changes=$("$RUNNER_TEMP/apidiff" -m -incompatible "$RUNNER_TEMP/old.api" "$RUNNER_TEMP/new.api")
+          # The root package's Version names the SDK's release, so a new value is no break.
+          changes=$("$RUNNER_TEMP/apidiff" -m -incompatible "$RUNNER_TEMP/old.api" "$RUNNER_TEMP/new.api" |
+            sed '/^- Version: value changed from "[^"]*" to "[^"]*"$/d')
           if [ -n "$changes" ]; then
             printf '%s\n' "$changes"
             exit 1
