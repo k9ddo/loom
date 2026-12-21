@@ -2545,7 +2545,7 @@ def test_a_drop_given_a_time_stopped_before_it_read_its_start_keeps_the_time(
     assert f"{_DROP} --history-checked {_at(10)} --yes`" in _next(capsys.readouterr().out)
 
 
-def test_a_forward_runs_flag_reaches_no_rollback_it_names(capsys: Any) -> None:
+def test_a_forward_run_s_flag_reaches_no_rollback_it_names(capsys: Any) -> None:
     """A forward run's `--history-checked` is bare and reads no start: on a table a rollback
     exchanged, its refusal names the rollback's resume without the flag, whose own check
     then asks for one where a listing may be cut."""

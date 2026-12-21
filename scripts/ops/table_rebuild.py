@@ -1088,10 +1088,11 @@ class Rebuild:
                 since=self.rollback_since,
                 # A drop compares the listings only with the old layout live, after a rollback's
                 # exchange: on a kept swap its flag vouches for no check, so the rollback it
-                # names asks for one. A forward run's flag is bare and reads no start: none.
+                # names asks for one. A forward run passes none.
                 rollback_flags=(
                     self.checked_flag()
-                    if self.a.rollback or live not in (None, self.target)
+                    if self.a.rollback
+                    or (self.a.drop_pre_rebuild and live not in (None, self.target))
                     else ""
                 ),
             )
