@@ -263,13 +263,17 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     fence = _Fence((src, source.database), (dst, target.database), held_there, say)
     landed = _move_row(dst, target.database, absorb_id, "target")
     if landed and landed["state"] == "moved":
-        # The cutover ran: copying again would bring the source's fence along with it.
-        _refuse_taken_on(cc.recorded_orgs(done), named, postgres=pg_side is not None)
-        say(f"✓ {', '.join(named)} were absorbed here already")
+        # The cutover ran: copying again would bring the source's fence along with it. An
+        # org named that the source let go before the absorb landed is none it took on.
+        brought = cc.recorded_orgs(done)
+        held_now = [o for o in named if o in held_there]
+        _refuse_taken_on(brought, held_now, postgres=pg_side is not None)
+        absorbed = [o for o in named if o in brought]
+        say(f"✓ {', '.join(absorbed)} were absorbed here already")
         if request.dry_run:
-            return Outcome(named)
-        fence.write(landed, named)
-        return Outcome(named, landed=True)
+            return Outcome(absorbed)
+        fence.write(landed, absorbed)
+        return Outcome(absorbed, landed=True)
     # An org named that the source let go since an earlier pass keeps the record's key and
     # leaves the pass, which deletes what was copied of it here (`_Landing._track_orgs`).
     orgs = [o for o in named if o in held_there]
@@ -324,8 +328,8 @@ def _absorb_key(checked: _Checked, orgs: list[str]) -> str:
     bring (`_refuse_taken_on`).
 
     A pass whose own key no pass recorded takes the one begun absorb it is a pass of, once
-    the source let some of that absorb's orgs go: the pass names only orgs it copied, every
-    one of them the source still holds, and for `*` every org the source holds. The pass
+    the source let some of that absorb's orgs go: the pass names only orgs it copied, and
+    each of those the source still holds, and for `*` every org the source holds. The pass
     then deletes what was copied of the others (`_Landing._track_orgs`); without this, the
     run of exactly those orgs that `_refuse_beside_named` asks for would key a record of
     its own and be refused again."""

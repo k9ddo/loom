@@ -160,7 +160,8 @@ def test_a_named_absorb_whose_source_let_one_of_its_orgs_go_deletes_its_copies(
     and leaves globex out of the pass, which deletes what earlier passes copied of it here
     (`_Landing._track_orgs`). So does a pass of acme alone, the one a pass beside the
     absorb is sent to. The record then holds acme, and either pass resumes it. Once it
-    landed, a run whose orgs the source deleted since says so instead of refusing."""
+    landed, a run whose orgs the source deleted since says so instead of refusing, and a
+    run naming globex, which the source let go before it landed, answers for acme."""
     named = "absorb:d:acme,globex"
     records = {
         named: {
@@ -185,6 +186,11 @@ def test_a_named_absorb_whose_source_let_one_of_its_orgs_go_deletes_its_copies(
     records[named][cc.ORGS_RECORD] = cc.Done(json.dumps(["acme", "globex"]), 2, 0)
     assert absorb("acme", "globex", apply=True) == ["acme", "globex"]
     assert (lines, fence) == (["✓ acme, globex were absorbed here already"], [["acme", "globex"]])
+    held[:] = ["acme", "zeta"]
+    records[named][cc.ORGS_RECORD] = cc.Done(json.dumps(["acme"]), 1, 0)
+    fence.clear()
+    assert absorb("acme", "globex", apply=True) == ["acme"]
+    assert (lines, fence) == (["✓ acme were absorbed here already"], [["acme"]])
 
 
 def test_a_pass_naming_every_org_resumes_the_whole_absorb_once_the_source_let_one_go(
@@ -355,7 +361,7 @@ def test_a_pass_of_every_org_names_the_absorbs_of_some_begun_here(
     with pytest.raises(ia.AbsorbRefused) as refused:
         ia.absorb(request, say=lambda line: None)
     assert str(refused.value) == f"{which} begun here, which this pass would copy again: {then}"
-    assert set(prefixes) == {"absorb:d:"}
+    assert prefixes == ["absorb:d:", "absorb:d:"]
 
 
 @pytest.mark.parametrize(
