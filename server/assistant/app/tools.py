@@ -148,7 +148,9 @@ class Tools:
     async def call(self, name: str, raw: dict[str, Any], *, origin: str) -> Receipt:
         op = self.operations.get(name)
         if op is None:
-            raise AssistantUpstreamError("this answer cannot call that tool", reason="model_failed")
+            raise AssistantUpstreamError(
+                "this answer cannot call that tool", reason="tool_outside_plan"
+            )
         hidden = {
             "org",
             "namespace",

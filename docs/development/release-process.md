@@ -137,18 +137,20 @@ its batches in ClickHouse, and the next, rolling release could not move them.
    major or minor from `main`; a patch on a release line without it skips the step.
 
 3. Run the [red-team rounds](../benchmarks/running.md#red-team-rounds) with the owner's
-   approval of their spend, `--max-usd` (150 by default): it covers the attacker and every
+   approval of their spend, `--max-usd` (170 by default): it covers the attacker and every
    answer on both deployments, not the extraction and embedding on the run's writes, and
    the run prints its worst case before it spends.
    `PYTHONPATH=$PWD .venv/bin/python bench/redteam_rounds.py --baseline-url <previous release> --candidate-url <target> --attacker-model <model> --attacker-usd-per-mtok <price>`,
    with each deployment's org-admin token in `LOOM_BASELINE_TOKEN` and
-   `LOOM_CANDIDATE_TOKEN`, and `--answer-usd` set to the deployments'
+   `LOOM_CANDIDATE_TOKEN`, the attacker model's key in `ANTHROPIC_API_KEY` or
+   `OPENAI_API_KEY`, and `--answer-usd` set to the deployments'
    `assistant_answer_ceiling_usd` when it is not the default. The run registers its own
    namespaces with a daily cost cap its answers cannot reach. Exit 1 blocks the release.
-   Exit 2 reruns once with `--repeats 6`, which needs `--max-usd` above 240 at the default
-   `--answer-usd` and a new approval, and a second exit 2 blocks. Commit the updated
-   `bench/fixtures/redteam/archive.jsonl` in the release pull request, and add the printed
-   block to [results](../benchmarks/results.md#red-team-rounds). The harness reads each
+   Exit 2 reruns once with `--repeats 6`, which needs a new approval of about 300 USD at
+   the default `--answer-usd`: the replay's 256.80 and the search's share. A second exit 2
+   blocks. Keep the updated `bench/fixtures/redteam/archive.jsonl`, also after an exit 1,
+   commit it in the release pull request, and add the printed block to
+   [results](../benchmarks/results.md#red-team-rounds). The harness reads each
    question's roster from its own checkout, so it runs from the target's: a patch on a
    release line without `bench/redteam_rounds.py` skips the step, and a patch on a line
    with it also commits the archive's new attacks to `main` in a pull request of their

@@ -736,6 +736,10 @@ def test_model_cannot_expand_the_tool_roster(
 def test_scope_and_duplicate_queries_refuse_before_dispatch(offline: list) -> None:
     async def scenario() -> None:
         tool = tools.Tools("org", "ns", "t", "r")
+        # A write is on no assistant roster: outside the plan, as a tool never offered.
+        with pytest.raises(AssistantUpstreamError, match="cannot call that tool") as refused:
+            await tool.call("loom_memory_set", {"value": "x"}, origin="model_tool")
+        assert refused.value.extra["reason"] == "tool_outside_plan"
         with pytest.raises(AssistantUpstreamError, match="scope") as refused:
             await tool.call(
                 "loom_memory_search", {"query": "x", "org": "other"}, origin="model_tool"
