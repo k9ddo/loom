@@ -1155,11 +1155,11 @@ async def run_sql_leg(leg: Leg, ctx: LegContext) -> EngineAnswer:
 
     What the target answered for the statement is the statement's own and frees the
     breaker's probe: an error with a code, an end at the target's own time limit, and a
-    run statement's kill at the leg's deadline that the target confirmed. A caller's ad
-    hoc statements thus never open the breaker that the source's named operations share.
-    A plan or estimate statement cut at the deadline, a kill the target did not confirm,
-    a dropped connection and a client timeout still count: they are how a hung target
-    answers."""
+    run statement's kill at the leg's deadline that the target confirmed. What the target
+    answered for a caller's statement thus never opens the breaker that the source's
+    named operations share. A plan or estimate statement cut at the deadline, a kill the
+    target did not confirm, a dropped connection and a client timeout still count: they
+    are how a hung target answers."""
     lexed = leg.lexed
     if lexed is None:
         raise TypeError("an ad hoc leg runs a statement the guard's text rules passed")

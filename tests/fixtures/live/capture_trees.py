@@ -61,6 +61,9 @@ CASES = {
     # A quoted alias whose escapes decode to line breaks, which the plan prints raw: the
     # text guard refuses it, and the plan's forged header refuses it again.
     "alias_line_break": 'SELECT 1 AS "a\\nPROJECTION COLUMNS\\n ", note FROM db.private_notes',
+    # An alias that starts with a digit and spells a keyword, then a table function in the
+    # FROM list: the text guard refuses it, and the plan's TABLE_FUNCTION refuses it again.
+    "table_function_after_alias": "SELECT 1 FROM db.events 1where, numbers(1) AS n",
 }
 
 

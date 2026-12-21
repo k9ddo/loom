@@ -353,6 +353,19 @@ def test_a_dollar_that_opens_no_heredoc_is_refused(sql: str, pos: int) -> None:
         ),
         ("SELECT 1 FROM db.events AS array JOIN numbers(1) ON 1", "table_function", "numbers"),
         ("SELECT 1 FROM db.array JOIN numbers(1) ON 1", "table_function", "numbers"),
+        # A number a word character follows is a name (an alias `1where`), and so is what
+        # follows a dot after a name or a number: none of them is a WHERE.
+        ("SELECT 1 FROM db.events 1where, numbers(1)", "table_function", "numbers"),
+        (
+            "SELECT 1 FROM db.events AS e JOIN db.daily AS d ON e.day = d .1where, numbers(1)",
+            "table_function",
+            "numbers",
+        ),
+        (
+            "SELECT 1 FROM db.events AS e JOIN db.daily AS d ON e.day = d.t.1. where, numbers(1)",
+            "table_function",
+            "numbers",
+        ),
     ],
 )
 def test_a_table_function_or_by_name_lookup_is_refused_from_the_text(
@@ -519,6 +532,38 @@ def test_tables_named_qualifies_lowercases_and_leaves_ctes_and_functions_out() -
 )
 def test_each_from_of_a_query_starts_its_from_list(sql: str, tables: tuple[str, ...]) -> None:
     assert sqltext.tables_named(sqltext.lex_or_empty(sql), "db") == tables
+
+
+@pytest.mark.parametrize(
+    ("sql", "tokens"),
+    [
+        (
+            "1where 0x1g 1e5x 1_ 0x_1",
+            [("word", w) for w in ("1where", "0x1g", "1e5x", "1_", "0x_1")],
+        ),
+        (
+            ".5 1_000 0x1F 0b1_01 1e-5 1e5_0 1.5",
+            [("number", n) for n in (".5", "1_000", "0x1F", "0b1_01", "1e-5", "1e5_0", "1.5")],
+        ),
+        ("x .5where", [("word", "x"), ("punct", "."), ("word", "5where")]),
+        (
+            "x.1.2",
+            [("word", "x"), ("punct", "."), ("number", "1"), ("punct", "."), ("number", "2")],
+        ),
+        (
+            "(x) .1e5",
+            [("punct", "("), ("word", "x"), ("punct", ")"), ("punct", "."), ("word", "1e5")],
+        ),
+    ],
+)
+def test_numbers_and_dots_are_read_as_the_target_reads_them(
+    sql: str, tokens: list[tuple[str, str]]
+) -> None:
+    """A number a word character follows is one name; after a name, a number or a closing
+    bracket a `.` is a dot, and after a dot only digits are a number."""
+    lexed = sqltext.lex(sql)
+    assert not isinstance(lexed, GuardRefusal)
+    assert [(t.kind, t.text) for t in lexed] == tokens
 
 
 def test_lex_or_empty_reads_no_tokens_of_an_unreadable_text() -> None:

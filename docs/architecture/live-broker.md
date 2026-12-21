@@ -233,10 +233,10 @@ What counts:
 
 What the target answered for an ad hoc statement is the statement's own and frees the
 probe: an error with a code, an end at the target's own time limit, and a run statement's
-kill at the deadline that the target confirmed. A reader's statements thus never open the
-breaker that the source's named operations share. A plan or estimate statement cut at the
-deadline, a kill the target did not confirm, a dropped connection and a client timeout
-still count: they are how a hung target answers.
+kill at the deadline that the target confirmed. What the target answered for a reader's
+statement thus never opens the breaker that the source's named operations share. A plan or
+estimate statement cut at the deadline, a kill the target did not confirm, a dropped
+connection and a client timeout still count: they are how a hung target answers.
 
 Outside [private work](#private-work), each transition is written as a `live.breaker`
 audit row with its `from` and `to` states, under the registration's name and namespace as
@@ -522,10 +522,13 @@ read from their statements once per spec digest, off the event loop
 The text rules read a bare word in ASCII only, as ClickHouse does, and refuse any other
 character outside a string, quoted name, heredoc or comment: ClickHouse skips a Unicode
 space between tokens, which the rules would otherwise read as punctuation and so miss the
-`(SELECT` or `name (` it splits. The plan prints a quoted name raw, so the text rules
-refuse a name that holds a line break or an escape, and the plan reader refuses
-(`unparsed`) a line that is neither a node nor a section header ClickHouse prints, and a
-second line at the root's indent.
+`(SELECT` or `name (` it splits. A number that a word character follows is one name
+(`1where`), a `.` after a name, a number or a closing bracket is a dot (`t .5where` is the
+name `t.5where`), and after a dot only digits make a number: the rules read each as
+ClickHouse does, so a keyword spelled inside a name never ends a `FROM` list. The plan
+prints a quoted name raw, so the text rules refuse a name that holds a line break or an
+escape, and the plan reader refuses (`unparsed`) a line that is neither a node nor a
+section header ClickHouse prints, and a second line at the root's indent.
 
 ClickHouse runs a scalar subquery, an `EXISTS`, an `ANY` or `ALL` comparison and an
 `EXPLAIN` in brackets while it plans `EXPLAIN QUERY TREE`. The text rules therefore refuse

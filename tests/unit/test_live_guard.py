@@ -22,6 +22,7 @@ REQUIRED = {"db.events": "day"}
 # Case: the verdict on every version's plan of it.
 EXPECTED: dict[str, GuardPass | GuardRefusal] = {
     "table_function": GuardRefusal("table_function", "numbers"),
+    "table_function_after_alias": GuardRefusal("table_function", "numbers"),
     "parameterized_view": GuardRefusal("table_function", "db.by_service"),
     "dict_get": GuardRefusal("by_name_lookup", "dictGetString"),
     "join_get": GuardRefusal("by_name_lookup", "joinGet"),

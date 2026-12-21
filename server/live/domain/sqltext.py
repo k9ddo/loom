@@ -36,15 +36,25 @@ Leading = Literal[
 
 # A C0 control character other than tab, line feed and carriage return.
 _CONTROL: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-# ASCII only, as ClickHouse reads a bare word: a letter that is not ASCII ends one.
+# Digits with a `_` only between two of them, as ClickHouse reads a number's.
+_DIGITS: Final = r"\d(?:_?\d)*"
+# ASCII only, as ClickHouse reads a bare word: a letter that is not ASCII ends one. A
+# number that starts with a digit is read whole, never shortened, and a word character
+# right after it makes the run one bare word (`1where`, `0x1g`, `1e5x`), as in ClickHouse.
 _PLAIN: Final = re.compile(
     r"(?P<space>[ \t\r\n]+)"
-    r"|(?P<number>0[xX][0-9a-fA-F_]+|0[bB][01_]+"
-    r"|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)"
-    r"|(?P<word>[^\W\d]\w*)"
+    r"|(?P<number>(?>0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[bB][01](?:_?[01])*"
+    rf"|{_DIGITS}(?:\.(?:{_DIGITS})?)?(?:[eE][+-]?{_DIGITS})?)(?!\w)"
+    r"|\.\d+(?:[eE][+-]?\d+)?)"
+    r"|(?P<word>\w+)"
     r"|(?P<param>\{\s*[^\W\d]\w*\s*:[^{}]*\})",
     re.ASCII,
 )
+# After a name, a number or a closing bracket ClickHouse reads a `.` as a dot even when a
+# digit follows (`t .5where` is the name `t.5where`), never as a number's start.
+_DOT_AFTER: Final = frozenset({"word", "quoted_ident", "number"})
+# Right after a dot, the digits a number holds, or the run of word characters a name holds.
+_AFTER_DOT: Final = re.compile(r"\w+", re.ASCII)
 # A heredoc's tag, as ClickHouse reads one: ASCII letters, digits and `_` between two `$`.
 _HEREDOC: Final = re.compile(r"\$[0-9A-Za-z_]*\$")
 # The rest of a name from a `$` that opens no heredoc, as ClickHouse reads it.
@@ -243,7 +253,12 @@ def lex(text: str, *, strict: bool = True) -> tuple[Token, ...] | GuardRefusal:
     The plan's text prints a quoted name as ClickHouse decodes it, `\\n` and `\\x0A` as a
     line break, so a name that could print a line of its own is refused. ClickHouse reads a
     `$` right after a name as part of the name, never as a heredoc's start, so a `$` is
-    read only where it starts a token and opens a heredoc that closes."""
+    read only where it starts a token and opens a heredoc that closes.
+
+    A number is read as ClickHouse reads one, so a name never reads as a keyword: a number
+    a word character follows is one bare word (`1where`), a `.` right after a name, a
+    number or a closing bracket is a dot (`t .5where` is the name `t.5where`), and right
+    after a dot only digits are a number (in `t.1. where`, `where` is a name)."""
     if (control := _CONTROL.search(text)) is not None:
         return GuardRefusal("syntax", "a control character", pos=control.start())
     out: list[Token] = []
@@ -292,6 +307,13 @@ def lex(text: str, *, strict: bool = True) -> tuple[Token, ...] | GuardRefusal:
             if not c.isspace():
                 out.append(Token("punct", c, c, at))
             at += 1
+        elif c == "." and out and (out[-1].kind in _DOT_AFTER or out[-1].text in _CLOSES):
+            out.append(Token("punct", c, c, at))
+            at += 1
+        elif c.isdigit() and out and out[-1].text == "." and (run := _AFTER_DOT.match(text, at)):
+            word = run.group()
+            out.append(Token("number" if word.isdigit() else "word", word, word.upper(), at))
+            at = run.end()
         elif (plain := _PLAIN.match(text, at)) is not None:
             kind = plain.lastgroup
             word = plain.group()

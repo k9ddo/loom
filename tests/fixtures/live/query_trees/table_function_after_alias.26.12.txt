@@ -1,0 +1,15 @@
+QUERY id: 0
+  PROJECTION COLUMNS
+    1 UInt8
+  PROJECTION
+    LIST id: 1, nodes: 1
+      CONSTANT id: 2, constant_value: UInt64_1, constant_value_type: UInt8
+  JOIN TREE
+    CROSS JOIN id: 3
+      TABLE EXPRESSION
+        TABLE id: 4, alias: __table1, table_name: db.events
+      TABLE EXPRESSION
+        TABLE_FUNCTION id: 5, alias: __table2, table_function_name: numbers
+          ARGUMENTS
+            LIST id: 6, nodes: 1
+              CONSTANT id: 7, constant_value: UInt64_1, constant_value_type: UInt8
