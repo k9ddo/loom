@@ -1463,6 +1463,62 @@ async def test_a_vector_only_candidate_is_scored_past_a_full_lexical_leg(monkeyp
     assert out.query["legs_top"]["vector"] == [31768]
 
 
+@pytest.mark.asyncio
+async def test_a_filed_item_with_no_stored_vector_is_embedded_as_a_document(monkeypatch) -> None:
+    """Given an `issue_number`, the vector leg compares the filed item as `tracker.similar`
+    does: an item with no stored row is embedded as the pass stores one, a document, and
+    never as a query."""
+    from server.tracker.app.embed_index import CatchUp, embed_text
+
+    s = _Src()
+    s.items[119601] = _item(119601, DRAFT["title"], 0)
+    calls: list[tuple[str, str]] = []
+
+    class _Emb:
+        model_name, dim = "fake-ngram-8", 8
+
+        async def embed_many(self, texts):
+            calls.extend(("document", t) for t in texts)
+            return [[0.5] * 8 for _ in texts]
+
+        async def embed(self, text):
+            calls.append(("query", text))
+            return [0.25] * 8
+
+    class _Repo:
+        async def stored_vector(self, org, ns, kind, number):
+            return None
+
+        async def namespace_stats(self, org, ns):
+            return {"live": 10, "dead": 0, "last_updated": None, "dims": []}
+
+    async def vector_local(org, ns, *, vector, dim, kinds, before, exclude, limit, repo=None):
+        return []
+
+    async def upstream_embeddings_populated(org, ns):
+        return False
+
+    async def no_catch_up(*a, **k):
+        return CatchUp(status="skipped")
+
+    monkeypatch.setattr(s, "similar_vector_local", vector_local, raising=False)
+    monkeypatch.setattr(
+        s, "upstream_embeddings_populated", upstream_embeddings_populated, raising=False
+    )
+    _wire(monkeypatch, s)
+    monkeypatch.setattr(settings, "tracker_similar_vector_leg", True, raising=False)
+    monkeypatch.setattr(settings, "tracker_embed_body_chars", 100)
+    monkeypatch.setattr(tsim, "_embed_repo", lambda: _Repo())
+    monkeypatch.setattr(tsim, "_vector_catch_up", no_catch_up)
+    monkeypatch.setattr("server.embedding.embedder.get_embedder", lambda: _Emb())
+    out = await hd.handle_tracker_duplicate_check(
+        TrackerDuplicateCheckInput(org=ORG, namespace=NS, issue_number=119601)
+    )
+    assert out.query["number"] == 119601 and out.legs["vector"] == "empty"
+    item = s.items[119601]
+    assert calls == [("document", embed_text(item["title"], item["body"], body_chars=100))]
+
+
 def _flaky_lexical(s: _Src, errors: list[BaseException]) -> dict[str, int]:
     """The lexical read raises each of `errors` in turn, then answers."""
     original = s.similar_lexical

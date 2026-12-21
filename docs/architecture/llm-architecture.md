@@ -50,7 +50,9 @@ cutover limits.
 
 `server/embedding/embedder.py` (`provider_for`, `get_embedder`) selects and caches the
 served embedder from the active settings. Applying or clearing dashboard provider
-configuration resets that cache. Changing the embedding space requires the
+configuration resets that cache, except a served local embedder the new settings still
+name (`reset(keep_local=True)`), which stays loaded and serves the next check
+(`built_embedder`). Changing the embedding space requires the
 [rebuild procedure](#changing-the-embedder).
 
 Selection follows this order:
@@ -124,9 +126,9 @@ does not extend it). None waits behind a document (`SEARCH_QUERY_CALLS` in
 `tests/unit/test_embed_purpose_census.py`).
 
 Every other query keeps the input limit: `code.ask`'s question, `code.search`'s query (an
-issue body it embeds by its first 512 words) and hypothetical passage, the duplicate
-check's draft, a bisect's report and extraction's context. One past the lane takes its
-turn with the documents.
+issue body it embeds by its first 512 words) and hypothetical passage,
+`tracker.similar`'s pasted text, the duplicate check's draft, a bisect's report and
+extraction's context. One past the lane takes its turn with the documents.
 
 The lane is as long as a query that still answers inside that bound beside a document at
 the input limit, since both share the session's threads
@@ -142,16 +144,17 @@ queries, one text each, run beside them.
 On either kind of model, a batch embedded while serving a request takes its turn with
 the documents, one turn per batch of its own: a knowledge search's `narrow_spans`, the
 profile section's vectors for values with none yet, `memory.instructions_plan`'s
-close-match check, `tracker.similar` given an item with no stored vector, and the
-description `namespace.register_category` embeds. The lanes are per process, and each
-document embed in flight keeps one batch queued at a time, so before each batch of its
-own the request waits for the batches already queued in its process, one for each
-document embed in flight there: other requests' writes and request-time batches, and
-the background workers' only where they run in the serving process (Loom Lite,
-`LOOM_WORKERS_PROCESS=inline` or `LOOM_BACKGROUND_WORKERS=on`). The profile
-section and the close-match check fall back at their own timeouts; the others have
-none, so a page of hits waits that long once per batch of its sentence windows, and each
-of the other two requests waits it once.
+close-match check, `tracker.similar` or `tracker.duplicate_check` given an
+`issue_number` whose item has no stored vector, and the description
+`namespace.register_category` embeds. The lanes are per process, and each document embed
+in flight keeps one batch queued at a time, so before each batch of its own the request
+waits for the batches already queued in its process, one for each document embed in
+flight there: other requests' writes and request-time batches, and the background
+workers' only where they run in the serving process (Loom Lite,
+`LOOM_WORKERS_PROCESS=inline` or `LOOM_BACKGROUND_WORKERS=on`). The profile section and
+the close-match check fall back at their own timeouts; the others have none, so a page
+of hits waits that long once per batch of its sentence windows, and each of the other
+two requests waits it once.
 
 A call waiting its turn holds no thread of the loop's default executor. Each embedder
 loads its session once, however many callers wait for it and whichever of them a

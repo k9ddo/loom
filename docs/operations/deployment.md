@@ -1100,8 +1100,9 @@ the square of the input.
   `loom_search`'s profile section makes for values that have none yet and
   `memory.instructions_plan`'s close-match check fall back at their own timeouts. A
   knowledge search with `narrow_spans` has none, so a page of hits waits that long once
-  per batch of its sentence windows, and nor do `tracker.similar` given an item with no
-  stored vector or `namespace.register_category`, which each wait it once.
+  per batch of its sentence windows, and nor do `tracker.similar` or
+  `tracker.duplicate_check` given an `issue_number` whose item has no stored vector, or
+  `namespace.register_category`, which each wait it once.
 - **Searches beside a long text.** A long text holds `local:qwen3-0.6b`'s one inference
   for seconds (3 s for 511 tokens and 27 s for 2048 in the table above), longer than the
   2.5 s a search gives each try at its query's vector (`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`).
@@ -1157,9 +1158,9 @@ the square of the input.
   last caller left (a caller that takes the kept vector does not extend that).
 - **Queries up to the input limit.** Other callers embed a query up to the input limit:
   `code.ask`'s question, `code.search`'s query (an issue body it searches by its first
-  512 words) and hypothetical passage, the duplicate check's draft (which `loom_search`'s
-  tracker section builds from a query shaped like a defect report), a bisect's report and
-  extraction's context. Within 96 tokens it runs on the second thread; a longer one takes
+  512 words) and hypothetical passage, `tracker.similar`'s pasted text, the duplicate
+  check's draft (which `loom_search`'s tracker section builds from a query shaped like a
+  defect report), a bisect's report and extraction's context. Within 96 tokens it runs on the second thread; a longer one takes
   its turn with the documents and may wait behind them, so a tracker section can reach
   its deadline while the process ingests.
 - **Memory under the chart.** The chart's default `resources.limits.memory` is 4Gi with
