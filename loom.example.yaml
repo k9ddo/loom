@@ -6055,8 +6055,8 @@ settings:
   # search's query embed. After the retries a query embed answers 503 EMBED_TIMEOUT
   # (memory.ask drops its knowledge read), a side leg's embed (sub-query, set-expansion
   # phrase, date-difference operand) drops its leg, and an entity's embed drops that
-  # entity's boost. A local model's query lane keeps a cancelled try's query for its
-  # retry for one bound. 0 = unbounded. [live]
+  # entity's boost. `local:qwen3-0.6b`'s query lane keeps a cancelled try's inference,
+  # and its vector, for the retry for one bound. 0 = unbounded. [live]
   # memory_search_embed_bound_s: 2.5
 
   # Retries of a search's embed after a timed-out first attempt, each bounded by
