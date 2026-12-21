@@ -9,6 +9,7 @@ from typing import Annotated, Final, Literal
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 
 HELD_LIST_MAX: Final = 200  # not a setting: the items one list answer holds
 # not a setting: the longest text read as a cursor. An issued one seals its document's
@@ -17,7 +18,7 @@ HELD_LIST_MAX: Final = 200  # not a setting: the items one list answer holds
 HELD_CURSOR_CHARS: Final = 16384
 
 
-class KnowledgeSourceHeldInput(BaseModel):
+class KnowledgeSourceHeldInput(PerItemInput):
     """List the values a source's documents hold aside (`hold` secret policy), or release
     or purge one. A release puts the value back into its document's text, which is then
     embedded and searchable; a purge replaces its placeholder with a mask and deletes the

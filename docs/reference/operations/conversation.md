@@ -116,6 +116,7 @@ Fetch one thread by id, or the turns around a search hit's `ref`.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -188,6 +189,7 @@ Enumerate stored conversation threads for an agent / namespace.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -210,6 +212,7 @@ Page through the messages a user saved, newest first, with no query: the first v
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -278,6 +281,7 @@ Find past-session user and assistant turns by words, phrase or meaning.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -313,6 +317,7 @@ Hybrid search over only the messages one user saved with conversation.save_messa
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -355,6 +360,7 @@ Recent conversation threads of a namespace, newest first.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |

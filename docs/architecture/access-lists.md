@@ -160,6 +160,86 @@ a link is handed on, and an administrator needs it to act on the report. A calle
 admin lists and reads only the reports they filed, so no other reader of the namespace
 finds the address there.
 
+## Which reads serve per-item content
+
+A per-item item is a copy read through its own list, as above. A per-item row is a stored
+row derived from such a copy, or one kept in a person's own scope. Every op that answers
+content is in one of four classes (`server/operations/content.py`, `CENSUS`), and a unit
+test fails on a content op without one:
+
+| Class      | Ops                                                                                             | Per-item content when the call does not ask                                          |
+| ---------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `bulk`     | `memory.list`, `memory.bulk_get`, `memory.keys`, `memory.export_evidence`, `namespace.snapshot` | no item; the caller's own rows                                                       |
+| `recall`   | `context.pack`, `memory.for_file`, `session.brief_get`                                          | none                                                                                 |
+| `read`     | every other content op: questions, answers and reads by key or address                          | every item and row the caller's per-item check admits                                |
+| `rendered` | `decision.pr_block`, `memory.instructions_plan`                                                 | none, whatever the call sends: the text reaches readers Loom cannot check one by one |
+
+The input of every op but a rendered one takes `include_per_item`: `false` serves no
+per-item content, `"own"` the rows the caller wrote and no item, `true` every item and
+row the caller's per-item check admits. A rendered op takes no such field, so a call that
+sends it has it named in `ignored_args`. The transport resolves the call once, after the
+read scope, from the op's class, the field, the client's build and the automatic mark,
+and binds the answer for the request (`server/core/per_item_scope.py`); every read takes
+it from there and never reads the field. A mirrored copy follows the answer's items in
+the read plan (`source_access.prepare`), on every document read and in the knowledge
+section of `context.pack`. Rows follow the answer's rows once a row can carry per-item
+entries.
+
+A call that leaves per-item content out by its class, or by sending `false` or `"own"`,
+answers one `applied` entry, `{field: "include_per_item", requested, served, reason:
+"left_out", left_out}`, where `left_out` counts what it left out that the caller's
+per-item check admits: a search counts the left-out copies its statements rank, before
+the page is cut, with the same check a served copy takes. The entry is sent with 0 when
+nothing was left out, so an answer reads the same whether or not a copy the caller cannot
+open matched. A call that sends `true` answers the entry only on a `bulk` or `recall`
+op, or when the client marks the read automatic (below), and never from a person's
+dashboard session or on `erasure.export`.
+
+Two facts beside the body change the default of a `read` op:
+
+- `X-Loom-Read: automatic` marks a read a client makes on its own, as a plugin hook or
+  an SDK recall callback does. The server's own reads for a client set the same mark in
+  process (`request_work.mark_automatic`). A marked call that sends `true` answers the
+  entry as a `recall` call does.
+- `X-Loom-SDK: <client>/<version>` names a first-party client's build. A build at or
+  above its client's entry in `client_build.PER_ITEM_RELEASE` is of the release that
+  serves these defaults. Over HTTP, a call that names no such build (an absent or
+  malformed header, a client the map does not name, an earlier version) and sends no
+  `include_per_item` on one of the reads an earlier release's stores and hooks make on
+  their own (`client_build.EARLIER_AUTOMATIC_READS`: `memory.get`, `memory.search`,
+  `memory.proposals`, `memory.user_corrections.list`, `session.brief_list`,
+  `knowledge.search`, `knowledge.list`, `knowledge.get`, `conversation.get`,
+  `conversation.threads`) is served every item its check admits and only its own rows,
+  and counts what that left out. An MCP tool call is a model's deliberate read and never
+  takes this rule.
+
+Each entry is the first version of its client past every release tag: the next minor
+above the highest version any tag gives it (`tests/fixtures/previous_release.json`,
+written by hand with `make previous-release`). The Go, Ruby and Rust SDKs keep their
+version across server releases and carry their entry in the tree. The Python and
+TypeScript SDKs carry the server's version, which only the release pull request sets, so
+`scripts/release/prepare.py check` refuses a release below their entry; until that
+release a build from `main` names the release already out and is served as an earlier
+client, which serves less.
+
+Outside a request the transport bound (a route outside the op endpoint, the MCP primer's
+resources and prompts, a worker), a read serves no per-item content and counts nothing.
+`GET /v1/knowledge.download` binds the `read` class beside its read scope, so a mirrored
+copy is downloaded under its list, as `knowledge.get` reads it.
+
+A person's dashboard session is the token one of the dashboard's three sign-ins minted,
+the identity provider's, the password one and self sign-up, each with the claim
+`cl: "dashboard"`
+(`server/auth/sign_in_client.py`); no other mint writes it, and a token minted from
+another does not inherit it. The claim says how a token was minted, not which program
+holds it: a program given such a token, or a person's password to mint one, reads as that
+person's dashboard. A token without it, from a CLI login, a service account, an agent, a
+delegation or an earlier server, is no dashboard session.
+
+An answer whose per-item rows are all the caller's own carries no `mirrored` flag
+(`request_work.note_own_only`); the request is still private work, as every request that
+reads per-item content is.
+
 ## The fleet gate
 
 A build before the gate migration reads a list that carries `checked_at` as unread, and
@@ -201,6 +281,12 @@ serves one. A previous build that rewrites the registry row of a namespace assig
 writes what it read; a namespace assignment's stored registration holds no bound, so
 the rewrite keeps it whole. The namespace assignments of a previous build keep working
 unchanged beside the new one.
+
+A previous build serves per-item content as before: it reads no `include_per_item`,
+names it in `ignored_args` and answers no `include_per_item` entry. No row carries
+per-item entries yet, so a mixed fleet serves no more per-item content than either build.
+From the deploy on, `context.pack`'s knowledge section serves no mirrored passage to a
+call that does not send `include_per_item: true`.
 
 Search and listing hide `org` and `link` copies from the deploy on, without waiting for
 the gate, since the class of a list stored without one is derived on read; a previous

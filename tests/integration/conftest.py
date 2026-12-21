@@ -339,6 +339,20 @@ def _writes_run_as_an_on_process() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _handlers_run_as_a_read() -> Iterator[None]:
+    """A handler a test runs in this process serves mirrored copies as a read op's request
+    does (`server.core.per_item_scope`): the op endpoint binds each request's own scope,
+    and nothing outside one serves any. A test of another scope binds its own."""
+    from server.core import per_item_scope
+
+    per_item_scope.bind(
+        per_item_scope.PerItemScope(per_item_scope.Items.ADMITTED, per_item_scope.Rows.ADMITTED)
+    )
+    yield
+    per_item_scope.clear()
+
+
+@pytest.fixture(autouse=True)
 def isolated_retirement_gate() -> Iterator[None]:
     """Each test owns a fresh process gate; shutdown stays permanent within it."""
     from server.core import retirement

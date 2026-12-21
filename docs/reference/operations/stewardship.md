@@ -16,6 +16,7 @@ Name who answers for a shared memory or a document and how often it is reviewed,
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `target_kind` | `Literal['memory', 'document', 'namespace']` | required | 'memory': a shared memory of the namespace. 'document': a document of the namespace that belongs to no one user. 'namespace': the namespace itself, whose steward is the fallback for items with nobody to act. |
@@ -37,6 +38,7 @@ One target's assignment, state and newest reviews.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -58,6 +60,7 @@ The namespace's items under stewardship: who maintains what, and what needs atte
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -83,6 +86,7 @@ Record a person's review of the content they read: that it is still right, that 
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `target_kind` | `Literal['memory', 'document', 'namespace']` | required | 'memory': a shared memory of the namespace. 'document': a document of the namespace that belongs to no one user. 'namespace': the namespace itself, whose steward is the fallback for items with nobody to act. |

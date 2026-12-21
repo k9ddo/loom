@@ -20,6 +20,9 @@ TypedDicts, and a record that allows keys it does not declare has them classifie
 more field, `*`. A tag marks a field of any type, rows of numbers included.
 `Operation.returns_content` is derived from this, never declared. `path` is in neither
 name rule, so each code file path is judged where it is declared.
+
+`CENSUS` gives each op that answers content its census class, which decides how a call
+serves per-item content (`server.core.per_item_scope`); `Operation.census_class` reads it.
 """
 
 from __future__ import annotations
@@ -63,12 +66,14 @@ import typing_extensions
 from pydantic import AwareDatetime, BaseModel, NaiveDatetime
 
 from server.core.content_tag import CONTENT, ContentTag
+from server.core.per_item_scope import CensusClass
 from server.operations.content_census import NOT_CONTENT
 
 if TYPE_CHECKING:
     from server.operations.base import Operation
 
 __all__ = [
+    "CENSUS",
     "CONTENT",
     "CONTENT_NAMES",
     "EXTRA",
@@ -76,10 +81,13 @@ __all__ = [
     "NOT_CONTENT_SUFFIXES",
     "REASONS",
     "UNREVIEWED",
+    "ContentReader",
     "ContentTag",
     "FieldVerdict",
+    "census_class",
     "classify",
     "content_fields",
+    "content_reader",
     "field_key",
     "returns_content",
     "unclassified",
@@ -116,6 +124,97 @@ NOT_CONTENT_SUFFIXES: Final[Mapping[str, str]] = {
     "_namespaces": "id", "_type": "enum", "_mode": "enum", "_reason": "enum", "_role": "enum",
     "_version": "version", "_ref": "id", "_model": "config", "_subject": "id",
 }  # fmt: skip
+
+# How each op that answers content serves per-item content (`server.core.per_item_scope`),
+# and each read whose answer names rows without their text (`memory.keys`, `memory.changes`,
+# `task.counts`). A bulk read pages or exports a scope's rows; a recall read is what a client
+# recalls into a session; a rendered block is shown to readers Loom cannot check one by
+# one; every other content op is a read. An op with no class serves no per-item content
+# unless asked, and `tests/unit/test_census_classes.py` refuses a content op that has none.
+_BULK: Final = (
+    "memory.bulk_get", "memory.export_evidence", "memory.keys", "memory.list",
+    "namespace.snapshot",
+)  # fmt: skip
+_RECALL: Final = ("context.pack", "memory.for_file", "session.brief_get")
+_RENDERED: Final = ("decision.pr_block", "memory.instructions_plan")
+_READ: Final = (
+    "assistant.ask", "blacklist.list", "code.agent_use", "code.ask", "code.backport_gap",
+    "code.backport_gaps", "code.bisect_candidates", "code.blame_range", "code.branch.diff",
+    "code.callees", "code.callers", "code.catch_up", "code.changed_paths", "code.context_pack",
+    "code.context_packs", "code.conventions", "code.coverage.watch", "code.coverage_claim",
+    "code.diagram", "code.draft_doc", "code.draft_targets", "code.edit_context", "code.enclosing",
+    "code.examples", "code.files", "code.first_build", "code.grep", "code.history", "code.impact",
+    "code.index_errors", "code.index_status", "code.map", "code.outline", "code.path_guards",
+    "code.pr_check", "code.read", "code.recent_commits", "code.rename_plan",
+    "code.repo.set_documents", "code.repo_group.list", "code.repo_group.set", "code.repos",
+    "code.review_brief", "code.search", "code.session_timeline", "code.setting_facts",
+    "code.symbol", "code.symbol_history", "code.test_gate", "code.test_home", "code.tests_for",
+    "code.trace", "code.verify", "code.verify_citations", "code.why", "collection.list",
+    "conflicts.allowlist_list", "conflicts.list", "conflicts.propose_revision", "context.fetch",
+    "context.offload", "conversation.get", "conversation.list",
+    "conversation.list_saved_messages", "conversation.search",
+    "conversation.search_saved_messages", "conversation.threads", "curator.status",
+    "decision.outcome", "decision.precedents", "decision.record", "decision.review_queue",
+    "entity.decide", "entity.history", "erasure.export", "erasure.speaker_preview",
+    "experiment.record", "facts.list", "facts.path", "facts.related", "facts.traverse",
+    "hypothesis.record", "inbox.list", "inbox.register", "insights.query",
+    "instance.bundle.get_part", "knowledge.add", "knowledge.bulk_add", "knowledge.catalog",
+    "knowledge.citations.check", "knowledge.corrections.apply", "knowledge.corrections.cancel",
+    "knowledge.corrections.checkpoint", "knowledge.corrections.close",
+    "knowledge.corrections.get", "knowledge.corrections.list", "knowledge.corrections.open",
+    "knowledge.covering", "knowledge.dataset_approve", "knowledge.dataset_get",
+    "knowledge.dedup_list", "knowledge.delete", "knowledge.draft_decide", "knowledge.gaps.list",
+    "knowledge.get", "knowledge.grep", "knowledge.ingest_status", "knowledge.inspect",
+    "knowledge.legal_hold.get", "knowledge.legal_hold.list", "knowledge.legal_hold.place",
+    "knowledge.legal_hold.release", "knowledge.legal_hold.update", "knowledge.list",
+    "knowledge.outline", "knowledge.query", "knowledge.reports.get", "knowledge.reports.list",
+    "knowledge.search", "knowledge.source.add", "knowledge.source.check", "knowledge.source.held",
+    "knowledge.source.inspect", "knowledge.source.list", "knowledge.source.live",
+    "knowledge.source.rotate", "knowledge.source.set_rules", "knowledge.source.update",
+    "knowledge.source.worker_resources", "knowledge.suites.get", "knowledge.synthesize",
+    "knowledge.update_metadata", "knowledge.upsert", "learnings.list", "live.query",
+    "live.source.add", "live.source.approve", "live.source.check", "live.source.list",
+    "live.source.rotate", "memory.aggregate", "memory.append_batch", "memory.ask",
+    "memory.auto_retirements", "memory.backlinks", "memory.brief", "memory.bulk_set",
+    "memory.chain", "memory.changes", "memory.consolidate", "memory.definitions.disputes",
+    "memory.definitions.list", "memory.demonstrate", "memory.digests", "memory.evidence",
+    "memory.get", "memory.get_by_id", "memory.health", "memory.history", "memory.import_curated",
+    "memory.inspect", "memory.lineage", "memory.move", "memory.outline", "memory.pin",
+    "memory.proposals", "memory.provenance", "memory.recall", "memory.record.conflicts",
+    "memory.record.history", "memory.record.query", "memory.record.write", "memory.related",
+    "memory.search", "memory.search_trace", "memory.search_trace_log", "memory.set",
+    "memory.set_aside", "memory.set_from_messages", "memory.stack", "memory.suggestions",
+    "memory.timeline", "memory.user_corrections.list", "memory_schema.list", "namespace.browse",
+    "namespace.confirm_ontology", "namespace.get", "namespace.guide_get",
+    "namespace.guide_history", "namespace.guide_set", "namespace.list",
+    "namespace.list_categories", "namespace.list_mine", "namespace.list_ontology",
+    "namespace.register_ontology", "namespace.search_categories", "namespace.summary",
+    "namespace.taxonomy", "namespace.tune", "namespace.validate", "namespace.worklist",
+    "observe.record", "ops.projection_failures.list", "org.model_calls", "org.set_model_calls",
+    "policy.list", "policy.set", "procedure.evolve", "procedure.fork", "procedure.list",
+    "procedure.locate", "procedure.match", "procedure.revise", "profile.render",
+    "profile.structured", "question.answer", "question.ask", "requirement.record", "run.active",
+    "run.get", "run.intent", "run.list", "run.reliance", "search.query", "session.brief_list",
+    "session.brief_save", "skill.check", "skill.decide", "skill.fork", "skill.get", "skill.list",
+    "skill.save", "stewardship.assign", "stewardship.get", "stewardship.list",
+    "stewardship.review", "task.accept", "task.block", "task.cancel", "task.claim",
+    "task.complete", "task.counts", "task.create", "task.defer", "task.fail", "task.get",
+    "task.heartbeat", "task.history", "task.list", "task.progress", "task.pull", "task.reassign",
+    "task.reopen", "task.resume", "task.unblock", "task.update", "task.updates", "task.wont_do",
+    "tracker.answer", "tracker.component", "tracker.contract", "tracker.duplicate_check",
+    "tracker.flaky", "tracker.item", "tracker.links", "tracker.release", "tracker.similar",
+    "tracker.test_signal", "working_memory.get", "working_memory.render",
+)  # fmt: skip
+CENSUS: Final[Mapping[str, CensusClass]] = {
+    **dict.fromkeys(_BULK, CensusClass.BULK),
+    **dict.fromkeys(_RECALL, CensusClass.RECALL),
+    **dict.fromkeys(_RENDERED, CensusClass.RENDERED),
+    **dict.fromkeys(_READ, CensusClass.READ),
+}
+
+# How a content op keeps per-item content to its readers: it serves what the caller's
+# per-item check admits, or it leaves every per-item item and row out.
+ContentReader = Literal["checked", "excludes_mirrors"]
 
 # The reasons a census entry may give, besides "not_content:<why>" in plain words.
 REASONS: Final = frozenset({
@@ -182,6 +281,20 @@ def unclassified(model: type[BaseModel]) -> list[FieldVerdict]:
 def returns_content(op: Operation) -> bool:
     """Whether `op`'s answer holds a content field."""
     return _holds_content(op.output_model)
+
+
+def census_class(op: Operation) -> CensusClass | None:
+    """`op`'s class in `CENSUS`; None for an op that has none."""
+    return CENSUS.get(op.name)
+
+
+def content_reader(op: Operation) -> ContentReader | None:
+    """How `op` keeps per-item content to its readers: a rendered block leaves it out, any
+    other classified op checks it; None for an op with no class."""
+    cls = census_class(op)
+    if cls is None:
+        return None
+    return "excludes_mirrors" if cls is CensusClass.RENDERED else "checked"
 
 
 @functools.cache

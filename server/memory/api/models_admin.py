@@ -11,10 +11,11 @@ from pydantic import BaseModel, Field
 from server.code.domain.event_coverage import EventCoverage
 from server.core.content_tag import CONTENT
 from server.memory.api.models_common import IdentityName, _Identity
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 
-class MemoryConsolidateInput(_Identity):
+class MemoryConsolidateInput(_Identity, PerItemInput):
     """Periodic consolidation pass — merges fragmented memories about the same
     subject that slip past hash-dedup and extraction-time dedup.
 
@@ -246,7 +247,7 @@ class MemoryAgentsListOutput(BaseModel):
     agents: list[str]
 
 
-class MemoryHealthInput(_Identity, ReplyChars):
+class MemoryHealthInput(_Identity, ReplyChars, PerItemInput):
     """Knowledge-base health for (org, namespace): how much of what is stored
     is ever recalled, what is silent, what earns its keep. agent + user_id are
     sentinels — the report aggregates across them."""

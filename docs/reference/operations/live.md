@@ -16,6 +16,7 @@ Run approved live operations and get current rows from a namespace's live source
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `calls` | `list[LiveCallIn]` | required | The calls, run in parallel; at most live_query_max_calls. |
@@ -42,6 +43,7 @@ Register a ClickHouse database for live reads, or re-add one to change it.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `name` | `str` | required | The source's name in the namespace. |
@@ -98,6 +100,7 @@ Approve a live source's pending spec by its digest.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `name` | `str` | required | The source's name in the namespace. |
@@ -140,6 +143,7 @@ Run a live source's checklist again with its stored credential, and store what i
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `name` | `str` | required | The source's name in the namespace. |
@@ -181,6 +185,7 @@ List the namespace's live sources.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `fields` | `list[str] \| None` | `None` |  |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
@@ -220,6 +225,7 @@ Replace a live source's credential.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `name` | `str` | required | The source's name in the namespace. |

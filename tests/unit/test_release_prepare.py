@@ -42,10 +42,25 @@ TEMPLATE = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text()
 
 
 def _copy(tmp_path: Path) -> Path:
-    for path in {pin.path for pin in prepare.PINS}:
+    for path in {pin.path for pin in [*prepare.PINS, *prepare.ENTRIES.values()]}:
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / path, tmp_path / path)
     return tmp_path
+
+
+def _at_entries(tmp_path: Path) -> Path:
+    """A copy of the version files bumped, when the tree is below them, to the highest
+    client entry (`prepare.ENTRIES`): a version a release may take."""
+    root = _copy(tmp_path)
+    current = prepare.read(prepare.SERVER, root)
+    target = max(
+        [current, *(prepare.read(pin, root) for pin in prepare.ENTRIES.values())],
+        key=prepare.parse,
+    )
+    if target != current:
+        chart = prepare.read(prepare.CHART, root)
+        prepare.bump(target, prepare.planned_chart(target, current, chart, root), root)
+    return root
 
 
 def _commit(root: Path, message: str) -> None:
@@ -1133,22 +1148,33 @@ fi
 def test_a_tag_whose_files_name_another_release_is_an_error_on_the_server_file(
     tmp_path: Path,
 ) -> None:
-    root = _copy(tmp_path)
+    root = _at_entries(tmp_path)
     version = prepare.read(prepare.SERVER, root)
     assert prepare.check(root=root, tag_version=f"{version}-rc.1") == []  # a candidate of it
     assert prepare.check(root=root, tag_version="0.0.1") == [
-        ("server/__init__.py", f"names {version}, not 0.0.1 (the tag v0.0.1)")
+        ("server/__init__.py", f"names {version}, not 0.0.1 (the tag v0.0.1)"),
+        *(
+            (
+                pin.path,
+                f"{client}'s per-item entry is {prepare.read(pin)}: the release 0.0.1 is below it",
+            )
+            for client, pin in prepare.ENTRIES.items()
+        ),
     ]
 
 
 def test_the_checks_need_only_the_standard_library(tmp_path: Path) -> None:
     """The release workflow runs them on python3 without the project's environment."""
-    version = prepare.read(prepare.SERVER)
+    root = _at_entries(tmp_path / "tree")
+    script = root / "scripts/release/prepare.py"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "scripts/release/prepare.py", script)
+    version = prepare.read(prepare.SERVER, root)
     result = subprocess.run(
-        [sys.executable, "-I", "-S", str(ROOT / "scripts/release/prepare.py"), "check", version],
+        [sys.executable, "-I", "-S", str(script), "check", version],
         cwd=tmp_path, capture_output=True, text=True,
     )  # fmt: skip
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_a_missing_gh_is_one_line(

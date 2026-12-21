@@ -32,6 +32,7 @@ from server.memory.domain.fix_record import MAX_NAMES, NAME_CHARS
 from server.memory.domain.grounding import CITED
 from server.memory.domain.provenance import DeclaredSourceClass
 from server.memory.domain.sensitivity import Sensitivity
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
 
@@ -57,7 +58,7 @@ class _AppendBatchEntry(BaseModel):
         return caller_trace(v)
 
 
-class MemoryAppendBatchInput(_Identity):
+class MemoryAppendBatchInput(_Identity, PerItemInput):
     """Append distinct episodic occurrences atomically on the Postgres authority.
 
     Every key must be fresh. Equal values remain separate occurrences. A refused
@@ -144,7 +145,7 @@ class _BulkSetEntry(BaseModel):
         return v
 
 
-class MemoryBulkSetInput(_Identity):
+class MemoryBulkSetInput(_Identity, PerItemInput):
     """Insert many memory entries in one batched CH insert.
 
     All entries share the caller's (org, namespace, agent, user_id,
@@ -209,7 +210,7 @@ class _ChangedFile(BaseModel):
     )
 
 
-class MemorySetFromMessagesInput(_Identity):
+class MemorySetFromMessagesInput(_Identity, PerItemInput):
     """Run LLM extraction on `messages` and write the extracted facts.
 
     The right path when the caller can't or shouldn't decide what to save
@@ -624,7 +625,7 @@ class MemoryBulkSetOutput(BaseModel):
 MemorySetFromMessagesOutput.model_rebuild()
 
 
-class MemoryBulkGetInput(_Identity, ReplyChars):
+class MemoryBulkGetInput(_Identity, ReplyChars, PerItemInput):
     """Fetch many memory entries by key in one CH round-trip."""
 
     # Keys to read under this identity; a `chunk:memory.set:<key>:<n>` id from a
@@ -671,7 +672,7 @@ class MemoryBulkGetOutput(BaseModel):
 # conflicts surface in the response.
 
 
-class MemoryImportCuratedInput(BaseModel):
+class MemoryImportCuratedInput(PerItemInput):
     org: str
     namespace: str
     # Raw markdown; caller fetches the doc (the server doesn't read the filesystem).

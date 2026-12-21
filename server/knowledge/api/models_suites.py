@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from server.core.content_tag import CONTENT
 from server.core.naming import NAMESPACE_MAX_LEN
+from server.operations.arguments import PerItemInput
 
 # A suite's name: lower-case letters, digits, `_`, `.` and `-`, at most 64 characters.
 _SuiteName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_.-]{0,63}$")]
@@ -210,7 +211,7 @@ class KnowledgeSuitesPublishOutput(BaseModel):
     required: bool = False
 
 
-class KnowledgeSuitesGetInput(BaseModel):
+class KnowledgeSuitesGetInput(PerItemInput):
     org: str
     namespace: str
     # The suite to read, by name.

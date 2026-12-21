@@ -41,6 +41,7 @@ How coding agents used the code index, per repository, client and week.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | Any branch namespace of the repository; the report covers every indexed branch of it. |
@@ -71,6 +72,7 @@ Ask a QUESTION about this codebase and get a grounded answer with [file:line] ci
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -112,6 +114,7 @@ Which release branches still carry the bug this fix removed, and the exact PR to
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -152,6 +155,7 @@ The set-wide backport report: which merged fixes labelled for backport does a re
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -187,6 +191,7 @@ Rank PRs that may have introduced a bug; Loom does not test or reproduce it.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -258,6 +263,7 @@ Which merged PRs last touched these lines, between release A and B?
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -307,6 +313,7 @@ The files, then the definitions, that `namespace` has and `against` lacks or hol
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -374,6 +381,7 @@ What does this symbol call — forward call edges (depth<=3), tier-marked like c
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -431,6 +439,7 @@ Find callers before editing shared code; code.diagram kind=calls draws them as a
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -488,6 +497,7 @@ What merged in an area since you last caught up there: the merged pull requests,
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -527,6 +537,7 @@ Paths that differ between a commit the checkout holds and the indexed commit.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -554,6 +565,7 @@ Briefing at the START of a task, instead of exploring file by file.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -586,6 +598,7 @@ List the stored per-PR context packs of a repository, optionally for one PR.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -609,6 +622,7 @@ The repository's recurring maintainer checks as facts over one PR's diff: a sett
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -704,6 +718,7 @@ Ask for a task-inbox message when the index covers a commit, instead of polling 
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
 | `agent` | `str` | `'-'` | The writing or reading agent; `'-'` or `'*'` means any agent where the op allows it. |
@@ -732,6 +747,7 @@ Is this already tested?
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -767,6 +783,7 @@ One Mermaid flowchart drawn from index rows.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -811,6 +828,7 @@ Draft a cited document of a directory, a file or a tree of modules.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | `''` | Your org; '' takes the deployment's code org (LOOM_CODE_ORG). |
 | `namespace` | `str` | `''` | The namespace written to; '' (default) is the repository's trunk, where a maintainer publishes them; an SDK Agent sends its own namespace unless you send ''. |
 | `repo` | `str` | `''` | The repository: owner/name, host/owner/name, repo:<id>, a git remote or one of its code namespaces; '' takes the MCP connection's code scope (X-Loom-Code-Scope); required otherwise. |
@@ -842,6 +860,7 @@ The scopes Explore offers to draft for the file a person views.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | Your org; '' takes the deployment's code org (LOOM_CODE_ORG). |
 | `repo` | `str` | required | The repository: owner/name, host/owner/name, repo:<id>, a git remote or one of its code namespaces. |
@@ -863,6 +882,7 @@ Before editing, read source, tests and notes.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -915,6 +935,7 @@ Batched `path:line` -> enclosing function.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -955,6 +976,7 @@ Real call sites of a symbol, ranked test-covered-first — a current, tested usa
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -978,6 +1000,7 @@ Which indexed files have this NAME — an rg-style glob (`tests/queries/0_statel
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1007,6 +1030,7 @@ Which CI build first carried this commit?
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1050,6 +1074,7 @@ Literal or regex search of indexed source with enclosing symbols and coverage.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Include linked lessons (default true) or set false when you already have the relevant notes. |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -1129,6 +1154,7 @@ The merged PRs that most recently touched a symbol or path: number, title, autho
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1182,6 +1208,7 @@ Symbol-shaped (name/symbol_id) or diff-shaped (files/diff) blast radius.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -1246,6 +1273,7 @@ List the files the code index failed to parse or ingest, with the error and the 
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1267,6 +1295,7 @@ Health of the code index: indexed head commit, compiler-tier commit, row counts,
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1333,6 +1362,7 @@ PageRank-ordered orientation map of the indexed repository with per-file summary
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1382,6 +1412,7 @@ Tell loom what you did with a code answer, by its trace_run_id: 'used_in_answer'
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -1421,6 +1452,7 @@ The conditions that stand on the call path from `from_symbol` to `to_symbol`: th
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1451,6 +1483,7 @@ A PR draft asks whether a PR like it already exists.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1484,6 +1517,7 @@ Read indexed lines.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -1518,6 +1552,7 @@ List the most recently indexed commits of a repository, decorated with subject a
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1582,6 +1617,7 @@ Rename a symbol: a git-apply diff of every reference the index binds, plus what 
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1798,6 +1834,7 @@ A maintainer turns a repository's Markdown files into documents, or off again.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `enabled` | `bool` | required | True keeps one document for each selected Markdown file; false retires the documents the pass wrote. |
@@ -1917,6 +1954,7 @@ The repository groups the caller can see: those with a member the caller reads.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `member` | `str` | `''` | '' = every group the caller can see; else the groups holding this code namespace. |
@@ -1933,6 +1971,7 @@ A maintainer (admin) of every member, old and new, creates or replaces a reposit
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `repo_group` | `str` | required | The group's name: lowercase letters, digits and `-`, starting with a letter or a digit, at most 63 characters. |
 | `members` | `list[str]` | required | Code namespaces of the org, in the order replies list them; duplicates are dropped. |
@@ -1954,6 +1993,7 @@ List readable repositories and permitted request-only or adoption metadata.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -1977,6 +2017,7 @@ A merged PR's review brief: the point read of what the ingest built at merge —
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `pr_files` | `dict[str, str]` | *(computed)* | Repo-relative path -> the file's full text at the PR's head, for the files the PR adds or modifies (at most 50, within the request body cap; one over `code_ingest_max_file_bytes` is not parsed). |
 | `pr_diff` | `str` | `''` | The PR's unified diff against its merge-base (at most 1,500,000 characters): its hunks say which functions the PR modifies, its paths name the files it deletes, and its `index` lines name each file's old blob. |
@@ -2087,6 +2128,7 @@ Find implementations by question, behavior or identifier using `query`.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `include_lessons` | `bool` | `True` | Attach `lessons`: the memories about the answer's top files (for code.context_pack, a `task` briefing's only). |
 | `lesson_namespaces` | `list[str]` | *(computed)* | The memory namespaces `lessons` reads besides the repository's team rules (over MCP the caller's memory home, filled in); one the caller cannot read is skipped. |
@@ -2169,6 +2211,7 @@ One coding-agent session's code calls and code hook decisions in order, across e
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `session_id` | `str` | `''` | The session to show; give exactly one of session_id and run_id. |
@@ -2203,6 +2246,7 @@ One ClickHouse setting, the four places that define it: its declaration and tier
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -2233,6 +2277,7 @@ Find an exact definition by name or path:line.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -2300,6 +2345,7 @@ The regression history of one function: the merged PRs that touched it (with lin
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -2337,6 +2383,7 @@ The pre-PR question in one call: for THIS change, which tests must run, and whic
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -2380,6 +2427,7 @@ Where does a new test case belong?
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -2411,6 +2459,7 @@ Which stateless tests carry EVERY named facet: the tests that `SET` a setting, c
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -2445,6 +2494,7 @@ Paste a stack trace / backtrace; get each frame resolved to its definition in on
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -2470,6 +2520,7 @@ Verify one closed-form claim against the index and return a three-valued verdict
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |
@@ -2499,6 +2550,7 @@ Every citation a draft carries, resolved against the index before the draft is p
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `pr_files` | `dict[str, str]` | *(computed)* | Repo-relative path -> the file's full text at the PR's head, for the files the PR adds or modifies (at most 50, within the request body cap; one over `code_ingest_max_file_bytes` is not parsed). |
 | `pr_diff` | `str` | `''` | The PR's unified diff against its merge-base (at most 1,500,000 characters): its hunks say which functions the PR modifies, its paths name the files it deletes, and its `index` lines name each file's old blob. |
@@ -2539,6 +2591,7 @@ Why these lines exist: the merged pull requests that last changed them, the runs
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | `''` | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | `''` | The namespace the op reads or writes. |

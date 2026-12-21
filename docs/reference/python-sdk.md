@@ -271,6 +271,10 @@ process.
   name the sections left out
   ([a pack of reviewed rows only](../features/unified-search.md#a-pack-of-reviewed-rows-only)).
   It raises `LoomError` when the server did not apply the filter.
+  `context.pack`, `memory.list`, `memory.bulk_get` and `briefs.get` take
+  `include_per_item`, which asks for the per-item content these reads leave out unless
+  asked ([which reads serve per-item
+  content](../architecture/access-lists.md#which-reads-serve-per-item-content)).
 - **Any op by name.** `await bot.call("memory.move", {"from_key": "a", "to_key": "b"})`
   fills the identity (`user_id=`, `session_id=`, `run_id=` override it per
   call; a read whose `agent` defaults to every agent's rows, such as

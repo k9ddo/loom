@@ -7,10 +7,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 
-class InsightsQueryInput(ReplyChars):
+class InsightsQueryInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     sql: str = Field(

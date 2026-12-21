@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from server.assistant.domain.citation_fields import CITATION_TAGS_MAX, SNIPPET_CHARS, DateKind
 from server.assistant.domain.limits import MAX_HISTORY, MAX_MESSAGE_CHARS
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 
 # What one request carries: the chat route holds its messages to the same bounds.
 
@@ -24,7 +25,7 @@ class AssistantMessage(BaseModel):
     )
 
 
-class AssistantAskInput(BaseModel):
+class AssistantAskInput(PerItemInput):
     org: str
     namespace: str
     question: str = Field(

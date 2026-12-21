@@ -16,6 +16,7 @@ Record that two names are the same entity, that they are not, or that a name is 
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `decision` | `Literal['same', 'different', 'not_entity', 'revoke']` | required | `same`: `entity` and `other` are one entity; `different`: `entity` leaves the cluster of `other`; `not_entity`: `entity` is hidden from every read; `revoke`: a decision in force is undone, named by `decision_id` or by its names. |
@@ -55,6 +56,7 @@ A name's cluster, the decisions people made and the automatic joins: by name (`e
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |

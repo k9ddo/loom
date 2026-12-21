@@ -8,10 +8,11 @@ from pydantic import BaseModel, Field
 
 from server.code.api.models_common import _NamedNamespace
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 
-class CodeDiagramInput(_NamedNamespace, ReplyChars):
+class CodeDiagramInput(_NamedNamespace, ReplyChars, PerItemInput):
     """One Mermaid flowchart drawn from index rows."""
 
     kind: Literal["module", "calls", "service", "change"] = Field(

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from server.core import pg, request_work
-from server.core.ch import sequential_reads, set_query_tag
+from server.core.ch import query_tag, sequential_reads, set_query_tag
 from server.core.datetimes import parse_iso_dt
 from server.core.diagnostics import private_work
 from server.knowledge.app import coverage_tally
@@ -178,6 +178,32 @@ async def _count_stale(
         rows = [row async for row in stream]
     for start in range(0, len(rows), 64):
         await plan.count_stale(rows[start : start + 64], chunks=True)
+
+
+async def count_left_out(
+    plan: ReadPlan, query: HybridSearchQuery, *, legs: tuple[store.Leg, ...], limit: int
+) -> None:
+    """Count the copies the request's per-item scope leaves out of a search
+    (`ReadPlan.left_out_sources`): for each of `legs`, those it ranks first, at most
+    `limit` rows, that the reader's access admits (`ReadPlan.count_left_out`). Each leg's
+    statement ends at `limit` rows, as `_count_stale`'s does, and the count is taken
+    before the page is cut. A failed read fails the plan and counts no more: the plan
+    serves no copy, so no mirror goes unread."""
+    left_out = _asked(plan.left_out_sources, query)
+    if not left_out or limit <= 0 or plan.failed:
+        return
+    try:
+        # Runs in the search's own task: the tag ends with the count.
+        with query_tag("knowledge.mirror.count_left_out"), sequential_reads(), private_work():
+            for leg in legs:
+                after = query.after if leg == "recent" else None
+                sql, params = _statement(plan, query, leg, left_out, after=after, limit=limit)
+                async with store.candidates(sql, params) as stream:
+                    rows = [row async for row in stream]
+                for start in range(0, len(rows), 64):
+                    await plan.count_left_out(rows[start : start + 64], chunks=True)
+    except Exception:  # noqa: BLE001 — a failed count serves nothing and leaves no mirror unread
+        plan.failed = True
 
 
 async def discover(

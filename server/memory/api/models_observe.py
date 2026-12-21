@@ -17,9 +17,10 @@ from pydantic import BaseModel, Field
 from server.core.content_tag import CONTENT
 from server.core.naming import SENTINEL
 from server.memory.api.models_common import IdentityName
+from server.operations.arguments import PerItemInput
 
 
-class ObserveRecordInput(BaseModel):
+class ObserveRecordInput(PerItemInput):
     org: str
     namespace: str
     agent: str

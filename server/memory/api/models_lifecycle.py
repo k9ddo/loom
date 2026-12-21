@@ -24,6 +24,7 @@ from server.memory.api.models_trust import DecisionTrustOptional, without_unset_
 from server.memory.domain.definition_check import LapseReason
 from server.memory.domain.event_refs import EventFlag
 from server.memory.domain.use_guidance import UseGuidance
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 # ============================================================
@@ -94,7 +95,7 @@ class MemoryDemoteOutput(BaseModel):
 # ============================================================
 
 
-class MemoryDefinitionsListInput(BaseModel):
+class MemoryDefinitionsListInput(PerItemInput):
     """The namespace's shared definitions and whether each is governed.
 
     The most recently promoted come first, with why a lapsed one lapsed and the names a
@@ -144,7 +145,7 @@ class MemoryDefinitionsListOutput(BaseModel):
 # ============================================================
 
 
-class MemoryDefinitionsDisputesInput(ReplyChars):
+class MemoryDefinitionsDisputesInput(ReplyChars, PerItemInput):
     """Names whose current definitions differ; none is preferred, so show both or ask which applies.
 
     Each name comes with the definitions that disagree. Only live definitions saved for
@@ -430,7 +431,7 @@ class MemoryCopyToOutput(BaseModel):
 # ============================================================
 
 
-class MemoryEvidenceInput(_Identity, ReplyChars):
+class MemoryEvidenceInput(_Identity, ReplyChars, PerItemInput):
     """List the source turns a memory was extracted from, with the supporting
     span and whether each link was cited by the extractor, matched lexically,
     or fell back to the whole window."""
@@ -493,7 +494,7 @@ class MemoryEvidenceOutput(DecisionTrustOptional):
     derived: int = 0
 
 
-class MemoryProvenanceInput(_Identity, ReplyChars):
+class MemoryProvenanceInput(_Identity, ReplyChars, PerItemInput):
     """Resolve a memory's origin for user-facing provenance."""
 
     memory_key: str = Field(..., description="The memory to trace.")
@@ -564,7 +565,7 @@ class MemoryProvenanceOutput(BaseModel):
 # ============================================================
 
 
-class MemoryStackInput(_Identity, ReplyChars):
+class MemoryStackInput(_Identity, ReplyChars, PerItemInput):
     """Compose a token-budgeted recall bundle for agent wake-up.
 
     Returns profile (profile.render), top pinned memories, recent-recall

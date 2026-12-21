@@ -64,13 +64,14 @@ from server.memory.domain.review_state import CallerReview
 from server.memory.domain.search_text import canonicalize_verb
 from server.memory.domain.sensitivity import Sensitivity
 from server.memory.domain.use_guidance import UseGuidance
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.read_projection import ProjectedRow
 from server.operations.read_projection import project as _project_fields
 from server.operations.reply_shape import ReplyChars
 
 
-class MemoryGetInput(_Identity, ReplyChars):
+class MemoryGetInput(_Identity, ReplyChars, PerItemInput):
     # The agent whose row is tried first; none named ('-') tries the row written under no agent.
     agent: str = SENTINEL
     # The key to read: tried under this identity, then the same user's row under any
@@ -489,7 +490,7 @@ Fact = tuple[_FactSubject, _FactRelation, _FactObject]
 MAX_PROPOSAL_CITATIONS = 10  # not a setting: the wire contract's bound
 
 
-class MemorySetInput(_Identity):
+class MemorySetInput(_Identity, PerItemInput):
     namespace: str = Field(description="The namespace to write to; MCP fills your default one.")
     # The key to write; a write to a key that already holds a row adds a new version.
     memory_key: str
@@ -840,7 +841,7 @@ class MemoryStatusesOutput(BaseModel):
     rows: list[MemoryStatus] = Field(default_factory=list)
 
 
-class MemoryAutoRetirementsInput(ReplyChars):
+class MemoryAutoRetirementsInput(ReplyChars, PerItemInput):
     """The memories Loom retired on its own (the conflict resolver, `newest_wins`),
     newest record first, inside the request's read scope."""
 
@@ -985,7 +986,7 @@ class MemoryTouchOutput(BaseModel):
     touched_count: int = 0
 
 
-class MemoryListInput(_Identity, ReplyChars):
+class MemoryListInput(_Identity, ReplyChars, PerItemInput):
     """List memory keys under this identity, optionally filtered.
 
     Capped at 1000 entries per call and paged by `offset`. `sort_by`:
@@ -1267,7 +1268,7 @@ class MemoryListOutput(BaseModel):
 MEMORY_KEYS_MAX = 100_000  # not a setting: a wire bound the request schema and SDKs publish
 
 
-class MemoryKeysInput(ReplyChars):
+class MemoryKeysInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     # The most keys to answer; `truncated` says when the namespace holds more.
@@ -1291,7 +1292,7 @@ class MemoryKeysOutput(BaseModel):
     truncated: bool = False
 
 
-class MemoryGetByIdInput(ReplyChars):
+class MemoryGetByIdInput(ReplyChars, PerItemInput):
     org: str
     memory_id: str  # UUID returned by memory.set
     # Record time and world time, as on memory.get: the answer comes from the version

@@ -19,6 +19,7 @@ from server.operations.wildcard_namespace import ADMITTED
 from server.settings.catalog import OP_BUDGETS_P99_MS, OP_SHAPE_BUDGETS_P99_MS
 
 if TYPE_CHECKING:
+    from server.core.per_item_scope import CensusClass
     from server.operations.reply_shape import ReplyShape
 
 
@@ -273,6 +274,14 @@ class Operation:
         from server.operations.content import returns_content
 
         return returns_content(self)
+
+    @property
+    def census_class(self) -> CensusClass | None:
+        """How a call serves per-item content: the op's class in
+        ``server.operations.content.CENSUS``, None for an op that answers no content."""
+        from server.operations.content import census_class
+
+        return census_class(self)
 
     @property
     def budget_p99_ms(self) -> int:

@@ -687,8 +687,9 @@ async def _bind_context_and_policy(
     op: Operation, request: Request, call: _HttpCall, target: gates.Target, payload: Any
 ) -> Any:
     """The verified caller on `request.state` and the ambient run id,
-    then the read scope, then the history policy gate (a structured 403 when
-    it denies) on the scoped input. Returns the input the handler runs with."""
+    then the read scope and the per-item scope, then the history policy gate (a
+    structured 403 when it denies) on the scoped input. Returns the input the handler
+    runs with."""
     request_id, raw_body, auth = call.request_id, call.raw_body, call.auth
     # For handlers that take Request; the ContextVar is bound at verification.
     request.state.auth = auth
@@ -718,6 +719,15 @@ async def _bind_context_and_policy(
         raise _refuse(op, call, 400, error_code="IDENTITY_INCOMPLETE", e=e) from e
     except AuthInsufficientError as e:
         raise _refuse(op, call, 403, error_code=gates.ROLE_REFUSAL_CODE, e=e) from e
+    # The client names its build and marks a read it makes on its own.
+    gates.per_item(
+        op,
+        auth,
+        payload,
+        transport="http",
+        sdk=request.headers.get("X-Loom-SDK"),
+        read=request.headers.get("X-Loom-Read"),
+    )
     # History policy: after the role check, before the
     # handler. No-op when LOOM_POLICY_MODE=off or no rule applies; in
     # shadow it only records; in enforce a denial is a structured 403

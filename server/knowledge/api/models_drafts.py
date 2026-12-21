@@ -9,10 +9,11 @@ from pydantic import BaseModel, Field
 
 from server.knowledge.api.models_anchors import ClientChannelIn, DraftOut, MarkRef
 from server.knowledge.domain.drafts import NOTE_CHARS_MAX
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 
 
-class KnowledgeDraftDecideInput(BaseModel):
+class KnowledgeDraftDecideInput(PerItemInput):
     """Publish or reject a document draft: an agent's edit held under Agent drafts. A
     person with writer role decides; publish sends the content_sha256 of the draft text
     read, reject a note. Not skill drafts (skill.decide) nor suite drafts."""

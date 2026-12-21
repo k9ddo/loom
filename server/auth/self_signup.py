@@ -33,7 +33,7 @@ import idna
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from server.auth import namespace_rows, pg_service_accounts, tenancy
+from server.auth import namespace_rows, pg_service_accounts, sign_in_client, tenancy
 from server.auth.attempts import Attempts, client_address
 from server.auth.claim_codes import hash_claim_code_off_loop
 from server.auth.directory import directory
@@ -317,6 +317,7 @@ async def _claim_checked(
         roles=["writer"],
         ttl_seconds=ttl_seconds,
         is_service_account=False,
+        sign_in_client=sign_in_client.DASHBOARD,
     )
     await provision_account(
         org=org,

@@ -24,7 +24,7 @@ import (
 )
 
 // Version is the SDK version sent in User-Agent and X-Loom-SDK.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 const sdkIdent = "loom-go/" + Version
 

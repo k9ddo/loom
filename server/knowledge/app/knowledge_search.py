@@ -830,6 +830,7 @@ async def _run_search(request: SearchRequest, plan: ReadPlan) -> CheckedSearch:
         pool,
         dropped,
         checked=checked,
+        left_out=plan if plan.left_out_sources else None,
         after=request.after,
         literals=literals,
     )
@@ -1201,6 +1202,7 @@ def _namespaces_search(
     dropped: _Dropped,
     *,
     checked: SearchPasses | None = None,
+    left_out: ReadPlan | None = None,
     after: Position | None = None,
     literals: tuple[str, ...] = (),
 ) -> Callable[[list[str]], Awaitable[list[tuple[str, list[ChunkHit]]]]]:
@@ -1213,9 +1215,11 @@ def _namespaces_search(
     search reads the rows of its lexical hits after that check, for the hits of the page
     alone (`LegPools.read`). A search ordered by date reads after the position `after`,
     the one its cursor names, and records in `dropped` where its order statement
-    stopped."""
+    stopped. With `left_out`, a plan whose sources the request's per-item scope leaves
+    out, each search counts the copies of theirs it would have ranked
+    (`source_search.count_left_out`)."""
     from server.knowledge.app import bm25 as knowledge_bm25
-    from server.knowledge.app import pg_serving
+    from server.knowledge.app import pg_serving, source_search
     from server.knowledge.app.search import HybridSearchQuery
     from server.knowledge.app.search_legs import collect
     from server.knowledge.domain.exact_keys import query_keys
@@ -1282,6 +1286,11 @@ def _namespaces_search(
             hits = await _unanswered(input.org, captured[0], hits)
             cut_at = captured[0].cut_at
             dropped.ordinary = dropped.served = PageEdge(more=cut_at is not None, resume=cut_at)
+        if left_out is not None:
+            legs = captured[0]
+            await source_search.count_left_out(
+                left_out, legs.query, legs=tuple(legs.pools), limit=page_k
+            )
         if checked is not None:
             legs = captured[0]
             serving, fallback = await legs.serving(hits)

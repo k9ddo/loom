@@ -20,6 +20,7 @@ from server.core.naming import NAMESPACE_MAX_LEN
 from server.erasure.api.erasure import NAMESPACE_LIST_MAX
 from server.knowledge.api.models_catalog import CardTag, ItemText, RepoItemKey, SourceCardSummary
 from server.knowledge.domain.catalog_card import DESCRIPTION_MAX, ITEM_CARD_ENTRIES_MAX, TAGS_MAX
+from server.operations.arguments import PerItemInput
 from server.operations.base import CREDENTIAL
 from server.operations.read_projection import ProjectedRow
 from server.operations.reply_shape import ReplyChars
@@ -33,7 +34,7 @@ _GIT_PROXY_IDENTITY_OR_EMPTY = f"^(?:{GIT_PROXY_IDENTITY.pattern})?$"
 # ============================================================
 
 
-class CodeReposInput(_CodeIdentity, ReplyChars):
+class CodeReposInput(_CodeIdentity, ReplyChars, PerItemInput):
     """List readable repositories and permitted request-only or adoption metadata.
 
     Each row names its organization. Rows with readable=False expose namespace
@@ -501,7 +502,7 @@ class CodeRepoSetSourceOutput(BaseModel):
     warning: str = ""
 
 
-class CodeRepoSetDocumentsInput(BaseModel):
+class CodeRepoSetDocumentsInput(PerItemInput):
     """A maintainer turns a repository's Markdown files into documents, or off again.
     `namespace` is the repository's trunk code namespace, where the documents are
     written unless `collection` names a collection; `code.repos` names where they are in

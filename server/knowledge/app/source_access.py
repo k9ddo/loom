@@ -15,7 +15,7 @@ from server.auth.authz import check_authorized
 from server.auth.context import current_auth
 from server.auth.jwt import AuthInfo
 from server.auth.reader_identity import ReaderIdentity, reader_subject, resolve_reader
-from server.core import pg, request_work
+from server.core import per_item_scope, pg, request_work
 from server.core.ch import decision_reads, sequential_reads, set_query_tag
 from server.core.diagnostics import private_work
 from server.core.naming import is_mirror_name, is_reserved_name
@@ -96,6 +96,12 @@ class ReadPlan:
     # of the discovery scope: their copies are served to no one, and `count_stale`
     # counts them from one bounded read beside each discovery statement.
     stale_sources: dict[tuple[str, str], str] = field(default_factory=dict)
+    # For a request whose per-item scope serves no item and counts what it leaves out
+    # (`per_item_scope.Items.NONE`), the sources the plan would serve, as `sources`. Out
+    # of the discovery scope: their copies are served to no one, and `count_left_out`
+    # counts those the reader's access admits from one bounded read beside each
+    # discovery statement.
+    left_out_sources: dict[tuple[str, str], str] = field(default_factory=dict)
     # The (mirror, source id) of each bound source that sets `discover_org_wide`, whose
     # admitted copies search and listing show whatever their class (`discoverable`).
     opted_in: frozenset[tuple[str, str]] = frozenset()
@@ -291,13 +297,43 @@ class ReadPlan:
             "acl_stale", [_address(i) for i in items if self.stale_counted(i)]
         )
 
+    async def count_left_out(
+        self, candidates: list[dict[str, Any]], *, chunks: bool = False
+    ) -> None:
+        """Count as left out by the request's per-item scope the copies among a bounded
+        batch, read from the mirrors of `left_out_sources`, that the reader's access admits
+        now and that search would show (`current`, `discoverable`), so the count names no
+        copy the reader could not read. None is served. A failed read invalidates the whole
+        plan, as one of `check` does."""
+        async with self._checking:
+            if self.failed or self.unread or not self.left_out_sources or not candidates:
+                return
+            set_query_tag("knowledge.mirror.count_left_out")
+            try:
+                # Decision statements: a wrong read discloses a copy in a count.
+                with sequential_reads(), private_work(), decision_reads():
+                    await self._refresh_scope()
+                    items = await self._items(candidates, self.left_out_sources, chunks=chunks)
+            except Exception:  # noqa: BLE001 — a failed candidate read must disclose no partial count
+                self.failed = True
+                return
+        per_item_scope.note_left_out(
+            _address(i) for i in items if self.current(i) and self.discoverable(i)
+        )
+
     async def _refresh_scope(self) -> None:
         """Refresh conditional evidence without adding a discovery leg to this request:
         a source leaves the scope it was first read in, and never joins it."""
         initial = self.discovery_sources
         sources = await store.active_sources(
             self.org,
-            sorted({*initial.values(), *self.stale_sources.values()}),
+            sorted(
+                {
+                    *initial.values(),
+                    *self.stale_sources.values(),
+                    *self.left_out_sources.values(),
+                }
+            ),
             workers=_worker_copies(),
         )
         snapshot = ReadPlan(self.org, keeps_stale=self.keeps_stale)
@@ -313,11 +349,17 @@ class ReadPlan:
             for key, original in snapshot.sources.items()
             if initial.get(key) == original
         }
+        self.left_out_sources = {
+            key: original
+            for key, original in snapshot.sources.items()
+            if self.left_out_sources.get(key) == original
+        }
+        held = self.sources.keys() | self.left_out_sources.keys()
         self.listing_starts = {
-            key: started for key, started in snapshot.listing_starts.items() if key in self.sources
+            key: started for key, started in snapshot.listing_starts.items() if key in held
         }
         self.document_bounds = {
-            key: bound for key, bound in snapshot.document_bounds.items() if key in self.sources
+            key: bound for key, bound in snapshot.document_bounds.items() if key in held
         }
         self.stale_sources = {
             key: original
@@ -545,14 +587,28 @@ async def has_active_mirrored_sources(org: str, namespace: str) -> bool:
     return bool(await store.active_sources(org, [namespace], workers=_worker_copies()))
 
 
-async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False) -> ReadPlan:
+async def prepare(
+    org: str,
+    namespaces: list[str],
+    *,
+    keeps_stale: bool = False,
+    items: per_item_scope.Items | None = None,
+) -> ReadPlan:
     """Read public registrations first, then bind one marked, fail-closed mirror plan.
-    `keeps_stale` for a read that counts what it holds back (`ReadPlan.keeps_stale`)."""
-    plan = ReadPlan(org, keeps_stale=keeps_stale)
+    `keeps_stale` for a read that counts what it holds back (`ReadPlan.keeps_stale`).
+
+    `items` is the request's per-item scope's (`per_item_scope.current`) unless given.
+    Under `Items.NONE` the plan serves no mirrored copy: it reads nothing, or, when the
+    scope counts what it leaves out, binds the sources it would serve to
+    `left_out_sources` without marking the request, which it serves nothing from."""
+    scope = per_item_scope.current()
+    serves = (scope.items if items is None else items) is per_item_scope.Items.ADMITTED
+    plan = ReadPlan(org, keeps_stale=keeps_stale and serves)
     auth = current_auth()
     plan._auth = auth
     if (
-        auth is None
+        not (serves or scope.counts)
+        or auth is None
         or not settings.auth_actually_required()
         or any(is_reserved_name(ns) for ns in namespaces)
         or (is_answer_token(auth) and not (auth.session_protection and auth.answer_mirrors))
@@ -567,14 +623,17 @@ async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False)
             sources = await store.active_sources(org, namespaces, workers=_worker_copies())
             if not sources:
                 return plan
-            if not request_work.mark_mirrored():
-                plan.failed = True  # an unbound direct helper cannot serve a mirror
-                return plan
-            plan.marked = True
+            if serves:
+                if not request_work.mark_mirrored():
+                    plan.failed = True  # an unbound direct helper cannot serve a mirror
+                    return plan
+                plan.marked = True
             with private_work():
                 plan._reader_subject = reader_subject(auth)
                 await _prepare(plan, sources, plan._reader_subject)
                 plan.discovery_reader = plan.reader
+                if not serves:
+                    plan.left_out_sources, plan.sources = plan.sources, {}
                 plan._bindings = tuple(
                     sorted(
                         (mirror, source, original)
@@ -582,6 +641,10 @@ async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False)
                     )
                 )
     except Exception:  # noqa: BLE001 — unreadable unconditional evidence must fail closed uniformly
+        if not serves:
+            # Nothing was to be served: nothing is counted, and no mirror goes unread.
+            plan.left_out_sources, plan.failed = {}, True
+            return plan
         degradations.partial("knowledge", "mirror_unread")
         plan.marked = plan.unread = True
         request_work.mark_mirrored()

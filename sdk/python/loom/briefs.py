@@ -100,11 +100,15 @@ class BriefsClient:
         revision: int = 0,
         include_sections: bool = False,
         full: bool = False,
+        include_per_item: bool | Literal["own"] | None = None,
     ) -> dict[str, Any] | None:
         """The brief (``rendered`` is the text to load), or None when there
         is none — by key, else the newest one a session wrote, else the
         newest for a project. `revision=N` reads an earlier revision; `full`
-        appends the client's own last compaction summary, verbatim."""
+        appends the client's own last compaction summary, verbatim.
+        `include_per_item` asks for per-item content, which a brief leaves
+        out unless asked: "own" serves the rows you wrote, True all your
+        access admits."""
         out = await self._post(
             "session.brief_get",
             {
@@ -115,6 +119,7 @@ class BriefsClient:
                 "revision": revision or None,
                 "include_sections": include_sections or None,
                 "full": full or None,
+                "include_per_item": include_per_item,
             },
         )
         return out if out.get("found") else None

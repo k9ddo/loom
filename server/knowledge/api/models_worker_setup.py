@@ -28,6 +28,7 @@ from server.knowledge.domain.mcp_worker_setup import (
     listing_query,
 )
 from server.knowledge.domain.mcp_worker_source import NO_DECLARATION, WorkerMode
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 from server.tracker.domain.sources import SOURCE_NAME_RE
 
@@ -369,7 +370,7 @@ class WorkerDisconnectOutput(BaseModel):
     )
 
 
-class WorkerResourcesInput(BaseModel):
+class WorkerResourcesInput(PerItemInput):
     """List or search the resources of the caller's own worker account; nothing is stored."""
 
     model_config = ConfigDict(hide_input_in_errors=True)

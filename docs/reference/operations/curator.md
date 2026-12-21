@@ -39,6 +39,7 @@ Report what in a namespace needs a person and what its sessions start with.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `sections` | `list[Literal['proposals', 'flagged', 'stale', 'primer', 'pin', 'unpin', 'opinions', 'budget', 'stewardship', 'drafts']]` | *(computed)* | The sections to compute: `proposals`, `flagged`, `stale`, `primer`, `pin`, `unpin`, `opinions`, `budget`, `stewardship`, `drafts`; empty (the default) computes all of them. |

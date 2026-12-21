@@ -37,6 +37,7 @@ from server.code.api.models_grep import GrepText
 from server.code.api.models_repo_groups import CrossRepoBlock
 from server.code.domain.units import CodeUnit
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
 
@@ -55,7 +56,7 @@ _EditName = Annotated[
 ]
 
 
-class CodeEditContextInput(_CodeIdentity, _ResultLessons, ReplyChars):
+class CodeEditContextInput(_CodeIdentity, _ResultLessons, ReplyChars, PerItemInput):
     name: str = Field(
         default="",
         description="Name, path:symbol, path:line, or file with clues.",
@@ -107,7 +108,7 @@ class CodeEditContextInput(_CodeIdentity, _ResultLessons, ReplyChars):
 # ============================================================
 
 
-class CodeSymbolInput(_NamedNamespace, ReplyChars):
+class CodeSymbolInput(_NamedNamespace, ReplyChars, PerItemInput):
     # bare, qualified, or partially qualified name — or `path:line` / `path:symbol`
     # ("src/Foo.cpp:123"), which resolves to the innermost function
     # containing that line: a grep hit or review comment becomes the whole
@@ -440,7 +441,7 @@ class CodeSymbolOutput(BaseModel):
 # ============================================================
 
 
-class CodeCallersInput(_CodeIdentity, _PrPostImage, _ResultLessons, ReplyChars):
+class CodeCallersInput(_CodeIdentity, _PrPostImage, _ResultLessons, ReplyChars, PerItemInput):
     # Bare, qualified or partly qualified name of the seed symbol, or `path:line` for the
     # innermost function containing that line.
     name: str = ""
@@ -687,7 +688,7 @@ class CodeCallersOutput(_LessonsOut):
 # ============================================================
 
 
-class CodeImpactInput(_CodeIdentity, _PrPostImage, _ResultLessons, ReplyChars):
+class CodeImpactInput(_CodeIdentity, _PrPostImage, _ResultLessons, ReplyChars, PerItemInput):
     """Symbol-shaped (name/symbol_id) or diff-shaped (files/diff) blast
     radius. Diff-shaped is the CI/pre-commit question — "I changed these
     files: what feels it, which tests reach it, and what usually changes

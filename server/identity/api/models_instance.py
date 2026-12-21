@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 
 # The largest part of a bundle one call carries, before base64.
 BUNDLE_PART_BYTES = 4 * 1024 * 1024
@@ -157,7 +158,7 @@ class BundlePutPartInput(BaseModel):
     )
 
 
-class BundleGetPartInput(BaseModel):
+class BundleGetPartInput(PerItemInput):
     """One part of a stored bundle's tar, base64 (platform admin)."""
 
     transfer_id: str = _id()

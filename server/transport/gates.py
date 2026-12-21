@@ -4,7 +4,7 @@ authn → early rate charge (`charge_call`) and one of the org's in-flight slots
 (`tenant_slot`; a call whose token names no org takes its slot once authorized)
 → authz target → authz → the namespace `*` refusal (`wildcard_refusal`) → traffic
 class → namespace rate tier → what an admitted call leaves (`admitted`) → read scope →
-history policy → dispatch. HTTP and MCP
+per-item scope → history policy → dispatch. HTTP and MCP
 each verify the token and render refusals in their own protocol (a status +
 detail, an `isError` tool result); the decisions in between are made here, once:
 
@@ -65,6 +65,10 @@ detail, an `isError` tool result); the decisions in between are made here, once:
   the gate for that namespace (`policy_gate.gate_row`).
 - `read_scope`: the read scope (token ceiling and pin, narrowed by the
   request), resolved once and bound for the handler's store reads.
+- `per_item`: the per-item scope (`server.core.per_item_scope`), resolved once from the
+  op's census class, the call's `include_per_item`, the client's build and the automatic
+  mark, and bound for the handler's reads; `handled` puts its `applied` entry in the
+  answer.
 - `scope_completes`: whether the request's read scope would pass `read_scope` on
   another op, which the transports hand the mentor so that a narrowed call is pointed
   only at an op it is served. It binds nothing.
@@ -89,7 +93,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from server.auth import agents, org_host, tenancy
 from server.clients._http_errors import ConfigurationRefused, provider_refusal
@@ -102,7 +106,7 @@ from server.code.app.common import (
     plane_namespace_for,
     plane_org_for,
 )
-from server.core import fail_open, request_work
+from server.core import client_build, fail_open, per_item_scope, request_work
 from server.core.errors import (
     BackendUnavailableError,
     IdentityIncompleteError,
@@ -636,10 +640,12 @@ async def admitted(op: Operation, auth: AuthInfo | None, target: Target, *, tran
 async def handled(
     op: Operation, auth: AuthInfo | None, target: Target | None, input_obj: Any, *, transport: str
 ) -> Any:
-    """The handler's answer. Once the handler has answered or failed, the call leaves
-    what its handler's own admission leaves (`_row_admitted`). A call a history rule
-    refuses in its handler, after the handler's check (`policy_gate.gate_row`), leaves it
-    too, as a call `policy` refuses has left what `admitted` wrote."""
+    """The handler's answer, with the per-item scope's `applied` entry when the scope
+    counts and the answer has `applied` (`per_item_scope.applied_entry`). Once the
+    handler has answered or failed, the call leaves what its handler's own admission
+    leaves (`_row_admitted`). A call a history rule refuses in its handler, after the
+    handler's check (`policy_gate.gate_row`), leaves it too, as a call `policy` refuses
+    has left what `admitted` wrote."""
     try:
         # A check that admits the caller on a namespace is kept only while the handler
         # runs: the stored answer of the call records what its handler asked.
@@ -649,7 +655,19 @@ async def handled(
         await _row_admitted(op, auth, target, transport=transport)
         raise
     await _row_admitted(op, auth, target, transport=transport)
-    return result
+    return _with_per_item_entry(result)
+
+
+def _with_per_item_entry(result: Any) -> Any:
+    """`result` with the per-item scope's `applied` entry after its own, in a copy; as it
+    is when the scope does not count or the answer has no `applied`."""
+    from pydantic import BaseModel
+
+    entry = per_item_scope.applied_entry()
+    held = getattr(result, "applied", None)
+    if entry is None or not isinstance(result, BaseModel) or not isinstance(held, list):
+        return result
+    return result.model_copy(update={"applied": [*held, entry]})
 
 
 async def _row_admitted(
@@ -854,6 +872,43 @@ def _would_act_as_nobody(op: Operation) -> bool:
     fields = getattr(op.input_model, "model_fields", {})
     carries_identity = "user_id" in fields or "session_id" in fields
     return carries_identity and (not op.read_only or op.name == "cost.summary")
+
+
+# The `X-Loom-Read` value of a read a client makes on its own.
+AUTOMATIC_READ: Final = "automatic"
+
+
+def per_item(
+    op: Operation,
+    auth: AuthInfo | None,
+    input_obj: Any,
+    *,
+    transport: Literal["http", "mcp"],
+    sdk: str | None = None,
+    read: str | None = None,
+) -> None:
+    """Resolve the call's per-item scope and bind it for the request
+    (`server.core.per_item_scope`): from the op's census class, the `include_per_item` the
+    call sent, the client build `sdk` names (`X-Loom-SDK`; an MCP call names none, and is
+    never an earlier client's) and whether the client made the read on its own (`read`,
+    `X-Loom-Read: automatic`, or `request_work.mark_automatic`). Reads no store."""
+    from server.auth.own_namespace import person_behind
+    from server.auth.sign_in_client import is_dashboard_session
+    from server.memory.app.provenance import writer_actor
+
+    caller_kind: per_item_scope.CallerKind = (
+        "dashboard" if is_dashboard_session(auth) else "people" if person_behind(auth) else "other"
+    )
+    facts = per_item_scope.RequestFacts(
+        op=op.name,
+        transport=transport,
+        build=client_build.parse(sdk),
+        automatic=(read or "").strip().lower() == AUTOMATIC_READ or request_work.automatic(),
+        caller_kind=caller_kind,
+        own_actor=writer_actor(),
+    )
+    sent = getattr(input_obj, per_item_scope.FIELD, None)
+    per_item_scope.bind(per_item_scope.resolve(op.census_class, sent, facts))
 
 
 def scope_completes(op_name: str) -> bool:

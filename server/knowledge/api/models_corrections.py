@@ -26,6 +26,7 @@ from server.knowledge.domain.corrections import (
     STAGE_NAME_PATTERN,
 )
 from server.memory.api.models_common import IdentityName, version_number
+from server.operations.arguments import PerItemInput
 
 CorrectionStateWire = Literal["open", "closed", "cancelled"]
 CorrectionPlanStateWire = Literal[
@@ -63,7 +64,7 @@ class CorrectionLimits(BaseModel):
     )
 
 
-class KnowledgeCorrectionsOpenInput(BaseModel):
+class KnowledgeCorrectionsOpenInput(PerItemInput):
     """Open a correction: the record of one investigation of doubtful shared knowledge,
     with the revision of each input as you read it now. You must be able to read every
     input: a report, as its filer or an admin of the namespace; a gap, as an admin; any
@@ -560,7 +561,7 @@ class KnowledgeCorrectionsOpenOutput(BaseModel):
     )
 
 
-class KnowledgeCorrectionsGetInput(BaseModel):
+class KnowledgeCorrectionsGetInput(PerItemInput):
     """One correction, for its opener or an admin of the namespace; anyone else is answered
     as for an id that does not exist. An input you cannot read now is served with its kind
     alone."""
@@ -575,7 +576,7 @@ class KnowledgeCorrectionsGetOutput(BaseModel):
     correction: Correction | None = None
 
 
-class KnowledgeCorrectionsListInput(BaseModel):
+class KnowledgeCorrectionsListInput(PerItemInput):
     """The namespace's corrections, newest change first: all of them for an admin of the
     namespace, your own for anyone else. Each filter narrows the list, and a page holds
     `limit` rows while more match, or fewer, with a `next_cursor`, when the read stopped at
@@ -644,7 +645,7 @@ class KnowledgeCorrectionsListOutput(BaseModel):
     )
 
 
-class KnowledgeCorrectionsCancelInput(BaseModel):
+class KnowledgeCorrectionsCancelInput(PerItemInput):
     """End an open correction, or reject the change plan of a closed one, with a reason.
     Its opener or an admin of the namespace may; anyone else is answered as for an id
     that does not exist. A plan is rejected while it awaits review or is applied in part.
@@ -680,7 +681,7 @@ class CorrectionExternalSource(BaseModel):
     state: CorrectionExternalStateWire
 
 
-class KnowledgeCorrectionsCheckpointInput(BaseModel):
+class KnowledgeCorrectionsCheckpointInput(PerItemInput):
     """Record one stage of an open correction you opened: what it inspected, what it read
     outside Loom, how it ended and what it cost. Each inspected reference is read under
     your token and kept with its revision; one you cannot read is kept as a gap. Sending
@@ -728,7 +729,7 @@ class KnowledgeCorrectionsCheckpointOutput(BaseModel):
     correction: Correction
 
 
-class KnowledgeCorrectionsCloseInput(BaseModel):
+class KnowledgeCorrectionsCloseInput(PerItemInput):
     """End an open correction you opened with a result. `awaiting_review` takes `plan`,
     the changes you propose: each is checked under your token (its target at the named
     version, its quotes in the cited revisions, its supports, a dry run of the write)
@@ -759,7 +760,7 @@ class KnowledgeCorrectionsCloseOutput(BaseModel):
     correction: Correction
 
 
-class KnowledgeCorrectionsApplyInput(BaseModel):
+class KnowledgeCorrectionsApplyInput(PerItemInput):
     """Accept a change plan by its hash: each item is published as your own write, under
     the target row's identity, with the correction as its trace: a memory row through
     `memory.set`, a definition then through its promotion to the namespace's shared

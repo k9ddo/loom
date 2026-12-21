@@ -1202,6 +1202,7 @@ jobs:
           pytest tests/integration -q --durations=20
           --ignore=tests/integration/test_mirror_checked_search_http.py
           --ignore=tests/integration/test_mirror_checked_list_http.py
+          --ignore=tests/integration/test_per_item_reads.py
           --ignore=tests/integration/test_usage_meter_requests.py
           --ignore=tests/integration/test_cross_principal_leakage.py
           --ignore=tests/integration/test_read_scope_isolation.py
@@ -1347,6 +1348,7 @@ jobs:
           tests/integration/test_projection_failures_restricted.py
           tests/integration/test_mirror_checked_search_http.py
           tests/integration/test_mirror_checked_list_http.py
+          tests/integration/test_per_item_reads.py
           tests/integration/test_assigned_mirror_source.py::test_the_probe_is_invisible_to_every_other_principal
           tests/integration/test_assigned_mirror_source.py::test_a_list_older_than_the_bound_is_withheld_and_counted
           tests/integration/test_assigned_mirror_source.py::test_a_groups_only_list_admits_nobody

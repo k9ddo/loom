@@ -30,11 +30,12 @@ from server.memory.domain.decision_schema import Stage
 from server.memory.domain.provenance import DeclaredSourceClass
 from server.memory.domain.review_state import MAX_NOTE_CHARS, MAX_REASON_CHARS, CallerReview
 from server.memory.domain.use_guidance import UseGuidance
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
 
 
-class DecisionRecordInput(BaseModel):
+class DecisionRecordInput(PerItemInput):
     org: str
     namespace: str
     agent: str
@@ -218,7 +219,7 @@ class DecisionRow(DecisionTrustOut):
     record_id: str = ""
 
 
-class DecisionPrecedentsInput(ReplyChars):
+class DecisionPrecedentsInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     agent: str = "*"
@@ -242,7 +243,7 @@ class DecisionPrecedentsOutput(BaseModel):
     embedding_model: str = ""
 
 
-class DecisionOutcomeInput(BaseModel):
+class DecisionOutcomeInput(PerItemInput):
     org: str
     namespace: str
     # The active decision to update; answers 404 when there is none, or when the record's
@@ -347,7 +348,7 @@ class DecisionReviewOutput(BaseModel):
     as_admin: bool = False
 
 
-class DecisionReviewQueueInput(ReplyChars):
+class DecisionReviewQueueInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     # meeting or chat; unset lists both (with marked_wrong, every origin).

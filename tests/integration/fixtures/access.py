@@ -52,6 +52,16 @@ class Principal:
 READER = Principal("ana")
 
 
+def release_build(client: str) -> str:
+    """The `X-Loom-SDK` value of `client`'s build in the release that serves the per-item
+    read defaults: its entry in `client_build.PER_ITEM_RELEASE`. The Python and TypeScript
+    SDKs carry the server's version, which only the release pull request sets, so a build
+    of this tree still names the release already out and is served as an earlier one."""
+    from server.core.client_build import PER_ITEM_RELEASE
+
+    return f"{client}/{PER_ITEM_RELEASE[client]}"
+
+
 def access(*emails: str, checked_at: datetime | None = None, **lists: Any) -> dict[str, Any]:
     """An access list naming `emails` (and any other entries in `lists`), read now or at
     `checked_at`."""

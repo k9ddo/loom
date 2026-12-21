@@ -1845,6 +1845,7 @@ class MemoryClient:
         known_as_of: datetime | None = None,
         stated_dates_only: bool = False,
         cursor: str | None = None,
+        include_per_item: bool | Literal["own"] | None = None,
     ) -> MemoryListOutput:
         """List memory entries under this identity tuple.
 
@@ -1869,6 +1870,10 @@ class MemoryClient:
         carries no `coverage`.
         `include_duplicates=True` also lists `status='duplicate'` rows, which
         are skipped by default (their canonical is listed).
+
+        `include_per_item` asks for rows derived from documents read through
+        their own access lists: unset or "own" lists the ones you wrote, False
+        none, True all your access admits. Sent only when set.
 
         `tags` keeps only rows carrying any one of them, in any case (search
         matches exactly); `tags_every=True` needs every one. `fields`
@@ -1904,6 +1909,8 @@ class MemoryClient:
             payload["tags_every"] = True
         if fields:
             payload["fields"] = list(fields)
+        if include_per_item is not None:
+            payload["include_per_item"] = include_per_item
         return cast(
             "MemoryListOutput", await self._agent.transport.post("/v1/memory.list", payload)
         )
@@ -2659,6 +2666,7 @@ class MemoryClient:
         known_as_of: datetime | None = None,
         as_of: datetime | None = None,
         stated_dates_only: bool = False,
+        include_per_item: bool | Literal["own"] | None = None,
     ) -> MemoryBulkGetOutput:
         """Fetch many memory entries in one round-trip.
 
@@ -2671,12 +2679,17 @@ class MemoryClient:
 
         `known_as_of`, `as_of` and `stated_dates_only` read each key's version
         history, as on `get`: `results` then holds an entry for every key asked,
-        each with its `verdict`, and the answer carries one `coverage`."""
+        each with its `verdict`, and the answer carries one `coverage`.
+
+        `include_per_item` asks for rows derived from documents read through
+        their own access lists, as on `list`. Sent only when set."""
         payload: dict[str, Any] = self._identity(user_id, session_id)
         payload["memory_keys"] = list(memory_keys)
         _time_fields(payload, known_as_of, as_of, None, stated_dates_only)
         if fields:
             payload["fields"] = list(fields)
+        if include_per_item is not None:
+            payload["include_per_item"] = include_per_item
         return cast(
             "MemoryBulkGetOutput", await self._agent.transport.post("/v1/memory.bulk_get", payload)
         )

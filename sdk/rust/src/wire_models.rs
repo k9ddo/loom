@@ -4369,6 +4369,20 @@ pub struct Coverage {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub struct Applied {
+    pub field: String,
+    pub requested: Value,
+    pub served: Value,
+    #[serde(default = "default_applied_setting")]
+    pub setting: Option<String>,
+    #[serde(default = "default_applied_reason")]
+    pub reason: Option<String>,
+    #[serde(default = "default_applied_left_out")]
+    pub left_out: Option<Integer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ContextPackOutput {
     pub rendered: String,
     pub sections: std::collections::HashMap<String, String>,
@@ -4410,6 +4424,37 @@ pub struct ContextPackOutput {
     pub out_of_date: Option<OutOfDateSlot>,
     #[serde(default = "default_context_pack_output_coverage")]
     pub coverage: Option<Coverage>,
+    #[serde(default = "default_context_pack_output_applied")]
+    pub applied: Vec<Applied>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ContextPackInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ContextPackInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ContextPackInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ContextPackInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<ContextPackInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ContextPackInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4479,6 +4524,12 @@ pub enum ContextPackInputOnlySectionsItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ContextPackInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ContextPackInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -4674,6 +4725,7 @@ impl Default for ContextPackInput {
 impl ContextPackInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -4706,6 +4758,14 @@ impl ContextPackInput {
             scoped_ended_since: None,
             attention_slot: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ContextPackInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -5113,6 +5173,35 @@ pub struct KnowledgeAddOutput {
     pub decision_warnings: Vec<DecisionWarningOut>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeAddInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeAddInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeAddInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeAddInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<KnowledgeAddInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeAddInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DerivedFromIn {
@@ -5146,6 +5235,12 @@ impl DerivedFromIn {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeAddInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeAddInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -5272,6 +5367,7 @@ pub struct KnowledgeAddInput {
 impl KnowledgeAddInput {
     pub fn new(source_uri: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             source_uri: source_uri.into(),
@@ -5295,6 +5391,14 @@ impl KnowledgeAddInput {
             change_note: None,
             expected_draft_sha256: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: KnowledgeAddInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -6499,6 +6603,35 @@ pub struct KnowledgeGetOutput {
     pub hold_ids: Option<Vec<String>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<KnowledgeGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LineRange {
@@ -6552,6 +6685,12 @@ pub enum KnowledgeGetInputDraft {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -6653,6 +6792,7 @@ pub struct KnowledgeGetInput {
 impl KnowledgeGetInput {
     pub fn new(source_uri: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             reply_offset: None,
             reply_item_offset: None,
@@ -6671,6 +6811,14 @@ impl KnowledgeGetInput {
             draft: None,
             draft_id: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: KnowledgeGetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -7234,18 +7382,6 @@ pub struct GlossaryResult {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
-pub struct Applied {
-    pub field: String,
-    pub requested: Value,
-    pub served: Value,
-    #[serde(default = "default_applied_setting")]
-    pub setting: Option<String>,
-    #[serde(default = "default_applied_reason")]
-    pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
 pub struct KnowledgeSearchOutput {
     pub results: Vec<KnowledgeSearchHit>,
     #[serde(default = "default_knowledge_search_output_reranked_by")]
@@ -7277,6 +7413,36 @@ pub struct KnowledgeSearchOutput {
     pub applied: Vec<Applied>,
     #[serde(default = "default_knowledge_search_output_abstain_code")]
     pub abstain_code: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSearchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSearchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSearchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSearchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSearchInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSearchInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -7364,6 +7530,12 @@ pub enum KnowledgeSearchInputLifecycle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSearchInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSearchInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -7598,6 +7770,7 @@ pub struct KnowledgeSearchInput {
 impl KnowledgeSearchInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -7638,6 +7811,17 @@ impl KnowledgeSearchInput {
             lifecycle: None,
             include_hidden: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSearchInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -8894,6 +9078,34 @@ pub struct MemoryGetOutput {
     pub shared: Option<Option<bool>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryGetInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum MemoryGetInputVersion {
@@ -8918,6 +9130,12 @@ impl<'de> Deserialize<'de> for MemoryGetInputVersion {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -9025,6 +9243,7 @@ pub struct MemoryGetInput {
 impl MemoryGetInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -9044,6 +9263,14 @@ impl MemoryGetInput {
             include_reviews: None,
             include_shared: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryGetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -9543,6 +9770,35 @@ pub struct MemorySearchOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemorySearchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemorySearchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemorySearchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemorySearchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemorySearchInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemorySearchInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemorySearchInputRender {
     #[serde(rename = "")]
     Empty,
@@ -9702,6 +9958,12 @@ pub enum MemorySearchInputCoverage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemorySearchInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemorySearchInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -10218,6 +10480,7 @@ pub struct MemorySearchInput {
 impl MemorySearchInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -10305,6 +10568,14 @@ impl MemorySearchInput {
             until: None,
             coverage: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemorySearchInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -10856,6 +11127,34 @@ pub struct MemorySetOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemorySetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemorySetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemorySetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemorySetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemorySetInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemorySetInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemorySetInputOnExpire {
     #[serde(rename = "")]
     Empty,
@@ -10976,6 +11275,12 @@ impl Citation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemorySetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemorySetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -11156,6 +11461,7 @@ pub struct MemorySetInput {
 impl MemorySetInput {
     pub fn new(memory_key: impl Into<String>, value: impl Into<Value>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -11188,6 +11494,14 @@ impl MemorySetInput {
             proposed: None,
             citations: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemorySetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -11954,6 +12268,35 @@ pub struct AssistantAskOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum AssistantAskInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum AssistantAskInputIncludePerItem {
+    Variant0(bool),
+    Variant1(AssistantAskInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for AssistantAskInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<AssistantAskInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for AssistantAskInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AssistantMessageRole {
     #[serde(rename = "user")]
     User,
@@ -11982,6 +12325,12 @@ pub struct AssistantAskInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<AssistantAskInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -12002,11 +12351,20 @@ pub struct AssistantAskInput {
 impl AssistantAskInput {
     pub fn new(question: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             question: question.into(),
             history: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: AssistantAskInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -12462,6 +12820,36 @@ pub struct BlacklistListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum BlacklistListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum BlacklistListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(BlacklistListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for BlacklistListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<BlacklistListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for BlacklistListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum BlacklistListInputScope {
     #[serde(rename = "namespace")]
     Namespace,
@@ -12474,6 +12862,12 @@ pub enum BlacklistListInputScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BlacklistListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<BlacklistListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -12513,12 +12907,21 @@ impl Default for BlacklistListInput {
 impl BlacklistListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             scope: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: BlacklistListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -13063,9 +13466,44 @@ pub struct CodeAgentUseOutput {
     pub method: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeAgentUseInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeAgentUseInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeAgentUseInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeAgentUseInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeAgentUseInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeAgentUseInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeAgentUseInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeAgentUseInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -13117,6 +13555,7 @@ impl Default for CodeAgentUseInput {
 impl CodeAgentUseInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -13125,6 +13564,14 @@ impl CodeAgentUseInput {
             since_days: None,
             client: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeAgentUseInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -13231,9 +13678,43 @@ pub struct CodeAskOutput {
     pub as_of: std::collections::HashMap<String, Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeAskInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeAskInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeAskInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeAskInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeAskInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeAskInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeAskInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeAskInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -13299,6 +13780,7 @@ pub struct CodeAskInput {
 impl CodeAskInput {
     pub fn new(question: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -13311,6 +13793,14 @@ impl CodeAskInput {
             no_cache: None,
             token_budget: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeAskInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -13406,9 +13896,45 @@ pub struct CodeBackportGapOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeBackportGapInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeBackportGapInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeBackportGapInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeBackportGapInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeBackportGapInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeBackportGapInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeBackportGapInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeBackportGapInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -13490,6 +14016,7 @@ impl Default for CodeBackportGapInput {
 impl CodeBackportGapInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -13503,6 +14030,17 @@ impl CodeBackportGapInput {
             exact: None,
             history: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeBackportGapInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -13597,9 +14135,45 @@ pub struct CodeBackportGapsOutput {
     pub ms: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeBackportGapsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeBackportGapsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeBackportGapsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeBackportGapsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeBackportGapsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeBackportGapsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeBackportGapsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeBackportGapsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -13669,6 +14243,7 @@ impl Default for CodeBackportGapsInput {
 impl CodeBackportGapsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -13680,6 +14255,17 @@ impl CodeBackportGapsInput {
             days: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeBackportGapsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -13809,9 +14395,45 @@ pub struct CodeBisectCandidatesOutput {
     pub after: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeBisectCandidatesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeBisectCandidatesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeBisectCandidatesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeBisectCandidatesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeBisectCandidatesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeBisectCandidatesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeBisectCandidatesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeBisectCandidatesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -13965,6 +14587,7 @@ impl Default for CodeBisectCandidatesInput {
 impl CodeBisectCandidatesInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -13990,6 +14613,17 @@ impl CodeBisectCandidatesInput {
             limit: None,
             marks: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeBisectCandidatesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -14160,6 +14794,36 @@ pub struct CodeBlameRangeOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeBlameRangeInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeBlameRangeInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeBlameRangeInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeBlameRangeInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeBlameRangeInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeBlameRangeInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeBlameRangeInputStage {
     #[serde(rename = "introduced")]
     Introduced,
@@ -14170,6 +14834,12 @@ pub enum CodeBlameRangeInputStage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeBlameRangeInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeBlameRangeInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -14265,6 +14935,7 @@ impl CodeBlameRangeInput {
         end_line: impl Into<Integer>,
     ) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -14283,6 +14954,14 @@ impl CodeBlameRangeInput {
             stage: None,
             mentions: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeBlameRangeInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -14458,9 +15137,45 @@ pub struct CodeBranchDiffOutput {
     pub against_as_of: std::collections::HashMap<String, Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeBranchDiffInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeBranchDiffInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeBranchDiffInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeBranchDiffInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeBranchDiffInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeBranchDiffInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeBranchDiffInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeBranchDiffInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -14520,6 +15235,7 @@ pub struct CodeBranchDiffInput {
 impl CodeBranchDiffInput {
     pub fn new(against: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -14531,6 +15247,14 @@ impl CodeBranchDiffInput {
             overlaps: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeBranchDiffInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -14843,9 +15567,44 @@ pub struct CodeCallersOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeCalleesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeCalleesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeCalleesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeCalleesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeCalleesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeCalleesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeCalleesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeCalleesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -14987,6 +15746,7 @@ impl Default for CodeCalleesInput {
 impl CodeCalleesInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -15010,6 +15770,14 @@ impl CodeCalleesInput {
             edge_kinds: None,
             repo_group: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeCalleesInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -15123,9 +15891,44 @@ impl CodeCalleesInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeCallersInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeCallersInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeCallersInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeCallersInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeCallersInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeCallersInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeCallersInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeCallersInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -15267,6 +16070,7 @@ impl Default for CodeCallersInput {
 impl CodeCallersInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -15290,6 +16094,14 @@ impl CodeCallersInput {
             edge_kinds: None,
             repo_group: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeCallersInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -15728,9 +16540,44 @@ pub struct CodeCatchUpOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeCatchUpInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeCatchUpInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeCatchUpInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeCatchUpInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeCatchUpInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeCatchUpInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeCatchUpInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeCatchUpInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -15824,6 +16671,7 @@ impl Default for CodeCatchUpInput {
 impl CodeCatchUpInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -15839,6 +16687,14 @@ impl CodeCatchUpInput {
             remember: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeCatchUpInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -15940,9 +16796,45 @@ pub struct CodeChangedPathsOutput {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeChangedPathsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeChangedPathsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeChangedPathsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeChangedPathsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeChangedPathsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeChangedPathsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeChangedPathsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeChangedPathsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -15990,6 +16882,7 @@ pub struct CodeChangedPathsInput {
 impl CodeChangedPathsInput {
     pub fn new(base_commit: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -15999,6 +16892,17 @@ impl CodeChangedPathsInput {
             base_commit: base_commit.into(),
             as_of: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeChangedPathsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -16074,6 +16978,36 @@ pub struct CodeContextPackOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeContextPackInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeContextPackInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeContextPackInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeContextPackInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeContextPackInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeContextPackInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeContextPackInputSectionsItem {
     #[serde(rename = "symbols")]
     Symbols,
@@ -16094,6 +17028,12 @@ pub enum CodeContextPackInputSectionsItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeContextPackInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeContextPackInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -16175,6 +17115,7 @@ impl Default for CodeContextPackInput {
 impl CodeContextPackInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -16188,6 +17129,17 @@ impl CodeContextPackInput {
             token_budget: None,
             sections: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeContextPackInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -16279,9 +17231,45 @@ pub struct CodeContextPacksOutput {
     pub total: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeContextPacksInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeContextPacksInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeContextPacksInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeContextPacksInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeContextPacksInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeContextPacksInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeContextPacksInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeContextPacksInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -16345,6 +17333,7 @@ impl Default for CodeContextPacksInput {
 impl CodeContextPacksInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -16355,6 +17344,17 @@ impl CodeContextPacksInput {
             offset: None,
             pr_number: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeContextPacksInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -16446,9 +17446,45 @@ pub struct CodeConventionsOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeConventionsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeConventionsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeConventionsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeConventionsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeConventionsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeConventionsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeConventionsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeConventionsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -16524,6 +17560,7 @@ impl Default for CodeConventionsInput {
 impl CodeConventionsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -16536,6 +17573,17 @@ impl CodeConventionsInput {
             diff: None,
             rules: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeConventionsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -16941,9 +17989,45 @@ pub struct CodeCoverageWatchOutput {
     pub commit_coverage: Option<CodeCommitCoverage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeCoverageWatchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeCoverageWatchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeCoverageWatchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeCoverageWatchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeCoverageWatchInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeCoverageWatchInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeCoverageWatchInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeCoverageWatchInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -16980,6 +18064,7 @@ pub struct CodeCoverageWatchInput {
 impl CodeCoverageWatchInput {
     pub fn new(commit: impl Into<String>, inbox: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -16988,6 +18073,17 @@ impl CodeCoverageWatchInput {
             commit: commit.into(),
             inbox: inbox.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeCoverageWatchInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -17049,9 +18145,45 @@ pub struct CodeCoverageClaimOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeCoverageClaimInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeCoverageClaimInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeCoverageClaimInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeCoverageClaimInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeCoverageClaimInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeCoverageClaimInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeCoverageClaimInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeCoverageClaimInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -17121,6 +18253,7 @@ impl Default for CodeCoverageClaimInput {
 impl CodeCoverageClaimInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -17132,6 +18265,17 @@ impl CodeCoverageClaimInput {
             setting: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeCoverageClaimInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -17230,6 +18374,35 @@ pub struct CodeDiagramOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeDiagramInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeDiagramInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeDiagramInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeDiagramInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeDiagramInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeDiagramInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeDiagramInputKind {
     #[serde(rename = "module")]
     Module,
@@ -17255,6 +18428,12 @@ pub enum CodeDiagramInputDirection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeDiagramInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeDiagramInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -17356,6 +18535,7 @@ pub struct CodeDiagramInput {
 impl CodeDiagramInput {
     pub fn new(kind: CodeDiagramInputKind) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -17374,6 +18554,14 @@ impl CodeDiagramInput {
             max_nodes: None,
             max_edges: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeDiagramInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -17564,9 +18752,44 @@ pub struct CodeDraftDocOutput {
     pub cost_usd: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeDraftDocInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeDraftDocInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeDraftDocInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeDraftDocInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeDraftDocInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeDraftDocInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeDraftDocInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeDraftDocInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -17630,6 +18853,7 @@ impl Default for CodeDraftDocInput {
 impl CodeDraftDocInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             repo: None,
@@ -17640,6 +18864,14 @@ impl CodeDraftDocInput {
             again: None,
             replace_edits: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeDraftDocInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -17737,9 +18969,45 @@ pub struct CodeDraftTargetsOutput {
     pub degraded: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeDraftTargetsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeDraftTargetsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeDraftTargetsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeDraftTargetsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeDraftTargetsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeDraftTargetsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeDraftTargetsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeDraftTargetsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -17758,11 +19026,23 @@ pub struct CodeDraftTargetsInput {
 impl CodeDraftTargetsInput {
     pub fn new(repo: impl Into<String>, path: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             repo: repo.into(),
             path: path.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeDraftTargetsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -17990,9 +19270,45 @@ pub struct CodeSymbolOutput {
     pub read_sources: Option<Vec<CodeEditReadSource>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeEditContextInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeEditContextInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeEditContextInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeEditContextInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeEditContextInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeEditContextInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeEditContextInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeEditContextInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -18092,6 +19408,7 @@ impl Default for CodeEditContextInput {
 impl CodeEditContextInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -18108,6 +19425,17 @@ impl CodeEditContextInput {
             diff: None,
             token_budget: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeEditContextInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -18215,9 +19543,45 @@ pub struct CodeEnclosingOutput {
     pub neighbour_tokens: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeEnclosingInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeEnclosingInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeEnclosingInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeEnclosingInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeEnclosingInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeEnclosingInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeEnclosingInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeEnclosingInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -18295,6 +19659,7 @@ pub struct CodeEnclosingInput {
 impl CodeEnclosingInput {
     pub fn new(locations: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -18309,6 +19674,14 @@ impl CodeEnclosingInput {
             neighbours: None,
             neighbour_k: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeEnclosingInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -18386,9 +19759,44 @@ pub struct CodeExamplesOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeExamplesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeExamplesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeExamplesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeExamplesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeExamplesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeExamplesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeExamplesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeExamplesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -18452,6 +19860,7 @@ impl Default for CodeExamplesInput {
 impl CodeExamplesInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -18462,6 +19871,14 @@ impl CodeExamplesInput {
             symbol_id: None,
             top_k: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeExamplesInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -18531,9 +19948,43 @@ pub struct CodeFilesOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeFilesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeFilesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeFilesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeFilesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeFilesInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeFilesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeFilesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeFilesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -18603,6 +20054,7 @@ impl Default for CodeFilesInput {
 impl CodeFilesInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -18614,6 +20066,14 @@ impl CodeFilesInput {
             path_prefix: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeFilesInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -18719,9 +20179,45 @@ pub struct CodeFirstBuildOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeFirstBuildInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeFirstBuildInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeFirstBuildInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeFirstBuildInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeFirstBuildInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeFirstBuildInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeFirstBuildInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeFirstBuildInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -18779,6 +20275,7 @@ impl Default for CodeFirstBuildInput {
 impl CodeFirstBuildInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -18788,6 +20285,14 @@ impl CodeFirstBuildInput {
             sha: None,
             pr_number: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeFirstBuildInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -18945,6 +20450,34 @@ pub struct CodeGrepOutput {
     pub fallback: CodeGrepOutputFallback,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeGrepInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeGrepInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeGrepInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeGrepInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeGrepInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeGrepInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum CodeGrepInputPattern {
@@ -18982,6 +20515,12 @@ pub enum CodeGrepInputMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeGrepInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeGrepInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -19179,6 +20718,7 @@ pub struct CodeGrepInput {
 impl CodeGrepInput {
     pub fn new(pattern: CodeGrepInputPattern) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -19213,6 +20753,14 @@ impl CodeGrepInput {
             lead: None,
             at_commit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeGrepInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -19387,9 +20935,44 @@ pub struct CodeHistoryOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeHistoryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeHistoryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeHistoryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeHistoryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeHistoryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeHistoryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeHistoryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeHistoryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -19477,6 +21060,7 @@ impl Default for CodeHistoryInput {
 impl CodeHistoryInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -19491,6 +21075,14 @@ impl CodeHistoryInput {
             offset: None,
             reviews_per_pr: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeHistoryInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -19724,9 +21316,43 @@ pub struct CodeImpactOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeImpactInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeImpactInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeImpactInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeImpactInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeImpactInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeImpactInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeImpactInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeImpactInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -19886,6 +21512,7 @@ impl Default for CodeImpactInput {
 impl CodeImpactInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -19912,6 +21539,14 @@ impl CodeImpactInput {
             touched_ids: None,
             repo_group: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeImpactInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -20053,9 +21688,45 @@ pub struct CodeIndexErrorsOutput {
     pub total: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeIndexErrorsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeIndexErrorsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeIndexErrorsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeIndexErrorsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeIndexErrorsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeIndexErrorsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeIndexErrorsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeIndexErrorsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -20107,6 +21778,7 @@ impl Default for CodeIndexErrorsInput {
 impl CodeIndexErrorsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -20115,6 +21787,17 @@ impl CodeIndexErrorsInput {
             consumer: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeIndexErrorsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -20315,9 +21998,45 @@ pub struct CodeIndexStatusOutput {
     pub groups: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeIndexStatusInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeIndexStatusInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeIndexStatusInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeIndexStatusInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeIndexStatusInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeIndexStatusInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeIndexStatusInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeIndexStatusInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -20381,6 +22100,7 @@ impl Default for CodeIndexStatusInput {
 impl CodeIndexStatusInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -20391,6 +22111,17 @@ impl CodeIndexStatusInput {
             paths: None,
             brief: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeIndexStatusInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -20456,9 +22187,43 @@ pub struct CodeMapOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeMapInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeMapInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeMapInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeMapInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeMapInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeMapInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeMapInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeMapInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -20516,6 +22281,7 @@ impl Default for CodeMapInput {
 impl CodeMapInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -20525,6 +22291,14 @@ impl CodeMapInput {
             token_budget: None,
             module_prefix: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeMapInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -20767,9 +22541,44 @@ pub struct CodeOutlineOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeOutlineInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeOutlineInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeOutlineInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeOutlineInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeOutlineInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeOutlineInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeOutlineInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeOutlineInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -20835,6 +22644,7 @@ pub struct CodeOutlineInput {
 impl CodeOutlineInput {
     pub fn new(path: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -20847,6 +22657,14 @@ impl CodeOutlineInput {
             kinds: None,
             token_budget: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeOutlineInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -20946,9 +22764,45 @@ pub struct CodePathGuardsOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodePathGuardsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodePathGuardsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodePathGuardsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodePathGuardsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodePathGuardsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodePathGuardsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodePathGuardsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodePathGuardsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -21003,6 +22857,7 @@ pub struct CodePathGuardsInput {
 impl CodePathGuardsInput {
     pub fn new(from_symbol: impl Into<String>, to_symbol: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -21014,6 +22869,14 @@ impl CodePathGuardsInput {
             mentions: None,
             depth: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodePathGuardsInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -21081,9 +22944,44 @@ pub struct CodePrCheckOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodePrCheckInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodePrCheckInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodePrCheckInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodePrCheckInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodePrCheckInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodePrCheckInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodePrCheckInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodePrCheckInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -21171,6 +23069,7 @@ impl Default for CodePrCheckInput {
 impl CodePrCheckInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -21185,6 +23084,14 @@ impl CodePrCheckInput {
             pr_number: None,
             top_k: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodePrCheckInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -21380,6 +23287,34 @@ pub struct CodeReadOutput {
     pub counts: Option<CountBlock>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeReadInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeReadInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeReadInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeReadInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeReadInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeReadInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeReadRangeInput {
@@ -21459,6 +23394,12 @@ impl<'de> Deserialize<'de> for CodeReadInputRanges {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeReadInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeReadInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -21558,6 +23499,7 @@ impl Default for CodeReadInput {
 impl CodeReadInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -21574,6 +23516,14 @@ impl CodeReadInput {
             token_budget: None,
             count_only: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeReadInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -21693,9 +23643,45 @@ pub struct CodeRecentCommitsOutput {
     pub rows: Vec<CodeRecentCommitRow>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeRecentCommitsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeRecentCommitsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeRecentCommitsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeRecentCommitsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeRecentCommitsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeRecentCommitsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeRecentCommitsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeRecentCommitsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -21747,6 +23733,7 @@ impl Default for CodeRecentCommitsInput {
 impl CodeRecentCommitsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -21755,6 +23742,17 @@ impl CodeRecentCommitsInput {
             consumer: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeRecentCommitsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -22130,6 +24128,36 @@ pub struct CodeRenamePlanOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeRenamePlanInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeRenamePlanInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeRenamePlanInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeRenamePlanInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeRenamePlanInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeRenamePlanInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeRenamePlanInputFormat {
     #[serde(rename = "json")]
     Json,
@@ -22140,6 +24168,12 @@ pub enum CodeRenamePlanInputFormat {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeRenamePlanInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeRenamePlanInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -22217,6 +24251,7 @@ pub struct CodeRenamePlanInput {
 impl CodeRenamePlanInput {
     pub fn new(new_name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -22231,6 +24266,14 @@ impl CodeRenamePlanInput {
             offset: None,
             format: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeRenamePlanInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -23067,6 +25110,36 @@ pub struct CodeRepoSetDocumentsOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeRepoSetDocumentsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeRepoSetDocumentsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeRepoSetDocumentsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeRepoSetDocumentsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeRepoSetDocumentsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeRepoSetDocumentsInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeRepoSetDocumentsInputBodyMarks {
     #[serde(rename = "demote")]
     Demote,
@@ -23077,6 +25150,12 @@ pub enum CodeRepoSetDocumentsInputBodyMarks {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeRepoSetDocumentsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeRepoSetDocumentsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -23172,6 +25251,7 @@ pub struct CodeRepoSetDocumentsInput {
 impl CodeRepoSetDocumentsInput {
     pub fn new(enabled: bool) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             enabled,
@@ -23189,6 +25269,17 @@ impl CodeRepoSetDocumentsInput {
             tags: None,
             item_descriptions: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeRepoSetDocumentsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -23558,9 +25649,45 @@ pub struct CodeRepoGroupListOutput {
     pub groups: Vec<RepoGroup>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeRepoGroupListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeRepoGroupListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeRepoGroupListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeRepoGroupListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeRepoGroupListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeRepoGroupListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeRepoGroupListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeRepoGroupListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -23588,10 +25715,22 @@ impl Default for CodeRepoGroupListInput {
 impl CodeRepoGroupListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             member: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeRepoGroupListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -23629,9 +25768,45 @@ pub struct CodeRepoGroupSetOutput {
     pub removed: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeRepoGroupSetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeRepoGroupSetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeRepoGroupSetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeRepoGroupSetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeRepoGroupSetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeRepoGroupSetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeRepoGroupSetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeRepoGroupSetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -23659,12 +25834,24 @@ impl CodeRepoGroupSetInput {
         members: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             repo_group: repo_group.into(),
             members: members.into_iter().map(Into::into).collect(),
             description: None,
             if_version: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeRepoGroupSetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -24041,9 +26228,43 @@ pub struct CodeReposOutput {
     pub self_service: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeReposInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeReposInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeReposInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeReposInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeReposInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeReposInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeReposInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeReposInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -24107,6 +26328,7 @@ impl Default for CodeReposInput {
 impl CodeReposInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -24117,6 +26339,14 @@ impl CodeReposInput {
             repos: None,
             fields: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeReposInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -24276,6 +26506,36 @@ pub struct CodeReviewBriefOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeReviewBriefInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeReviewBriefInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeReviewBriefInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeReviewBriefInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeReviewBriefInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeReviewBriefInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeReviewBriefInputSectionsItem {
     #[serde(rename = "paths")]
     Paths,
@@ -24322,6 +26582,12 @@ pub enum CodeReviewBriefInputOrder {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeReviewBriefInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeReviewBriefInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -24445,6 +26711,7 @@ impl Default for CodeReviewBriefInput {
 impl CodeReviewBriefInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             pr_files: None,
             pr_diff: None,
@@ -24465,6 +26732,17 @@ impl CodeReviewBriefInput {
             history_at_merge: None,
             order: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeReviewBriefInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -24943,6 +27221,34 @@ pub struct CodeSearchOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeSearchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeSearchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeSearchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeSearchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeSearchInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeSearchInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeSearchInputBodies {
     #[serde(rename = "auto")]
     Auto,
@@ -24997,6 +27303,12 @@ pub enum CodeSearchInputLlmLegs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeSearchInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeSearchInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -25230,6 +27542,7 @@ pub struct CodeSearchInput {
 impl CodeSearchInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             include_lessons: None,
             lesson_namespaces: None,
@@ -25270,6 +27583,14 @@ impl CodeSearchInput {
             namespaces: None,
             repo_group: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeSearchInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -25580,9 +27901,45 @@ pub struct CodeSessionTimelineOutput {
     pub empty_reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeSessionTimelineInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeSessionTimelineInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeSessionTimelineInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeSessionTimelineInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeSessionTimelineInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeSessionTimelineInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeSessionTimelineInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeSessionTimelineInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -25646,6 +28003,7 @@ impl Default for CodeSessionTimelineInput {
 impl CodeSessionTimelineInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             session_id: None,
@@ -25656,6 +28014,17 @@ impl CodeSessionTimelineInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeSessionTimelineInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -25730,9 +28099,45 @@ pub struct CodeSettingFactsOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeSettingFactsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeSettingFactsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeSettingFactsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeSettingFactsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeSettingFactsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeSettingFactsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeSettingFactsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeSettingFactsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -25780,6 +28185,7 @@ pub struct CodeSettingFactsInput {
 impl CodeSettingFactsInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -25789,6 +28195,17 @@ impl CodeSettingFactsInput {
             name: name.into(),
             history_limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeSettingFactsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -25833,6 +28250,34 @@ impl CodeSettingFactsInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeSymbolInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeSymbolInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeSymbolInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeSymbolInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeSymbolInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeSymbolInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeSymbolInputSortBy {
     #[serde(rename = "score")]
     Score,
@@ -25843,6 +28288,12 @@ pub enum CodeSymbolInputSortBy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeSymbolInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeSymbolInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -26032,6 +28483,7 @@ impl Default for CodeSymbolInput {
 impl CodeSymbolInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -26063,6 +28515,14 @@ impl CodeSymbolInput {
             lead: None,
             at_commit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeSymbolInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -26243,9 +28703,45 @@ pub struct CodeSymbolHistoryOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeSymbolHistoryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeSymbolHistoryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeSymbolHistoryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeSymbolHistoryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeSymbolHistoryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeSymbolHistoryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeSymbolHistoryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeSymbolHistoryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -26315,6 +28811,7 @@ impl Default for CodeSymbolHistoryInput {
 impl CodeSymbolHistoryInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -26326,6 +28823,17 @@ impl CodeSymbolHistoryInput {
             limit: None,
             before: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeSymbolHistoryInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -26425,9 +28933,44 @@ pub struct CodeTestGateOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeTestGateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeTestGateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeTestGateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeTestGateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeTestGateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeTestGateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeTestGateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeTestGateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -26503,6 +29046,7 @@ impl Default for CodeTestGateInput {
 impl CodeTestGateInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -26515,6 +29059,14 @@ impl CodeTestGateInput {
             limit: None,
             at_commit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeTestGateInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -26594,9 +29146,44 @@ pub struct CodeTestHomeOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeTestHomeInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeTestHomeInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeTestHomeInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeTestHomeInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeTestHomeInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeTestHomeInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeTestHomeInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeTestHomeInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -26672,6 +29259,7 @@ impl Default for CodeTestHomeInput {
 impl CodeTestHomeInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -26684,6 +29272,14 @@ impl CodeTestHomeInput {
             symbols: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeTestHomeInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -26771,9 +29367,44 @@ pub struct CodeTestsForOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeTestsForInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeTestsForInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeTestsForInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeTestsForInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeTestsForInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeTestsForInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeTestsForInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeTestsForInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -26833,6 +29464,7 @@ pub struct CodeTestsForInput {
 impl CodeTestsForInput {
     pub fn new(facets: Vec<std::collections::HashMap<String, String>>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -26844,6 +29476,14 @@ impl CodeTestsForInput {
             closest: None,
             at_commit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeTestsForInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -26905,9 +29545,43 @@ pub struct CodeTraceOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeTraceInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeTraceInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeTraceInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeTraceInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeTraceInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeTraceInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeTraceInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeTraceInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -26961,6 +29635,7 @@ pub struct CodeTraceInput {
 impl CodeTraceInput {
     pub fn new(trace: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -26971,6 +29646,14 @@ impl CodeTraceInput {
             max_frames: None,
             token_budget: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeTraceInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -27047,6 +29730,34 @@ pub struct CodeVerifyOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CodeVerifyInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeVerifyInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeVerifyInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeVerifyInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeVerifyInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeVerifyInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CodeVerifyInputKind {
     #[serde(rename = "calls")]
     Calls,
@@ -27063,6 +29774,12 @@ pub enum CodeVerifyInputKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeVerifyInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeVerifyInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -27117,6 +29834,7 @@ pub struct CodeVerifyInput {
 impl CodeVerifyInput {
     pub fn new(kind: CodeVerifyInputKind, subject: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -27128,6 +29846,14 @@ impl CodeVerifyInput {
             object: None,
             depth: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeVerifyInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -27204,9 +29930,45 @@ pub struct CodeVerifyCitationsOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeVerifyCitationsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeVerifyCitationsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeVerifyCitationsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeVerifyCitationsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CodeVerifyCitationsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeVerifyCitationsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeVerifyCitationsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeVerifyCitationsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -27296,6 +30058,7 @@ pub struct CodeVerifyCitationsInput {
 impl CodeVerifyCitationsInput {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             pr_files: None,
             pr_diff: None,
@@ -27312,6 +30075,17 @@ impl CodeVerifyCitationsInput {
             base_namespace: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: CodeVerifyCitationsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -27440,9 +30214,43 @@ pub struct CodeWhyOutput {
     pub trace_run_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CodeWhyInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CodeWhyInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CodeWhyInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CodeWhyInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<CodeWhyInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CodeWhyInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CodeWhyInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CodeWhyInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -27508,6 +30316,7 @@ impl CodeWhyInput {
         end_line: impl Into<Integer>,
     ) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -27521,6 +30330,14 @@ impl CodeWhyInput {
             at_commit: None,
             limit_prs: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CodeWhyInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -28046,9 +30863,45 @@ pub struct CollectionListOutput {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum CollectionListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CollectionListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CollectionListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CollectionListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CollectionListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CollectionListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CollectionListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CollectionListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -28088,12 +30941,21 @@ impl Default for CollectionListInput {
 impl CollectionListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             limit: None,
             include_document_counts: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CollectionListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -28398,9 +31260,45 @@ pub struct ConflictsAllowlistListOutput {
     pub rows: Vec<AllowlistRow>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ConflictsAllowlistListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConflictsAllowlistListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConflictsAllowlistListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConflictsAllowlistListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ConflictsAllowlistListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConflictsAllowlistListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConflictsAllowlistListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConflictsAllowlistListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -28434,11 +31332,23 @@ impl Default for ConflictsAllowlistListInput {
 impl ConflictsAllowlistListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ConflictsAllowlistListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -28792,9 +31702,45 @@ pub struct ConflictsListOutput {
     pub keys: Option<Vec<String>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ConflictsListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConflictsListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConflictsListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConflictsListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ConflictsListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConflictsListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConflictsListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConflictsListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -28858,6 +31804,7 @@ impl Default for ConflictsListInput {
 impl ConflictsListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -28868,6 +31815,14 @@ impl ConflictsListInput {
             keys_only: None,
             fields: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ConflictsListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -28971,9 +31926,45 @@ pub struct ConflictsProposeRevisionOutput {
     pub note: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ConflictsProposeRevisionInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConflictsProposeRevisionInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConflictsProposeRevisionInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConflictsProposeRevisionInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ConflictsProposeRevisionInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConflictsProposeRevisionInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConflictsProposeRevisionInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConflictsProposeRevisionInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -29003,12 +31994,24 @@ pub struct ConflictsProposeRevisionInput {
 impl ConflictsProposeRevisionInput {
     pub fn new(memory_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             memory_id: memory_id.into(),
             peer_id: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ConflictsProposeRevisionInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -29484,9 +32487,44 @@ pub struct ContextFetchOutput {
     pub expires_at: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ContextFetchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ContextFetchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ContextFetchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ContextFetchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<ContextFetchInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ContextFetchInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ContextFetchInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ContextFetchInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -29558,6 +32596,7 @@ pub struct ContextFetchInput {
 impl ContextFetchInput {
     pub fn new(blob_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -29571,6 +32610,14 @@ impl ContextFetchInput {
             pattern: None,
             context_lines: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ContextFetchInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -29641,9 +32688,45 @@ pub struct ContextOffloadOutput {
     pub pointer: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ContextOffloadInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ContextOffloadInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ContextOffloadInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ContextOffloadInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ContextOffloadInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ContextOffloadInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ContextOffloadInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ContextOffloadInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -29709,6 +32792,7 @@ pub struct ContextOffloadInput {
 impl ContextOffloadInput {
     pub fn new(content: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -29721,6 +32805,14 @@ impl ContextOffloadInput {
             summary: None,
             ttl_seconds: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ContextOffloadInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -30357,6 +33449,36 @@ pub struct ConversationGetOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ConversationGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConversationGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConversationGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConversationGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ConversationGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConversationGetInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ConversationGetInputOrder {
     #[serde(rename = "asc")]
     Asc,
@@ -30367,6 +33489,12 @@ pub enum ConversationGetInputOrder {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConversationGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConversationGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -30449,6 +33577,7 @@ impl Default for ConversationGetInput {
 impl ConversationGetInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -30462,6 +33591,17 @@ impl ConversationGetInput {
             offset: None,
             order: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ConversationGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -30713,9 +33853,45 @@ pub struct ConversationListOutput {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ConversationListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConversationListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConversationListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConversationListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ConversationListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConversationListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConversationListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConversationListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -30763,6 +33939,7 @@ pub struct ConversationListInput {
 impl ConversationListInput {
     pub fn new(thread_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -30772,6 +33949,17 @@ impl ConversationListInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ConversationListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -30874,9 +34062,45 @@ pub struct ConversationListSavedMessagesOutput {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ConversationListSavedMessagesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConversationListSavedMessagesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConversationListSavedMessagesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConversationListSavedMessagesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<ConversationListSavedMessagesInputIncludePerItem1>(
+            value.clone(),
+        ) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConversationListSavedMessagesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConversationListSavedMessagesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConversationListSavedMessagesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -30930,6 +34154,7 @@ pub struct ConversationListSavedMessagesInput {
 impl ConversationListSavedMessagesInput {
     pub fn new(user_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -30940,6 +34165,17 @@ impl ConversationListSavedMessagesInput {
             cursor: None,
             fields: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ConversationListSavedMessagesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -31260,6 +34496,36 @@ pub struct ConversationSearchOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ConversationSearchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConversationSearchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConversationSearchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConversationSearchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ConversationSearchInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConversationSearchInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ConversationSearchInputSearchMode {
     #[serde(rename = "hybrid")]
     Hybrid,
@@ -31303,6 +34569,12 @@ pub enum ConversationSearchInputNamespaceScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConversationSearchInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConversationSearchInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -31426,6 +34698,7 @@ impl Default for ConversationSearchInput {
 impl ConversationSearchInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -31446,6 +34719,17 @@ impl ConversationSearchInput {
             namespace_scope: None,
             lexical_weight: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ConversationSearchInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -31583,6 +34867,37 @@ pub struct ConversationSearchSavedMessagesOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ConversationSearchSavedMessagesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConversationSearchSavedMessagesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConversationSearchSavedMessagesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConversationSearchSavedMessagesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<
+            ConversationSearchSavedMessagesInputIncludePerItem1,
+        >(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConversationSearchSavedMessagesInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ConversationSearchSavedMessagesInputRole {
     #[serde(rename = "user")]
     User,
@@ -31604,6 +34919,12 @@ pub enum ConversationSearchSavedMessagesInputSearchMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConversationSearchSavedMessagesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConversationSearchSavedMessagesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -31664,6 +34985,7 @@ pub struct ConversationSearchSavedMessagesInput {
 impl ConversationSearchSavedMessagesInput {
     pub fn new(user_id: impl Into<String>, query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -31676,6 +34998,17 @@ impl ConversationSearchSavedMessagesInput {
             search_mode: None,
             lexical_weight: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ConversationSearchSavedMessagesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -31851,9 +35184,45 @@ pub struct ConversationThreadsOutput {
     pub threads: Vec<ConversationThreadSummary>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ConversationThreadsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConversationThreadsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ConversationThreadsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ConversationThreadsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ConversationThreadsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ConversationThreadsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ConversationThreadsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ConversationThreadsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -31911,6 +35280,7 @@ impl Default for ConversationThreadsInput {
 impl ConversationThreadsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -31920,6 +35290,17 @@ impl ConversationThreadsInput {
             offset: None,
             fields: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ConversationThreadsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -33572,6 +36953,36 @@ pub struct CuratorStatusOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum CuratorStatusInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CuratorStatusInputIncludePerItem {
+    Variant0(bool),
+    Variant1(CuratorStatusInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for CuratorStatusInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<CuratorStatusInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for CuratorStatusInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CuratorStatusInputSectionsItem {
     #[serde(rename = "proposals")]
     Proposals,
@@ -33598,6 +37009,12 @@ pub enum CuratorStatusInputSectionsItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CuratorStatusInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<CuratorStatusInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -33643,6 +37060,7 @@ impl Default for CuratorStatusInput {
 impl CuratorStatusInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             sections: None,
@@ -33650,6 +37068,14 @@ impl CuratorStatusInput {
             memory_ids: None,
             candidate_ids: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: CuratorStatusInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -33710,9 +37136,45 @@ pub struct DecisionOutcomeOutput {
     pub next: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DecisionOutcomeInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum DecisionOutcomeInputIncludePerItem {
+    Variant0(bool),
+    Variant1(DecisionOutcomeInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for DecisionOutcomeInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<DecisionOutcomeInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for DecisionOutcomeInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DecisionOutcomeInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<DecisionOutcomeInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -33743,6 +37205,7 @@ pub struct DecisionOutcomeInput {
 impl DecisionOutcomeInput {
     pub fn new(memory_key: impl Into<String>, realized_outcome: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             memory_key: memory_key.into(),
@@ -33750,6 +37213,17 @@ impl DecisionOutcomeInput {
             success: None,
             agent: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: DecisionOutcomeInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -34099,9 +37573,45 @@ pub struct DecisionPrecedentsOutput {
     pub embedding_model: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum DecisionPrecedentsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum DecisionPrecedentsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(DecisionPrecedentsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for DecisionPrecedentsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<DecisionPrecedentsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for DecisionPrecedentsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DecisionPrecedentsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<DecisionPrecedentsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -34155,6 +37665,7 @@ pub struct DecisionPrecedentsInput {
 impl DecisionPrecedentsInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -34165,6 +37676,17 @@ impl DecisionPrecedentsInput {
             with_outcome_only: None,
             namespaces: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: DecisionPrecedentsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -34326,6 +37848,36 @@ pub struct DecisionRecordOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum DecisionRecordInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum DecisionRecordInputIncludePerItem {
+    Variant0(bool),
+    Variant1(DecisionRecordInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for DecisionRecordInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<DecisionRecordInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for DecisionRecordInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DecisionRecordInputStage {
     #[serde(rename = "decided")]
     Decided,
@@ -34347,6 +37899,12 @@ pub enum DecisionRecordInputSourceClass {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DecisionRecordInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<DecisionRecordInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -34480,6 +38038,7 @@ impl DecisionRecordInput {
         outcome: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -34505,6 +38064,14 @@ impl DecisionRecordInput {
             answered_via: None,
             supersedes: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: DecisionRecordInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -34999,6 +38566,36 @@ pub struct DecisionReviewQueueOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum DecisionReviewQueueInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum DecisionReviewQueueInputIncludePerItem {
+    Variant0(bool),
+    Variant1(DecisionReviewQueueInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for DecisionReviewQueueInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<DecisionReviewQueueInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for DecisionReviewQueueInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DecisionReviewQueueInputOrigin {
     #[serde(rename = "meeting")]
     Meeting,
@@ -35009,6 +38606,12 @@ pub enum DecisionReviewQueueInputOrigin {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DecisionReviewQueueInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<DecisionReviewQueueInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -35108,6 +38711,7 @@ impl Default for DecisionReviewQueueInput {
 impl DecisionReviewQueueInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -35124,6 +38728,17 @@ impl DecisionReviewQueueInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: DecisionReviewQueueInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -35383,6 +38998,35 @@ pub struct EntityDecideOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum EntityDecideInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum EntityDecideInputIncludePerItem {
+    Variant0(bool),
+    Variant1(EntityDecideInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for EntityDecideInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<EntityDecideInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for EntityDecideInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum EntityDecideInputDecision {
     #[serde(rename = "same")]
     Same,
@@ -35397,6 +39041,12 @@ pub enum EntityDecideInputDecision {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct EntityDecideInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<EntityDecideInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -35462,6 +39112,7 @@ pub struct EntityDecideInput {
 impl EntityDecideInput {
     pub fn new(decision: EntityDecideInputDecision) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             decision,
@@ -35474,6 +39125,14 @@ impl EntityDecideInput {
             allow_identifier_mismatch: None,
             allow_unknown: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: EntityDecideInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -35656,6 +39315,36 @@ pub struct EntityHistoryOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum EntityHistoryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum EntityHistoryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(EntityHistoryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for EntityHistoryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<EntityHistoryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for EntityHistoryInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum EntityHistoryInputDecidedBy {
     #[serde(rename = "person")]
     Person,
@@ -35696,6 +39385,12 @@ pub enum EntityHistoryInputOnly {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct EntityHistoryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<EntityHistoryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -35783,6 +39478,7 @@ impl Default for EntityHistoryInput {
 impl EntityHistoryInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -35797,6 +39493,14 @@ impl EntityHistoryInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: EntityHistoryInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -35926,6 +39630,36 @@ pub struct ErasureExportOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ErasureExportInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ErasureExportInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ErasureExportInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ErasureExportInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ErasureExportInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ErasureExportInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ErasureExportInputScopeType {
     #[serde(rename = "user_id")]
     UserId,
@@ -35938,6 +39672,12 @@ pub enum ErasureExportInputScopeType {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ErasureExportInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ErasureExportInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -35967,6 +39707,7 @@ impl ErasureExportInput {
         requester: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             scope_type,
             scope_value: scope_value.into(),
@@ -35974,6 +39715,14 @@ impl ErasureExportInput {
             include_tombstoned: None,
             section_limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ErasureExportInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -36624,6 +40373,36 @@ pub struct ErasureSpeakerPreviewOutput {
     pub search_forms: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ErasureSpeakerPreviewInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ErasureSpeakerPreviewInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ErasureSpeakerPreviewInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ErasureSpeakerPreviewInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ErasureSpeakerPreviewInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ErasureSpeakerPreviewInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SpeakerIdentifiersInput {
@@ -36720,6 +40499,12 @@ pub struct ErasureSpeakerPreviewInput {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_nullable"
     )]
+    pub include_per_item: Option<Option<ErasureSpeakerPreviewInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
     pub reply_chars: Option<Option<Integer>>,
     #[serde(
         default,
@@ -36757,6 +40542,7 @@ impl ErasureSpeakerPreviewInput {
         identifiers: SpeakerIdentifiersInput,
     ) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespaces: namespaces.into_iter().map(Into::into).collect(),
@@ -36765,6 +40551,17 @@ impl ErasureSpeakerPreviewInput {
             earlier: None,
             earlier_revisions: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ErasureSpeakerPreviewInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -37170,6 +40967,36 @@ pub struct ExperimentRecordOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ExperimentRecordInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ExperimentRecordInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ExperimentRecordInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ExperimentRecordInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ExperimentRecordInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ExperimentRecordInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ExperimentRecordInputSensitivity {
     #[serde(rename = "")]
     Empty,
@@ -37219,6 +41046,12 @@ impl TestedHypothesis {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ExperimentRecordInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ExperimentRecordInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -37310,6 +41143,7 @@ impl ExperimentRecordInput {
         status: ExperimentRecordInputStatus,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: agent.into(),
@@ -37328,6 +41162,17 @@ impl ExperimentRecordInput {
             tests: None,
             evidence_refs: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ExperimentRecordInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -37714,6 +41559,34 @@ pub struct FactsListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum FactsListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum FactsListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(FactsListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for FactsListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<FactsListInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for FactsListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum FactsListInputSortBy {
     #[serde(rename = "co_occur")]
     CoOccur,
@@ -37735,6 +41608,12 @@ pub enum FactsListInputProvenanceItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct FactsListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<FactsListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -37828,6 +41707,7 @@ impl Default for FactsListInput {
 impl FactsListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -37843,6 +41723,14 @@ impl FactsListInput {
             as_of: None,
             provenance: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: FactsListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -37969,9 +41857,43 @@ pub struct FactsPathOutput {
     pub coverage: Option<Coverage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum FactsPathInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum FactsPathInputIncludePerItem {
+    Variant0(bool),
+    Variant1(FactsPathInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for FactsPathInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<FactsPathInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for FactsPathInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct FactsPathInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<FactsPathInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -38032,6 +41954,7 @@ pub struct FactsPathInput {
 impl FactsPathInput {
     pub fn new(entity_a: impl Into<String>, entity_b: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -38044,6 +41967,14 @@ impl FactsPathInput {
             relations: None,
             labeled: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: FactsPathInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -38130,9 +42061,44 @@ pub struct FactsRelatedOutput {
     pub coverage: Option<Coverage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum FactsRelatedInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum FactsRelatedInputIncludePerItem {
+    Variant0(bool),
+    Variant1(FactsRelatedInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for FactsRelatedInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<FactsRelatedInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for FactsRelatedInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct FactsRelatedInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<FactsRelatedInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -38168,6 +42134,7 @@ pub struct FactsRelatedInput {
 impl FactsRelatedInput {
     pub fn new(entity: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -38175,6 +42142,14 @@ impl FactsRelatedInput {
             top_k: None,
             as_of: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: FactsRelatedInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -38263,6 +42238,36 @@ pub struct FactsTraverseOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum FactsTraverseInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum FactsTraverseInputIncludePerItem {
+    Variant0(bool),
+    Variant1(FactsTraverseInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for FactsTraverseInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<FactsTraverseInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for FactsTraverseInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum FactsTraverseInputRankBy {
     #[serde(rename = "co_occur")]
     CoOccur,
@@ -38284,6 +42289,12 @@ pub enum FactsTraverseInputClosure {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct FactsTraverseInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<FactsTraverseInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -38373,6 +42384,7 @@ pub struct FactsTraverseInput {
 impl FactsTraverseInput {
     pub fn new(seed_entity: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -38389,6 +42401,14 @@ impl FactsTraverseInput {
             rank_by: None,
             closure: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: FactsTraverseInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -39739,6 +43759,36 @@ pub struct HypothesisRecordOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum HypothesisRecordInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum HypothesisRecordInputIncludePerItem {
+    Variant0(bool),
+    Variant1(HypothesisRecordInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for HypothesisRecordInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<HypothesisRecordInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for HypothesisRecordInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum HypothesisRecordInputSensitivity {
     #[serde(rename = "")]
     Empty,
@@ -39764,6 +43814,12 @@ pub enum HypothesisRecordInputStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HypothesisRecordInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<HypothesisRecordInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -39847,6 +43903,7 @@ impl HypothesisRecordInput {
         claim: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: agent.into(),
@@ -39863,6 +43920,17 @@ impl HypothesisRecordInput {
             rationale: None,
             status: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: HypothesisRecordInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -39963,9 +44031,43 @@ pub struct InboxListOutput {
     pub inboxes: Vec<InboxPayload>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum InboxListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum InboxListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(InboxListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for InboxListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<InboxListInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for InboxListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct InboxListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<InboxListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -40011,6 +44113,7 @@ impl Default for InboxListInput {
 impl InboxListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -40018,6 +44121,14 @@ impl InboxListInput {
             mine_everywhere: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: InboxListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -40394,6 +44505,36 @@ pub struct InboxRegisterOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum InboxRegisterInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum InboxRegisterInputIncludePerItem {
+    Variant0(bool),
+    Variant1(InboxRegisterInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for InboxRegisterInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<InboxRegisterInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for InboxRegisterInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum InboxRegisterInputAcceptDisclosureItem {
     #[serde(rename = "confidential")]
     Confidential,
@@ -40406,6 +44547,12 @@ pub enum InboxRegisterInputAcceptDisclosureItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct InboxRegisterInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<InboxRegisterInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -40490,6 +44637,7 @@ pub struct InboxRegisterInput {
 impl InboxRegisterInput {
     pub fn new(inbox: impl Into<String>, owner_agent: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -40506,6 +44654,14 @@ impl InboxRegisterInput {
             webhook_secret_ref: None,
             if_match_version: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: InboxRegisterInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -40688,9 +44844,45 @@ pub struct InsightsQueryOutput {
     pub sql_digest: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum InsightsQueryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum InsightsQueryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(InsightsQueryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for InsightsQueryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<InsightsQueryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for InsightsQueryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct InsightsQueryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<InsightsQueryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -40720,12 +44912,21 @@ pub struct InsightsQueryInput {
 impl InsightsQueryInput {
     pub fn new(sql: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             sql: sql.into(),
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: InsightsQueryInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -40865,18 +45066,63 @@ pub struct BundlePart {
     pub data_b64: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum BundleGetPartInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum BundleGetPartInputIncludePerItem {
+    Variant0(bool),
+    Variant1(BundleGetPartInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for BundleGetPartInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<BundleGetPartInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for BundleGetPartInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct BundleGetPartInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<BundleGetPartInputIncludePerItem>>,
     pub transfer_id: String,
     pub seq: Integer,
 }
 impl BundleGetPartInput {
     pub fn new(transfer_id: impl Into<String>, seq: impl Into<Integer>) -> Self {
         Self {
+            include_per_item: None,
             transfer_id: transfer_id.into(),
             seq: seq.into(),
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: BundleGetPartInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub async fn send(
         self,
@@ -41426,6 +45672,36 @@ pub struct KnowledgeBulkAddOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeBulkAddInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeBulkAddInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeBulkAddInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeBulkAddInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeBulkAddInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeBulkAddInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AccessListInDiscoverability {
     #[serde(rename = "owner")]
     Owner,
@@ -41694,6 +45970,12 @@ pub struct KnowledgeBulkAddInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeBulkAddInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -41732,6 +46014,7 @@ pub struct KnowledgeBulkAddInput {
 impl KnowledgeBulkAddInput {
     pub fn new(entries: Vec<KnowledgeBulkEntry>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             entries,
@@ -41740,6 +46023,17 @@ impl KnowledgeBulkAddInput {
             source_class: None,
             replace: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeBulkAddInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -42171,6 +46465,36 @@ pub struct KnowledgeCatalogOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeCatalogInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCatalogInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCatalogInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCatalogInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCatalogInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCatalogInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeCatalogInputFieldsItem {
     #[serde(rename = "items")]
     Items,
@@ -42205,6 +46529,12 @@ pub enum KnowledgeCatalogInputFieldsItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeCatalogInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCatalogInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -42268,6 +46598,7 @@ impl Default for KnowledgeCatalogInput {
 impl KnowledgeCatalogInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -42278,6 +46609,17 @@ impl KnowledgeCatalogInput {
             include_items: None,
             lint: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCatalogInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -42363,9 +46705,45 @@ pub struct KnowledgeCitationsCheckOutput {
     pub note: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeCitationsCheckInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCitationsCheckInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCitationsCheckInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCitationsCheckInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCitationsCheckInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCitationsCheckInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeCitationsCheckInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCitationsCheckInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -42395,12 +46773,24 @@ pub struct KnowledgeCitationsCheckInput {
 impl KnowledgeCitationsCheckInput {
     pub fn new(citations: Vec<Citation>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             citations,
             include_turns: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCitationsCheckInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -42918,9 +47308,45 @@ pub struct KnowledgeCorrectionsApplyOutput {
     pub reports: Vec<CorrectionReportLine>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeCorrectionsApplyInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCorrectionsApplyInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCorrectionsApplyInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCorrectionsApplyInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCorrectionsApplyInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCorrectionsApplyInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeCorrectionsApplyInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCorrectionsApplyInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -42939,11 +47365,23 @@ pub struct KnowledgeCorrectionsApplyInput {
 impl KnowledgeCorrectionsApplyInput {
     pub fn new(correction_id: impl Into<String>, approved_sha256: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             correction_id: correction_id.into(),
             approved_sha256: approved_sha256.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCorrectionsApplyInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -42970,9 +47408,45 @@ pub struct KnowledgeCorrectionsCancelOutput {
     pub correction: Correction,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeCorrectionsCancelInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCorrectionsCancelInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCorrectionsCancelInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCorrectionsCancelInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCorrectionsCancelInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCorrectionsCancelInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeCorrectionsCancelInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCorrectionsCancelInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -42991,11 +47465,23 @@ pub struct KnowledgeCorrectionsCancelInput {
 impl KnowledgeCorrectionsCancelInput {
     pub fn new(correction_id: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             correction_id: correction_id.into(),
             reason: reason.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCorrectionsCancelInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -43020,6 +47506,37 @@ impl KnowledgeCorrectionsCancelInput {
 #[non_exhaustive]
 pub struct KnowledgeCorrectionsCheckpointOutput {
     pub correction: Correction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeCorrectionsCheckpointInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCorrectionsCheckpointInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCorrectionsCheckpointInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCorrectionsCheckpointInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<
+            KnowledgeCorrectionsCheckpointInputIncludePerItem1,
+        >(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCorrectionsCheckpointInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43136,6 +47653,12 @@ pub struct KnowledgeCorrectionsCheckpointInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCorrectionsCheckpointInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -43186,6 +47709,7 @@ impl KnowledgeCorrectionsCheckpointInput {
         outcome: KnowledgeCorrectionsCheckpointInputOutcome,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             correction_id: correction_id.into(),
@@ -43197,6 +47721,17 @@ impl KnowledgeCorrectionsCheckpointInput {
             outputs: None,
             cost: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCorrectionsCheckpointInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -43241,6 +47776,36 @@ impl KnowledgeCorrectionsCheckpointInput {
 #[non_exhaustive]
 pub struct KnowledgeCorrectionsCloseOutput {
     pub correction: Correction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeCorrectionsCloseInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCorrectionsCloseInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCorrectionsCloseInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCorrectionsCloseInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCorrectionsCloseInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCorrectionsCloseInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43477,6 +48042,12 @@ pub struct KnowledgeCorrectionsCloseInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCorrectionsCloseInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -43503,6 +48074,7 @@ impl KnowledgeCorrectionsCloseInput {
         reason: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             correction_id: correction_id.into(),
@@ -43510,6 +48082,17 @@ impl KnowledgeCorrectionsCloseInput {
             reason: reason.into(),
             plan: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCorrectionsCloseInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -43546,9 +48129,45 @@ pub struct KnowledgeCorrectionsGetOutput {
     pub correction: Option<Correction>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeCorrectionsGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCorrectionsGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCorrectionsGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCorrectionsGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCorrectionsGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCorrectionsGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeCorrectionsGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCorrectionsGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -43566,10 +48185,22 @@ pub struct KnowledgeCorrectionsGetInput {
 impl KnowledgeCorrectionsGetInput {
     pub fn new(correction_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             correction_id: correction_id.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCorrectionsGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -43638,6 +48269,36 @@ pub struct KnowledgeCorrectionsListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeCorrectionsListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCorrectionsListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCorrectionsListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCorrectionsListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCorrectionsListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCorrectionsListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeCorrectionsListInputStatesItem {
     #[serde(rename = "open")]
     Open,
@@ -43665,6 +48326,12 @@ pub enum KnowledgeCorrectionsListInputPlanStatesItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeCorrectionsListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCorrectionsListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -43722,6 +48389,7 @@ impl Default for KnowledgeCorrectionsListInput {
 impl KnowledgeCorrectionsListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             states: None,
@@ -43731,6 +48399,17 @@ impl KnowledgeCorrectionsListInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCorrectionsListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -43795,6 +48474,36 @@ impl KnowledgeCorrectionsListInput {
 pub struct KnowledgeCorrectionsOpenOutput {
     pub correction: Correction,
     pub resumed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeCorrectionsOpenInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCorrectionsOpenInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCorrectionsOpenInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCorrectionsOpenInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCorrectionsOpenInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCorrectionsOpenInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43863,6 +48572,12 @@ pub struct KnowledgeCorrectionsOpenInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCorrectionsOpenInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -43907,6 +48622,7 @@ pub struct KnowledgeCorrectionsOpenInput {
 impl KnowledgeCorrectionsOpenInput {
     pub fn new(inputs: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -43916,6 +48632,17 @@ impl KnowledgeCorrectionsOpenInput {
             limits: None,
             run_id: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCorrectionsOpenInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -44110,9 +48837,45 @@ pub struct KnowledgeCoveringOutput {
     pub checked: CheckStateOut,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeCoveringInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeCoveringInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeCoveringInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeCoveringInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeCoveringInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeCoveringInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeCoveringInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeCoveringInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -44160,6 +48923,7 @@ pub struct KnowledgeCoveringInput {
 impl KnowledgeCoveringInput {
     pub fn new(repo: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -44169,6 +48933,17 @@ impl KnowledgeCoveringInput {
             namespaces: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeCoveringInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -44284,6 +49059,36 @@ pub struct KnowledgeDatasetApproveOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeDatasetApproveInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeDatasetApproveInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeDatasetApproveInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeDatasetApproveInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeDatasetApproveInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeDatasetApproveInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeDatasetApproveInputColumnsValue {
     #[serde(rename = "string")]
     String,
@@ -44304,6 +49109,12 @@ pub enum KnowledgeDatasetApproveInputColumnsValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeDatasetApproveInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeDatasetApproveInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -44334,6 +49145,7 @@ impl KnowledgeDatasetApproveInput {
         snapshot_id: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             source_uri: source_uri.into(),
@@ -44341,6 +49153,17 @@ impl KnowledgeDatasetApproveInput {
             snapshot_id: snapshot_id.into(),
             columns: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeDatasetApproveInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -44378,9 +49201,45 @@ pub struct KnowledgeDatasetGetOutput {
     pub datasets: Vec<DatasetOut>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeDatasetGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeDatasetGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeDatasetGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeDatasetGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeDatasetGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeDatasetGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeDatasetGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeDatasetGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -44416,6 +49275,7 @@ pub struct KnowledgeDatasetGetInput {
 impl KnowledgeDatasetGetInput {
     pub fn new(source_uri: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -44423,6 +49283,17 @@ impl KnowledgeDatasetGetInput {
             dataset_id: None,
             sample_rows: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeDatasetGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -44485,9 +49356,45 @@ pub struct KnowledgeDedupListOutput {
     pub chunk_clusters: Vec<KnowledgeChunkCluster>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeDedupListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeDedupListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeDedupListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeDedupListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeDedupListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeDedupListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeDedupListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeDedupListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -44521,11 +49428,23 @@ impl Default for KnowledgeDedupListInput {
 impl KnowledgeDedupListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             limit: None,
             include_chunk_clusters: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeDedupListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -44660,9 +49579,45 @@ pub struct KnowledgeDeleteOutput {
     pub chunks_tombstoned: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeDeleteInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeDeleteInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeDeleteInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeDeleteInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeDeleteInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeDeleteInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeDeleteInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeDeleteInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -44686,11 +49641,23 @@ pub struct KnowledgeDeleteInput {
 impl KnowledgeDeleteInput {
     pub fn new(source_uri: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             source_uri: source_uri.into(),
             expected_revision: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeDeleteInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -44740,6 +49707,36 @@ pub struct KnowledgeDraftDecideOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeDraftDecideInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeDraftDecideInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeDraftDecideInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeDraftDecideInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeDraftDecideInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeDraftDecideInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeDraftDecideInputDecision {
     #[serde(rename = "publish")]
     Publish,
@@ -44763,6 +49760,12 @@ pub enum KnowledgeDraftDecideInputClientChannel {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeDraftDecideInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeDraftDecideInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -44804,6 +49807,7 @@ impl KnowledgeDraftDecideInput {
         decision: KnowledgeDraftDecideInputDecision,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             source_uri: source_uri.into(),
@@ -44813,6 +49817,17 @@ impl KnowledgeDraftDecideInput {
             note: None,
             client_channel: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeDraftDecideInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -45006,9 +50021,45 @@ pub struct KnowledgeGapsListOutput {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeGapsListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeGapsListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeGapsListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeGapsListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeGapsListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeGapsListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeGapsListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeGapsListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -45036,10 +50087,22 @@ impl Default for KnowledgeGapsListInput {
 impl KnowledgeGapsListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeGapsListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -45089,6 +50152,36 @@ pub struct KnowledgeGrepOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeGrepInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeGrepInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeGrepInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeGrepInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeGrepInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeGrepInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeGrepInputMode {
     #[serde(rename = "literal")]
     Literal,
@@ -45099,6 +50192,12 @@ pub enum KnowledgeGrepInputMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeGrepInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeGrepInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -45170,6 +50269,7 @@ pub struct KnowledgeGrepInput {
 impl KnowledgeGrepInput {
     pub fn new(pattern: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -45183,6 +50283,14 @@ impl KnowledgeGrepInput {
             cursor: None,
             include_hidden: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: KnowledgeGrepInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -45753,9 +50861,45 @@ pub struct KnowledgeIngestStatusOutput {
     pub next_attempt_at: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeIngestStatusInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeIngestStatusInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeIngestStatusInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeIngestStatusInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeIngestStatusInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeIngestStatusInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeIngestStatusInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeIngestStatusInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -45779,11 +50923,23 @@ pub struct KnowledgeIngestStatusInput {
 impl KnowledgeIngestStatusInput {
     pub fn new(ingestion_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             ingestion_id: ingestion_id.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeIngestStatusInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -46650,6 +51806,36 @@ pub struct KnowledgeInspectOutput {
     pub skipped: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeInspectInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeInspectInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeInspectInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeInspectInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeInspectInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeInspectInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct CheckTextIn {
@@ -46674,6 +51860,12 @@ impl CheckTextIn {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeInspectInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeInspectInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -46749,6 +51941,7 @@ impl Default for KnowledgeInspectInput {
 impl KnowledgeInspectInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -46761,6 +51954,17 @@ impl KnowledgeInspectInput {
             check_texts: None,
             decisions_of: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeInspectInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -46952,6 +52156,36 @@ pub struct KnowledgeLegalHoldGetOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeLegalHoldGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeLegalHoldGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeLegalHoldGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeLegalHoldGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeLegalHoldGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeLegalHoldGetInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum HoldTargetInputKind {
     #[serde(rename = "source")]
     Source,
@@ -46979,6 +52213,12 @@ impl HoldTargetInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeLegalHoldGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeLegalHoldGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -47026,6 +52266,7 @@ pub struct KnowledgeLegalHoldGetInput {
 impl KnowledgeLegalHoldGetInput {
     pub fn new(hold_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             hold_id: hold_id.into(),
@@ -47035,6 +52276,17 @@ impl KnowledgeLegalHoldGetInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeLegalHoldGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -47101,9 +52353,45 @@ pub struct KnowledgeLegalHoldListOutput {
     pub placement: KnowledgeLegalHoldListOutputPlacement,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeLegalHoldListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeLegalHoldListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeLegalHoldListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeLegalHoldListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeLegalHoldListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeLegalHoldListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeLegalHoldListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeLegalHoldListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -47149,6 +52437,7 @@ impl Default for KnowledgeLegalHoldListInput {
 impl KnowledgeLegalHoldListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             namespaces: None,
@@ -47156,6 +52445,17 @@ impl KnowledgeLegalHoldListInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeLegalHoldListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -47203,9 +52503,45 @@ pub struct KnowledgeLegalHoldPlaceOutput {
     pub placed: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeLegalHoldPlaceInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeLegalHoldPlaceInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeLegalHoldPlaceInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeLegalHoldPlaceInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeLegalHoldPlaceInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeLegalHoldPlaceInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeLegalHoldPlaceInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeLegalHoldPlaceInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -47230,12 +52566,24 @@ pub struct KnowledgeLegalHoldPlaceInput {
 impl KnowledgeLegalHoldPlaceInput {
     pub fn new(reason: impl Into<String>, targets: Vec<HoldTargetInput>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             reason: reason.into(),
             targets,
             dry_run: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeLegalHoldPlaceInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -47308,9 +52656,45 @@ pub struct KnowledgeLegalHoldReleaseOutput {
     pub hold: Hold,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeLegalHoldReleaseInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeLegalHoldReleaseInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeLegalHoldReleaseInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeLegalHoldReleaseInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeLegalHoldReleaseInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeLegalHoldReleaseInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeLegalHoldReleaseInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeLegalHoldReleaseInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -47346,6 +52730,7 @@ pub struct KnowledgeLegalHoldReleaseInput {
 impl KnowledgeLegalHoldReleaseInput {
     pub fn new(hold_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             hold_id: hold_id.into(),
@@ -47353,6 +52738,17 @@ impl KnowledgeLegalHoldReleaseInput {
             confirm: None,
             preview_sha256: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeLegalHoldReleaseInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -47393,9 +52789,45 @@ pub struct KnowledgeLegalHoldUpdateOutput {
     pub changed: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeLegalHoldUpdateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeLegalHoldUpdateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeLegalHoldUpdateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeLegalHoldUpdateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeLegalHoldUpdateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeLegalHoldUpdateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeLegalHoldUpdateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeLegalHoldUpdateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -47449,6 +52881,7 @@ pub struct KnowledgeLegalHoldUpdateInput {
 impl KnowledgeLegalHoldUpdateInput {
     pub fn new(hold_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             hold_id: hold_id.into(),
@@ -47459,6 +52892,17 @@ impl KnowledgeLegalHoldUpdateInput {
             confirm: None,
             preview_sha256: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeLegalHoldUpdateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -47876,6 +53320,36 @@ pub struct KnowledgeListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeListInputOrder {
     #[serde(rename = "ingested")]
     Ingested,
@@ -47906,6 +53380,12 @@ pub enum KnowledgeListInputCause {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -48089,6 +53569,7 @@ impl Default for KnowledgeListInput {
 impl KnowledgeListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -48119,6 +53600,14 @@ impl KnowledgeListInput {
             hidden_not_checked: None,
             deleted_only: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: KnowledgeListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -48491,9 +53980,45 @@ pub struct KnowledgeOutlineOutput {
     pub hidden_omitted: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeOutlineInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeOutlineInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeOutlineInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeOutlineInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeOutlineInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeOutlineInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeOutlineInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeOutlineInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -48535,6 +54060,7 @@ pub struct KnowledgeOutlineInput {
 impl KnowledgeOutlineInput {
     pub fn new(source_uri: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -48543,6 +54069,17 @@ impl KnowledgeOutlineInput {
             include_children: None,
             include_hidden: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeOutlineInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -48628,6 +54165,36 @@ pub struct KnowledgeQueryOutput {
     #[serde(default = "default_knowledge_query_output_incomplete")]
     pub incomplete: Vec<String>,
     pub receipt: QueryReceipt,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeQueryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeQueryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeQueryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeQueryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeQueryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeQueryInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48948,6 +54515,12 @@ pub struct KnowledgeQueryInput {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_nullable"
     )]
+    pub include_per_item: Option<Option<KnowledgeQueryInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
     pub reply_chars: Option<Option<Integer>>,
     #[serde(
         default,
@@ -49009,6 +54582,7 @@ pub struct KnowledgeQueryInput {
 impl KnowledgeQueryInput {
     pub fn new(datasets: Vec<QueryDataset>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -49021,6 +54595,14 @@ impl KnowledgeQueryInput {
             order_by: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: KnowledgeQueryInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -49807,9 +55389,45 @@ pub struct KnowledgeReportsGetOutput {
     pub report: Option<KnowledgeReportDetail>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeReportsGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeReportsGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeReportsGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeReportsGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeReportsGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeReportsGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeReportsGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeReportsGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -49833,11 +55451,23 @@ pub struct KnowledgeReportsGetInput {
 impl KnowledgeReportsGetInput {
     pub fn new(report_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             report_id: report_id.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeReportsGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -49973,6 +55603,36 @@ pub struct KnowledgeReportsListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeReportsListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeReportsListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeReportsListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeReportsListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeReportsListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeReportsListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeReportsListInputStatesItem {
     #[serde(rename = "open")]
     Open,
@@ -50041,6 +55701,12 @@ pub enum KnowledgeReportsListInputGroupByItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeReportsListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeReportsListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -50134,6 +55800,7 @@ impl Default for KnowledgeReportsListInput {
 impl KnowledgeReportsListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -50149,6 +55816,17 @@ impl KnowledgeReportsListInput {
             group_by: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeReportsListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -51947,6 +57625,36 @@ pub struct KnowledgeSourceAddOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeSourceAddInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceAddInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceAddInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceAddInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceAddInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceAddInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeSourceAddInputCredentialMode {
     #[serde(rename = "shared")]
     Shared,
@@ -52313,6 +58021,12 @@ pub struct KnowledgeSourceAddInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceAddInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -52478,6 +58192,7 @@ pub struct KnowledgeSourceAddInput {
 impl KnowledgeSourceAddInput {
     pub fn new(name: impl Into<String>, kind: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
@@ -52508,6 +58223,17 @@ impl KnowledgeSourceAddInput {
             discover_org_wide: None,
             dry_run: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceAddInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -52751,9 +58477,45 @@ pub struct KnowledgeSourceCheckOutput {
     pub missing_scope: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSourceCheckInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceCheckInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceCheckInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceCheckInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceCheckInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceCheckInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceCheckInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceCheckInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -52771,10 +58533,22 @@ pub struct KnowledgeSourceCheckInput {
 impl KnowledgeSourceCheckInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceCheckInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -52975,6 +58749,36 @@ pub struct KnowledgeSourceHeldOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum KnowledgeSourceHeldInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceHeldInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceHeldInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceHeldInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceHeldInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceHeldInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KnowledgeSourceHeldInputAction {
     #[serde(rename = "list")]
     List,
@@ -52987,6 +58791,12 @@ pub enum KnowledgeSourceHeldInputAction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceHeldInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceHeldInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -53028,6 +58838,7 @@ pub struct KnowledgeSourceHeldInput {
 impl KnowledgeSourceHeldInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
@@ -53036,6 +58847,17 @@ impl KnowledgeSourceHeldInput {
             confirm: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceHeldInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -53824,9 +59646,45 @@ pub struct KnowledgeSourceInspectOutput {
     pub withheld_n1: Option<Integer>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSourceInspectInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceInspectInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceInspectInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceInspectInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceInspectInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceInspectInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceInspectInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceInspectInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -53850,11 +59708,23 @@ pub struct KnowledgeSourceInspectInput {
 impl KnowledgeSourceInspectInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             name: name.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceInspectInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -54045,9 +59915,45 @@ pub struct KnowledgeSourceListOutput {
     pub self_service: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSourceListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -54075,10 +59981,22 @@ impl Default for KnowledgeSourceListInput {
 impl KnowledgeSourceListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -54162,9 +60080,45 @@ impl std::fmt::Debug for KnowledgeSourceLiveOutput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSourceLiveInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceLiveInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceLiveInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceLiveInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceLiveInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceLiveInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceLiveInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceLiveInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -54189,6 +60143,7 @@ pub struct KnowledgeSourceLiveInput {
 impl std::fmt::Debug for KnowledgeSourceLiveInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KnowledgeSourceLiveInput")
+            .field("include_per_item", &self.include_per_item)
             .field("reply_chars", &self.reply_chars)
             .field("org", &self.org)
             .field("namespace", &self.namespace)
@@ -54199,12 +60154,24 @@ impl std::fmt::Debug for KnowledgeSourceLiveInput {
 impl KnowledgeSourceLiveInput {
     pub fn new(name: impl Into<String>, resource_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             name: name.into(),
             resource_id: resource_id.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceLiveInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -54696,9 +60663,45 @@ pub struct KnowledgeSourceRotateOutput {
     pub rotated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSourceRotateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceRotateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceRotateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceRotateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceRotateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceRotateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceRotateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceRotateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -54717,11 +60720,23 @@ pub struct KnowledgeSourceRotateInput {
 impl KnowledgeSourceRotateInput {
     pub fn new(name: impl Into<String>, credential: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
             credential: credential.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceRotateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -55048,9 +61063,45 @@ pub struct KnowledgeSourceSetRulesOutput {
     pub changed: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSourceSetRulesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceSetRulesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceSetRulesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceSetRulesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceSetRulesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceSetRulesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceSetRulesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceSetRulesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -55104,6 +61155,7 @@ pub struct KnowledgeSourceSetRulesInput {
 impl KnowledgeSourceSetRulesInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
@@ -55114,6 +61166,17 @@ impl KnowledgeSourceSetRulesInput {
             preview_sha256: None,
             cancel_pending: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceSetRulesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -55285,6 +61348,36 @@ pub struct KnowledgeSourceUpdateOutput {
     pub card: Option<SourceCardSummary>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSourceUpdateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSourceUpdateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSourceUpdateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSourceUpdateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSourceUpdateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSourceUpdateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceUpdateInputKnowledgeSourceKindOptions {
@@ -55425,6 +61518,12 @@ pub enum KnowledgeSourceUpdateInputSecretPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSourceUpdateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSourceUpdateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -55622,6 +61721,7 @@ pub struct KnowledgeSourceUpdateInput {
 impl KnowledgeSourceUpdateInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
@@ -55656,6 +61756,17 @@ impl KnowledgeSourceUpdateInput {
             secret_allow_patterns: None,
             discover_org_wide: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSourceUpdateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -58884,9 +64995,45 @@ pub struct WorkerResourcesOutput {
     pub complete: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum WorkerResourcesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum WorkerResourcesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(WorkerResourcesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for WorkerResourcesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<WorkerResourcesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for WorkerResourcesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WorkerResourcesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<WorkerResourcesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -58922,6 +65069,7 @@ impl WorkerResourcesInput {
         connection_id: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             worker_id: worker_id.into(),
@@ -58930,6 +65078,17 @@ impl WorkerResourcesInput {
             query: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: WorkerResourcesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -59342,9 +65501,45 @@ pub struct KnowledgeSuitesGetOutput {
     pub drifted: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSuitesGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSuitesGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSuitesGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSuitesGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSuitesGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSuitesGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSuitesGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSuitesGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -59368,11 +65563,23 @@ pub struct KnowledgeSuitesGetInput {
 impl KnowledgeSuitesGetInput {
     pub fn new(suite: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             suite: suite.into(),
             revision: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSuitesGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -60170,9 +66377,45 @@ pub struct KnowledgeSynthesizeOutput {
     pub hidden_omitted: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSynthesizeInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeSynthesizeInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeSynthesizeInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeSynthesizeInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeSynthesizeInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeSynthesizeInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeSynthesizeInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeSynthesizeInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -60238,6 +66481,7 @@ pub struct KnowledgeSynthesizeInput {
 impl KnowledgeSynthesizeInput {
     pub fn new(task: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             user_id: None,
@@ -60250,6 +66494,17 @@ impl KnowledgeSynthesizeInput {
             include_turns: None,
             include_hidden: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeSynthesizeInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -60388,6 +66643,36 @@ pub struct KnowledgeUpdateMetadataOutput {
     pub note: String,
     #[serde(default = "default_knowledge_update_metadata_output_hidden_visible")]
     pub hidden_visible: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeUpdateMetadataInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeUpdateMetadataInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeUpdateMetadataInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeUpdateMetadataInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeUpdateMetadataInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeUpdateMetadataInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60566,6 +66851,12 @@ pub struct KnowledgeUpdateMetadataInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeUpdateMetadataInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -60658,6 +66949,7 @@ pub struct KnowledgeUpdateMetadataInput {
 impl KnowledgeUpdateMetadataInput {
     pub fn new(source_uri: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             source_uri: source_uri.into(),
@@ -60675,6 +66967,17 @@ impl KnowledgeUpdateMetadataInput {
             hidden_visible: None,
             protected: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeUpdateMetadataInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -60858,9 +67161,45 @@ pub struct KnowledgeUpsertOutput {
     pub decision_warnings: Vec<DecisionWarningOut>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeUpsertInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum KnowledgeUpsertInputIncludePerItem {
+    Variant0(bool),
+    Variant1(KnowledgeUpsertInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for KnowledgeUpsertInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<KnowledgeUpsertInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for KnowledgeUpsertInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct KnowledgeUpsertInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<KnowledgeUpsertInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -60987,6 +67326,7 @@ pub struct KnowledgeUpsertInput {
 impl KnowledgeUpsertInput {
     pub fn new(source_uri: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             source_uri: source_uri.into(),
@@ -61010,6 +67350,17 @@ impl KnowledgeUpsertInput {
             change_note: None,
             expected_draft_sha256: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: KnowledgeUpsertInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -61597,6 +67948,36 @@ pub struct LearningsListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum LearningsListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum LearningsListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(LearningsListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for LearningsListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<LearningsListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for LearningsListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum LearningsListInputStatus {
     #[serde(rename = "pending")]
     Pending,
@@ -61609,6 +67990,12 @@ pub enum LearningsListInputStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LearningsListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<LearningsListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -61654,6 +68041,7 @@ impl Default for LearningsListInput {
 impl LearningsListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -61661,6 +68049,14 @@ impl LearningsListInput {
             limit: None,
             source_kind: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: LearningsListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -62101,6 +68497,34 @@ pub struct LiveQueryOutput {
     pub calls: Vec<LiveCallResult>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LiveQueryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum LiveQueryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(LiveQueryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for LiveQueryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<LiveQueryInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for LiveQueryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum LiveCallInParamsValue4Item {
@@ -62241,6 +68665,12 @@ pub struct LiveQueryInput {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_nullable"
     )]
+    pub include_per_item: Option<Option<LiveQueryInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
     pub reply_chars: Option<Option<Integer>>,
     #[serde(
         default,
@@ -62265,12 +68695,21 @@ pub struct LiveQueryInput {
 impl LiveQueryInput {
     pub fn new(calls: Vec<LiveCallIn>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             calls,
             deadline_ms: None,
             max_age_s: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: LiveQueryInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -62633,6 +69072,36 @@ pub struct LiveSourceRow {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum LiveSourceAddInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum LiveSourceAddInputIncludePerItem {
+    Variant0(bool),
+    Variant1(LiveSourceAddInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for LiveSourceAddInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<LiveSourceAddInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for LiveSourceAddInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum LiveSourceAddInputEngine {
     #[serde(rename = "clickhouse")]
     Clickhouse,
@@ -62761,6 +69230,12 @@ pub struct LiveSourceAddInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<LiveSourceAddInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -62865,6 +69340,7 @@ pub struct LiveSourceAddInput {
 impl std::fmt::Debug for LiveSourceAddInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LiveSourceAddInput")
+            .field("include_per_item", &self.include_per_item)
             .field("org", &self.org)
             .field("namespace", &self.namespace)
             .field("name", &self.name)
@@ -62888,6 +69364,7 @@ impl std::fmt::Debug for LiveSourceAddInput {
 impl LiveSourceAddInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
@@ -62907,6 +69384,14 @@ impl LiveSourceAddInput {
             value_columns: None,
             required_filters: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: LiveSourceAddInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -63029,9 +69514,45 @@ impl LiveSourceAddInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LiveSourceApproveInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum LiveSourceApproveInputIncludePerItem {
+    Variant0(bool),
+    Variant1(LiveSourceApproveInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for LiveSourceApproveInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<LiveSourceApproveInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for LiveSourceApproveInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LiveSourceApproveInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<LiveSourceApproveInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -63050,11 +69571,23 @@ pub struct LiveSourceApproveInput {
 impl LiveSourceApproveInput {
     pub fn new(name: impl Into<String>, digest: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
             digest: digest.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: LiveSourceApproveInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -63073,9 +69606,45 @@ impl LiveSourceApproveInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LiveSourceCheckInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum LiveSourceCheckInputIncludePerItem {
+    Variant0(bool),
+    Variant1(LiveSourceCheckInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for LiveSourceCheckInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<LiveSourceCheckInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for LiveSourceCheckInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LiveSourceCheckInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<LiveSourceCheckInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -63093,10 +69662,22 @@ pub struct LiveSourceCheckInput {
 impl LiveSourceCheckInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: LiveSourceCheckInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -63307,9 +69888,45 @@ pub struct LiveSourceListOutput {
     pub sources: Vec<LiveSourceListOutputLiveSourceRow>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LiveSourceListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum LiveSourceListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(LiveSourceListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for LiveSourceListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<LiveSourceListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for LiveSourceListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LiveSourceListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<LiveSourceListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -63349,12 +69966,21 @@ impl Default for LiveSourceListInput {
 impl LiveSourceListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             fields: None,
             org: None,
             namespace: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: LiveSourceListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -63457,9 +70083,45 @@ impl LiveSourceRemoveInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LiveSourceRotateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum LiveSourceRotateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(LiveSourceRotateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for LiveSourceRotateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<LiveSourceRotateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for LiveSourceRotateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LiveSourceRotateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<LiveSourceRotateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -63484,6 +70146,7 @@ pub struct LiveSourceRotateInput {
 impl std::fmt::Debug for LiveSourceRotateInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LiveSourceRotateInput")
+            .field("include_per_item", &self.include_per_item)
             .field("org", &self.org)
             .field("namespace", &self.namespace)
             .field("name", &self.name)
@@ -63494,12 +70157,24 @@ impl std::fmt::Debug for LiveSourceRotateInput {
 impl LiveSourceRotateInput {
     pub fn new(name: impl Into<String>, credential: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
             credential: credential.into(),
             login: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: LiveSourceRotateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -63765,6 +70440,36 @@ pub struct MemoryAggregateOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryAggregateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryAggregateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryAggregateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryAggregateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryAggregateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryAggregateInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryAggregateInputAggFunc {
     #[serde(rename = "count")]
     Count,
@@ -63781,6 +70486,12 @@ pub enum MemoryAggregateInputAggFunc {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryAggregateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryAggregateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -63862,6 +70573,7 @@ impl Default for MemoryAggregateInput {
 impl MemoryAggregateInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -63875,6 +70587,17 @@ impl MemoryAggregateInput {
             filter: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryAggregateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -64153,6 +70876,36 @@ pub struct MemoryBulkSetOutput {
     pub stage_ms: std::collections::HashMap<String, f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryAppendBatchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryAppendBatchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryAppendBatchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryAppendBatchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryAppendBatchInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryAppendBatchInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AppendBatchEntry {
@@ -64200,6 +70953,12 @@ pub struct MemoryAppendBatchInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryAppendBatchInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -64238,6 +70997,7 @@ pub struct MemoryAppendBatchInput {
 impl MemoryAppendBatchInput {
     pub fn new(entries: Vec<AppendBatchEntry>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -64246,6 +71006,17 @@ impl MemoryAppendBatchInput {
             run_id: None,
             entries,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryAppendBatchInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -65496,6 +72267,34 @@ pub struct MemoryAskOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryAskInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryAskInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryAskInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryAskInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryAskInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryAskInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryAskInputMemoryType {
     #[serde(rename = "semantic")]
     Semantic,
@@ -65687,6 +72486,12 @@ impl RecentMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryAskInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryAskInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -66022,6 +72827,7 @@ pub struct MemoryAskInput {
 impl MemoryAskInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -66079,6 +72885,14 @@ impl MemoryAskInput {
             observation_date: None,
             gh_items_fallback: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryAskInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -66525,9 +73339,45 @@ pub struct MemoryAutoRetirementsOutput {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryAutoRetirementsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryAutoRetirementsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryAutoRetirementsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryAutoRetirementsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryAutoRetirementsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryAutoRetirementsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryAutoRetirementsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryAutoRetirementsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -66573,6 +73423,7 @@ impl Default for MemoryAutoRetirementsInput {
 impl MemoryAutoRetirementsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -66580,6 +73431,17 @@ impl MemoryAutoRetirementsInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryAutoRetirementsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -66688,9 +73550,45 @@ pub struct MemoryBacklinksOutput {
     pub resting_documents_total: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryBacklinksInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryBacklinksInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryBacklinksInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryBacklinksInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryBacklinksInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryBacklinksInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryBacklinksInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryBacklinksInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -66744,6 +73642,7 @@ pub struct MemoryBacklinksInput {
 impl MemoryBacklinksInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -66754,6 +73653,17 @@ impl MemoryBacklinksInput {
             memory_key: memory_key.into(),
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryBacklinksInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -66865,9 +73775,44 @@ pub struct MemoryBriefOutput {
     pub next_reads: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryBriefInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryBriefInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryBriefInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryBriefInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryBriefInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryBriefInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryBriefInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryBriefInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -66927,6 +73872,7 @@ pub struct MemoryBriefInput {
 impl MemoryBriefInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -66938,6 +73884,14 @@ impl MemoryBriefInput {
             top_k: None,
             tags: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryBriefInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -67625,9 +74579,45 @@ pub struct MemoryBulkGetOutput {
     pub coverage: Option<Coverage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryBulkGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryBulkGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryBulkGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryBulkGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryBulkGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryBulkGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryBulkGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryBulkGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -67699,6 +74689,7 @@ pub struct MemoryBulkGetInput {
 impl MemoryBulkGetInput {
     pub fn new(memory_keys: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -67712,6 +74703,14 @@ impl MemoryBulkGetInput {
             as_of: None,
             stated_dates_only: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryBulkGetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -67775,6 +74774,36 @@ impl MemoryBulkGetInput {
         options: crate::CallOptions,
     ) -> Result<crate::CallResult<MemoryBulkGetOutput>, crate::CallFailure> {
         client.call("memory.bulk_get", &self, options).await
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryBulkSetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryBulkSetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryBulkSetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryBulkSetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryBulkSetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryBulkSetInputIncludePerItem",
+        ))
     }
 }
 
@@ -68078,6 +75107,12 @@ pub struct MemoryBulkSetInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryBulkSetInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -68128,6 +75163,7 @@ pub struct MemoryBulkSetInput {
 impl MemoryBulkSetInput {
     pub fn new(entries: Vec<BulkSetEntry>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -68138,6 +75174,14 @@ impl MemoryBulkSetInput {
             contextualize: None,
             detect_updates: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryBulkSetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -68329,6 +75373,35 @@ pub struct MemoryChainOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryChainInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryChainInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryChainInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryChainInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryChainInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryChainInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryChainInputDirection {
     #[serde(rename = "why")]
     Why,
@@ -68341,6 +75414,12 @@ pub enum MemoryChainInputDirection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryChainInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryChainInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -68376,6 +75455,7 @@ pub struct MemoryChainInput {
 impl MemoryChainInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -68383,6 +75463,14 @@ impl MemoryChainInput {
             direction: None,
             depth: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryChainInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -68477,6 +75565,36 @@ pub struct MemoryChangesOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryChangesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryChangesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryChangesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryChangesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryChangesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryChangesInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryChangesInputKindsItem {
     #[serde(rename = "added")]
     Added,
@@ -68493,6 +75611,12 @@ pub enum MemoryChangesInputKindsItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryChangesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryChangesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -68558,6 +75682,7 @@ pub struct MemoryChangesInput {
 impl MemoryChangesInput {
     pub fn new(since: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -68570,6 +75695,14 @@ impl MemoryChangesInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryChangesInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -68773,9 +75906,45 @@ pub struct MemoryConsolidateOutput {
     pub tokens_out: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryConsolidateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryConsolidateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryConsolidateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryConsolidateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryConsolidateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryConsolidateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryConsolidateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryConsolidateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -68845,6 +76014,7 @@ impl Default for MemoryConsolidateInput {
 impl MemoryConsolidateInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -68856,6 +76026,17 @@ impl MemoryConsolidateInput {
             min_age_seconds: None,
             dry_run: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryConsolidateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -70284,9 +77465,45 @@ pub struct MemoryDefinitionsDisputesOutput {
     pub reports_unread: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryDefinitionsDisputesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryDefinitionsDisputesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryDefinitionsDisputesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryDefinitionsDisputesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryDefinitionsDisputesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryDefinitionsDisputesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryDefinitionsDisputesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryDefinitionsDisputesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -70320,11 +77537,23 @@ impl Default for MemoryDefinitionsDisputesInput {
 impl MemoryDefinitionsDisputesInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             term: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryDefinitionsDisputesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -70433,9 +77662,45 @@ pub struct MemoryDefinitionsListOutput {
     pub coverage: Option<Coverage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryDefinitionsListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryDefinitionsListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryDefinitionsListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryDefinitionsListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryDefinitionsListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryDefinitionsListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryDefinitionsListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryDefinitionsListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -70463,10 +77728,22 @@ impl Default for MemoryDefinitionsListInput {
 impl MemoryDefinitionsListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             known_as_of: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryDefinitionsListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -70652,6 +77929,36 @@ pub struct MemoryDemonstrateOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryDemonstrateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryDemonstrateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryDemonstrateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryDemonstrateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryDemonstrateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryDemonstrateInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryDemonstrateInputNamespaceScope {
     #[serde(rename = "this")]
     This,
@@ -70662,6 +77969,12 @@ pub enum MemoryDemonstrateInputNamespaceScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryDemonstrateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryDemonstrateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -70727,6 +78040,7 @@ pub struct MemoryDemonstrateInput {
 impl MemoryDemonstrateInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -70739,6 +78053,17 @@ impl MemoryDemonstrateInput {
             min_margin: None,
             max_block_chars: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryDemonstrateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -70883,9 +78208,45 @@ pub struct MemoryDigestsOutput {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryDigestsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryDigestsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryDigestsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryDigestsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryDigestsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryDigestsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryDigestsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryDigestsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -70943,6 +78304,7 @@ impl Default for MemoryDigestsInput {
 impl MemoryDigestsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -70952,6 +78314,14 @@ impl MemoryDigestsInput {
             run_id: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryDigestsInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -71082,9 +78452,45 @@ pub struct MemoryEvidenceOutput {
     pub derived: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryEvidenceInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryEvidenceInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryEvidenceInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryEvidenceInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryEvidenceInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryEvidenceInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryEvidenceInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryEvidenceInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -71138,6 +78544,7 @@ pub struct MemoryEvidenceInput {
 impl MemoryEvidenceInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -71148,6 +78555,14 @@ impl MemoryEvidenceInput {
             memory_key: memory_key.into(),
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryEvidenceInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -71271,9 +78686,45 @@ pub struct MemoryExportEvidenceOutput {
     pub held_high: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryExportEvidenceInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryExportEvidenceInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryExportEvidenceInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryExportEvidenceInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryExportEvidenceInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryExportEvidenceInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryExportEvidenceInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryExportEvidenceInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -71331,6 +78782,7 @@ impl Default for MemoryExportEvidenceInput {
 impl MemoryExportEvidenceInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -71340,6 +78792,17 @@ impl MemoryExportEvidenceInput {
             cursor: None,
             include_high: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryExportEvidenceInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -72180,9 +79643,45 @@ pub struct MemoryForFileOutput {
     pub repository_documents: Option<RepositoryDocumentsOut>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryForFileInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryForFileInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryForFileInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryForFileInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryForFileInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryForFileInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryForFileInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryForFileInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -72260,6 +79759,7 @@ pub struct MemoryForFileInput {
 impl MemoryForFileInput {
     pub fn new(path: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -72274,6 +79774,14 @@ impl MemoryForFileInput {
             document_token_budget: None,
             session_document_tokens: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryForFileInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -72531,9 +80039,45 @@ pub struct MemoryGetByIdOutput {
     pub use_guidance: Option<UseGuidance>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryGetByIdInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryGetByIdInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryGetByIdInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryGetByIdInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryGetByIdInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryGetByIdInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryGetByIdInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryGetByIdInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -72581,6 +80125,7 @@ pub struct MemoryGetByIdInput {
 impl MemoryGetByIdInput {
     pub fn new(memory_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             memory_id: memory_id.into(),
@@ -72590,6 +80135,14 @@ impl MemoryGetByIdInput {
             omit_high_value: None,
             include_reviews: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryGetByIdInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -72820,9 +80373,44 @@ pub struct MemoryHealthOutput {
     pub identity: Option<MemoryHealthIdentity>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryHealthInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryHealthInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryHealthInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryHealthInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryHealthInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryHealthInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryHealthInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryHealthInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -72898,6 +80486,7 @@ impl Default for MemoryHealthInput {
 impl MemoryHealthInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -72910,6 +80499,14 @@ impl MemoryHealthInput {
             events_only: None,
             correction_weeks: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryHealthInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -73071,9 +80668,45 @@ pub struct MemoryHistoryOutput {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryHistoryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryHistoryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryHistoryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryHistoryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryHistoryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryHistoryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryHistoryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryHistoryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -73145,6 +80778,7 @@ pub struct MemoryHistoryInput {
 impl MemoryHistoryInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -73158,6 +80792,14 @@ impl MemoryHistoryInput {
             until: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryHistoryInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -73548,9 +81190,45 @@ pub struct MemoryImportCuratedOutput {
     pub skipped: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryImportCuratedInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryImportCuratedInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryImportCuratedInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryImportCuratedInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryImportCuratedInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryImportCuratedInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryImportCuratedInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryImportCuratedInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -73586,6 +81264,7 @@ pub struct MemoryImportCuratedInput {
 impl MemoryImportCuratedInput {
     pub fn new(content: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             content: content.into(),
@@ -73593,6 +81272,17 @@ impl MemoryImportCuratedInput {
             heading_level: None,
             extra_tags: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryImportCuratedInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -74100,6 +81790,36 @@ pub struct MemoryInspectOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryInspectInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryInspectInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryInspectInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryInspectInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryInspectInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryInspectInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryInspectInputSubject {
     #[serde(rename = "user")]
     User,
@@ -74112,6 +81832,12 @@ pub enum MemoryInspectInputSubject {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryInspectInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryInspectInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -74148,6 +81874,7 @@ pub struct MemoryInspectInput {
 impl MemoryInspectInput {
     pub fn new(subject: MemoryInspectInputSubject, id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -74156,6 +81883,14 @@ impl MemoryInspectInput {
             sample_limit: None,
             window_seconds: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryInspectInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -74826,9 +82561,43 @@ pub struct MemoryKeysOutput {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryKeysInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryKeysInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryKeysInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryKeysInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryKeysInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryKeysInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryKeysInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryKeysInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -74862,11 +82631,20 @@ impl Default for MemoryKeysInput {
 impl MemoryKeysInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryKeysInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -74984,6 +82762,36 @@ pub struct MemoryLineageOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryLineageInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryLineageInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryLineageInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryLineageInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryLineageInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryLineageInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryLineageInputScope {
     #[serde(rename = "shared")]
     Shared,
@@ -74992,6 +82800,12 @@ pub enum MemoryLineageInputScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryLineageInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryLineageInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -75051,6 +82865,7 @@ pub struct MemoryLineageInput {
 impl MemoryLineageInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -75062,6 +82877,14 @@ impl MemoryLineageInput {
             scope: None,
             candidate_match_window_s: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryLineageInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -75771,6 +83594,34 @@ pub struct MemoryListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryListInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryListInputSortBy {
     #[serde(rename = "recency")]
     Recency,
@@ -75828,6 +83679,12 @@ impl<'de> Deserialize<'de> for MemoryListInputKnownVersion {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -76047,6 +83904,7 @@ impl Default for MemoryListInput {
 impl MemoryListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -76083,6 +83941,14 @@ impl MemoryListInput {
             fields: None,
             known_version: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -76493,9 +84359,43 @@ pub struct MemoryMoveOutput {
     pub rows_sharing_edges: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryMoveInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryMoveInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryMoveInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryMoveInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryMoveInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryMoveInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryMoveInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryMoveInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -76592,6 +84492,7 @@ pub struct MemoryMoveInput {
 impl MemoryMoveInput {
     pub fn new(from_key: impl Into<String>, to_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -76610,6 +84511,14 @@ impl MemoryMoveInput {
             if_match_sha256: None,
             dry_run: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryMoveInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -76991,9 +84900,45 @@ pub struct MemoryOutlineOutput {
     pub profile_chars: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryOutlineInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryOutlineInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryOutlineInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryOutlineInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryOutlineInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryOutlineInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryOutlineInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryOutlineInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -77063,6 +85008,7 @@ impl Default for MemoryOutlineInput {
 impl MemoryOutlineInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -77074,6 +85020,14 @@ impl MemoryOutlineInput {
             hubs_limit: None,
             communities_limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryOutlineInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -77272,6 +85226,34 @@ impl MemoryOwnerReportInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryPinInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryPinInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryPinInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryPinInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryPinInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryPinInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryPinInputOnExpire {
     #[serde(rename = "")]
     Empty,
@@ -77299,6 +85281,12 @@ pub enum MemoryPinInputSensitivity {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryPinInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryPinInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -77479,6 +85467,7 @@ pub struct MemoryPinInput {
 impl MemoryPinInput {
     pub fn new(memory_key: impl Into<String>, value: impl Into<Value>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -77511,6 +85500,14 @@ impl MemoryPinInput {
             proposed: None,
             citations: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryPinInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -78225,6 +86222,36 @@ pub struct MemoryProposalsOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryProposalsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryProposalsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryProposalsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryProposalsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryProposalsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryProposalsInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryProposalsInputOnly {
     #[serde(rename = "")]
     Empty,
@@ -78244,6 +86271,12 @@ pub enum MemoryProposalsInputOrder {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryProposalsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryProposalsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -78337,6 +86370,7 @@ impl Default for MemoryProposalsInput {
 impl MemoryProposalsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -78352,6 +86386,17 @@ impl MemoryProposalsInput {
             offered_before: None,
             corrected: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryProposalsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -78487,9 +86532,45 @@ pub struct MemoryProvenanceOutput {
     pub copied_from_key: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryProvenanceInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryProvenanceInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryProvenanceInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryProvenanceInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryProvenanceInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryProvenanceInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryProvenanceInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryProvenanceInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -78537,6 +86618,7 @@ pub struct MemoryProvenanceInput {
 impl MemoryProvenanceInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -78546,6 +86628,17 @@ impl MemoryProvenanceInput {
             run_id: None,
             memory_key: memory_key.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryProvenanceInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -78640,6 +86733,35 @@ pub struct MemoryRecallOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryRecallInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryRecallInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryRecallInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryRecallInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryRecallInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryRecallInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryRecallInputRole {
     #[serde(rename = "")]
     Empty,
@@ -78683,6 +86805,12 @@ pub enum MemoryRecallInputReadScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryRecallInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryRecallInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -78807,6 +86935,7 @@ impl Default for MemoryRecallInput {
 impl MemoryRecallInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -78827,6 +86956,14 @@ impl MemoryRecallInput {
             max_chars: None,
             read_scope: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryRecallInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -78955,9 +87092,45 @@ pub struct MemoryRecordConflictsOutput {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryRecordConflictsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryRecordConflictsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryRecordConflictsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryRecordConflictsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryRecordConflictsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryRecordConflictsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryRecordConflictsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryRecordConflictsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -79009,6 +87182,7 @@ impl Default for MemoryRecordConflictsInput {
 impl MemoryRecordConflictsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -79017,6 +87191,17 @@ impl MemoryRecordConflictsInput {
             open_only: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryRecordConflictsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -79128,9 +87313,45 @@ pub struct MemoryRecordHistoryOutput {
     pub rows: Vec<MemoryRecordRow>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryRecordHistoryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryRecordHistoryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryRecordHistoryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryRecordHistoryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryRecordHistoryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryRecordHistoryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryRecordHistoryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryRecordHistoryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -79160,12 +87381,24 @@ pub struct MemoryRecordHistoryInput {
 impl MemoryRecordHistoryInput {
     pub fn new(record_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             record_id: record_id.into(),
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryRecordHistoryInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -79204,6 +87437,36 @@ pub struct MemoryRecordQueryOutput {
     pub truncated: bool,
     #[serde(default = "default_memory_record_query_output_coverage")]
     pub coverage: Option<Coverage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryRecordQueryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryRecordQueryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryRecordQueryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryRecordQueryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryRecordQueryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryRecordQueryInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79328,6 +87591,12 @@ pub struct MemoryRecordQueryInput {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_nullable"
     )]
+    pub include_per_item: Option<Option<MemoryRecordQueryInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
     pub reply_chars: Option<Option<Integer>>,
     #[serde(
         default,
@@ -79376,6 +87645,7 @@ pub struct MemoryRecordQueryInput {
 impl MemoryRecordQueryInput {
     pub fn new(schema_name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -79386,6 +87656,17 @@ impl MemoryRecordQueryInput {
             known_as_of: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryRecordQueryInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -79466,6 +87747,36 @@ pub struct MemoryRecordWriteOutput {
     pub superseded_record_id: String,
     #[serde(default = "default_memory_record_write_output_conflicts")]
     pub conflicts: Integer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryRecordWriteInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryRecordWriteInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryRecordWriteInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryRecordWriteInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryRecordWriteInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryRecordWriteInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -79573,6 +87884,12 @@ pub struct MemoryRecordWriteInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryRecordWriteInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -79633,6 +87950,7 @@ impl MemoryRecordWriteInput {
         fields: std::collections::HashMap<String, RecordFieldInput>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             schema_name: schema_name.into(),
@@ -79645,6 +87963,17 @@ impl MemoryRecordWriteInput {
             valid_at: None,
             valid_to: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemoryRecordWriteInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -80035,9 +88364,45 @@ pub struct MemoryRelatedOutput {
     pub identity: Option<Vec<IdentityEntry>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryRelatedInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryRelatedInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryRelatedInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryRelatedInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryRelatedInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryRelatedInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryRelatedInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryRelatedInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -80097,6 +88462,7 @@ pub struct MemoryRelatedInput {
 impl MemoryRelatedInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -80108,6 +88474,14 @@ impl MemoryRelatedInput {
             top_k: None,
             min_overlap: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryRelatedInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -80398,6 +88772,36 @@ pub struct MemorySearchTraceOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemorySearchTraceInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemorySearchTraceInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemorySearchTraceInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemorySearchTraceInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemorySearchTraceInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemorySearchTraceInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemorySearchTraceInputRender {
     #[serde(rename = "")]
     Empty,
@@ -80599,6 +89003,12 @@ pub enum MemorySearchTraceInputAsOfBasis {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemorySearchTraceInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemorySearchTraceInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -81108,6 +89518,7 @@ pub struct MemorySearchTraceInput {
 impl MemorySearchTraceInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -81194,6 +89605,17 @@ impl MemorySearchTraceInput {
             since: None,
             until: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemorySearchTraceInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -81720,9 +90142,45 @@ pub struct SearchTraceLogOutput {
     pub empty_reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SearchTraceLogInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SearchTraceLogInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SearchTraceLogInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SearchTraceLogInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<SearchTraceLogInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SearchTraceLogInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SearchTraceLogInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SearchTraceLogInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -81774,6 +90232,7 @@ impl Default for SearchTraceLogInput {
 impl SearchTraceLogInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -81782,6 +90241,14 @@ impl SearchTraceLogInput {
             run_id: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: SearchTraceLogInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -81846,6 +90313,36 @@ pub struct MemorySetAsideOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemorySetAsideInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemorySetAsideInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemorySetAsideInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemorySetAsideInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemorySetAsideInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemorySetAsideInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemorySetAsideInputReason {
     #[serde(rename = "priority")]
     Priority,
@@ -81862,6 +90359,12 @@ pub enum MemorySetAsideInputReason {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemorySetAsideInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemorySetAsideInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -81910,6 +90413,7 @@ pub struct MemorySetAsideInput {
 impl MemorySetAsideInput {
     pub fn new(agent: impl Into<String>, memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: agent.into(),
@@ -81920,6 +90424,14 @@ impl MemorySetAsideInput {
             note: None,
             restore: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemorySetAsideInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -82044,6 +90556,36 @@ pub struct MemorySetFromMessagesOutput {
     pub llm_cache_misses: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemorySetFromMessagesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemorySetFromMessagesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemorySetFromMessagesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemorySetFromMessagesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemorySetFromMessagesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemorySetFromMessagesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Message {
@@ -82166,6 +90708,12 @@ impl<'de> Deserialize<'de> for MemorySetFromMessagesInputRecordSchemaValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemorySetFromMessagesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemorySetFromMessagesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -82341,6 +90889,7 @@ pub struct MemorySetFromMessagesInput {
 impl MemorySetFromMessagesInput {
     pub fn new(messages: Vec<Message>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -82371,6 +90920,17 @@ impl MemorySetFromMessagesInput {
             valid_at: None,
             defer: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemorySetFromMessagesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -82622,9 +91182,44 @@ pub struct MemoryStackOutput {
     pub stale_dropped: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemoryStackInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryStackInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryStackInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryStackInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<MemoryStackInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryStackInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryStackInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryStackInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -82718,6 +91313,7 @@ impl Default for MemoryStackInput {
 impl MemoryStackInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -82733,6 +91329,14 @@ impl MemoryStackInput {
             seed_query: None,
             procedure_limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryStackInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -83095,9 +91699,45 @@ pub struct MemorySuggestionsOutput {
     pub paused_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemorySuggestionsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemorySuggestionsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemorySuggestionsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemorySuggestionsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemorySuggestionsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemorySuggestionsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemorySuggestionsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemorySuggestionsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -83173,6 +91813,7 @@ impl Default for MemorySuggestionsInput {
 impl MemorySuggestionsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -83185,6 +91826,17 @@ impl MemorySuggestionsInput {
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemorySuggestionsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -83381,6 +92033,36 @@ pub struct MemoryTimelineOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum MemoryTimelineInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemoryTimelineInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemoryTimelineInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemoryTimelineInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemoryTimelineInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemoryTimelineInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MemoryTimelineInputOrder {
     #[serde(rename = "desc")]
     Desc,
@@ -83391,6 +92073,12 @@ pub enum MemoryTimelineInputOrder {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryTimelineInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemoryTimelineInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -83484,6 +92172,7 @@ impl Default for MemoryTimelineInput {
 impl MemoryTimelineInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -83499,6 +92188,14 @@ impl MemoryTimelineInput {
             top_k: None,
             order: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: MemoryTimelineInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -84735,6 +93432,36 @@ pub struct UserCorrectionsListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum UserCorrectionsListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum UserCorrectionsListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(UserCorrectionsListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for UserCorrectionsListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<UserCorrectionsListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for UserCorrectionsListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum UserCorrectionsListInputScope {
     #[serde(rename = "mine")]
     Mine,
@@ -84745,6 +93472,12 @@ pub enum UserCorrectionsListInputScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct UserCorrectionsListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<UserCorrectionsListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -84802,6 +93535,7 @@ impl Default for UserCorrectionsListInput {
 impl UserCorrectionsListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -84811,6 +93545,17 @@ impl UserCorrectionsListInput {
             limit: None,
             offers_only: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: UserCorrectionsListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -85174,9 +93919,45 @@ pub struct MemorySchemaListOutput {
     pub schemas: Vec<MemorySchemaSummary>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum MemorySchemaListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MemorySchemaListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(MemorySchemaListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for MemorySchemaListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<MemorySchemaListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for MemorySchemaListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct MemorySchemaListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<MemorySchemaListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -85216,12 +93997,24 @@ impl Default for MemorySchemaListInput {
 impl MemorySchemaListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             include_proposed: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: MemorySchemaListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -86106,9 +94899,45 @@ pub struct NamespaceBrowseOutput {
     pub rows: Vec<BrowseEntry>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceBrowseInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceBrowseInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceBrowseInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceBrowseInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceBrowseInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceBrowseInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceBrowseInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceBrowseInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -86154,6 +94983,7 @@ impl Default for NamespaceBrowseInput {
 impl NamespaceBrowseInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             query: None,
@@ -86161,6 +94991,17 @@ impl NamespaceBrowseInput {
             include_closed: None,
             kinds: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceBrowseInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -86360,6 +95201,36 @@ pub struct NamespaceConfirmOntologyOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum NamespaceConfirmOntologyInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceConfirmOntologyInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceConfirmOntologyInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceConfirmOntologyInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceConfirmOntologyInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceConfirmOntologyInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum NamespaceConfirmOntologyInputKind {
     #[serde(rename = "entity_type")]
     EntityType,
@@ -86372,6 +95243,12 @@ pub enum NamespaceConfirmOntologyInputKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceConfirmOntologyInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceConfirmOntologyInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -86401,6 +95278,7 @@ impl NamespaceConfirmOntologyInput {
         seen_commits: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             kind,
@@ -86408,6 +95286,17 @@ impl NamespaceConfirmOntologyInput {
             seen_commits: seen_commits.into_iter().map(Into::into).collect(),
             note: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceConfirmOntologyInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -86719,9 +95608,44 @@ pub struct NamespaceGetOutput {
     pub updated_at: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<NamespaceGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -86749,10 +95673,19 @@ impl Default for NamespaceGetInput {
 impl NamespaceGetInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: NamespaceGetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -86814,9 +95747,45 @@ pub struct NamespaceGuideGetOutput {
     pub coverage: Option<Coverage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceGuideGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceGuideGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceGuideGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceGuideGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceGuideGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceGuideGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceGuideGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceGuideGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -86856,12 +95825,24 @@ impl Default for NamespaceGuideGetInput {
 impl NamespaceGuideGetInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             revision: None,
             known_as_of: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceGuideGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -86917,9 +95898,45 @@ pub struct NamespaceGuideHistoryOutput {
     pub revisions: Vec<GuideRevision>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceGuideHistoryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceGuideHistoryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceGuideHistoryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceGuideHistoryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceGuideHistoryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceGuideHistoryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceGuideHistoryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceGuideHistoryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -86953,11 +95970,23 @@ impl Default for NamespaceGuideHistoryInput {
 impl NamespaceGuideHistoryInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceGuideHistoryInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -87036,9 +96065,45 @@ pub struct NamespaceGuideSetOutput {
     pub current: Option<NamespaceGuideSetOutputNamespaceGuideGetOutput>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceGuideSetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceGuideSetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceGuideSetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceGuideSetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceGuideSetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceGuideSetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceGuideSetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceGuideSetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -87069,6 +96134,7 @@ pub struct NamespaceGuideSetInput {
 impl NamespaceGuideSetInput {
     pub fn new(content: impl Into<String>, expected_revision: impl Into<Integer>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             content: content.into(),
@@ -87076,6 +96142,17 @@ impl NamespaceGuideSetInput {
             expected_revision: expected_revision.into(),
             note: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceGuideSetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -87729,9 +96806,45 @@ pub struct NamespaceListOutput {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -87771,12 +96884,21 @@ impl Default for NamespaceListInput {
 impl NamespaceListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             active_only: None,
             tags: None,
             limit: None,
             cursor: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: NamespaceListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -87897,9 +97019,45 @@ pub struct NamespaceListCategoriesOutput {
     pub categories: Vec<CategoryEntry>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceListCategoriesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceListCategoriesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceListCategoriesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceListCategoriesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceListCategoriesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceListCategoriesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceListCategoriesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceListCategoriesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -87927,10 +97085,22 @@ impl Default for NamespaceListCategoriesInput {
 impl NamespaceListCategoriesInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceListCategoriesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -88038,9 +97208,45 @@ pub struct NamespaceListMineOutput {
     pub completes_registration: Vec<CompletableEntry>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceListMineInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceListMineInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceListMineInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceListMineInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceListMineInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceListMineInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceListMineInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceListMineInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -88074,11 +97280,23 @@ impl Default for NamespaceListMineInput {
 impl NamespaceListMineInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             subject: None,
             include_review_counts: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceListMineInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -88191,6 +97409,36 @@ pub struct NamespaceListOntologyOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum NamespaceListOntologyInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceListOntologyInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceListOntologyInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceListOntologyInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceListOntologyInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceListOntologyInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum NamespaceListOntologyInputKind {
     #[serde(rename = "entity_type")]
     EntityType,
@@ -88223,6 +97471,12 @@ pub enum NamespaceListOntologyInputOrigin {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceListOntologyInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceListOntologyInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -88274,6 +97528,7 @@ impl Default for NamespaceListOntologyInput {
 impl NamespaceListOntologyInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -88282,6 +97537,17 @@ impl NamespaceListOntologyInput {
             origin: None,
             names: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceListOntologyInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -89741,6 +99007,36 @@ pub struct NamespaceRegisterOntologyOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum NamespaceRegisterOntologyInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceRegisterOntologyInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceRegisterOntologyInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceRegisterOntologyInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceRegisterOntologyInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceRegisterOntologyInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum NamespaceRegisterOntologyInputKind {
     #[serde(rename = "entity_type")]
     EntityType,
@@ -89845,6 +99141,12 @@ pub struct NamespaceRegisterOntologyInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceRegisterOntologyInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -89938,6 +99240,7 @@ pub struct NamespaceRegisterOntologyInput {
 impl NamespaceRegisterOntologyInput {
     pub fn new(kind: NamespaceRegisterOntologyInputKind, name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             kind,
@@ -89956,6 +99259,17 @@ impl NamespaceRegisterOntologyInput {
             attributes: None,
             aliases: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceRegisterOntologyInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -91065,9 +100379,45 @@ pub struct NamespaceSearchCategoriesOutput {
     pub results: Vec<CategoryHit>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceSearchCategoriesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceSearchCategoriesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceSearchCategoriesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceSearchCategoriesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceSearchCategoriesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceSearchCategoriesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceSearchCategoriesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceSearchCategoriesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -91097,12 +100447,24 @@ pub struct NamespaceSearchCategoriesInput {
 impl NamespaceSearchCategoriesInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             query: query.into(),
             top_k: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceSearchCategoriesInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -91318,9 +100680,45 @@ pub struct NamespaceSnapshotOutput {
     pub audit_tail: Vec<NamespaceSnapshotOutputSnapshotAuditRow>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceSnapshotInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceSnapshotInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceSnapshotInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceSnapshotInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceSnapshotInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceSnapshotInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceSnapshotInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceSnapshotInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -91354,11 +100752,23 @@ impl Default for NamespaceSnapshotInput {
 impl NamespaceSnapshotInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             include_embeddings: None,
             include_audit_tail_n: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceSnapshotInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -91416,9 +100826,45 @@ pub struct NamespaceSummaryOutput {
     pub served_7d: Option<Integer>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceSummaryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceSummaryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceSummaryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceSummaryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceSummaryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceSummaryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceSummaryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceSummaryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -91458,12 +100904,24 @@ impl Default for NamespaceSummaryInput {
 impl NamespaceSummaryInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             top_entities_limit: None,
             activity_seconds: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceSummaryInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -91528,9 +100986,45 @@ pub struct NamespaceTaxonomyOutput {
     pub communities_computed_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceTaxonomyInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceTaxonomyInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceTaxonomyInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceTaxonomyInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceTaxonomyInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceTaxonomyInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceTaxonomyInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceTaxonomyInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -91576,6 +101070,7 @@ impl Default for NamespaceTaxonomyInput {
 impl NamespaceTaxonomyInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -91583,6 +101078,17 @@ impl NamespaceTaxonomyInput {
             top_n_entities: None,
             top_n_communities: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceTaxonomyInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -91800,6 +101306,36 @@ pub struct NamespaceTuneOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum NamespaceTuneInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceTuneInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceTuneInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceTuneInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceTuneInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceTuneInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum NamespaceTuneInputSourcesItem {
     #[serde(rename = "memories")]
     Memories,
@@ -91810,6 +101346,12 @@ pub enum NamespaceTuneInputSourcesItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceTuneInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceTuneInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -91891,6 +101433,7 @@ impl Default for NamespaceTuneInput {
 impl NamespaceTuneInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -91904,6 +101447,14 @@ impl NamespaceTuneInput {
             max_code_proposals: None,
             code_repos: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: NamespaceTuneInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -92221,9 +101772,45 @@ pub struct NamespaceValidateOutput {
     pub checked_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceValidateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceValidateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceValidateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceValidateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceValidateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceValidateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceValidateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceValidateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -92287,6 +101874,7 @@ impl Default for NamespaceValidateInput {
 impl NamespaceValidateInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -92297,6 +101885,17 @@ impl NamespaceValidateInput {
             strict: None,
             keys: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceValidateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -92584,9 +102183,45 @@ pub struct NamespaceWorklistOutput {
     pub fallback_problem: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum NamespaceWorklistInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum NamespaceWorklistInputIncludePerItem {
+    Variant0(bool),
+    Variant1(NamespaceWorklistInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for NamespaceWorklistInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<NamespaceWorklistInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for NamespaceWorklistInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct NamespaceWorklistInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<NamespaceWorklistInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -92650,6 +102285,7 @@ impl Default for NamespaceWorklistInput {
 impl NamespaceWorklistInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -92660,6 +102296,17 @@ impl NamespaceWorklistInput {
             count_only: None,
             fresh: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: NamespaceWorklistInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -92840,9 +102487,45 @@ pub struct ObserveRecordOutput {
     pub skipped_reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ObserveRecordInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ObserveRecordInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ObserveRecordInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ObserveRecordInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ObserveRecordInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ObserveRecordInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ObserveRecordInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ObserveRecordInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -92938,6 +102621,7 @@ pub struct ObserveRecordInput {
 impl ObserveRecordInput {
     pub fn new(tool_name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -92955,6 +102639,14 @@ impl ObserveRecordInput {
             metadata: None,
             observed_at: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ObserveRecordInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -93273,6 +102965,36 @@ pub struct ProjectionFailureListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ProjectionFailureListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProjectionFailureListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProjectionFailureListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProjectionFailureListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProjectionFailureListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProjectionFailureListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ProjectionFailureListInputStatus {
     #[serde(rename = "active")]
     Active,
@@ -93287,6 +103009,12 @@ pub enum ProjectionFailureListInputStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProjectionFailureListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProjectionFailureListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -93326,12 +103054,24 @@ impl Default for ProjectionFailureListInput {
 impl ProjectionFailureListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             projection: None,
             status: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ProjectionFailureListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -94234,9 +103974,45 @@ pub struct OrgModelCallsOutput {
     pub locked_by: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum OrgModelCallsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum OrgModelCallsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(OrgModelCallsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for OrgModelCallsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<OrgModelCallsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for OrgModelCallsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct OrgModelCallsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<OrgModelCallsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -94251,7 +104027,18 @@ impl Default for OrgModelCallsInput {
 }
 impl OrgModelCallsInput {
     pub fn new() -> Self {
-        Self { org: None }
+        Self {
+            include_per_item: None,
+            org: None,
+        }
+    }
+    pub fn include_per_item(mut self, include_per_item: OrgModelCallsInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -94413,9 +104200,45 @@ impl OrgScimRevokeInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum OrgSetModelCallsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum OrgSetModelCallsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(OrgSetModelCallsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for OrgSetModelCallsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<OrgSetModelCallsInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for OrgSetModelCallsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct OrgSetModelCallsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<OrgSetModelCallsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -94439,11 +104262,23 @@ pub struct OrgSetModelCallsInput {
 impl OrgSetModelCallsInput {
     pub fn new(enabled: bool) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             enabled,
             reason: None,
             locked: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: OrgSetModelCallsInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -95349,9 +105184,43 @@ pub struct PolicyListOutput {
     pub mode: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum PolicyListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum PolicyListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(PolicyListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for PolicyListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<PolicyListInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for PolicyListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PolicyListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<PolicyListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -95385,11 +105254,20 @@ impl Default for PolicyListInput {
 impl PolicyListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             include_disabled: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: PolicyListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -95433,6 +105311,34 @@ pub struct PolicySetOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum PolicySetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum PolicySetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(PolicySetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for PolicySetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<PolicySetInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for PolicySetInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum PolicySetInputEffect {
     #[serde(rename = "forbid")]
     Forbid,
@@ -95454,6 +105360,12 @@ pub enum PolicySetInputMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PolicySetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<PolicySetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -95503,6 +105415,7 @@ impl PolicySetInput {
         condition: std::collections::HashMap<String, Value>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             policy_id: policy_id.into(),
@@ -95514,6 +105427,14 @@ impl PolicySetInput {
             mode: None,
             created_by: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: PolicySetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -95733,6 +105654,36 @@ pub struct ProcedureEvolveOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ProcedureEvolveInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProcedureEvolveInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProcedureEvolveInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProcedureEvolveInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProcedureEvolveInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProcedureEvolveInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ProcedureEvolveInputGateMode {
     #[serde(rename = "sprt")]
     Sprt,
@@ -95743,6 +105694,12 @@ pub enum ProcedureEvolveInputGateMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProcedureEvolveInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProcedureEvolveInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -95844,6 +105801,7 @@ pub struct ProcedureEvolveInput {
 impl ProcedureEvolveInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -95862,6 +105820,17 @@ impl ProcedureEvolveInput {
             gate_cost_tolerance: None,
             gate_cost_min_samples: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ProcedureEvolveInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -95956,9 +105925,45 @@ pub struct ProcedureForkOutput {
     pub forked_from: std::collections::HashMap<String, Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ProcedureForkInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProcedureForkInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProcedureForkInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProcedureForkInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProcedureForkInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProcedureForkInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProcedureForkInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProcedureForkInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -96013,6 +106018,7 @@ pub struct ProcedureForkInput {
 impl ProcedureForkInput {
     pub fn new(from_namespace: impl Into<String>, memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -96024,6 +106030,14 @@ impl ProcedureForkInput {
             new_name: None,
             reason: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ProcedureForkInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -96082,9 +106096,45 @@ pub struct ProcedureListOutput {
     pub procedures: Vec<ProcedureSummary>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ProcedureListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProcedureListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProcedureListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProcedureListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProcedureListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProcedureListInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProcedureListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProcedureListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -96148,6 +106198,7 @@ impl Default for ProcedureListInput {
 impl ProcedureListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -96158,6 +106209,14 @@ impl ProcedureListInput {
             tags: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ProcedureListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -96256,9 +106315,45 @@ pub struct ProcedureLocateOutput {
     pub for_agent: std::collections::HashMap<String, Integer>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ProcedureLocateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProcedureLocateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProcedureLocateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProcedureLocateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProcedureLocateInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProcedureLocateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProcedureLocateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProcedureLocateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -96330,6 +106425,7 @@ pub struct ProcedureLocateInput {
 impl ProcedureLocateInput {
     pub fn new(memory_key: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -96343,6 +106439,17 @@ impl ProcedureLocateInput {
             include_notes: None,
             max_notes: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ProcedureLocateInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -96478,6 +106585,36 @@ pub struct ProcedureMatchOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ProcedureMatchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProcedureMatchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProcedureMatchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProcedureMatchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProcedureMatchInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProcedureMatchInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ProcedureMatchInputNamespaceScope {
     #[serde(rename = "this")]
     This,
@@ -96488,6 +106625,12 @@ pub enum ProcedureMatchInputNamespaceScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProcedureMatchInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProcedureMatchInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -96589,6 +106732,7 @@ pub struct ProcedureMatchInput {
 impl ProcedureMatchInput {
     pub fn new(situation: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -96607,6 +106751,14 @@ impl ProcedureMatchInput {
             utility_weight: None,
             goal: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ProcedureMatchInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -96885,9 +107037,45 @@ pub struct ProcedureReviseOutput {
     pub outcome: ProcedureReviseOutputOutcome,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ProcedureReviseInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProcedureReviseInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProcedureReviseInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProcedureReviseInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProcedureReviseInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProcedureReviseInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProcedureReviseInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProcedureReviseInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -96939,6 +107127,7 @@ impl ProcedureReviseInput {
         graph: std::collections::HashMap<String, Value>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -96949,6 +107138,17 @@ impl ProcedureReviseInput {
             reason: None,
             force: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ProcedureReviseInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -97248,6 +107448,36 @@ pub struct ProfileRenderOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ProfileRenderInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProfileRenderInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProfileRenderInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProfileRenderInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProfileRenderInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProfileRenderInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ProfileRenderInputReadScope {
     #[serde(rename = "namespace")]
     Namespace,
@@ -97260,6 +107490,12 @@ pub enum ProfileRenderInputReadScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProfileRenderInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProfileRenderInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -97335,6 +107571,7 @@ impl Default for ProfileRenderInput {
 impl ProfileRenderInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -97347,6 +107584,14 @@ impl ProfileRenderInput {
             scope: None,
             read_scope: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: ProfileRenderInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -97658,6 +107903,36 @@ pub struct ProfileStructuredOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum ProfileStructuredInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProfileStructuredInputIncludePerItem {
+    Variant0(bool),
+    Variant1(ProfileStructuredInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for ProfileStructuredInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<ProfileStructuredInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for ProfileStructuredInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ProfileStructuredInputReadScope {
     #[serde(rename = "namespace")]
     Namespace,
@@ -97668,6 +107943,12 @@ pub enum ProfileStructuredInputReadScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ProfileStructuredInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<ProfileStructuredInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -97725,6 +108006,7 @@ impl Default for ProfileStructuredInput {
 impl ProfileStructuredInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -97734,6 +108016,17 @@ impl ProfileStructuredInput {
             run_id: None,
             read_scope: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: ProfileStructuredInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -97985,9 +108278,45 @@ pub struct QuestionAnswerOutput {
     pub ignored_args: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum QuestionAnswerInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum QuestionAnswerInputIncludePerItem {
+    Variant0(bool),
+    Variant1(QuestionAnswerInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for QuestionAnswerInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<QuestionAnswerInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for QuestionAnswerInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct QuestionAnswerInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<QuestionAnswerInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -98024,6 +108353,7 @@ pub struct QuestionAnswerInput {
 impl QuestionAnswerInput {
     pub fn new(question_id: impl Into<String>, choice: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -98032,6 +108362,14 @@ impl QuestionAnswerInput {
             text: None,
             note: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: QuestionAnswerInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -98141,6 +108479,35 @@ pub struct QuestionAskOutput {
     pub ignored_args: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum QuestionAskInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum QuestionAskInputIncludePerItem {
+    Variant0(bool),
+    Variant1(QuestionAskInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for QuestionAskInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<QuestionAskInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for QuestionAskInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct QuestionOption {
@@ -98219,6 +108586,12 @@ impl QuestionLinks {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct QuestionAskInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<QuestionAskInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -98324,6 +108697,7 @@ impl Default for QuestionAskInput {
 impl QuestionAskInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -98341,6 +108715,14 @@ impl QuestionAskInput {
             idempotency_key: None,
             wait_seconds: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: QuestionAskInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -98450,6 +108832,36 @@ pub struct RequirementRecordOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum RequirementRecordInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RequirementRecordInputIncludePerItem {
+    Variant0(bool),
+    Variant1(RequirementRecordInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for RequirementRecordInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<RequirementRecordInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for RequirementRecordInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RequirementRecordInputSensitivity {
     #[serde(rename = "")]
     Empty,
@@ -98464,6 +108876,12 @@ pub enum RequirementRecordInputSensitivity {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RequirementRecordInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<RequirementRecordInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -98553,6 +108971,7 @@ impl RequirementRecordInput {
         statement: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: agent.into(),
@@ -98570,6 +108989,17 @@ impl RequirementRecordInput {
             exception: None,
             derived_from: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: RequirementRecordInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -98867,6 +109297,34 @@ pub struct RunActiveOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum RunActiveInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RunActiveInputIncludePerItem {
+    Variant0(bool),
+    Variant1(RunActiveInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for RunActiveInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<RunActiveInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for RunActiveInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RunActiveInputStatesItem {
     #[serde(rename = "working")]
     Working,
@@ -98887,6 +109345,12 @@ pub enum RunActiveInputStatesItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RunActiveInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<RunActiveInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -98992,6 +109456,7 @@ impl Default for RunActiveInput {
 impl RunActiveInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -99009,6 +109474,14 @@ impl RunActiveInput {
             stuck_idle_seconds: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: RunActiveInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -100921,9 +111394,43 @@ pub struct RunGetOutput {
     pub cwd: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RunGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RunGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(RunGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for RunGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<RunGetInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for RunGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RunGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<RunGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -100947,11 +111454,20 @@ pub struct RunGetInput {
 impl RunGetInput {
     pub fn new(run_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             run_id: run_id.into(),
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: RunGetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -101163,6 +111679,34 @@ pub struct RunIntentOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum RunIntentInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RunIntentInputIncludePerItem {
+    Variant0(bool),
+    Variant1(RunIntentInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for RunIntentInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<RunIntentInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for RunIntentInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RunIntentInputSource {
     #[serde(rename = "edited")]
     Edited,
@@ -101173,6 +111717,12 @@ pub enum RunIntentInputSource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RunIntentInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<RunIntentInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -101266,6 +111816,7 @@ impl Default for RunIntentInput {
 impl RunIntentInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -101281,6 +111832,14 @@ impl RunIntentInput {
             source: None,
             subagent: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: RunIntentInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -101359,6 +111918,34 @@ pub struct RunListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum RunListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RunListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(RunListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for RunListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<RunListInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for RunListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RunListInputStatus {
     #[serde(rename = "")]
     Empty,
@@ -101429,6 +112016,12 @@ pub enum RunListInputServedKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RunListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<RunListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -101528,6 +112121,7 @@ impl Default for RunListInput {
 impl RunListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -101544,6 +112138,14 @@ impl RunListInput {
             served_kind: None,
             fields: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: RunListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -102059,9 +112661,44 @@ pub struct RunRelianceOutput {
     pub coverage: Option<Coverage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RunRelianceInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RunRelianceInputIncludePerItem {
+    Variant0(bool),
+    Variant1(RunRelianceInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for RunRelianceInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<RunRelianceInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for RunRelianceInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RunRelianceInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<RunRelianceInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -102119,6 +112756,7 @@ impl Default for RunRelianceInput {
 impl RunRelianceInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -102128,6 +112766,14 @@ impl RunRelianceInput {
             include_content: None,
             keys: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: RunRelianceInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -102650,6 +113296,34 @@ pub struct SearchOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum SearchInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SearchInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SearchInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SearchInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<SearchInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SearchInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SearchInputMatch {
     #[serde(rename = "any")]
     Any,
@@ -102747,6 +113421,12 @@ pub enum SearchInputLifecycle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SearchInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SearchInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -102945,6 +113625,7 @@ pub struct SearchInput {
 impl SearchInput {
     pub fn new(query: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -102979,6 +113660,14 @@ impl SearchInput {
             coverage: None,
             lifecycle: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: SearchInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -103494,9 +114183,45 @@ pub struct SessionBriefGetOutput {
     pub repos: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SessionBriefGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SessionBriefGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SessionBriefGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SessionBriefGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<SessionBriefGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SessionBriefGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SessionBriefGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SessionBriefGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -103590,6 +114315,7 @@ impl Default for SessionBriefGetInput {
 impl SessionBriefGetInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -103605,6 +114331,17 @@ impl SessionBriefGetInput {
             include_sections: None,
             full: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: SessionBriefGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -103729,6 +114466,36 @@ pub struct SessionBriefListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum SessionBriefListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SessionBriefListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SessionBriefListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SessionBriefListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<SessionBriefListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SessionBriefListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SessionBriefListInputState {
     #[serde(rename = "any")]
     Any,
@@ -103741,6 +114508,12 @@ pub enum SessionBriefListInputState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SessionBriefListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SessionBriefListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -103846,6 +114619,7 @@ impl Default for SessionBriefListInput {
 impl SessionBriefListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -103863,6 +114637,17 @@ impl SessionBriefListInput {
             branch: None,
             saved_within_days: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: SessionBriefListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -103983,6 +114768,36 @@ pub struct SessionBriefSaveOutput {
     pub rendered: String,
     #[serde(default = "default_session_brief_save_output_stats")]
     pub stats: SessionBriefStats,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SessionBriefSaveInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SessionBriefSaveInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SessionBriefSaveInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SessionBriefSaveInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<SessionBriefSaveInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SessionBriefSaveInputIncludePerItem",
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104450,6 +115265,12 @@ pub struct SessionBriefSaveInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SessionBriefSaveInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -104564,6 +115385,7 @@ impl Default for SessionBriefSaveInput {
 impl SessionBriefSaveInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -104583,6 +115405,17 @@ impl SessionBriefSaveInput {
             if_revision: None,
             use_llm: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: SessionBriefSaveInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -104774,6 +115607,34 @@ pub struct SkillCheckOutput {
     pub evidence: Vec<SkillDraftEvidence>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SkillCheckInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SkillCheckInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SkillCheckInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SkillCheckInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<SkillCheckInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SkillCheckInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SkillFile {
@@ -104807,6 +115668,12 @@ impl SkillMemoryRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SkillCheckInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SkillCheckInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -104848,6 +115715,7 @@ pub struct SkillCheckInput {
 impl SkillCheckInput {
     pub fn new(files: Vec<SkillFile>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -104856,6 +115724,14 @@ impl SkillCheckInput {
             name: None,
             description: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: SkillCheckInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -104958,6 +115834,35 @@ pub struct SkillDecideOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum SkillDecideInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SkillDecideInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SkillDecideInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SkillDecideInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<SkillDecideInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SkillDecideInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SkillDecideInputDecision {
     #[serde(rename = "publish")]
     Publish,
@@ -104970,6 +115875,12 @@ pub enum SkillDecideInputDecision {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SkillDecideInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SkillDecideInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -105012,6 +115923,7 @@ pub struct SkillDecideInput {
 impl SkillDecideInput {
     pub fn new(name: impl Into<String>, decision: SkillDecideInputDecision) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             name: name.into(),
@@ -105021,6 +115933,14 @@ impl SkillDecideInput {
             note: None,
             dry_run: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: SkillDecideInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -105185,9 +116105,43 @@ pub struct SkillForkOutput {
     pub forked_from: Option<SkillForkedFrom>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SkillForkInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SkillForkInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SkillForkInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SkillForkInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<SkillForkInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SkillForkInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SkillForkInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SkillForkInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -105218,6 +116172,7 @@ pub struct SkillForkInput {
 impl SkillForkInput {
     pub fn new(from_namespace: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             from_namespace: from_namespace.into(),
@@ -105225,6 +116180,14 @@ impl SkillForkInput {
             expected_revision: None,
             note: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: SkillForkInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -105459,6 +116422,34 @@ pub struct SkillGetOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum SkillGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SkillGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SkillGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SkillGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<SkillGetInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SkillGetInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SkillGetInputKind {
     #[serde(rename = "team")]
     Team,
@@ -105469,6 +116460,12 @@ pub enum SkillGetInputKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SkillGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SkillGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -105534,6 +116531,7 @@ pub struct SkillGetInput {
 impl SkillGetInput {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -105546,6 +116544,14 @@ impl SkillGetInput {
             known_as_of: None,
             include_evidence: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: SkillGetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -105666,6 +116672,34 @@ pub struct SkillListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum SkillListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SkillListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SkillListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SkillListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<SkillListInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SkillListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SkillListInputNamespaceScope {
     #[serde(rename = "this")]
     This,
@@ -105700,6 +116734,12 @@ pub enum SkillListInputState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SkillListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SkillListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -105775,6 +116815,7 @@ impl Default for SkillListInput {
 impl SkillListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -105787,6 +116828,14 @@ impl SkillListInput {
             cursor: None,
             count_only: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: SkillListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -105896,6 +116945,34 @@ pub struct SkillSaveOutput {
     pub next: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SkillSaveInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SkillSaveInputIncludePerItem {
+    Variant0(bool),
+    Variant1(SkillSaveInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for SkillSaveInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<SkillSaveInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for SkillSaveInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct SkillSaveInputSkillSource {
@@ -105981,6 +117058,12 @@ pub struct SkillSaveInput {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<SkillSaveInputIncludePerItem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_value"
     )]
     pub org: Option<String>,
@@ -106025,6 +117108,7 @@ pub struct SkillSaveInput {
 impl SkillSaveInput {
     pub fn new(files: Vec<SkillFile>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             files,
@@ -106034,6 +117118,14 @@ impl SkillSaveInput {
             source_class: None,
             evidence: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: SkillSaveInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -106396,6 +117488,36 @@ pub struct StewardshipAssignOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum StewardshipAssignInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StewardshipAssignInputIncludePerItem {
+    Variant0(bool),
+    Variant1(StewardshipAssignInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for StewardshipAssignInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<StewardshipAssignInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for StewardshipAssignInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum StewardshipAssignInputTargetKind {
     #[serde(rename = "memory")]
     Memory,
@@ -106408,6 +117530,12 @@ pub enum StewardshipAssignInputTargetKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StewardshipAssignInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<StewardshipAssignInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -106449,6 +117577,7 @@ pub struct StewardshipAssignInput {
 impl StewardshipAssignInput {
     pub fn new(target_kind: StewardshipAssignInputTargetKind) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             target_kind,
@@ -106457,6 +117586,17 @@ impl StewardshipAssignInput {
             steward: None,
             review_every_days: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: StewardshipAssignInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -106535,6 +117675,36 @@ pub struct StewardshipGetOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum StewardshipGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StewardshipGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(StewardshipGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for StewardshipGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<StewardshipGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for StewardshipGetInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum StewardshipGetInputTargetKind {
     #[serde(rename = "memory")]
     Memory,
@@ -106547,6 +117717,12 @@ pub enum StewardshipGetInputTargetKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StewardshipGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<StewardshipGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -106582,6 +117758,7 @@ pub struct StewardshipGetInput {
 impl StewardshipGetInput {
     pub fn new(target_kind: StewardshipGetInputTargetKind) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -106589,6 +117766,14 @@ impl StewardshipGetInput {
             target_key: None,
             agent: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: StewardshipGetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -106666,6 +117851,36 @@ pub struct StewardshipListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum StewardshipListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StewardshipListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(StewardshipListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for StewardshipListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<StewardshipListInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for StewardshipListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum StewardshipListInputStateItem {
     #[serde(rename = "missing")]
     Missing,
@@ -106688,6 +117903,12 @@ pub enum StewardshipListInputStateItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StewardshipListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<StewardshipListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -106745,6 +117966,7 @@ impl Default for StewardshipListInput {
 impl StewardshipListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -106754,6 +117976,17 @@ impl StewardshipListInput {
             limit: None,
             fields: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: StewardshipListInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -106812,6 +118045,36 @@ pub struct StewardshipReviewOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum StewardshipReviewInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StewardshipReviewInputIncludePerItem {
+    Variant0(bool),
+    Variant1(StewardshipReviewInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for StewardshipReviewInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<StewardshipReviewInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for StewardshipReviewInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum StewardshipReviewInputTargetKind {
     #[serde(rename = "memory")]
     Memory,
@@ -106835,6 +118098,12 @@ pub enum StewardshipReviewInputResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct StewardshipReviewInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<StewardshipReviewInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -106870,6 +118139,7 @@ impl StewardshipReviewInput {
         if_match_sha256: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             target_kind,
@@ -106878,6 +118148,17 @@ impl StewardshipReviewInput {
             result,
             if_match_sha256: if_match_sha256.into(),
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: StewardshipReviewInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -106996,9 +118277,43 @@ pub struct TaskOutput {
     pub seq: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskAcceptInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskAcceptInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskAcceptInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskAcceptInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskAcceptInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskAcceptInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskAcceptInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskAcceptInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107040,6 +118355,7 @@ pub struct TaskAcceptInput {
 impl TaskAcceptInput {
     pub fn new(task_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -107048,6 +118364,14 @@ impl TaskAcceptInput {
             constraints: None,
             note: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskAcceptInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -107092,6 +118416,34 @@ impl TaskAcceptInput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum TaskBlockInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskBlockInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskBlockInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskBlockInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskBlockInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskBlockInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum TaskBlockInputBlockedOn {
     #[serde(rename = "sender")]
     Sender,
@@ -107104,6 +118456,12 @@ pub enum TaskBlockInputBlockedOn {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskBlockInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskBlockInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107139,6 +118497,7 @@ impl TaskBlockInput {
         reason: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -107147,6 +118506,14 @@ impl TaskBlockInput {
             reason: reason.into(),
             blocked_on: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskBlockInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -107173,9 +118540,43 @@ impl TaskBlockInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskCancelInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskCancelInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskCancelInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskCancelInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskCancelInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskCancelInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskCancelInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskCancelInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107206,6 +118607,7 @@ pub struct TaskCancelInput {
 impl TaskCancelInput {
     pub fn new(task_id: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -107213,6 +118615,14 @@ impl TaskCancelInput {
             reason: reason.into(),
             fence: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskCancelInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -107243,9 +118653,43 @@ impl TaskCancelInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskClaimInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskClaimInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskClaimInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskClaimInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskClaimInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskClaimInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskClaimInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskClaimInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107275,12 +118719,21 @@ pub struct TaskClaimInput {
 impl TaskClaimInput {
     pub fn new(task_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
             task_id: task_id.into(),
             lease_seconds: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskClaimInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -107311,9 +118764,44 @@ impl TaskClaimInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskCompleteInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskCompleteInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskCompleteInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskCompleteInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskCompleteInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskCompleteInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskCompleteInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskCompleteInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107350,6 +118838,7 @@ pub struct TaskCompleteInput {
 impl TaskCompleteInput {
     pub fn new(task_id: impl Into<String>, fence: impl Into<Integer>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -107358,6 +118847,14 @@ impl TaskCompleteInput {
             outcome: None,
             note: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskCompleteInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -107423,9 +118920,43 @@ pub struct TaskCountsOutput {
     pub question_namespaces_read: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskCountsInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskCountsInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskCountsInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskCountsInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskCountsInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskCountsInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskCountsInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskCountsInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107471,6 +119002,7 @@ impl Default for TaskCountsInput {
 impl TaskCountsInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -107478,6 +119010,14 @@ impl TaskCountsInput {
             inbox: None,
             question_namespaces: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskCountsInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -107535,6 +119075,34 @@ pub struct TaskCreateOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum TaskCreateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskCreateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskCreateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskCreateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskCreateInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskCreateInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum TaskCreateInputDisclosure {
     #[serde(rename = "confidential")]
     Confidential,
@@ -107547,6 +119115,12 @@ pub enum TaskCreateInputDisclosure {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskCreateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskCreateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107630,6 +119204,7 @@ impl TaskCreateInput {
         title: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -107646,6 +119221,14 @@ impl TaskCreateInput {
             idempotency_key: None,
             from_subject: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskCreateInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -107716,9 +119299,43 @@ impl TaskCreateInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskDeferInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskDeferInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskDeferInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskDeferInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskDeferInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskDeferInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskDeferInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskDeferInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107754,6 +119371,7 @@ impl TaskDeferInput {
         reason: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -107762,6 +119380,14 @@ impl TaskDeferInput {
             reason: reason.into(),
             resume_at: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskDeferInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -107792,9 +119418,43 @@ impl TaskDeferInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskFailInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskFailInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskFailInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskFailInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskFailInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskFailInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskFailInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskFailInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107830,6 +119490,7 @@ impl TaskFailInput {
         reason: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -107838,6 +119499,14 @@ impl TaskFailInput {
             reason: reason.into(),
             outcome: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskFailInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -107872,9 +119541,43 @@ pub struct TaskGetOutput {
     pub task: Option<TaskPayload>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskGetInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107904,12 +119607,21 @@ pub struct TaskGetInput {
 impl TaskGetInput {
     pub fn new(task_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             agent: None,
             task_id: task_id.into(),
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskGetInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -107940,9 +119652,45 @@ impl TaskGetInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskHeartbeatInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskHeartbeatInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskHeartbeatInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskHeartbeatInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<TaskHeartbeatInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskHeartbeatInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskHeartbeatInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskHeartbeatInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -107973,6 +119721,7 @@ pub struct TaskHeartbeatInput {
 impl TaskHeartbeatInput {
     pub fn new(task_id: impl Into<String>, fence: impl Into<Integer>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -107980,6 +119729,14 @@ impl TaskHeartbeatInput {
             fence: fence.into(),
             lease_seconds: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskHeartbeatInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -108045,9 +119802,44 @@ pub struct TaskHistoryOutput {
     pub events: Vec<TaskEventPayload>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskHistoryInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskHistoryInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskHistoryInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskHistoryInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskHistoryInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskHistoryInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskHistoryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskHistoryInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108083,6 +119875,7 @@ pub struct TaskHistoryInput {
 impl TaskHistoryInput {
     pub fn new(task_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -108090,6 +119883,14 @@ impl TaskHistoryInput {
             task_id: task_id.into(),
             limit: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskHistoryInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -108133,6 +119934,34 @@ pub struct TaskListOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum TaskListInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskListInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskListInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskListInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskListInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskListInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum TaskListInputStatusesItem {
     #[serde(rename = "triage")]
     Triage,
@@ -108157,6 +119986,12 @@ pub enum TaskListInputStatusesItem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskListInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskListInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108250,6 +120085,7 @@ impl Default for TaskListInput {
 impl TaskListInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -108265,6 +120101,14 @@ impl TaskListInput {
             newest_first: None,
             for_me: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskListInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -108347,9 +120191,44 @@ impl TaskListInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskProgressInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskProgressInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskProgressInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskProgressInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskProgressInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskProgressInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskProgressInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskProgressInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108379,6 +120258,7 @@ impl TaskProgressInput {
         note: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -108386,6 +120266,14 @@ impl TaskProgressInput {
             fence: fence.into(),
             note: note.into(),
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskProgressInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -108420,6 +120308,34 @@ pub struct TaskPullOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum TaskPullInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskPullInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskPullInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskPullInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskPullInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskPullInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum TaskPullInputStatus {
     #[serde(rename = "todo")]
     Todo,
@@ -108430,6 +120346,12 @@ pub enum TaskPullInputStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskPullInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskPullInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108483,6 +120405,7 @@ pub struct TaskPullInput {
 impl TaskPullInput {
     pub fn new(inbox: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -108493,6 +120416,14 @@ impl TaskPullInput {
             lease_seconds: None,
             status: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskPullInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -108546,9 +120477,44 @@ pub struct TaskReassignOutput {
     pub replacement: TaskPayload,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskReassignInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskReassignInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskReassignInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskReassignInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskReassignInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskReassignInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskReassignInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskReassignInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108578,6 +120544,7 @@ impl TaskReassignInput {
         reason: impl Into<String>,
     ) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -108585,6 +120552,14 @@ impl TaskReassignInput {
             to_inbox: to_inbox.into(),
             reason: reason.into(),
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskReassignInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -108607,9 +120582,43 @@ impl TaskReassignInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskReopenInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskReopenInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskReopenInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskReopenInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskReopenInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskReopenInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskReopenInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskReopenInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108640,6 +120649,7 @@ pub struct TaskReopenInput {
 impl TaskReopenInput {
     pub fn new(task_id: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -108647,6 +120657,14 @@ impl TaskReopenInput {
             reason: reason.into(),
             fence: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskReopenInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -108677,9 +120695,43 @@ impl TaskReopenInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskResumeInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskResumeInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskResumeInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskResumeInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskResumeInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskResumeInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskResumeInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskResumeInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108709,12 +120761,21 @@ pub struct TaskResumeInput {
 impl TaskResumeInput {
     pub fn new(task_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
             task_id: task_id.into(),
             note: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskResumeInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -108741,9 +120802,44 @@ impl TaskResumeInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskUnblockInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskUnblockInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskUnblockInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskUnblockInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskUnblockInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskUnblockInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskUnblockInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskUnblockInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108773,12 +120869,21 @@ pub struct TaskUnblockInput {
 impl TaskUnblockInput {
     pub fn new(task_id: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
             task_id: task_id.into(),
             note: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskUnblockInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -108814,9 +120919,43 @@ pub struct TaskUpdateOutput {
     pub conflict: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskUpdateInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskUpdateInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskUpdateInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskUpdateInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskUpdateInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskUpdateInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskUpdateInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskUpdateInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -108889,6 +121028,7 @@ pub struct TaskUpdateInput {
 impl TaskUpdateInput {
     pub fn new(task_id: impl Into<String>, if_match_version: impl Into<Integer>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -108903,6 +121043,14 @@ impl TaskUpdateInput {
             clear_not_before: None,
             note: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskUpdateInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -108985,9 +121133,44 @@ pub struct TaskUpdatesOutput {
     pub waited_ms: Integer,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskUpdatesInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskUpdatesInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskUpdatesInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskUpdatesInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskUpdatesInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskUpdatesInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskUpdatesInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskUpdatesInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -109051,6 +121234,7 @@ impl Default for TaskUpdatesInput {
 impl TaskUpdatesInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -109061,6 +121245,14 @@ impl TaskUpdatesInput {
             wait_seconds: None,
             from_subject: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskUpdatesInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -109115,9 +121307,43 @@ impl TaskUpdatesInput {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskReasonInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TaskReasonInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TaskReasonInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TaskReasonInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TaskReasonInputIncludePerItem1>(value.clone()) {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TaskReasonInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TaskReasonInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TaskReasonInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -109148,6 +121374,7 @@ pub struct TaskReasonInput {
 impl TaskReasonInput {
     pub fn new(task_id: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             org: None,
             namespace: None,
             agent: None,
@@ -109155,6 +121382,14 @@ impl TaskReasonInput {
             reason: reason.into(),
             fence: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TaskReasonInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
         self.org = Some(org.into());
@@ -109204,9 +121439,45 @@ pub struct TrackerAnswerOutput {
     pub verdict: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerAnswerInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerAnswerInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerAnswerInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerAnswerInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<TrackerAnswerInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerAnswerInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerAnswerInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerAnswerInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -109258,6 +121529,7 @@ impl Default for TrackerAnswerInput {
 impl TrackerAnswerInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -109266,6 +121538,14 @@ impl TrackerAnswerInput {
             limit: None,
             explain_only: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TrackerAnswerInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -109399,9 +121679,45 @@ pub struct TrackerComponentOutput {
     pub tracker_unavailable: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerComponentInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerComponentInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerComponentInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerComponentInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<TrackerComponentInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerComponentInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerComponentInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerComponentInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -109431,12 +121747,24 @@ pub struct TrackerComponentInput {
 impl TrackerComponentInput {
     pub fn new(component: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             component: component.into(),
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: TrackerComponentInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -109540,9 +121868,45 @@ pub struct TrackerContractOutput {
     pub version_rule: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerContractInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerContractInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerContractInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerContractInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<TrackerContractInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerContractInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerContractInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerContractInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -109576,11 +121940,23 @@ impl Default for TrackerContractInput {
 impl TrackerContractInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             database: None,
             source: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: TrackerContractInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -109680,9 +122056,45 @@ pub struct TrackerDuplicateCheckOutput {
     pub coverage: Option<Coverage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerDuplicateCheckInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerDuplicateCheckInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerDuplicateCheckInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerDuplicateCheckInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<TrackerDuplicateCheckInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerDuplicateCheckInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerDuplicateCheckInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerDuplicateCheckInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -109794,6 +122206,7 @@ impl Default for TrackerDuplicateCheckInput {
 impl TrackerDuplicateCheckInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -109812,6 +122225,17 @@ impl TrackerDuplicateCheckInput {
             related_prs: None,
             rerank: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: TrackerDuplicateCheckInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -109912,9 +122336,44 @@ pub struct TrackerFlakyOutput {
     pub signal: Option<std::collections::HashMap<String, Value>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerFlakyInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerFlakyInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerFlakyInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerFlakyInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TrackerFlakyInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerFlakyInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerFlakyInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerFlakyInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -109956,6 +122415,7 @@ pub struct TrackerFlakyInput {
 impl TrackerFlakyInput {
     pub fn new(test_name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -109964,6 +122424,14 @@ impl TrackerFlakyInput {
             include_signal: None,
             window_days: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TrackerFlakyInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -110012,9 +122480,44 @@ pub struct TrackerItemOutput {
     pub tracker_unavailable: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerItemInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerItemInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerItemInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerItemInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TrackerItemInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerItemInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerItemInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerItemInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -110038,11 +122541,20 @@ pub struct TrackerItemInput {
 impl TrackerItemInput {
     pub fn new(numbers: Vec<Integer>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             numbers,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TrackerItemInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -110088,9 +122600,44 @@ pub struct TrackerLinksOutput {
     pub tracker_unavailable: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerLinksInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerLinksInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerLinksInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerLinksInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) = serde_json::from_value::<TrackerLinksInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerLinksInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerLinksInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerLinksInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -110142,6 +122689,7 @@ impl Default for TrackerLinksInput {
 impl TrackerLinksInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -110150,6 +122698,14 @@ impl TrackerLinksInput {
             limit: None,
             include_record: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TrackerLinksInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -110205,9 +122761,45 @@ pub struct TrackerReleaseOutput {
     pub tracker_unavailable: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerReleaseInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerReleaseInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerReleaseInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerReleaseInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<TrackerReleaseInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerReleaseInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerReleaseInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerReleaseInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -110231,11 +122823,20 @@ pub struct TrackerReleaseInput {
 impl TrackerReleaseInput {
     pub fn new(version: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
             version: version.into(),
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TrackerReleaseInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -110279,9 +122880,45 @@ pub struct TrackerSimilarOutput {
     pub namespaces: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerSimilarInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerSimilarInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerSimilarInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerSimilarInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<TrackerSimilarInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerSimilarInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerSimilarInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerSimilarInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -110345,6 +122982,7 @@ impl Default for TrackerSimilarInput {
 impl TrackerSimilarInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -110355,6 +122993,14 @@ impl TrackerSimilarInput {
             top_k: None,
             legs: None,
         }
+    }
+    pub fn include_per_item(mut self, include_per_item: TrackerSimilarInputIncludePerItem) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -111276,9 +123922,45 @@ pub struct TrackerTestSignalOutput {
     pub resolved_from: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TrackerTestSignalInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum TrackerTestSignalInputIncludePerItem {
+    Variant0(bool),
+    Variant1(TrackerTestSignalInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for TrackerTestSignalInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<TrackerTestSignalInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for TrackerTestSignalInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct TrackerTestSignalInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<TrackerTestSignalInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -111332,6 +124014,7 @@ pub struct TrackerTestSignalInput {
 impl TrackerTestSignalInput {
     pub fn new(test_name: impl Into<String>) -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -111342,6 +124025,17 @@ impl TrackerTestSignalInput {
             pr_number: None,
             include_smells: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: TrackerTestSignalInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -112321,9 +125015,45 @@ pub struct WorkingMemoryGetOutput {
     pub fill_ratio: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum WorkingMemoryGetInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum WorkingMemoryGetInputIncludePerItem {
+    Variant0(bool),
+    Variant1(WorkingMemoryGetInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for WorkingMemoryGetInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<WorkingMemoryGetInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for WorkingMemoryGetInputIncludePerItem",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WorkingMemoryGetInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<WorkingMemoryGetInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -112381,6 +125111,7 @@ impl Default for WorkingMemoryGetInput {
 impl WorkingMemoryGetInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -112390,6 +125121,17 @@ impl WorkingMemoryGetInput {
             run_id: None,
             block_key: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: WorkingMemoryGetInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -112459,6 +125201,36 @@ pub struct WorkingMemoryRenderOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub enum WorkingMemoryRenderInputIncludePerItem1 {
+    #[serde(rename = "own")]
+    Own,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum WorkingMemoryRenderInputIncludePerItem {
+    Variant0(bool),
+    Variant1(WorkingMemoryRenderInputIncludePerItem1),
+}
+impl<'de> Deserialize<'de> for WorkingMemoryRenderInputIncludePerItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if let Ok(value) = serde_json::from_value::<bool>(value.clone()) {
+            return Ok(Self::Variant0(value));
+        }
+        if let Ok(value) =
+            serde_json::from_value::<WorkingMemoryRenderInputIncludePerItem1>(value.clone())
+        {
+            return Ok(Self::Variant1(value));
+        }
+        Err(serde::de::Error::custom(
+            "no matching variant for WorkingMemoryRenderInputIncludePerItem",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum WorkingMemoryRenderInputFormat {
     #[serde(rename = "xml")]
     Xml,
@@ -112469,6 +125241,12 @@ pub enum WorkingMemoryRenderInputFormat {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct WorkingMemoryRenderInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub include_per_item: Option<Option<WorkingMemoryRenderInputIncludePerItem>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -112538,6 +125316,7 @@ impl Default for WorkingMemoryRenderInput {
 impl WorkingMemoryRenderInput {
     pub fn new() -> Self {
         Self {
+            include_per_item: None,
             reply_chars: None,
             org: None,
             namespace: None,
@@ -112549,6 +125328,17 @@ impl WorkingMemoryRenderInput {
             format: None,
             limit: None,
         }
+    }
+    pub fn include_per_item(
+        mut self,
+        include_per_item: WorkingMemoryRenderInputIncludePerItem,
+    ) -> Self {
+        self.include_per_item = Some(Some(include_per_item));
+        self
+    }
+    pub fn include_per_item_null(mut self) -> Self {
+        self.include_per_item = Some(None);
+        self
     }
     pub fn reply_chars(mut self, reply_chars: impl Into<Integer>) -> Self {
         self.reply_chars = Some(Some(reply_chars.into()));
@@ -113256,6 +126046,18 @@ fn default_coverage_valid_basis() -> Option<ValidBasis> {
 }
 fn default_context_pack_output_coverage() -> Option<Coverage> {
     serde_json::from_str("null").expect("schema default")
+}
+fn default_applied_setting() -> Option<String> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_applied_reason() -> Option<String> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_applied_left_out() -> Option<Integer> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_context_pack_output_applied() -> Vec<Applied> {
+    serde_json::from_str("[]").expect("schema default")
 }
 fn default_knowledge_add_output_outcome() -> Option<KnowledgeAddOutputOutcome> {
     serde_json::from_str("null").expect("schema default")
@@ -114158,12 +126960,6 @@ fn default_glossary_result_definitions() -> Vec<GlossaryDefinition> {
     serde_json::from_str("[]").expect("schema default")
 }
 fn default_knowledge_search_output_glossary() -> Option<GlossaryResult> {
-    serde_json::from_str("null").expect("schema default")
-}
-fn default_applied_setting() -> Option<String> {
-    serde_json::from_str("null").expect("schema default")
-}
-fn default_applied_reason() -> Option<String> {
     serde_json::from_str("null").expect("schema default")
 }
 fn default_knowledge_search_output_applied() -> Vec<Applied> {

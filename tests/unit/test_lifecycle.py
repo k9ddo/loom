@@ -69,6 +69,7 @@ def test_down_rank_at_a_half_keeps_the_archived_hit_first() -> None:
             "served": 0.5,
             "setting": SETTING,
             "reason": None,
+            "left_out": None,
         }
     ]
 

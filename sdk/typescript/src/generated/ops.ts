@@ -87,6 +87,7 @@ export interface AssistantMessage {
 }
 
 export interface AssistantAskInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   /** The question about this namespace, answered as the caller, at most 20,000 characters. */
@@ -205,6 +206,7 @@ export interface BlacklistAddOutput {
 }
 
 export interface BlacklistListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -343,6 +345,7 @@ export interface CodeAgentSessionsOutput {
 }
 
 export interface CodeAgentUseInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   /** Any branch namespace of the repository; the report covers every indexed branch of it. */
@@ -462,6 +465,7 @@ export interface CodeAgentUseOutput {
 }
 
 export interface CodeAskInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -497,6 +501,7 @@ export interface CodeAskOutput {
 }
 
 export interface CodeBackportGapInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -531,6 +536,7 @@ export interface CodeBackportGapOutput {
 }
 
 export interface CodeBackportGapsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -560,6 +566,7 @@ export interface CodeBackportGapsOutput {
 }
 
 export interface CodeBisectCandidatesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -625,6 +632,7 @@ export interface CodeBisectCandidatesOutput {
 }
 
 export interface CodeBlameRangeInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -671,6 +679,7 @@ export interface CodeBlameRangeOutput {
 }
 
 export interface CodeBranchDiffInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -766,6 +775,7 @@ export interface CodeCalibrateOutput {
 }
 
 export interface CodeCallersInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   include_lessons?: boolean;
   lesson_namespaces?: string[];
@@ -944,6 +954,7 @@ export interface CodeCallersOutput {
 }
 
 export interface CodeCatchUpInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1162,6 +1173,7 @@ export interface CodeCatchUpOutput {
 }
 
 export interface CodeChangedPathsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1185,6 +1197,7 @@ export interface CodeChangedPathsOutput {
 }
 
 export interface CodeContextPackInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   include_lessons?: boolean;
   lesson_namespaces?: string[];
@@ -1211,6 +1224,7 @@ export interface CodeContextPackOutput {
 }
 
 export interface CodeContextPacksInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1238,6 +1252,7 @@ export interface CodeContextPacksOutput {
 }
 
 export interface CodeConventionsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1358,6 +1373,7 @@ export interface CodeCoverageUnwatchOutput {
 }
 
 export interface CodeCoverageWatchInput {
+  include_per_item?: boolean | "own" | null;
   org?: string;
   namespace?: string;
   agent?: string;
@@ -1405,6 +1421,7 @@ export interface CodeCoverageWatchOutput {
 }
 
 export interface CodeCoverageClaimInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1434,6 +1451,7 @@ export interface CodeCoverageClaimOutput {
 }
 
 export interface CodeDiagramInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1492,6 +1510,7 @@ export interface CodeDiagramOutput {
 }
 
 export interface CodeDraftDocInput {
+  include_per_item?: boolean | "own" | null;
   /** Your org; '' takes the deployment's code org (LOOM_CODE_ORG). */
   org?: string;
   /** The namespace written to; '' (default) is the repository's trunk, where a maintainer publishes them; an SDK Agent sends its own namespace unless you send ''. */
@@ -1549,6 +1568,7 @@ export interface CodeDraftDocOutput {
 }
 
 export interface CodeDraftTargetsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   /** Your org; '' takes the deployment's code org (LOOM_CODE_ORG). */
   org?: string;
@@ -1578,6 +1598,7 @@ export interface CodeDraftTargetsOutput {
 }
 
 export interface CodeEditContextInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   include_lessons?: boolean;
   lesson_namespaces?: string[];
@@ -1693,6 +1714,7 @@ export interface CodeSymbolOutput {
 }
 
 export interface CodeEnclosingInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   include_lessons?: boolean;
   lesson_namespaces?: string[];
@@ -1732,6 +1754,7 @@ export interface CodeEnclosingOutput {
 }
 
 export interface CodeExamplesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1749,6 +1772,7 @@ export interface CodeExamplesOutput {
 }
 
 export interface CodeFilesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1772,6 +1796,7 @@ export interface CodeFilesOutput {
 }
 
 export interface CodeFirstBuildInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1809,6 +1834,7 @@ export interface CodeFirstBuildOutput {
 }
 
 export interface CodeGrepInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   /** Include linked lessons (default true) or set false when you already have the relevant notes. */
   include_lessons?: boolean;
@@ -1914,6 +1940,7 @@ export interface CodeGrepOutput {
 }
 
 export interface CodeHistoryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -1964,6 +1991,7 @@ export interface CodeHookEventsOutput {
 }
 
 export interface CodeImpactInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   include_lessons?: boolean;
   lesson_namespaces?: string[];
@@ -2022,6 +2050,7 @@ export interface CodeImpactOutput {
 }
 
 export interface CodeIndexErrorsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -2045,6 +2074,7 @@ export interface CodeIndexErrorsOutput {
 }
 
 export interface CodeIndexStatusInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -2156,6 +2186,7 @@ export interface CodeIndexStatusOutput {
 }
 
 export interface CodeMapInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -2193,6 +2224,7 @@ export interface CodeOutcomeOutput {
 }
 
 export interface CodeOutlineInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   include_lessons?: boolean;
   lesson_namespaces?: string[];
@@ -2226,6 +2258,7 @@ export interface CodeOutlineOutput {
 }
 
 export interface CodePathGuardsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -2250,6 +2283,7 @@ export interface CodePathGuardsOutput {
 }
 
 export interface CodePrCheckInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -2283,6 +2317,7 @@ export interface CodeReadRangeInput {
 }
 
 export interface CodeReadInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   include_lessons?: boolean;
   lesson_namespaces?: string[];
@@ -2370,6 +2405,7 @@ export interface CodeReadOutput {
 }
 
 export interface CodeRecentCommitsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -2425,6 +2461,7 @@ export interface CodeReindexOutput {
 }
 
 export interface CodeRenamePlanInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -2638,6 +2675,7 @@ export interface CodeRepoSetAccessOutput {
 }
 
 export interface CodeRepoSetDocumentsInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   enabled: boolean;
@@ -2772,6 +2810,7 @@ export interface CodeRepoGroupDeleteOutput {
 }
 
 export interface CodeRepoGroupListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   member?: string;
@@ -2795,6 +2834,7 @@ export interface CodeRepoGroupListOutput {
 }
 
 export interface CodeRepoGroupSetInput {
+  include_per_item?: boolean | "own" | null;
   org?: string;
   repo_group: string;
   members: string[];
@@ -2810,6 +2850,7 @@ export interface CodeRepoGroupSetOutput {
 }
 
 export interface CodeReposInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -2907,6 +2948,7 @@ export interface CodeReposOutput {
 }
 
 export interface CodeReviewBriefInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   pr_files?: Record<string, string>;
   pr_diff?: string;
@@ -2999,6 +3041,7 @@ export interface CodeScipStatusOutput {
 }
 
 export interface CodeSearchInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   include_lessons?: boolean;
   lesson_namespaces?: string[];
@@ -3078,6 +3121,7 @@ export interface CodeSearchOutput {
 }
 
 export interface CodeSessionTimelineInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   /** The session to show; give exactly one of session_id and run_id. */
@@ -3197,6 +3241,7 @@ export interface CodeSessionTimelineOutput {
 }
 
 export interface CodeSettingFactsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3221,6 +3266,7 @@ export interface CodeSettingFactsOutput {
 }
 
 export interface CodeSymbolInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3260,6 +3306,7 @@ export interface CodeSymbolInput {
 }
 
 export interface CodeSymbolHistoryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3291,6 +3338,7 @@ export interface CodeSymbolHistoryOutput {
 }
 
 export interface CodeTestGateInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3328,6 +3376,7 @@ export interface CodeTestGateOutput {
 }
 
 export interface CodeTestHomeInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3353,6 +3402,7 @@ export interface CodeTestHomeOutput {
 }
 
 export interface CodeTestsForInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3381,6 +3431,7 @@ export interface CodeTestsForOutput {
 }
 
 export interface CodeTraceInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3400,6 +3451,7 @@ export interface CodeTraceOutput {
 }
 
 export interface CodeVerifyInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3423,6 +3475,7 @@ export interface CodeVerifyOutput {
 }
 
 export interface CodeVerifyCitationsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   pr_files?: Record<string, string>;
   pr_diff?: string;
@@ -3457,6 +3510,7 @@ export interface CodeVerifyCitationsOutput {
 }
 
 export interface CodeWhyInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace?: string;
@@ -3598,6 +3652,7 @@ export interface CollectionDocumentRulesSetOutput {
 }
 
 export interface CollectionListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   /** Collections per page. */
@@ -3703,6 +3758,7 @@ export interface CollectionSettingsSetOutput {
 }
 
 export interface ConflictsAllowlistListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -3764,6 +3820,7 @@ export interface ConflictsBulkAcceptOutput {
 }
 
 export interface ConflictsListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -3817,6 +3874,7 @@ export interface ConflictsListOutput {
 }
 
 export interface ConflictsProposeRevisionInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -3938,6 +3996,7 @@ export interface ConsolidationsListOutput {
 }
 
 export interface ContextFetchInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -3967,6 +4026,7 @@ export interface ContextFetchOutput {
 }
 
 export interface ContextOffloadInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -3991,6 +4051,7 @@ export interface ContextOffloadOutput {
 }
 
 export interface ContextPackInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -4299,6 +4360,15 @@ export interface ValidBasis {
   first_write?: number;
 }
 
+export interface Applied {
+  field: string;
+  requested: unknown;
+  served: unknown;
+  setting?: string | null;
+  reason?: string | null;
+  left_out?: number | null;
+}
+
 export interface ContextPackOutput {
   rendered: string;
   sections: Record<string, string>;
@@ -4324,6 +4394,7 @@ export interface ContextPackOutput {
   scoped_ended?: ScopedEnded | null;
   out_of_date?: OutOfDateSlot | null;
   coverage?: Coverage | null;
+  applied?: Applied[];
 }
 
 export interface ConversationAppendInput {
@@ -4403,6 +4474,7 @@ export interface ConversationDeleteOutput {
 }
 
 export interface ConversationGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -4477,6 +4549,7 @@ export interface ConversationImportInput {
 }
 
 export interface ConversationListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -4493,6 +4566,7 @@ export interface ConversationListOutput {
 }
 
 export interface ConversationListSavedMessagesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -4551,6 +4625,7 @@ export interface ConversationSavedStatusOutput {
 }
 
 export interface ConversationSearchInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -4595,6 +4670,7 @@ export interface ConversationSearchOutput {
 }
 
 export interface ConversationSearchSavedMessagesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -4625,6 +4701,7 @@ export interface ConversationSetLoggingOutput {
 }
 
 export interface ConversationThreadsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -4910,6 +4987,7 @@ export interface CuratorOpinionsRequestOutput {
 }
 
 export interface CuratorStatusInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   sections?: Array<"proposals" | "flagged" | "stale" | "primer" | "pin" | "unpin" | "opinions" | "budget" | "stewardship" | "drafts">;
@@ -5162,6 +5240,7 @@ export interface CuratorStatusOutput {
 }
 
 export interface DecisionOutcomeInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   memory_key: string;
@@ -5261,6 +5340,7 @@ export interface DecisionPrBlockOutput {
 }
 
 export interface DecisionPrecedentsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -5278,6 +5358,7 @@ export interface DecisionPrecedentsOutput {
 }
 
 export interface DecisionRecordInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -5387,6 +5468,7 @@ export interface DecisionReviewOutput {
 }
 
 export interface DecisionReviewQueueInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -5469,6 +5551,7 @@ export interface DecisionReviewQueueOutput {
 }
 
 export interface EntityDecideInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   decision: "same" | "different" | "not_entity" | "revoke";
@@ -5551,6 +5634,7 @@ export interface EntityDecideOutput {
 }
 
 export interface EntityHistoryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -5631,6 +5715,7 @@ export interface EntityHistoryOutput {
 }
 
 export interface ErasureExportInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   scope_type: "user_id" | "namespace" | "namespace_list";
   scope_value: string;
@@ -5770,6 +5855,7 @@ export interface SpeakerIdentifiersInput {
 }
 
 export interface ErasureSpeakerPreviewInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   /** Namespaces to search; ["*"] searches the first 500 namespaces, by name, that hold meetings, chats or the person's change history (org admin) and lists the rest  */
@@ -6017,6 +6103,7 @@ export interface TestedHypothesis {
 }
 
 export interface ExperimentRecordInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -6116,6 +6203,7 @@ export interface FactsExpireByAdapterOutput {
 }
 
 export interface FactsListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -6178,6 +6266,7 @@ export interface FactsListOutput {
 }
 
 export interface FactsPathInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -6214,6 +6303,7 @@ export interface FactsPathOutput {
 }
 
 export interface FactsRelatedInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -6237,6 +6327,7 @@ export interface FactsRelatedOutput {
 }
 
 export interface FactsTraverseInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -6512,6 +6603,7 @@ export interface HelpSearchOutput {
 }
 
 export interface HypothesisRecordInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -6547,6 +6639,7 @@ export interface HypothesisRecordOutput {
 }
 
 export interface InboxListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -6646,6 +6739,7 @@ export interface InboxPrincipalsOutput {
 }
 
 export interface InboxRegisterInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -6695,6 +6789,7 @@ export interface InsightsCatalogOutput {
 }
 
 export interface InsightsQueryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -6741,6 +6836,7 @@ export interface InsightsSqlAccessOutput {
 }
 
 export interface InstanceBundleGetPartInput {
+  include_per_item?: boolean | "own" | null;
   /** The transfer's id. */
   transfer_id: string;
   /** The part's number: parts 0 to `parts` - 1 make the bundle's tar. */
@@ -6875,6 +6971,7 @@ export interface DerivedFromIn {
 }
 
 export interface KnowledgeAddInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   source_uri: string;
@@ -7003,6 +7100,7 @@ export interface AccessListIn {
 }
 
 export interface KnowledgeBulkAddInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   entries: KnowledgeBulkEntry[];
@@ -7082,6 +7180,7 @@ export interface KnowledgeBulkDeleteOutput {
 }
 
 export interface KnowledgeCatalogInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -7091,14 +7190,6 @@ export interface KnowledgeCatalogInput {
   fields?: Array<"items" | "mode" | "capabilities" | "clocks" | "data_sets" | "card_lint" | "lifecycle" | "pending_notice" | "rate" | "cost_30d" | "contract" | "progress" | "probe" | "mode_advice">;
   include_items?: boolean;
   lint?: boolean;
-}
-
-export interface Applied {
-  field: string;
-  requested: unknown;
-  served: unknown;
-  setting?: string | null;
-  reason?: string | null;
 }
 
 export interface Cut {
@@ -7253,6 +7344,7 @@ export interface CitationRef {
 }
 
 export interface KnowledgeCitationsCheckInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   /** The request's namespace; it holds a reference that names none. */
@@ -7288,6 +7380,7 @@ export interface KnowledgeCitationsCheckOutput {
 }
 
 export interface KnowledgeCorrectionsApplyInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   correction_id: string;
@@ -7553,6 +7646,7 @@ export interface KnowledgeCorrectionsApplyOutput {
 }
 
 export interface KnowledgeCorrectionsCancelInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   correction_id: string;
@@ -7581,6 +7675,7 @@ export interface CorrectionStageCost {
 }
 
 export interface KnowledgeCorrectionsCheckpointInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   correction_id: string;
@@ -7638,6 +7733,7 @@ export interface CorrectionPlanTarget {
 }
 
 export interface KnowledgeCorrectionsCloseInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   correction_id: string;
@@ -7653,6 +7749,7 @@ export interface KnowledgeCorrectionsCloseOutput {
 }
 
 export interface KnowledgeCorrectionsGetInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   correction_id: string;
@@ -7664,6 +7761,7 @@ export interface KnowledgeCorrectionsGetOutput {
 }
 
 export interface KnowledgeCorrectionsListInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   /** Only corrections in one of these states; empty means any. */
@@ -7708,6 +7806,7 @@ export interface KnowledgeCorrectionsListOutput {
 }
 
 export interface KnowledgeCorrectionsOpenInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -7727,6 +7826,7 @@ export interface KnowledgeCorrectionsOpenOutput {
 }
 
 export interface KnowledgeCoveringInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -7904,6 +8004,7 @@ export interface KnowledgeCoveringOutput {
 }
 
 export interface KnowledgeDatasetApproveInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   source_uri: string;
@@ -7960,6 +8061,7 @@ export interface KnowledgeDatasetApproveOutput {
 }
 
 export interface KnowledgeDatasetGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -7975,6 +8077,7 @@ export interface KnowledgeDatasetGetOutput {
 }
 
 export interface KnowledgeDedupListInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   limit?: number;
@@ -8016,6 +8119,7 @@ export interface KnowledgeDedupResolveOutput {
 }
 
 export interface KnowledgeDeleteInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   source_uri: string;
@@ -8035,6 +8139,7 @@ export interface KnowledgeDeleteOutput {
 }
 
 export interface KnowledgeDraftDecideInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   source_uri: string;
@@ -8150,6 +8255,7 @@ export interface KnowledgeGapsDraftOutput {
 }
 
 export interface KnowledgeGapsListInput {
+  include_per_item?: boolean | "own" | null;
   /** The org. */
   org: string;
   /** The namespace whose gaps to list. */
@@ -8185,6 +8291,7 @@ export interface CharRange {
 }
 
 export interface KnowledgeGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   reply_offset?: number | null;
   reply_item_offset?: number | null;
@@ -8347,6 +8454,7 @@ export interface KnowledgeGetOutput {
 }
 
 export interface KnowledgeGrepInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -8440,6 +8548,7 @@ export interface KnowledgeIngestCancelOutput {
 }
 
 export interface KnowledgeIngestStatusInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -8482,6 +8591,7 @@ export interface CheckTextIn {
 }
 
 export interface KnowledgeInspectInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -8938,6 +9048,7 @@ export interface HoldTargetInput {
 }
 
 export interface KnowledgeLegalHoldGetInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   hold_id: string;
@@ -9009,6 +9120,7 @@ export interface KnowledgeLegalHoldGetOutput {
 }
 
 export interface KnowledgeLegalHoldListInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   namespaces?: string[];
@@ -9025,6 +9137,7 @@ export interface KnowledgeLegalHoldListOutput {
 }
 
 export interface KnowledgeLegalHoldPlaceInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   reason: string;
@@ -9038,6 +9151,7 @@ export interface KnowledgeLegalHoldPlaceOutput {
 }
 
 export interface KnowledgeLegalHoldReleaseInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   hold_id: string;
@@ -9077,6 +9191,7 @@ export interface KnowledgeLegalHoldReleaseOutput {
 }
 
 export interface KnowledgeLegalHoldUpdateInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   hold_id: string;
@@ -9095,6 +9210,7 @@ export interface KnowledgeLegalHoldUpdateOutput {
 }
 
 export interface KnowledgeListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -9212,6 +9328,7 @@ export interface KnowledgeMoveOutput {
 }
 
 export interface KnowledgeOutlineInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -9301,6 +9418,7 @@ export interface QueryOrder {
 }
 
 export interface KnowledgeQueryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -9431,6 +9549,7 @@ export interface KnowledgeReportsEvidenceOutput {
 }
 
 export interface KnowledgeReportsGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -9523,6 +9642,7 @@ export interface KnowledgeReportsGetOutput {
 }
 
 export interface KnowledgeReportsListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -9864,6 +9984,7 @@ export interface LiveSourceRef {
 }
 
 export interface KnowledgeSearchInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -10111,6 +10232,7 @@ export interface KnowledgeSourceRateBudget {
 }
 
 export interface KnowledgeSourceAddInput {
+  include_per_item?: boolean | "own" | null;
   /** The org. */
   org: string;
   /** The namespace or collection the documents live in; a person's own (personal-…, single sign-on u-<name>-<hash>, col-me-…, or one claimed at sign-up) is refused. */
@@ -10240,6 +10362,7 @@ export interface KnowledgeSourceAddOutput {
 }
 
 export interface KnowledgeSourceCheckInput {
+  include_per_item?: boolean | "own" | null;
   /** The org. */
   org: string;
   /** The namespace the source's documents live in. */
@@ -10289,6 +10412,7 @@ export interface KnowledgeSourceExcludeOutput {
 }
 
 export interface KnowledgeSourceHeldInput {
+  include_per_item?: boolean | "own" | null;
   /** The org. */
   org: string;
   /** The namespace the source is registered in. */
@@ -10449,6 +10573,7 @@ export interface KnowledgeSourceImportArchiveOutput {
 }
 
 export interface KnowledgeSourceInspectInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   /** The org. */
   org: string;
@@ -10816,6 +10941,7 @@ export interface KnowledgeSourceInspectOutput {
 }
 
 export interface KnowledgeSourceListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   /** The org. */
   org: string;
@@ -10934,6 +11060,7 @@ export interface KnowledgeSourceListOutput {
 }
 
 export interface KnowledgeSourceLiveInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   /** Organization that owns the collection. */
   org: string;
@@ -11078,6 +11205,7 @@ export interface KnowledgeSourceRemoveOutput {
 }
 
 export interface KnowledgeSourceRotateInput {
+  include_per_item?: boolean | "own" | null;
   /** The org. */
   org: string;
   /** The namespace the source's documents live in. */
@@ -11185,6 +11313,7 @@ export interface KnowledgeSourceSetRetentionOutput {
 }
 
 export interface KnowledgeSourceSetRulesInput {
+  include_per_item?: boolean | "own" | null;
   /** The org. */
   org: string;
   /** The namespace the source's documents live in. */
@@ -11290,6 +11419,7 @@ export interface KnowledgeSourceSyncNowOutput {
 }
 
 export interface KnowledgeSourceUpdateInput {
+  include_per_item?: boolean | "own" | null;
   /** The org. */
   org: string;
   /** The namespace the source's documents live in. */
@@ -12130,6 +12260,7 @@ export interface KnowledgeSourceWorkerRegisterOutput {
 }
 
 export interface KnowledgeSourceWorkerResourcesInput {
+  include_per_item?: boolean | "own" | null;
   /** Organization that owns the collection. */
   org: string;
   /** Collection the account is linked in. */
@@ -12217,6 +12348,7 @@ export interface KnowledgeSuitesDismissDraftsOutput {
 }
 
 export interface KnowledgeSuitesGetInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   suite: string;
@@ -12370,6 +12502,7 @@ export interface KnowledgeSuitesSubmitResultsOutput {
 }
 
 export interface KnowledgeSynthesizeInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   user_id?: string;
@@ -12443,6 +12576,7 @@ export interface SeenDecision {
 }
 
 export interface KnowledgeUpdateMetadataInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   source_uri: string;
@@ -12496,6 +12630,7 @@ export interface KnowledgeUpdateMetadataOutput {
 }
 
 export interface KnowledgeUpsertInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   source_uri: string;
@@ -12635,6 +12770,7 @@ export interface KnowledgeVectorSearchStatusOutput {
 }
 
 export interface LearningsListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -12725,6 +12861,7 @@ export interface LiveCallIn {
 }
 
 export interface LiveQueryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   calls: LiveCallIn[];
@@ -12812,6 +12949,7 @@ export interface LiveLimits {
 }
 
 export interface LiveSourceAddInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   /** The source's name in the namespace. */
@@ -12918,6 +13056,7 @@ export interface LiveSourceRow {
 }
 
 export interface LiveSourceApproveInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   /** The source's name in the namespace. */
@@ -12927,6 +13066,7 @@ export interface LiveSourceApproveInput {
 }
 
 export interface LiveSourceCheckInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   /** The source's name in the namespace. */
@@ -12934,6 +13074,7 @@ export interface LiveSourceCheckInput {
 }
 
 export interface LiveSourceListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   fields?: string[] | null;
   org: string;
@@ -12964,6 +13105,7 @@ export interface LiveSourceRemoveOutput {
 }
 
 export interface LiveSourceRotateInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   /** The source's name in the namespace. */
@@ -13024,6 +13166,7 @@ export interface MemoryAgentsListOutput {
 }
 
 export interface MemoryAggregateInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -13082,6 +13225,7 @@ export interface AppendBatchEntry {
 }
 
 export interface MemoryAppendBatchInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -13293,6 +13437,7 @@ export interface RecentMessage {
 }
 
 export interface MemoryAskInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -13521,6 +13666,7 @@ export interface MemoryAssignCategoryOutput {
 }
 
 export interface MemoryAutoRetirementsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -13556,6 +13702,7 @@ export interface MemoryAutoRetirementsOutput {
 }
 
 export interface MemoryBacklinksInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -13604,6 +13751,7 @@ export interface MemoryBacklinksOutput {
 }
 
 export interface MemoryBriefInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -13639,6 +13787,7 @@ export interface MemoryBriefOutput {
 }
 
 export interface MemoryBulkGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -13869,6 +14018,7 @@ export interface BulkSetEntry {
 }
 
 export interface MemoryBulkSetInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -13881,6 +14031,7 @@ export interface MemoryBulkSetInput {
 }
 
 export interface MemoryChainInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -13952,6 +14103,7 @@ export interface MemoryChainOutput {
 }
 
 export interface MemoryChangesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -14011,6 +14163,7 @@ export interface MemoryClearOutput {
 }
 
 export interface MemoryConsolidateInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -14351,6 +14504,7 @@ export interface MemoryDedupResolveOutput {
 }
 
 export interface MemoryDefinitionsDisputesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -14417,6 +14571,7 @@ export interface MemoryDefinitionsDisputesOutput {
 }
 
 export interface MemoryDefinitionsListInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   known_as_of?: string | null;
@@ -14485,6 +14640,7 @@ export interface MemoryDeleteVersionOutput {
 }
 
 export interface MemoryDemonstrateInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -14532,6 +14688,7 @@ export interface MemoryDemoteOutput {
 }
 
 export interface MemoryDigestsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -14558,6 +14715,7 @@ export interface MemoryDigestsOutput {
 }
 
 export interface MemoryEvidenceInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -14602,6 +14760,7 @@ export interface MemoryEvidenceOutput {
 }
 
 export interface MemoryExportEvidenceInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -14741,6 +14900,7 @@ export interface MemoryExtractionStatusMineOutput {
 }
 
 export interface MemoryForFileInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -14906,6 +15066,7 @@ export interface MemoryForFileOutput {
 }
 
 export interface MemoryGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -14929,6 +15090,7 @@ export interface MemoryGetInput {
 }
 
 export interface MemoryGetByIdInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   memory_id: string;
@@ -15002,6 +15164,7 @@ export interface MemoryGetByIdOutput {
 }
 
 export interface MemoryHealthInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -15120,6 +15283,7 @@ export interface MemoryHealthOutput {
 }
 
 export interface MemoryHistoryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -15225,6 +15389,7 @@ export interface MemoryImportOutput {
 }
 
 export interface MemoryImportCuratedInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   content: string;
@@ -15272,6 +15437,7 @@ export interface MemoryImportEvidenceOutput {
 }
 
 export interface MemoryInspectInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -15482,6 +15648,7 @@ export interface MemoryInstructionsSyncOutput {
 }
 
 export interface MemoryKeysInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -15501,6 +15668,7 @@ export interface MemoryKeysOutput {
 }
 
 export interface MemoryLineageInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -15598,6 +15766,7 @@ export interface MemoryLinkOutput {
 }
 
 export interface MemoryListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -15732,6 +15901,7 @@ export interface MemoryLockOutput {
 }
 
 export interface MemoryMoveInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -15823,6 +15993,7 @@ export interface MemoryOutcomeRunOutput {
 }
 
 export interface MemoryOutlineInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -15906,6 +16077,7 @@ export interface MemoryOwnerReportOutput {
 }
 
 export interface MemorySetInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   /** The namespace to write to; MCP fills your default one. */
   namespace: string;
@@ -16030,6 +16202,7 @@ export interface MemoryProposalDecideOutput {
 }
 
 export interface MemoryProposalsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16135,6 +16308,7 @@ export interface MemoryProposalsOutput {
 }
 
 export interface MemoryProvenanceInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16180,6 +16354,7 @@ export interface MemoryProvenanceOutput {
 }
 
 export interface MemoryRecallInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16225,6 +16400,7 @@ export interface MemoryRecallOutput {
 }
 
 export interface MemoryRecordConflictsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16254,6 +16430,7 @@ export interface MemoryRecordConflictsOutput {
 }
 
 export interface MemoryRecordHistoryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16291,6 +16468,7 @@ export interface RecordPredicate {
 }
 
 export interface MemoryRecordQueryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16315,6 +16493,7 @@ export interface RecordFieldInput {
 }
 
 export interface MemoryRecordWriteInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   schema_name: string;
@@ -16389,6 +16568,7 @@ export interface MemoryRejectOutput {
 }
 
 export interface MemoryRelatedInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16455,6 +16635,7 @@ export interface MemoryRestoreOutput {
 }
 
 export interface MemorySearchInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16600,6 +16781,7 @@ export interface MemorySearchOutput {
 }
 
 export interface MemorySearchTraceInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16716,6 +16898,7 @@ export interface MemorySearchTraceOutput {
 }
 
 export interface MemorySearchTraceLogInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16747,6 +16930,7 @@ export interface MemorySearchTraceLogOutput {
 }
 
 export interface MemorySetAsideInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -16788,6 +16972,7 @@ export interface ChangedFile {
 }
 
 export interface MemorySetFromMessagesInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -16863,6 +17048,7 @@ export interface MemorySetFromMessagesOutput {
 }
 
 export interface MemoryStackInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -16954,6 +17140,7 @@ export interface MemorySuggestionDecideOutput {
 }
 
 export interface MemorySuggestionsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -17022,6 +17209,7 @@ export interface MemorySweepExpiredOutput {
 }
 
 export interface MemoryTimelineInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -17232,6 +17420,7 @@ export interface MemoryUserCorrectionsDismissOutput {
 }
 
 export interface MemoryUserCorrectionsListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -17336,6 +17525,7 @@ export interface MemorySchemaApproveOutput {
 }
 
 export interface MemorySchemaListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -17529,6 +17719,7 @@ export interface NamespaceAuditOutput {
 }
 
 export interface NamespaceBrowseInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   query?: string;
@@ -17573,6 +17764,7 @@ export interface NamespaceCancelRequestOutput {
 }
 
 export interface NamespaceConfirmOntologyInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   kind: "entity_type" | "relation_verb" | "attribute";
@@ -17683,6 +17875,7 @@ export interface NamespaceFindingsHistoryOutput {
 }
 
 export interface NamespaceGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -17745,6 +17938,7 @@ export interface NamespaceGetOutput {
 }
 
 export interface NamespaceGuideGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -17766,6 +17960,7 @@ export interface NamespaceGuideGetOutput {
 }
 
 export interface NamespaceGuideHistoryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -17786,6 +17981,7 @@ export interface NamespaceGuideHistoryOutput {
 }
 
 export interface NamespaceGuideSetInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   content: string;
@@ -17899,6 +18095,7 @@ export interface NamespaceLeaveOutput {
 }
 
 export interface NamespaceListInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   active_only?: boolean;
   tags?: string[];
@@ -17952,6 +18149,7 @@ export interface NamespaceListAccessibleOutput {
 }
 
 export interface NamespaceListCategoriesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -17969,6 +18167,7 @@ export interface NamespaceListCategoriesOutput {
 }
 
 export interface NamespaceListMineInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   subject?: string | null;
@@ -18010,6 +18209,7 @@ export interface NamespaceListMineOutput {
 }
 
 export interface NamespaceListOntologyInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -18189,6 +18389,7 @@ export interface RelationAttributeIn {
 }
 
 export interface NamespaceRegisterOntologyInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   kind: "entity_type" | "relation_verb" | "attribute";
@@ -18358,6 +18559,7 @@ export interface NamespaceRollbackOutput {
 }
 
 export interface NamespaceSearchCategoriesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -18379,6 +18581,7 @@ export interface NamespaceSearchCategoriesOutput {
 }
 
 export interface NamespaceSnapshotInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   include_embeddings?: boolean;
@@ -18386,6 +18589,7 @@ export interface NamespaceSnapshotInput {
 }
 
 export interface NamespaceSummaryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -18417,6 +18621,7 @@ export interface NamespaceSummaryOutput {
 }
 
 export interface NamespaceTaxonomyInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -18447,6 +18652,7 @@ export interface NamespaceTaxonomyOutput {
 }
 
 export interface NamespaceTuneInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -18593,6 +18799,7 @@ export interface NamespaceTuneApplyOutput {
 }
 
 export interface NamespaceValidateInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -18638,6 +18845,7 @@ export interface NamespaceValidateOutput {
 }
 
 export interface NamespaceWorklistInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -18761,6 +18969,7 @@ export interface ObserveCrystallizeOutput {
 }
 
 export interface ObserveRecordInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -18907,6 +19116,7 @@ export interface OpsIncidentsOutput {
 }
 
 export interface OpsProjectionFailuresListInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace?: string | null;
   projection?: string;
@@ -19224,6 +19434,7 @@ export interface OrgListOutput {
 }
 
 export interface OrgModelCallsInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
 }
 
@@ -19278,6 +19489,7 @@ export interface OrgScimRevokeOutput {
 }
 
 export interface OrgSetModelCallsInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   enabled: boolean;
   reason?: string;
@@ -19502,6 +19714,7 @@ export interface PolicyDeleteOutput {
 }
 
 export interface PolicyListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -19528,6 +19741,7 @@ export interface PolicyListOutput {
 }
 
 export interface PolicySetInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   policy_id: string;
@@ -19570,6 +19784,7 @@ export interface ProcedureAddOutput {
 }
 
 export interface ProcedureEvolveInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -19614,6 +19829,7 @@ export interface ProcedureEvolveOutput {
 }
 
 export interface ProcedureForkInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -19635,6 +19851,7 @@ export interface ProcedureForkOutput {
 }
 
 export interface ProcedureListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -19659,6 +19876,7 @@ export interface ProcedureListOutput {
 }
 
 export interface ProcedureLocateInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -19692,6 +19910,7 @@ export interface ProcedureLocateOutput {
 }
 
 export interface ProcedureMatchInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -19768,6 +19987,7 @@ export interface ProcedureRecordRunOutput {
 }
 
 export interface ProcedureReviseInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -19834,6 +20054,7 @@ export interface ProfileMutationOutput {
 }
 
 export interface ProfileRenderInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -19881,6 +20102,7 @@ export interface ProfileSetInput {
 }
 
 export interface ProfileStructuredInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -19927,6 +20149,7 @@ export interface ProfileSchemaSetInput {
 }
 
 export interface QuestionAnswerInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -19970,6 +20193,7 @@ export interface QuestionLinks {
 }
 
 export interface QuestionAskInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -20018,6 +20242,7 @@ export interface QuestionAskOutput {
 }
 
 export interface RequirementRecordInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -20054,6 +20279,7 @@ export interface RequirementRecordOutput {
 }
 
 export interface RunActiveInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -20380,6 +20606,7 @@ export interface RunCompleteOutput {
 }
 
 export interface RunGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -20568,6 +20795,7 @@ export interface RunGradeOutput {
 }
 
 export interface RunIntentInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -20600,6 +20828,7 @@ export interface RunIntentOutput {
 }
 
 export interface RunListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -20654,6 +20883,7 @@ export interface RunProgressOutput {
 }
 
 export interface RunRelianceInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -20825,6 +21055,7 @@ export interface RunRevisionRunsOutput {
 }
 
 export interface SearchQueryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -20948,6 +21179,7 @@ export interface SessionBriefDeleteOutput {
 }
 
 export interface SessionBriefGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21029,6 +21261,7 @@ export interface SessionBriefGetOutput {
 }
 
 export interface SessionBriefListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21089,6 +21322,7 @@ export interface BriefEvent {
 }
 
 export interface SessionBriefSaveInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent: string;
@@ -21143,6 +21377,7 @@ export interface SkillMemoryRef {
 }
 
 export interface SkillCheckInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21192,6 +21427,7 @@ export interface SkillCheckOutput {
 }
 
 export interface SkillDecideInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   name: string;
@@ -21230,6 +21466,7 @@ export interface SkillDeleteOutput {
 }
 
 export interface SkillForkInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   from_namespace: string;
@@ -21270,6 +21507,7 @@ export interface SkillForkOutput {
 }
 
 export interface SkillGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21371,6 +21609,7 @@ export interface SkillGetOutput {
 }
 
 export interface SkillListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21413,6 +21652,7 @@ export interface SkillEvidence {
 }
 
 export interface SkillSaveInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   files: SkillFile[];
@@ -21486,6 +21726,7 @@ export interface SkillUsageOutput {
 }
 
 export interface StewardshipAssignInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   target_kind: "memory" | "document" | "namespace";
@@ -21528,6 +21769,7 @@ export interface StewardshipAssignOutput {
 }
 
 export interface StewardshipGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21553,6 +21795,7 @@ export interface StewardshipGetOutput {
 }
 
 export interface StewardshipListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21579,6 +21822,7 @@ export interface StewardshipListOutput {
 }
 
 export interface StewardshipReviewInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   target_kind: "memory" | "document" | "namespace";
@@ -21593,6 +21837,7 @@ export interface StewardshipReviewOutput {
 }
 
 export interface TaskAcceptInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21640,6 +21885,7 @@ export interface TaskOutput {
 }
 
 export interface TaskBlockInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21650,6 +21896,7 @@ export interface TaskBlockInput {
 }
 
 export interface TaskReasonInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21659,6 +21906,7 @@ export interface TaskReasonInput {
 }
 
 export interface TaskClaimInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21667,6 +21915,7 @@ export interface TaskClaimInput {
 }
 
 export interface TaskCompleteInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21677,6 +21926,7 @@ export interface TaskCompleteInput {
 }
 
 export interface TaskCountsInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21709,6 +21959,7 @@ export interface TaskCountsOutput {
 }
 
 export interface TaskCreateInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21734,6 +21985,7 @@ export interface TaskCreateOutput {
 }
 
 export interface TaskDeferInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21744,6 +21996,7 @@ export interface TaskDeferInput {
 }
 
 export interface TaskFailInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21754,6 +22007,7 @@ export interface TaskFailInput {
 }
 
 export interface TaskGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21767,6 +22021,7 @@ export interface TaskGetOutput {
 }
 
 export interface TaskHeartbeatInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21776,6 +22031,7 @@ export interface TaskHeartbeatInput {
 }
 
 export interface TaskHistoryInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21807,6 +22063,7 @@ export interface TaskHistoryOutput {
 }
 
 export interface TaskListInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21829,6 +22086,7 @@ export interface TaskListOutput {
 }
 
 export interface TaskProgressInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21838,6 +22096,7 @@ export interface TaskProgressInput {
 }
 
 export interface TaskPullInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21857,6 +22116,7 @@ export interface TaskPullOutput {
 }
 
 export interface TaskReassignInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21871,6 +22131,7 @@ export interface TaskReassignOutput {
 }
 
 export interface TaskResumeInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21879,6 +22140,7 @@ export interface TaskResumeInput {
 }
 
 export interface TaskUnblockInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21887,6 +22149,7 @@ export interface TaskUnblockInput {
 }
 
 export interface TaskUpdateInput {
+  include_per_item?: boolean | "own" | null;
   org: string;
   namespace: string;
   agent?: string;
@@ -21909,6 +22172,7 @@ export interface TaskUpdateOutput {
 }
 
 export interface TaskUpdatesInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -21927,6 +22191,7 @@ export interface TaskUpdatesOutput {
 }
 
 export interface TrackerAnswerInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -21962,6 +22227,7 @@ export interface TrackerBindingOutput {
 }
 
 export interface TrackerComponentInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -21978,6 +22244,7 @@ export interface TrackerComponentOutput {
 }
 
 export interface TrackerContractInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   /** The org. */
   org: string;
@@ -22022,6 +22289,7 @@ export interface TrackerContractOutput {
 }
 
 export interface TrackerDuplicateCheckInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -22078,6 +22346,7 @@ export interface TrackerDuplicateCheckOutput {
 }
 
 export interface TrackerFlakyInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -22098,6 +22367,7 @@ export interface TrackerFlakyOutput {
 }
 
 export interface TrackerItemInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -22111,6 +22381,7 @@ export interface TrackerItemOutput {
 }
 
 export interface TrackerLinksInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -22131,6 +22402,7 @@ export interface TrackerLinksOutput {
 }
 
 export interface TrackerReleaseInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -22146,6 +22418,7 @@ export interface TrackerReleaseOutput {
 }
 
 export interface TrackerSimilarInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -22381,6 +22654,7 @@ export interface TrackerSourceSetMappingOutput {
 }
 
 export interface TrackerTestSignalInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org?: string;
   namespace: string;
@@ -22612,6 +22886,7 @@ export interface WorkingMemoryDeleteOutput {
 }
 
 export interface WorkingMemoryGetInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;
@@ -22633,6 +22908,7 @@ export interface WorkingMemoryGetOutput {
 }
 
 export interface WorkingMemoryRenderInput {
+  include_per_item?: boolean | "own" | null;
   reply_chars?: number | null;
   org: string;
   namespace: string;

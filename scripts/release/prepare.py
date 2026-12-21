@@ -104,6 +104,14 @@ FOLLOWERS = [
 ]
 PINS = [SERVER, *FOLLOWERS]
 CHART = Pin("deploy/helm/loom/Chart.yaml", r"^version: (?P<v>\S+)$")
+# The first version of each client that carries the server's version to serve the
+# per-item read defaults (`server/core/client_build.py`), read from that file's source:
+# the release workflow's python3 cannot import it. A release below an entry would ship a
+# client the server serves as an earlier release's.
+ENTRIES = {
+    client: Pin("server/core/client_build.py", rf'^\s*"{client}": "(?P<v>[^"]+)",$')
+    for client in ("loom-py", "loom-ts")
+}
 
 
 def parse(version: str) -> tuple[int, int, int]:
@@ -152,8 +160,9 @@ def read(pin: Pin, root: Path = ROOT) -> str:
 
 
 def check(tag_version: str | None = None, root: Path = ROOT) -> list[tuple[str, str]]:
-    """(file, error) for every pin that does not carry the server's version, and
-    for the server's version when it is not the final `tag_version` names."""
+    """(file, error) for every pin that does not carry the server's version, for the
+    server's version when it is not the final `tag_version` names, and for that final
+    when it is below a client's entry (`ENTRIES`)."""
     try:
         want = read(SERVER, root)
     except PinError as e:
@@ -170,6 +179,28 @@ def check(tag_version: str | None = None, root: Path = ROOT) -> list[tuple[str, 
             continue
         if got != want:
             errors.append((pin.path, f"names {got}, not {want} ({SERVER.path})"))
+    if tag_version:
+        errors.extend(below_entries(final, root))
+    return errors
+
+
+def below_entries(version: str, root: Path = ROOT) -> list[tuple[str, str]]:
+    """(file, error) for each client of `ENTRIES` whose entry the release `version` is
+    below, and for an entry the file does not name once."""
+    errors = []
+    for client, pin in ENTRIES.items():
+        try:
+            entry = read(pin, root)
+        except PinError as e:
+            errors.append((e.path, e.reason))
+            continue
+        if parse(version) < parse(entry):
+            errors.append(
+                (
+                    pin.path,
+                    f"{client}'s per-item entry is {entry}: the release {version} is below it",
+                )
+            )
     return errors
 
 

@@ -10,7 +10,7 @@ import pytest
 
 from server.auth.jwt import AuthInfo
 from server.auth.reader_identity import ReaderIdentity
-from server.core import request_work
+from server.core import per_item_scope, request_work
 from server.knowledge.app import coverage_tally
 from server.knowledge.app import source_access as app
 from server.knowledge.domain.access_list import AccessList, to_json
@@ -763,3 +763,54 @@ async def test_a_copy_search_would_not_show_is_never_counted_stale(world, access
         assert plan.stale_sources == {(MIRROR, SID): "docs"}
         await plan.count_stale([candidate()], chunks=True)
     assert tally.counts() == counted
+
+
+def _scope(items: per_item_scope.Items, *, counts: bool) -> per_item_scope.PerItemScope:
+    return per_item_scope.PerItemScope(items, per_item_scope.Rows.NONE, counts=counts)
+
+
+async def test_a_scope_that_serves_no_item_and_counts_nothing_reads_nothing(world):
+    with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=False)):
+        plan = await app.prepare("acme", ["docs"])
+    assert (plan.sources, plan.left_out_sources, plan.marked) == ({}, {}, False)
+    world["sources"].assert_not_awaited()
+    world["gate"].assert_not_awaited()
+
+
+async def test_a_counting_scope_binds_what_it_would_serve_and_serves_none_of_it(world):
+    with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=True)):
+        plan = await app.prepare("acme", ["docs"], keeps_stale=True)
+        assert plan.sources == {} and plan.discovery_sources == {}
+        assert plan.left_out_sources == {(MIRROR, SID): "docs"}
+        assert not plan.marked and not world["bag"].mirror_marked and not plan.keeps_stale
+        assert await plan.check([candidate()], chunks=True) == []
+        await plan.count_left_out([candidate(chunk_idx=0), candidate(chunk_idx=1)], chunks=True)
+        entry = per_item_scope.applied_entry()
+    # Two chunks of one copy the reader's list admits: one item left out.
+    assert entry is not None and entry.left_out == 1
+    assert not world["bag"].mirror_marked
+
+
+async def test_a_left_out_copy_the_reader_cannot_read_is_not_counted(world):
+    world["doc"]["access_json"] = to_json(AccessList(emails=("other@example.com",)))
+    with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=True)):
+        plan = await app.prepare("acme", ["docs"])
+        await plan.count_left_out([candidate()], chunks=True)
+        entry = per_item_scope.applied_entry()
+    assert entry is not None and entry.left_out == 0
+
+
+async def test_a_failed_count_fails_the_plan_and_leaves_no_mirror_unread(world, monkeypatch):
+    with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=True)):
+        plan = await app.prepare("acme", ["docs"])
+        world["metadata"].side_effect = RuntimeError("private row")
+        await plan.count_left_out([candidate()], chunks=True)
+        entry = per_item_scope.applied_entry()
+    assert plan.failed and not plan.unread and not world["bag"].mirror_marked
+    assert entry is not None and entry.left_out == 0
+
+
+async def test_an_explicit_items_argument_overrides_the_scope(world):
+    with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=False)):
+        plan = await app.prepare("acme", ["docs"], items=per_item_scope.Items.ADMITTED)
+    assert plan.marked and len(await plan.check([candidate()], chunks=True)) == 1

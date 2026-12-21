@@ -41,6 +41,7 @@ from server.auth import (
     org_host,
     scim,
     scim_people,
+    sign_in_client,
     sso_links,
 )
 from server.auth.attempts import Attempts, Busy, address_key, admit, client_address, slot
@@ -1713,6 +1714,7 @@ async def _dashboard_signed_in(
         session_id=family,
         first_party=True,
         issued_at=issued_at,
+        sign_in_client=sign_in_client.DASHBOARD,
     )
     await audit.emit(
         "auth.sso_signin",

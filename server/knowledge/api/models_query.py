@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, model
 
 from server.core.content_tag import CONTENT
 from server.knowledge.domain.extract.artifact import MAX_COLUMN_CHARS
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 # One filter value's text, and one list's bytes: each is one parameter of the
@@ -149,7 +150,7 @@ class QueryOrder(BaseModel):
     desc: bool = False
 
 
-class KnowledgeQueryInput(ReplyChars):
+class KnowledgeQueryInput(ReplyChars, PerItemInput):
     """Calculate over the live snapshots of ingested datasets with a typed
     plan: filters, inner joins, groups and aggregates, or the rows themselves.
     Every row of the datasets is read, never a sample, and the receipt names

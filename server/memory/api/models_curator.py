@@ -20,9 +20,10 @@ from pydantic import BaseModel, Field
 from server.core.content_tag import CONTENT
 from server.identity.api.models_namespace_tune import TuneApply
 from server.memory.domain.curator import DRAFT_OPEN_MAX, State, StatusSection
+from server.operations.arguments import PerItemInput
 
 
-class CuratorStatusInput(BaseModel):
+class CuratorStatusInput(PerItemInput):
     """Report what in a namespace needs a person and what its sessions start with.
     The proposal queue, the facts that need a second look, the startup budget and the
     facts to pin or unpin, whether the curator's scheduled pass runs there and what it

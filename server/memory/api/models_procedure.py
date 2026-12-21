@@ -17,6 +17,7 @@ from server.core.content_tag import CONTENT
 from server.memory.api.models_common import IdentityName
 from server.memory.domain.fact_scope import ServeLine
 from server.memory.domain.use_guidance import UseGuidance
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 
@@ -56,7 +57,7 @@ class ProcedureAddOutput(BaseModel):
     version: int
 
 
-class ProcedureMatchInput(ReplyChars):
+class ProcedureMatchInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     agent: str = "*"  # default fan-out — procedures from any agent in scope
@@ -165,7 +166,7 @@ class ProcedureMatchOutput(BaseModel):
     score: float = 0.0
 
 
-class ProcedureListInput(ReplyChars):
+class ProcedureListInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     agent: str = "*"
@@ -230,7 +231,7 @@ class ProcedureRecordRunOutput(BaseModel):
     run_stats: dict[str, int]
 
 
-class ProcedureEvolveInput(BaseModel):
+class ProcedureEvolveInput(PerItemInput):
     org: str
     namespace: str
     agent: str = "-"
@@ -326,7 +327,7 @@ class ProcedureEvolveOutput(BaseModel):
     retention: dict[str, float] = Field(default_factory=dict)
 
 
-class ProcedureReviseInput(BaseModel):
+class ProcedureReviseInput(PerItemInput):
     org: str
     namespace: str
     agent: str = "-"
@@ -371,7 +372,7 @@ class ProcedureReviseOutput(BaseModel):
     outcome: Literal["opened", "superseded", "withdrawn"] = "opened"
 
 
-class ProcedureForkInput(BaseModel):
+class ProcedureForkInput(PerItemInput):
     """Copy a procedure from a namespace the caller can read into the
     request namespace, with its evidence reset. The org-wide template
     library is a convention on top of this: one namespace holding proven
@@ -409,7 +410,7 @@ class ProcedureForkOutput(BaseModel):
     forked_from: Annotated[dict[str, Any], CONTENT] = Field(default_factory=dict)
 
 
-class ProcedureLocateInput(ReplyChars):
+class ProcedureLocateInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     agent: str = "*"

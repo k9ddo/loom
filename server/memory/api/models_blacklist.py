@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 PatternType = Literal["substring", "regex"]
@@ -77,7 +78,7 @@ class BlacklistSweepOutput(BaseModel):
     error: str = ""
 
 
-class BlacklistListInput(ReplyChars):
+class BlacklistListInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     # scope=None returns every pattern that applies to this (org, namespace),

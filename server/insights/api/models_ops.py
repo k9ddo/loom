@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
 from server.insights.domain.objectives import BurnState, ObjectiveName
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 
@@ -40,7 +41,7 @@ class OpsHealthOutput(BaseModel):
     overall: Literal["ok", "warn", "fail"]
 
 
-class ProjectionFailureListInput(BaseModel):
+class ProjectionFailureListInput(PerItemInput):
     org: str
     namespace: str | None = None
     # Only failures of this projection (the derived table, such as `memory_chunks` or

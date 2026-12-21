@@ -31,6 +31,7 @@ An `applied` entry:
 | `served`    | The value the read used.                                                                                              |
 | `setting`   | The setting that bounded it, when one did, by its settings field name, such as `knowledge_live_search_timeout_max_s`. |
 | `reason`    | Why it was served differently, as a code, such as `no_query`.                                                         |
+| `left_out`  | The `include_per_item` entry's count: the per-item items the caller may read that the read left out, 0 when none.     |
 
 `cut`:
 

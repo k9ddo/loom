@@ -223,7 +223,8 @@
           "project",
           "revision",
           "include_sections",
-          "full"
+          "full",
+          "include_per_item"
         ],
         "list": [
           "project",
@@ -3180,6 +3181,7 @@
           "include_decisions",
           "namespace_scope",
           "reviewed_only",
+          "include_per_item",
           "user_id",
           "session_id",
           "run_id",
@@ -4017,7 +4019,8 @@
           "fields",
           "known_as_of",
           "as_of",
-          "stated_dates_only"
+          "stated_dates_only",
+          "include_per_item"
         ],
         "bulk_set": [
           "entries",
@@ -4146,7 +4149,8 @@
           "fields",
           "known_as_of",
           "stated_dates_only",
-          "cursor"
+          "cursor",
+          "include_per_item"
         ],
         "lock": [
           "memory_key",

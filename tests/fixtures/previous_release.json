@@ -1,0 +1,9 @@
+{
+  "clients": {
+    "loom-go": "0.1.0",
+    "loom-py": "1.4.2",
+    "loom-ruby": "0.1.0",
+    "loom-rust": "0.1.2",
+    "loom-ts": "1.4.2"
+  }
+}

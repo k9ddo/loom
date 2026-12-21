@@ -10,13 +10,14 @@ from pydantic import BaseModel, Field, field_validator
 
 from server.code.api.models_common import _CodeIdentity
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 # not a setting: the request schema publishes it as `files`' limit
 CONVENTIONS_FILES_MAX = 400
 
 
-class CodeSettingFactsInput(_CodeIdentity, ReplyChars):
+class CodeSettingFactsInput(_CodeIdentity, ReplyChars, PerItemInput):
     """One ClickHouse setting, the four places that define it: its
     declaration and tier (production / important / beta / experimental /
     obsolete), every default change with the release it shipped in, whether
@@ -59,7 +60,7 @@ class CodeSettingFactsOutput(BaseModel):
     trace_run_id: str = ""
 
 
-class CodeConventionsInput(_CodeIdentity, ReplyChars):
+class CodeConventionsInput(_CodeIdentity, ReplyChars, PerItemInput):
     """The repository's recurring maintainer checks as facts over one PR's
     diff: a setting added or re-defaulted without a SettingsChangesHistory
     entry; the same setting's docs mention; a new

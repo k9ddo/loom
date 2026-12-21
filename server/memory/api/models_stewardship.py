@@ -24,6 +24,7 @@ from server.memory.domain.stewardship import (
     State,
     TargetKind,
 )
+from server.operations.arguments import PerItemInput
 from server.operations.read_projection import ProjectedRow
 from server.operations.reply_shape import ReplyChars
 
@@ -42,7 +43,7 @@ class _Target(BaseModel):
     agent: str = "-"
 
 
-class StewardshipAssignInput(_Target):
+class StewardshipAssignInput(_Target, PerItemInput):
     """Name who answers for a shared memory or a document and how often it is reviewed,
     or the namespace's fallback steward. A field left out keeps its stored value."""
 
@@ -119,7 +120,7 @@ class StewardshipAssignOutput(BaseModel):
     item: StewardshipItem | None = None
 
 
-class StewardshipListInput(ReplyChars):
+class StewardshipListInput(ReplyChars, PerItemInput):
     """The namespace's items under stewardship: who maintains what, and what needs
     attention. Items with a problem come first, then by state, then by next review."""
 
@@ -162,7 +163,7 @@ class StewardshipListOutput(BaseModel):
     fallback_problem: Problem | None = None
 
 
-class StewardshipGetInput(_Target, ReplyChars):
+class StewardshipGetInput(_Target, ReplyChars, PerItemInput):
     """One target's assignment, state and newest reviews."""
 
 
@@ -174,7 +175,7 @@ class StewardshipGetOutput(BaseModel):
     reviews: list[StewardshipReviewRow] = Field(default_factory=list)
 
 
-class StewardshipReviewInput(_Target):
+class StewardshipReviewInput(_Target, PerItemInput):
     """Record a person's review of the content they read: that it is still right, that
     it needs a correction, or that it needs evidence. A review changes no value."""
 

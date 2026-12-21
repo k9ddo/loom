@@ -26,6 +26,7 @@ from server.code.domain.agent_use import (
 from server.code.domain.clients import CLIENT_IDS, ID_RE
 from server.code.domain.session_timeline import CompareBlock, TimelineStep, TouchedSet
 from server.core.naming import SENTINEL, named
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 __all__ = [
@@ -59,7 +60,7 @@ def client_filter(v: str) -> str:
     return v
 
 
-class CodeAgentUseInput(_KeepsNamedNamespace, ReplyChars):
+class CodeAgentUseInput(_KeepsNamedNamespace, ReplyChars, PerItemInput):
     """How coding agents used the code index, per repository, client and week.
 
     The scope is one repository (namespace, and branch for one of its branches), a
@@ -185,7 +186,7 @@ class CodeAgentSessionsOutput(BaseModel):
     empty_reason: str = Field("", description="Why page 1 is empty; '' when it is not.")
 
 
-class CodeSessionTimelineInput(ReplyChars):
+class CodeSessionTimelineInput(ReplyChars, PerItemInput):
     """One coding-agent session's code calls and code hook decisions in order, across every
     code namespace you read: every session on a namespace you maintain, your own
     elsewhere. Name the session (session_id) or a run whose session it is (run_id)."""

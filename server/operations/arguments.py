@@ -3,15 +3,18 @@
 Two readers need one answer. The transports name a key the op's model has no field for
 (`server.transport.arg_check`), and `skill.check` reports an example call that passes
 one (`server.identity.app.skills`). The definition lives here, below both, because an
-`app` module may not import the transport.
+`app` module may not import the transport. `PerItemInput` is the field every content
+read but a rendered block takes (`server.operations.content.CENSUS`).
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import AliasChoices, AliasPath, BaseModel
+from pydantic import AliasChoices, AliasPath, BaseModel, Field
+
+from server.operations.base import MCP_HIDDEN
 
 # Keys the transports read off the raw arguments themselves (consumer,
 # traffic class, explain for the MCP lean shape, and the idempotency key MCP
@@ -58,3 +61,13 @@ def known_fields(
         names.update(_alias_names(info.alias))
         names.update(_alias_names(info.validation_alias))
     return frozenset(names)
+
+
+class PerItemInput(BaseModel):
+    # Per-item content, read through each item's own access list (a mirrored document, a
+    # row derived from one): false serves none, "own" only the rows you wrote, true all
+    # your access admits. Unset takes the read's default, and an answer that leaves some
+    # out counts them in `applied`.
+    include_per_item: bool | Literal["own"] | None = Field(
+        default=None, json_schema_extra=MCP_HIDDEN
+    )

@@ -12,6 +12,7 @@ from server.core.input_bounds import ClosedModel
 from server.core.naming import named
 from server.core.request_ids import CALLER_REQUEST_ID
 from server.memory.api.models_common import IdentityName
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 ReportKindWire = Literal["missing", "incorrect", "outdated", "remove"]
@@ -173,7 +174,7 @@ class KnowledgeReportsSubmitOutput(BaseModel):
     version: int
 
 
-class KnowledgeReportsGetInput(ReplyChars):
+class KnowledgeReportsGetInput(ReplyChars, PerItemInput):
     """One report, with the problem, the suggested correction and the evidence, when you
     can read its target. A mirrored document's words need the revision it reports."""
 
@@ -334,7 +335,7 @@ class KnowledgeReportsGetOutput(BaseModel):
     report: KnowledgeReportDetail | None = None
 
 
-class KnowledgeReportsListInput(ReplyChars):
+class KnowledgeReportsListInput(ReplyChars, PerItemInput):
     """The namespace's report queue, newest change first: every report for an admin, the
     reports you filed for anyone else. Rows carry no problem text, correction or target
     state: open one with knowledge.reports.get. group_by ["target"] counts the reports,

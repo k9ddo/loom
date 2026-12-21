@@ -21,6 +21,7 @@ from pydantic import (
 
 from server.core.content_tag import CONTENT
 from server.core.read_envelope import Coverage
+from server.operations.arguments import PerItemInput
 from server.operations.base import CREDENTIAL, MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
 from server.tracker.domain.current import CurrentRule
@@ -49,7 +50,7 @@ class _TrackerIdentity(BaseModel):
     namespace: str
 
 
-class TrackerItemInput(_TrackerIdentity, ReplyChars):
+class TrackerItemInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """The tracker record of up to ten issue / PR numbers: component, severity,
     bisect verdict and branches still affected, test presence, CI result,
     reviewers, backport lineage, and the fixes / backports / caused_by graph."""
@@ -70,7 +71,7 @@ class TrackerItemOutput(BaseModel):
     tracker_unavailable: bool = False
 
 
-class TrackerReleaseInput(_TrackerIdentity, ReplyChars):
+class TrackerReleaseInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """Release readiness for one version (`26.3`): the blocker rows with
     their status and the latest health snapshot."""
 
@@ -95,7 +96,7 @@ class TrackerReleaseOutput(BaseModel):
     tracker_unavailable: bool = False
 
 
-class TrackerComponentInput(_TrackerIdentity, ReplyChars):
+class TrackerComponentInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """One component's risk snapshot and its open issues, most severe first."""
 
     # Component name, matched exactly as the tracker spells it.
@@ -121,7 +122,7 @@ class TrackerComponentOutput(BaseModel):
     tracker_unavailable: bool = False
 
 
-class TrackerFlakyInput(_TrackerIdentity, ReplyChars):
+class TrackerFlakyInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """Is this test a known flaky? The flaky-test issues that name it. With
     `include_signal`, the answer also carries the test's own CI history read
     (`tracker.test_signal`) beside the issue verdict — a read of
@@ -164,7 +165,7 @@ class TrackerFlakyOutput(BaseModel):
     signal: Annotated[dict[str, Any] | None, CONTENT] = None
 
 
-class TrackerTestSignalInput(_TrackerIdentity, ReplyChars):
+class TrackerTestSignalInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """Flaky, regression or infrastructure? One test's own CI history from
     the `checks` table: runs, fail rate, flip rate, outcome
     entropy, same-commit rerun flips, the last failure on a branch head, the
@@ -260,7 +261,7 @@ class TrackerTestSignalOutput(BaseModel):
     resolved_from: Annotated[str, CONTENT] = ""
 
 
-class TrackerAnswerInput(_TrackerIdentity, ReplyChars):
+class TrackerAnswerInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """Answer a tracker question in prose — or from an artefact's
     anchors — by running the catalogue's templates: escalation / incident
     context, a customer across channels, incidents / escalations / customers in a
@@ -339,7 +340,7 @@ class TrackerBindingOutput(BaseModel):
     templates: list[str] = Field(default_factory=list)
 
 
-class TrackerSimilarInput(_TrackerIdentity, ReplyChars):
+class TrackerSimilarInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """The reports that already say it: duplicate and
     related issues / PRs for a pasted report (`text`), an existing item
     (`issue_number` — its own title, body, component, versions and error
@@ -421,7 +422,7 @@ class TrackerSimilarOutput(BaseModel):
     namespaces: list[str] = Field(default_factory=list)
 
 
-class TrackerDuplicateCheckInput(_TrackerIdentity, ReplyChars):
+class TrackerDuplicateCheckInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """Does this draft already exist? Give the draft as a
     reporter would file it — `title`, `body`, the crash's `frames`, the
     `component`, the `version` (`X.Y`), the issue numbers it `mentions` —
@@ -769,7 +770,7 @@ class TemplateReadiness(BaseModel):
     inputs: list[str] = Field(default_factory=list)
 
 
-class TrackerContractInput(ReplyChars):
+class TrackerContractInput(ReplyChars, PerItemInput):
     """The record contract as the register page shows it before anyone
     connects: every table loom reads, required or optional,
     each column's family, the type a view writes, whether a default is safe,
@@ -996,7 +997,7 @@ class TrackerSourceRemoveOutput(BaseModel):
     namespaces_under_legal_hold: list[str] = Field(default_factory=list)
 
 
-class TrackerLinksInput(_TrackerIdentity, ReplyChars):
+class TrackerLinksInput(_TrackerIdentity, ReplyChars, PerItemInput):
     """Which PR probably fixed this issue — or which issue this PR probably
     fixed — when nobody wrote the link down. Candidates
     computed daily by the `tracker_links` pass: the merged trunk PRs of the

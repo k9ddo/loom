@@ -25,6 +25,7 @@ from server.identity.api.models_attribution import (
 )
 from server.identity.domain.collection_names import SHAPING
 from server.knowledge.api.models_anchors import ClientChannelIn, DocumentRulesOut
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
 
@@ -237,7 +238,7 @@ class CollectionDocumentRulesSetOutput(BaseModel):
     children_without: list[str]
 
 
-class CollectionListInput(ReplyChars):
+class CollectionListInput(ReplyChars, PerItemInput):
     """List the collections the caller can read, by name."""
 
     org: str

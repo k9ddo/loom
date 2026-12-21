@@ -33,6 +33,7 @@ from server.memory.api.models_upstream import NotLive, SettledNote
 from server.memory.domain import record_kinds
 from server.memory.domain.record_kinds import Kind, Outcome, SetAsideReason
 from server.memory.domain.sensitivity import Sensitivity
+from server.operations.arguments import PerItemInput
 
 
 class SetAside(BaseModel):
@@ -167,7 +168,7 @@ class KindRecordInput(BaseModel):
     sensitivity: Sensitivity | None = None
 
 
-class HypothesisRecordInput(KindRecordInput):
+class HypothesisRecordInput(KindRecordInput, PerItemInput):
     # The claim, as one or two sentences.
     claim: _Sentences
     # What result would show the claim wrong.
@@ -180,7 +181,7 @@ class HypothesisRecordInput(KindRecordInput):
     status: Literal["open", "supported", "refuted"] | None = None
 
 
-class RequirementRecordInput(KindRecordInput):
+class RequirementRecordInput(KindRecordInput, PerItemInput):
     # What is required, as one or two sentences.
     statement: _Sentences
     # Why it is required.
@@ -200,7 +201,7 @@ class TestedHypothesis(BaseModel):
     outcome: Outcome
 
 
-class ExperimentRecordInput(KindRecordInput):
+class ExperimentRecordInput(KindRecordInput, PerItemInput):
     # What was tried.
     tried: _Sentences
     # The conditions it ran under: data, load, versions.
@@ -270,7 +271,7 @@ class ExperimentRecordOutput(KindRecordOutput):
     tests_missing: list[str] = Field(default_factory=list)
 
 
-class MemorySetAsideInput(BaseModel):
+class MemorySetAsideInput(PerItemInput):
     org: str
     namespace: str
     # The caller's identity, for which rows it may change: team rows and its own.

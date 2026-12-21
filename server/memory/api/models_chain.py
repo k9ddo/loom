@@ -15,10 +15,11 @@ from pydantic import BaseModel, Field
 from server.core.content_tag import CONTENT
 from server.memory.api.models_decision import DecisionRow
 from server.memory.api.models_kinds import KindAssessment, KindStateOptional
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 
-class MemoryChainInput(ReplyChars):
+class MemoryChainInput(ReplyChars, PerItemInput):
     """The rows a memory rests on and the evidence about it, or the rows resting on it.
 
     A key the caller cannot read, or that holds no live row, is counted in `not_shown`,

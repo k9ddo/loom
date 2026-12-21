@@ -8566,6 +8566,11 @@ fn context_pack() {
         serde_json::from_str::<serde_json::Value>("null").unwrap(),
         "context.pack:coverage"
     );
+    assert_eq!(
+        encoded["applied"],
+        serde_json::from_str::<serde_json::Value>("[]").unwrap(),
+        "context.pack:applied"
+    );
 }
 #[test]
 fn context_offload() {

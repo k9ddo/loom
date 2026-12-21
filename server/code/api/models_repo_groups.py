@@ -23,10 +23,11 @@ from server.code.domain.repo_groups import (
     MIN_GROUP_MEMBERS,
 )
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 
-class CodeRepoGroupSetInput(BaseModel):
+class CodeRepoGroupSetInput(PerItemInput):
     """A maintainer (admin) of every member, old and new, creates or replaces a repository
     group: a named set of 2 to 16 code namespaces of one org."""
 
@@ -54,7 +55,7 @@ class CodeRepoGroupDeleteInput(BaseModel):
     repo_group: str = Field(pattern=GROUP_NAME_RE)
 
 
-class CodeRepoGroupListInput(ReplyChars):
+class CodeRepoGroupListInput(ReplyChars, PerItemInput):
     """The repository groups the caller can see: those with a member the caller reads."""
 
     org: str = ""

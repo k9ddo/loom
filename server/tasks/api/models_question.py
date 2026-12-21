@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
 from server.memory.api.models_trust import DecisionTrustOptional
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.tasks.api.models_task import MAX_WAIT_SECONDS, _Caller
 from server.tasks.domain.questions import QuestionStatus
@@ -44,7 +45,7 @@ class QuestionLinks(BaseModel):
     )
 
 
-class QuestionAskInput(_Caller):
+class QuestionAskInput(_Caller, PerItemInput):
     """Ask, or with `question_id` read a question asked before and wait for its answer."""
 
     # The asking run; '' takes the run the X-Loom-Run-Id header claims in this namespace.
@@ -154,7 +155,7 @@ class QuestionAskOutput(BaseModel):
     ignored_args: list[str] = Field(default_factory=list)
 
 
-class QuestionAnswerInput(_Caller):
+class QuestionAnswerInput(_Caller, PerItemInput):
     """Answer a question as a writer of the namespace its inbox belongs to; send that
     namespace as `namespace`."""
 

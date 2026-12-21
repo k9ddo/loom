@@ -44,6 +44,7 @@ from server.knowledge.domain.lifecycle import LifecycleOption
 from server.live.domain.model import LegResult
 from server.memory.domain.quote_turns import LinkKind
 from server.memory.domain.use_guidance import UseGuidance
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
 
@@ -51,7 +52,7 @@ from server.operations.reply_shape import ReplyChars
 SectionName = Literal["memory", "knowledge", "profile", "conversations", "tracker"]
 
 
-class SearchInput(ReplyChars):
+class SearchInput(ReplyChars, PerItemInput):
     """Search every plane of the caller's Loom content in one call.
 
     Knowledge hits under the similarity floor are counted in

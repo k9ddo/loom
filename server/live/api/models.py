@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, Stric
 from server.core.content_tag import CONTENT
 from server.core.input_bounds import ClosedModel
 from server.core.read_envelope import Envelope
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
 
@@ -52,7 +53,7 @@ class LiveCallIn(ClosedModel):
     estimate_only: bool = False
 
 
-class LiveQueryInput(ReplyChars):
+class LiveQueryInput(ReplyChars, PerItemInput):
     org: str
     # The calls, run in parallel; at most live_query_max_calls.
     calls: list[LiveCallIn] = Field(min_length=1, max_length=CALLS_WIRE_MAX, fail_fast=True)

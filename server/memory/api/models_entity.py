@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
 from server.memory.domain.entity_identity import GateReason
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 DecisionKind = Literal["same", "different", "not_entity"]
@@ -110,7 +111,7 @@ class DecisionView(BaseModel):
     revoke_reason: Annotated[str | None, CONTENT] = None
 
 
-class EntityDecideInput(BaseModel):
+class EntityDecideInput(PerItemInput):
     """Record that two names are the same entity, that they are not, or that a name is
     not an entity; or revoke such a decision. A dry run comes first and writes nothing."""
 
@@ -266,7 +267,7 @@ class UpgradeSeparated(BaseModel):
     restored: PersonDecisionRef | None = None
 
 
-class EntityHistoryInput(ReplyChars):
+class EntityHistoryInput(ReplyChars, PerItemInput):
     """A name's cluster, the decisions people made and the automatic joins: by name
     (`entity`), by name prefix (`prefix`) or for the whole namespace."""
 

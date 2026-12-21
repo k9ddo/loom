@@ -15,9 +15,10 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 
 
-class OrgSetModelCallsInput(BaseModel):
+class OrgSetModelCallsInput(PerItemInput):
     org: str
     # False switches the org's model calls off; true switches them back on.
     enabled: bool
@@ -28,7 +29,7 @@ class OrgSetModelCallsInput(BaseModel):
     locked: bool | None = None
 
 
-class OrgModelCallsInput(BaseModel):
+class OrgModelCallsInput(PerItemInput):
     org: str
 
 

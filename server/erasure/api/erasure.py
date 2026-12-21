@@ -33,6 +33,7 @@ from server.erasure.domain.scopes import (
     parse_speaker_scope,
 )
 from server.knowledge.api.models_legal_holds import omit_none
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.reply_shape import ReplyChars
 
@@ -392,7 +393,7 @@ class ErasureStatusOutput(BaseModel):
 # ============================================================
 
 
-class ErasureExportInput(BaseModel):
+class ErasureExportInput(PerItemInput):
     org: str
     # `user_id` exports one user's rows across the org (org admin only); `namespace` exports
     # one namespace (admin on it); `namespace_list` exports several (org admin only). There

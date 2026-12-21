@@ -44,6 +44,12 @@ async def _search(client: Any, bearer: str, world: World, **options: Any) -> dic
     return r.json()
 
 
+def _lifecycle(answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """The answer's `applied` entries for `lifecycle`: a client that names no build of
+    this release is also told what its per-item scope left out."""
+    return [entry for entry in answer["applied"] if entry["field"] == "lifecycle"]
+
+
 def _source(hit: dict[str, Any]) -> str:
     """The source whose sync wrote `hit`, which `_archived` names in its address."""
     return str(hit["source_uri"]).rsplit("/", 1)[-1]
@@ -262,13 +268,14 @@ async def test_down_rank_names_the_factor_it_used_and_where_it_came_from(
     assert r.status_code == 200, r.text[:300]
     ranked = await _search(served, reader, world, lifecycle="down_rank")
     assert _order(ranked) == [NEW, OLD]
-    assert ranked["applied"] == [
+    assert _lifecycle(ranked) == [
         {
             "field": "lifecycle",
             "requested": "down_rank",
             "served": 0.1,
             "setting": "archived_down_rank_factor",
             "reason": None,
+            "left_out": None,
         }
     ]
 
@@ -276,7 +283,7 @@ async def test_down_rank_names_the_factor_it_used_and_where_it_came_from(
         served, admin, "namespace.register", {**register, "archived_down_rank_factor": None}
     )
     assert r.status_code == 200, r.text[:300]
-    [named] = (await _search(served, reader, world, lifecycle="down_rank"))["applied"]
+    [named] = _lifecycle(await _search(served, reader, world, lifecycle="down_rank"))
     assert named["setting"] == "search_archived_down_rank_factor"
 
 

@@ -1,4 +1,4 @@
-.PHONY: bootstrap dev dev-cloud down down-all migrate migrate-status migrate-dry schema-dump schema-check bench-matrix server frontend-build frontend-dev init onboard test test-unit test-integration test-integration-lite test-sdk-adapters test-mixed-version write-shapes write-parity test-unit-cov ingest bench bench-quick bench-algorithm-gate bench-capture-precision bench-quality-gate bench-revision bench-revision-dry bench-raw-vs-extracted bench-code-intel-dry bench-code-portability-dry bench-code-intel bench-code-legs bench-clickgap-replay bench-living-docs lint format format-check typecheck mypy-gate install clean bench-clickgap-golden check-alerts
+.PHONY: bootstrap dev dev-cloud down down-all migrate migrate-status migrate-dry schema-dump schema-check bench-matrix server frontend-build frontend-dev init onboard test test-unit test-integration test-integration-lite test-sdk-adapters test-mixed-version write-shapes write-parity previous-release test-unit-cov ingest bench bench-quick bench-algorithm-gate bench-capture-precision bench-quality-gate bench-revision bench-revision-dry bench-raw-vs-extracted bench-code-intel-dry bench-code-portability-dry bench-code-intel bench-code-legs bench-clickgap-replay bench-living-docs lint format format-check typecheck mypy-gate install clean bench-clickgap-golden check-alerts
 
 # Interpreter for the python-invoking targets: the local .venv, which CI also
 # builds from uv.lock (`uv sync --locked`).
@@ -153,6 +153,7 @@ test-integration:
 LITE_IT_ARGS = tests/integration -q -n auto \
 	--ignore=tests/integration/test_mirror_checked_search_http.py \
 	--ignore=tests/integration/test_mirror_checked_list_http.py \
+	--ignore=tests/integration/test_per_item_reads.py \
 	--ignore=tests/integration/test_cross_principal_leakage.py \
 	--ignore=tests/integration/test_read_scope_isolation.py
 test-integration-lite:
@@ -207,6 +208,12 @@ test-mixed-version:
 # memory.search reads a hit's code links only where one is configured.
 write-shapes:
 	LOOM_UPDATE_WRITE_SHAPES=1 $(PYTHON) -m pytest tests/integration/test_write_statement_shapes.py -q
+
+# Rewrites tests/fixtures/previous_release.json from the release tags' trees: the highest
+# version each first-party client was released at, which fixes its per-item entry
+# (server/core/client_build.py). By hand only, never in CI, so the entries stay fixed.
+previous-release:
+	python3 scripts/release/previous_release.py
 
 # Write latency of the working tree against BASE (default the merge base with
 # origin/main), per op and mode, under each storage authority or the one AUTHORITY

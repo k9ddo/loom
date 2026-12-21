@@ -8,9 +8,10 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
+from server.operations.arguments import PerItemInput
 
 
-class KnowledgeGapsListInput(BaseModel):
+class KnowledgeGapsListInput(PerItemInput):
     """The questions people keep asking in a namespace that nothing answers.
 
     No memory or document answered them; the daily knowledge_gaps worker groups them.

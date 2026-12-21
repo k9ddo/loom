@@ -25,11 +25,12 @@ from server.identity.domain.vocabulary import (
     USAGE_NOTES_MAX,
     VOCABULARY_FIELDS,
 )
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 from server.settings.catalog import RELATION_ATTRIBUTES_CEILING
 
 
-class NamespaceTaxonomyInput(ReplyChars):
+class NamespaceTaxonomyInput(ReplyChars, PerItemInput):
     """The de-facto taxonomy of a namespace — tags + entities across its
     memories. Lets a writing agent reuse existing vocabulary instead of
     inventing new tags, reducing topic drift across sessions.
@@ -110,7 +111,7 @@ class NamespaceRegisterCategoryOutput(BaseModel):
     written: bool | None = None
 
 
-class NamespaceListCategoriesInput(ReplyChars):
+class NamespaceListCategoriesInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
 
@@ -127,7 +128,7 @@ class NamespaceListCategoriesOutput(BaseModel):
     categories: list[_CategoryEntry]
 
 
-class NamespaceSearchCategoriesInput(ReplyChars):
+class NamespaceSearchCategoriesInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     # Text embedded and compared with each category's embedding.
@@ -151,7 +152,7 @@ class NamespaceSearchCategoriesOutput(BaseModel):
     results: list[_CategoryHit]
 
 
-class NamespaceSummaryInput(ReplyChars):
+class NamespaceSummaryInput(ReplyChars, PerItemInput):
     """Aggregated read-only metadata for one namespace, for a single-shot
     dashboard tile (category/memory counts, top entities, recent activity)."""
 
@@ -227,7 +228,7 @@ class RelationAttributeIn(ClosedModel):
     required: bool = False
 
 
-class NamespaceRegisterOntologyInput(BaseModel):
+class NamespaceRegisterOntologyInput(PerItemInput):
     """Register an entity type or relation verb for a namespace.
 
     The extractor reads the accepted set and prefers registered names (cuts
@@ -420,7 +421,7 @@ class NamespaceRegisterOntologyOutput(BaseModel):
     entry: _OntologyEntry | None = None
 
 
-class NamespaceListOntologyInput(ReplyChars):
+class NamespaceListOntologyInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     kind: _OntologyKind | None = None  # None = both
@@ -445,7 +446,7 @@ class NamespaceListOntologyOutput(BaseModel):
 _ValidateSeverity = Literal["error", "warning", "info"]
 
 
-class NamespaceValidateInput(ReplyChars):
+class NamespaceValidateInput(ReplyChars, PerItemInput):
     """Integrity report for one namespace, in one call, shaped for the agent
     that just wrote to it.
 

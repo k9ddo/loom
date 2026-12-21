@@ -10,10 +10,11 @@ from pydantic import BaseModel, Field
 
 from server.core.content_tag import CONTENT
 from server.core.read_envelope import Coverage
+from server.operations.arguments import PerItemInput
 from server.operations.reply_shape import ReplyChars
 
 
-class NamespaceGuideGetInput(ReplyChars):
+class NamespaceGuideGetInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     # A past revision to read; 0 (the default) reads the current guide.
@@ -52,7 +53,7 @@ class NamespaceGuideGetOutput(BaseModel):
 GUIDE_MAX_CHARS = 32_000  # not a setting: the wire limit both the write and a draft follow
 
 
-class NamespaceGuideSetInput(BaseModel):
+class NamespaceGuideSetInput(PerItemInput):
     org: str
     namespace: str
     # The whole new guide in Markdown, at most 32,000 characters; "" clears it.
@@ -80,7 +81,7 @@ class NamespaceGuideSetOutput(BaseModel):
     current: NamespaceGuideGetOutput | None = None
 
 
-class NamespaceGuideHistoryInput(ReplyChars):
+class NamespaceGuideHistoryInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     # Newest revisions to list, at most 200.

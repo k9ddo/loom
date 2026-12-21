@@ -22,9 +22,10 @@ from pydantic import BaseModel, Field
 from server.core.content_tag import CONTENT
 from server.memory.api.models_common import _Identity
 from server.memory.api.models_upstream import Relation
+from server.operations.arguments import PerItemInput
 
 
-class MemoryMoveInput(_Identity):
+class MemoryMoveInput(_Identity, PerItemInput):
     """Rename `from_key` to `to_key`, leaving the old key answering.
 
     The destination row takes the source's value, type, tags, entities,

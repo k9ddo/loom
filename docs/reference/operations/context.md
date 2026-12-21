@@ -16,6 +16,7 @@ Read back a parked result by key: a character slice (offset/limit) or only the l
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -51,6 +52,7 @@ Park a large tool result (log, page, diff, query output) outside the model conte
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `agent` | `str` | required | The writing or reading agent; `'-'` or `'*'` means any agent where the op allows it. |
@@ -81,6 +83,7 @@ Retrieve task context by passing the task as `query`.
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
@@ -137,5 +140,6 @@ Retrieve task context by passing the task as `query`.
 | `scoped_ended` | `ScopedEnded \| None` | The caller's session and branch memories that ended since `scoped_ended_since`; None when the request sent no such time, is not a startup pack, or the count was not read in time. |
 | `out_of_date` | `OutOfDateSlot \| None` | Slot 1 of the plugins' "Loom: needs attention" section: set only on a startup pack that sets `attention_slot` and carries an X-Loom-Repo header; null otherwise. |
 | `coverage` | `Coverage \| None` | What the pack covers, in the summary view: one leg per section the request asked for, in pack order (`searched`, `cut_off` by the deadline, `unavailable` with the error code, or skipped by the request), the sources of the namespaces its… |
+| `applied` | `list[Applied]` | Request options served differently from how they were asked: the `include_per_item` entry, with how many mirrored documents the caller may read that the knowledge section left out. |
 
 <!-- prettier-ignore-end -->

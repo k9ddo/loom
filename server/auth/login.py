@@ -33,7 +33,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from server.auth import attempts, org_host
+from server.auth import attempts, org_host, sign_in_client
 from server.auth.attempts import Attempts, address_key, client_address
 from server.auth.claim_codes import UNCLAIMED_SQL, is_unclaimed
 from server.auth.jwt import mint_token
@@ -554,6 +554,7 @@ async def login(input: LoginInput, request: Request) -> LoginOutput:
         ttl_seconds=_JWT_TTL_SECONDS,
         is_service_account=False,
         issued_at=issued_at,
+        sign_in_client=sign_in_client.DASHBOARD,
     )
     expires_at = datetime.fromtimestamp(issued_at + _JWT_TTL_SECONDS, UTC).replace(tzinfo=None)
     return LoginOutput(

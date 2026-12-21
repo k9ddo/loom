@@ -20,6 +20,7 @@ import jwt
 
 from server.auth import org_host
 from server.auth.authz import Role, grant_role
+from server.auth.sign_in_client import CLAIM as SIGN_IN_CLIENT_CLAIM
 from server.core import claim_conditions
 from server.core.listed_names import quoted_name
 from server.core.principals import BLANK_SUBJECT, subject_refusal
@@ -223,6 +224,9 @@ class AuthorizationClaims:
     # dashboard), whose children may outlive it (`delegation._child_ttl`);
     # False for a session a third-party client holds.
     first_party: bool = False
+    # `cl` claim: the sign-in that minted the token, `dashboard` for the dashboard's
+    # (`server.auth.sign_in_client`); '' for any other token.
+    sign_in_client: str = ""
     # The agent an end-user token names (`agent:<id>`, signed by its issuer),
     # whose grants on a collection the request also holds; '' otherwise.
     agent_principal: str = ""
@@ -364,6 +368,7 @@ def mint_token(
     answer_mirrors: bool = False,
     saves_to: str | None = None,
     issued_at: int | None = None,
+    sign_in_client: str | None = None,
 ) -> str:
     """Mint a JWT for service accounts, user onboarding, and tests.
 
@@ -443,6 +448,8 @@ def mint_token(
             payload[name] = True
     if saves_to:
         payload["saves_to"] = saves_to
+    if sign_in_client:
+        payload[SIGN_IN_CLIENT_CLAIM] = sign_in_client
     if ttl_seconds is not None:
         payload["exp"] = now + ttl_seconds
     if secret is not None:
@@ -563,6 +570,7 @@ def verify_token(token: str, *, secret: str | None = None) -> AuthInfo:
         saves_to=_optional_str_claim(decoded, "saves_to"),
         session_id=_optional_str_claim(decoded, "sid"),
         first_party=_bool_claim(decoded, "fps"),
+        sign_in_client=_optional_str_claim(decoded, SIGN_IN_CLIENT_CLAIM),
         issued_at=_iat_of(decoded),
         expires_at=int(exp) if exp is not None else None,
         signing_authority=(

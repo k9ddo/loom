@@ -35,6 +35,7 @@ from server.core.read_envelope import Coverage
 from server.knowledge.api.models_knowledge import NamedNamespaces
 from server.memory.api.models_common import IdentityName, version_number
 from server.memory.api.models_decision import DecisionRow
+from server.operations.arguments import PerItemInput
 from server.operations.base import MCP_HIDDEN
 from server.operations.read_projection import ProjectedRow
 from server.operations.reply_shape import ReplyChars
@@ -685,7 +686,7 @@ class RunProgressOutput(BaseModel):
     skipped: list[str] = Field(default_factory=list)
 
 
-class RunIntentInput(BaseModel):
+class RunIntentInput(PerItemInput):
     """Record what a run is changing (files, symbols, a diff) and hear of the other active
     runs on the same code: the same file, the same symbol, or a caller of a changed
     symbol."""
@@ -994,7 +995,7 @@ class RunGradeOutput(BaseModel):
     proposals_decided: list[RunGradeProposal] = Field(default_factory=list)
 
 
-class RunGetInput(ReplyChars):
+class RunGetInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     run_id: str = Field(min_length=1, max_length=128)
@@ -1123,7 +1124,7 @@ class RunGetOutput(BaseModel):
     cwd: Annotated[str | None, CONTENT] = None
 
 
-class RunActiveInput(ReplyChars):
+class RunActiveInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     # Other namespaces whose runs are listed beside `namespace`'s, at most 20 (`@me` is
@@ -1312,7 +1313,7 @@ class RunActiveOutput(BaseModel):
     generated_at: str = ""
 
 
-class RunRelianceInput(ReplyChars):
+class RunRelianceInput(ReplyChars, PerItemInput):
     """What run `run_id`, or the one request `request_id`, was served, at which revisions, and
     what the run's client reported relying on.
 
@@ -1480,7 +1481,7 @@ class RunRelianceOutput(BaseModel):
     coverage: Coverage | None = None
 
 
-class RunListInput(ReplyChars):
+class RunListInput(ReplyChars, PerItemInput):
     org: str
     namespace: str
     # Only this agent's runs; "", "*" or "-" = every agent.
