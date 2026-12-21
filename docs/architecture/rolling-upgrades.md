@@ -13053,6 +13053,8 @@ in ClickHouse as before.
      the mixed-version gate does not check this rule.
 
 579. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
+
+583. **The local embedders `local:arctic-m-v2` and `local:qwen3-0.6b`, and stored
      vectors embedded as documents** (no migration): N lists two local aliases N-1 does
      not. A model configuration saved with either one (Settings › Models & keys,
      `POST /v1/admin/models`) is one N-1's `EmbeddingSetup` rejects, so N-1 behaves as
