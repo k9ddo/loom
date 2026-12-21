@@ -2248,12 +2248,15 @@ so a sync leaves it as it is.
   the hits: exact names first, then the reciprocal rank fusion of the similarity and the
   shared words.
 - A hit holds `type`, `name`, `namespace`, `kind`, `description`, `mode`, `state`,
-  `evidence` and `next`. `type` is `source` or `item`; `repository_set`, `registration`,
-  `operation` and `composite` are kept for the cards of other types. `description` is the
-  first sentence of the card's or the item's; an item a namespace admin sees by name alone
-  carries no description and no mode. A card or an item the reader is not shown is no
-  hit, and is counted nowhere. `evidence` is `discovery`: a hit says where to look, not
-  what is true.
+  `evidence` and `next`. `type` is `source` or `item`, `registration` for a live source and
+  `operation` for one of its approved operations
+  ([find an operation](live-queries.md#find-an-operation)); `repository_set` and
+  `composite` are kept for the cards of other types. `description` is the first sentence
+  of the card's or the item's; an item a namespace admin sees by name alone carries no
+  description and no mode. An operation's hit also holds `probe_state`, what its last
+  golden-parameter probe found, and its `next` calls it through `live.query`. A card, an
+  item or an operation the reader is not shown is no hit, and is counted nowhere.
+  `evidence` is `discovery`: a hit says where to look, not what is true.
 - `next` reads the whole card: `knowledge.get` (`loom call knowledge.get`; over MCP,
   `loom_fetch`) with `source_uri` `catalog://<namespace>/<card>`, each part
   percent-encoded, and `namespace`. An item's hit reads its source's card. The card comes

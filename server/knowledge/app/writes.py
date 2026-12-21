@@ -113,6 +113,7 @@ from server.knowledge.domain.sources import (
     SOURCE_METADATA_OWNERS,
     SYNC_WORKER_ACTOR,
     json_object,
+    require_live_card_writer,
     source_metadata,
     source_tags,
 )
@@ -672,13 +673,14 @@ def _plan(
 ) -> _Plan:
     """The plan of writing `body` over `head` as `stamp` (the writer's authorship), once
     the source's locks let it (`_require_source_tags_kept`, `_require_source_metadata_kept`
-    raise). Pure: made on the read before the claim, and again on a head that moved since,
-    under the claim."""
+    and `require_live_card_writer` raise). Pure: made on the read before the claim, and
+    again on a head that moved since, under the claim."""
     author = _author_for(head, body.content, stamp, fresh_sha)
     if body.derived_from is not None:  # the sent list decides the class, whoever wrote the text
         author = {**author, "source_class": _class_of(stamp, body)}
     _require_source_tags_kept(head, stamp["actor"], author["actor"], body.tags)
     _require_source_metadata_kept(head, stamp["actor"], author["actor"], body.metadata)
+    require_live_card_writer(body.source_uri, stamp["actor"])
     return _Plan(next_revision(head), author)
 
 
@@ -1996,7 +1998,9 @@ async def handle_knowledge_delete(
     revision is kept and answered as a `conflict`. An agent's delete of a protected
     document is refused (423); `review_route` is the internal route
     (`document_review.ROUTES`) an in-process deleter is judged as. Never a field of the op.
+    A live source's schema card is deleted by its cards writer alone (`LIVE_CARD_LOCKED`).
     """
+    require_live_card_writer(input.source_uri, writer_actor())
     await legal_holds.assert_not_held(input.org, input.namespace, [input.source_uri], verb="delete")
     with own_write_reads():
         async with source_claims.holding_source(input.org, input.namespace, input.source_uri):
@@ -2705,9 +2709,11 @@ async def handle_knowledge_update_metadata(
     and their embeddings remain as-is, so both search legs keep matching
     the old context until `reindex=True` or a re-upload (`knowledge.upsert`).
     The row is written under the source's claim, over the document read there; with
-    `expected_revision`, only when that is the live revision.
+    `expected_revision`, only when that is the live revision. A live source's schema card
+    is refused (`LIVE_CARD_LOCKED`).
     """
     # not served: a write's prior row; the write serves no text
+    require_live_card_writer(input.source_uri, writer_actor())
     if input.hidden_visible is not None:
         await hidden_visible.require_person_on_fleet()
     existing = await documents_repo.get_one(input.org, input.namespace, input.source_uri)
@@ -3682,6 +3688,9 @@ async def handle_knowledge_bulk_delete(
     an agent's call naming a protected document is refused whole before anything goes
     (423, naming up to ten refused sources); `review_route` as `knowledge.delete`'s."""
     uris = list(dict.fromkeys(input.source_uris))  # a source named twice is deleted once
+    writer = writer_actor()
+    for uri in uris:  # a live source's schema card refuses the whole call
+        require_live_card_writer(uri, writer)
     await legal_holds.assert_not_held(input.org, input.namespace, uris, verb="delete")
     with own_write_reads():
         async with source_claims.holding_sources(input.org, input.namespace, uris):

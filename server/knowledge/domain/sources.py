@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
-from server.core.errors import BadConfigError
+from server.core.errors import BadConfigError, ValidationError
 from server.knowledge.domain.access_list import AccessList
 from server.settings import settings
 from server.tracker.domain.sources import SOURCE_NAME_RE
@@ -190,11 +190,34 @@ SYNC_WORKER_ACTOR = "worker:knowledge-source-sync"
 # to the pass as a synced document's belongs to the worker.
 REPO_DOCUMENTS_ACTOR = "worker:code-repo-documents"
 
+# The actor a live source's schema cards are written as (`server.live.app.cards`): one
+# document per allowed table, at `LIVE_CARD_ROOT<source>:<db.table>`, rebuilt from the
+# table's comments and the live source's approved spec. No token writes as it, and no
+# other writer may write or delete at that prefix (LIVE_CARD_LOCKED): a card's text
+# changes only through what a namespace admin approves.
+LIVE_CARDS_ACTOR = "worker:live-schema-cards"
+LIVE_CARD_ROOT = "live-card:"
+
+
+def require_live_card_writer(source_uri: str, writer: str) -> None:
+    """Refuse a write, move, restore or delete at a live source's schema-card address by
+    any writer but the cards writer: a card's text comes from the table's comments and
+    the live source's approved spec, which only a namespace admin changes. Erasure,
+    retention and namespace deletion call no write route and are not refused."""
+    if source_uri.startswith(LIVE_CARD_ROOT) and writer != LIVE_CARDS_ACTOR:
+        raise ValidationError(
+            f"{source_uri!r} is a live source's schema card; it is rebuilt from the table's "
+            "comments and the live source's approved spec. Change those instead.",
+            code="LIVE_CARD_LOCKED",
+        )
+
+
 # The actors whose documents keep the `source_*` metadata their writer recorded, each
 # with what the refusal of a change calls it.
 SOURCE_METADATA_OWNERS = {
     SYNC_WORKER_ACTOR: "a document source's sync",
     REPO_DOCUMENTS_ACTOR: "the code index, from a repository's Markdown file",
+    LIVE_CARDS_ACTOR: "a live source's schema cards",
 }
 
 # The sync state of a source lives in loom.code_index_state under this key, and in

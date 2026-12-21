@@ -915,7 +915,8 @@ delete, bulk delete, move, restore, dedup, dataset approval), `person_only`
 (`draft_decide`, refused to agents and over MCP) and `exempt`. The exempt
 routes are the text's owners and Loom's own rewrites: the source worker and sync
 (`internal:source-sync`, `internal:source-retire`), the repository mirror
-(`internal:repo-documents`), `loom rechunk` and a `reindex` (`internal:rechunk`,
+(`internal:repo-documents`), a live source's schema cards (`internal:live-schema-cards`),
+`loom rechunk` and a `reindex` (`internal:rechunk`,
 `internal:reindex`), the hidden-text recheck (`internal:recheck-hidden`, which publishes
 the live revision's own text again), erasure, retention and namespace deletion, which call
 no write route and are named so the table is the one list of what protection never

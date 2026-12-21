@@ -13,7 +13,7 @@ from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from server.core.content_tag import CONTENT
 from server.core.naming import NAMESPACE_MAX_LEN
-from server.core.read_envelope import Envelope, SourceState
+from server.core.read_envelope import Envelope, NextCall, SourceState
 from server.knowledge.domain.catalog_card import (
     DESCRIPTION_MAX,
     EXAMPLES_MAX,
@@ -362,6 +362,62 @@ class KnowledgeSourceRate(BaseModel):
     rate_limited_24h: int = Field(default=0, ge=0)
 
 
+class LiveParamView(BaseModel):
+    """One parameter of a live operation, as its approved spec declares it."""
+
+    name: str
+    # string, int, float, bool, datetime, duration, enum, array_string or array_int.
+    type: str
+    required: bool = False
+    # An enum's allowed values.
+    values: list[str] = Field(default_factory=list)
+    # On the first datetime of a pair: the widest span between the two, in seconds.
+    max_range_s: float | None = None
+    # The other datetime of a range.
+    pair: str | None = None
+    # The approved spec's text for it.
+    description: Annotated[str, CONTENT] = ""
+
+
+class LiveOperationView(BaseModel):
+    """One approved operation of a live source, as `live.query` calls it."""
+
+    id: str
+    # `<namespace>/<source>/<operation>`: what a call names.
+    address: str
+    # query, get, status or search.
+    kind: str
+    title: str
+    description: Annotated[str, CONTENT] = ""
+    params: list[LiveParamView] = Field(default_factory=list)
+    # The (name, type) of each column it answers, in order.
+    columns: list[tuple[str, str]] = Field(default_factory=list)
+    # What its last golden-parameter probe found: ok, failing or unknown.
+    probe_state: Literal["ok", "failing", "unknown"] = "unknown"
+    # When the last probe ran; null before the first.
+    probed_at: datetime | None = None
+    # Why the last probe failed; "" when it passed or none ran.
+    probe_reason: str = ""
+    # A `live.query` call with the spec's golden parameters, which can be sent unchanged.
+    example: NextCall
+
+
+class LiveCardView(BaseModel):
+    """What a live source's card adds: its operations and the schema cards of its tables."""
+
+    source_name: str
+    # The engine that reads it, such as clickhouse.
+    engine: str
+    # The approved spec's digest.
+    active_spec: str
+    # The approved operations the caller's role and subject admit.
+    operations: list[LiveOperationView] = Field(default_factory=list)
+    # The addresses of its allowed tables' schema cards (`live-card:<source>:<db.table>`).
+    schema_cards: list[str] = Field(default_factory=list)
+    # Whether it runs ad hoc SQL.
+    ad_hoc_sql: bool = False
+
+
 class CatalogCard(BaseModel):
     # source, repository_set or registration.
     type: Literal["source", "repository_set", "registration"] = "source"
@@ -429,6 +485,8 @@ class CatalogCard(BaseModel):
     # connected source, when `fields` leaves `rate` out, or when the budget store did not
     # answer.
     rate: KnowledgeSourceRate | None = None
+    # A live source's operations and schema cards; null for every other card.
+    live: LiveCardView | None = None
 
 
 class KnowledgeCatalogInput(ReplyChars):

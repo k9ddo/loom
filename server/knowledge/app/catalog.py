@@ -125,7 +125,10 @@ _providers: list[CardProvider] = []
 
 
 def register_provider(provider: CardProvider) -> None:
-    _providers.append(provider)
+    """Add `provider`'s cards to every answer; one of a type already registered is kept
+    once, since the composition root may wire a process again."""
+    if not any(type(p) is type(provider) for p in _providers):
+        _providers.append(provider)
 
 
 @dataclass(frozen=True, slots=True)

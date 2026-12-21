@@ -67,7 +67,11 @@ from server.knowledge.domain.discussion import (
 )
 from server.knowledge.domain.document_gate import NO_NEW_TEXT, DocumentAdmission
 from server.knowledge.domain.legal_holds import HoldsUnreadable, unreadable_message
-from server.knowledge.domain.sources import SYNC_WORKER_ACTOR, json_object
+from server.knowledge.domain.sources import (
+    SYNC_WORKER_ACTOR,
+    json_object,
+    require_live_card_writer,
+)
 from server.knowledge.store import blobs, discussion_turns, held_items
 from server.knowledge.store import chunks as chunks_repo
 from server.knowledge.store import datasets as datasets_repo
@@ -130,10 +134,14 @@ async def handle_knowledge_move(input: KnowledgeMoveInput) -> KnowledgeMoveOutpu
     caller cannot write answers found=False, never a 403 that says it exists. It never
     answers PUBLICATION_PENDING: a row committed under the Postgres authority counts as
     written. A meeting moved names nobody on the target's attribution opt-out list once
-    the rewrite the call starts has run."""
+    the rewrite the call starts has run. A live source's schema card, which keeps its
+    address in the target, refuses the whole call (`LIVE_CARD_LOCKED`)."""
     # not served: a move copies rows; it serves no text
     from server.auth.authz import Role, row_in_scope
 
+    writer = writer_actor()
+    for uri in input.source_uris:
+        require_live_card_writer(uri, writer)
     named = present(input.to_namespace)
     if named is None or named == "*":
         raise ValidationError("to_namespace names no one namespace")

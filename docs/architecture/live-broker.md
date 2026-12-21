@@ -713,6 +713,51 @@ pending or refused registration reads its check state; a ready one serves until
 `check_ok_at` plus `live_registration_check_max_age_s`, and reads `stale` past it or with
 no passing check. Native sources have no checklist and are not aged.
 
+### Cards
+
+`server/live/app/cards.py` builds a registration's [schema cards](../features/live-queries.md#schema-cards)
+and serves its catalogue card. A schema card is a knowledge document at
+`live-card:<source>:<db.table>`, built by `server/live/domain/cards.py` from the stored
+`objects_json`, the approved spec's card texts and the value index, and written through
+`knowledge.upsert`'s handler as `worker:live-schema-cards`, class `derived`, with the
+review route `internal:live-schema-cards`. The knowledge plane refuses every other writer
+at that prefix (`require_live_card_writer`, 422 `LIVE_CARD_LOCKED`) on each route that
+writes, moves, restores or removes a document, so a card's text changes only through the
+target's comments or an approved spec. The document metadata `source_revision` holds the
+SHA-256 of the card's text, so a card that did not change is told apart without reading
+it.
+
+A cards run starts right after an add, a rotate and an approval, and after a re-check
+whose run stored another `objects_json`, once the namespace's claim is released. It runs
+in a task with an empty context (`detached_task`), so it carries no caller's token and no
+worker pass: the check worker's pass only schedules it, and a pass that stops never cuts
+it. At most two runs go at once in a process. A run takes steps, each under the
+registration's own claim (`live.cards/<org>/<namespace>/<name>`, 60 s of work): a step
+reads the head again, leaves a removed or refused registration as it is, and writes or
+retires at most 8 cards whose digest differs from the stored one. The values are read
+once per run, before the first step's writes; a run takes at most 33 steps, ends at a step
+that only met cards a legal hold keeps, and refreshes the namespace's catalogue index at
+its end. Another process holding the claim is tried three times, 10 s apart. The value
+reads go to the registration's pinned host as its user, at most `limits.max_in_flight` at
+once and 20 s for all of them, each a `SELECT DISTINCT` over the first 100,000 rows with
+a 10 s `max_execution_time`, the `log_comment` `{"loom_check": "values"}` and the
+`query_id` `loom_check_<hex>_values`; an Enum column's values come from its type.
+
+An applied `live.source.remove` takes the registration's cards claim (waiting 20 s for a
+step, then 503 `OVERLOADED`), retires every card under the source's prefix, four at a
+time, then writes the tombstone under the namespace's claim, which a retirement never
+holds. A card a legal hold keeps stays and is counted in `cards_kept`; a failed retirement
+fails the remove before the tombstone, so it may be sent again. The op's client timeout
+is 180 s.
+
+`LiveCards` is the catalogue's provider of live sources (`catalog.register_provider`): a
+card of type `registration` per live registration, read in three statements whatever
+their number (the registrations, then their specs' operations and headers together, kept
+5 s), with the operations each reader's role and subject admit, and an index line of each
+registration and operation. An operation's line names it, its title, the first sentence
+of its description, its parameters and its tags, and holds no probe state, so a probe
+never embeds a line again; its search hit takes the probe state from the card.
+
 ## Metrics
 
 `loom.live.legs` {`kind`, `state`, `reason`}, `loom.live.leg_duration` (s) {`kind`,

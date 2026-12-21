@@ -21,7 +21,7 @@ from typing import Any, Final
 from server.core.ch import decision_reads, sequential_reads
 from server.core.repo_base import _CHClient, _default_client
 from server.live.domain import spec as specs
-from server.live.domain.model import Operation, SourceRow, Spec
+from server.live.domain.model import Operation, SourceRow, Spec, instant
 from server.live.store.sources import SPEC_COLUMNS, SPECS
 from server.memory.domain.provenance import source_class_for
 
@@ -46,6 +46,11 @@ class ActiveOp:
     operation: Operation
     # ok | failing | unknown
     probe_state: str
+    # When the last probe ran; None before the first.
+    probed_at: datetime | None = None
+    # Why the last probe failed; "" when it passed or none ran.
+    probe_reason: str = ""
+    consecutive_failures: int = 0
 
 
 def _row(
@@ -217,7 +222,8 @@ async def active_operations(
         return {}
     with decision_reads():
         found = await (ch or _default_client()).query_all(
-            f"SELECT namespace, source_name, spec_digest, operation, definition, probe_state "
+            "SELECT namespace, source_name, spec_digest, operation, definition, probe_state, "
+            "probed_at, probe_reason, consecutive_failures "
             f"FROM {SPECS} FINAL WHERE {_KEYS} AND operation != '' AND deleted = 0 "
             "ORDER BY namespace, source_name, operation LIMIT {lim:UInt32}",
             params={"org": org, **params},
@@ -228,8 +234,19 @@ async def active_operations(
         key = (str(r["namespace"]), str(r["source_name"]))
         op = specs.stored_operation(json.loads(r["definition"]))
         if asked.get(key) == r["spec_digest"] and op is not None:
-            out.setdefault(key, []).append(ActiveOp(op, str(r["probe_state"])))
+            out.setdefault(key, []).append(_active(op, r))
     return {k: tuple(v) for k, v in out.items()}
+
+
+def _active(op: Operation, r: Mapping[str, Any]) -> ActiveOp:
+    probed = r.get("probed_at")
+    return ActiveOp(
+        op,
+        str(r["probe_state"]),
+        probed_at=instant(probed) if isinstance(probed, datetime) else None,
+        probe_reason=str(r.get("probe_reason") or ""),
+        consecutive_failures=int(r.get("consecutive_failures") or 0),
+    )
 
 
 async def active_ops(

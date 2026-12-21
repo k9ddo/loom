@@ -61,7 +61,11 @@ from server.knowledge.app.document_effects import WriteContext
 from server.knowledge.domain.assigned_source import copy_source_id
 from server.knowledge.domain.document_gate import NO_NEW_TEXT, DocumentAdmission
 from server.knowledge.domain.removals import privacy_removal, record_doc_id, restorable_removal
-from server.knowledge.domain.sources import MIRRORED_ACCESS, SYNC_WORKER_ACTOR
+from server.knowledge.domain.sources import (
+    MIRRORED_ACCESS,
+    SYNC_WORKER_ACTOR,
+    require_live_card_writer,
+)
 from server.knowledge.store import blobs, deletions
 from server.knowledge.store import chunks as chunks_repo
 from server.knowledge.store import documents as documents_repo
@@ -95,7 +99,9 @@ class _Call:
 async def handle_knowledge_restore(input: KnowledgeRestoreInput) -> KnowledgeRestoreOutput:
     """The restore, and the one audit row a call leaves: the record `_write_back` writes
     before its first write, or for a call that ends before it a row that names why
-    nothing was restored."""
+    nothing was restored. A live source's schema card is refused before anything is read
+    (`LIVE_CARD_LOCKED`): its cards writer writes it again."""
+    require_live_card_writer(input.source_uri, writer_actor())
     call = _Call(asyncio.Event())
     output = await _restore(input, call)
     if not call.recorded:

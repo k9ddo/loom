@@ -128,7 +128,9 @@ class ValidationError(LoomServerError):
     `credential_required` for a call that must send the credential. Nothing was stored, and
     a rotate keeps the stored credential. `live.source.set_spec` answers it with `reason`
     `spec_invalid` and `findings` (each finding's field, rule, detail, operation id and
-    sentence) for a spec that fails its checks, and `description_lint` with `findings` for
+    sentence) for a spec that fails its checks, `card_unknown` with `field` for card text
+    that names a table the source may not read or a column its table lacks, and
+    `description_lint` with `findings` for the source's description, a table's card text,
     an operation's title, description, tags or parameter description that instructs
     agents, names an operation or a `loom_` word, links anywhere or holds a hidden or
     control character; `live.source.approve` with `digest_mismatch` for a digest that is

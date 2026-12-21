@@ -200,6 +200,7 @@ CACHE_NAMES = frozenset(
         "knowledge.unread_rate_budgets",
         "knowledge.worker_screen_policy",
         "live.breakers",
+        "live.card_operations",
         "live.fresh_sync_asked",
         "live.registration_heads",
         "live.registration_pins",

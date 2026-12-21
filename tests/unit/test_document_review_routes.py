@@ -88,7 +88,13 @@ def test_mirror_and_sync_actors_pass(actor: str) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["internal:repo-documents", "internal:reindex", "internal:rechunk", "instance.import"],
+    [
+        "internal:repo-documents",
+        "internal:live-schema-cards",
+        "internal:reindex",
+        "internal:rechunk",
+        "instance.import",
+    ],
 )
 def test_exempt_routes_publish_on_a_repository_document(name: str) -> None:
     assert dr.decide(name, actor="process:ops", owner_kind="repository").decision == "publish"

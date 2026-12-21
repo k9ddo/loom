@@ -310,6 +310,7 @@ async def test_a_hit_carries_its_cards_text_and_the_call_that_fetches_it(
         "description": "Billing questions.",
         "mode": item["mode"],
         "state": item["state"],
+        "probe_state": None,
         "evidence": "discovery",
         "next": fetch,
     }

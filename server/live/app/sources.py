@@ -62,13 +62,22 @@ from server.live.api.models_sources import (
     LiveSourceSetSpecInput,
     LiveSourceSetSpecOutput,
 )
-from server.live.app import broker, checklist, egress_hosts, engines, notices, registrations
+from server.live.app import (
+    broker,
+    cards,
+    checklist,
+    egress_hosts,
+    engines,
+    notices,
+    registrations,
+)
 from server.live.app.checklist import Candidate
 from server.live.app.engines import EngineAdapter, SpecCheck, SpecParser
 from server.live.app.reach import LiveReach
-from server.live.domain import checks, spec
+from server.live.domain import cards as card_text
+from server.live.domain import checks, schema_text, spec
 from server.live.domain.checks import CheckResult
-from server.live.domain.model import SYSTEM_ACTOR, Limits, Operation, SourceRow, Spec, instant
+from server.live.domain.model import SYSTEM_ACTOR, Limits, SourceRow, Spec, instant
 from server.live.store import sources
 from server.live.store import specs as spec_store
 from server.live.store.remote_clickhouse import CREDENTIAL_PURPOSE
@@ -522,6 +531,7 @@ async def handle_add(input: LiveSourceAddInput) -> LiveSourceRow:
         row["version"] = await sources.next_version(org, ns, name)
         await registrations.write(org, ns, started, source=row)
     log.info("live source %s/%s add: %s", ns, name, row["check_state"])
+    cards.schedule_refresh(org, ns, name)
     return await _answer(SourceRow.of(row))
 
 
@@ -557,6 +567,7 @@ async def handle_rotate(input: LiveSourceRotateInput) -> LiveSourceRow:
             **_checked_fields(results, candidate.login, version, spec_ready=bool(head.active_spec)),
         )
     log.info("live source %s/%s rotate: %s", ns, name, row["check_state"])
+    cards.schedule_refresh(org, ns, name)
     return await _answer(SourceRow.of(row))
 
 
@@ -600,7 +611,9 @@ async def recheck(org: str, ns: str, name: str, *, notify: bool) -> dict[str, An
     inbox keeps one notice per registration and UTC day, and the audit row and the metric
     count the turn to refused once. Under `enforce` it refuses before it runs while this
     process has not read the approved live hosts (`egress_hosts.unread`): item 1 would
-    refuse a host only they list, and the refused state would stand until the next run."""
+    refuse a host only they list, and the refused state would stand until the next run.
+    A run that stored another description of the tables schedules the registration's
+    cards run (`cards.schedule_refresh`), which runs outside the caller and its pass."""
     if egress_hosts.unread():
         raise BackendUnavailableError(
             "the approved live source hosts are not read yet; check again shortly",
@@ -643,6 +656,9 @@ async def recheck(org: str, ns: str, name: str, *, notify: bool) -> dict[str, An
             objects_json=objects_json if ok else current.objects_json,
             server_version=version or current.server_version,
         )
+    if row["objects_json"] != current.objects_json:
+        # A column, a type, a key or a comment changed on the target: its cards follow.
+        cards.schedule_refresh(org, ns, name)
     failing = [r.code for r in results if not r.ok]
     if notify and row["check_state"] == "refused":
         await notices.notify_owner(
@@ -669,9 +685,17 @@ async def handle_check(input: LiveSourceCheckInput) -> LiveSourceRow:
 
 
 def remove_summary(
-    name: str, namespace: str, *, found: bool, applied: bool, sealed: bool, operations: int
+    name: str,
+    namespace: str,
+    *,
+    found: bool,
+    applied: bool,
+    sealed: bool,
+    operations: int,
+    cards_kept: int = 0,
 ) -> str:
-    """The one sentence a remove answers, which the CLI prints as it is."""
+    """What a remove answers, which the CLI prints as it is: what it removes, then what
+    becomes of the source's schema cards, naming those a legal hold kept."""
     if not found:
         return f"No live source named {name} in {namespace}; nothing was removed."
     clauses = ["its stored credential"] if sealed else []
@@ -684,22 +708,29 @@ def remove_summary(
         what = f"{name} and {clauses[0]}"
     elif clauses:
         what = f"{name}, {clauses[0]} and {clauses[1]}"
-    return f"{'Removed' if applied else 'Removes'} {what}."
+    if not applied:
+        return f"Removes {what}. Its cards are retired from search."
+    kept = f", except {cards_kept} kept under a legal hold" if cards_kept > 0 else ""
+    return f"Removed {what}. Its cards were retired from search{kept}."
 
 
 async def handle_remove(input: LiveSourceRemoveInput) -> LiveSourceRemoveOutput:
+    """A dry run reads the head under the namespace's claim and writes nothing. An applied
+    remove holds the registration's cards claim, retires every schema card (one a legal
+    hold keeps stays, and is counted), then writes the tombstone under the namespace's
+    claim and refreshes the namespace's catalogue index. A failed retirement fails the
+    remove before the tombstone, so it may be sent again."""
     started = int(time.time())
     org, ns, name = input.org, input.namespace, input.name
-    if input.apply:
-        await registrations.require_fleet()
 
-    def answer(head: SourceRow | None, operations: int) -> LiveSourceRemoveOutput:
+    def answer(head: SourceRow | None, operations: int, kept: int = 0) -> LiveSourceRemoveOutput:
         found = head is not None and not head.deleted
         return LiveSourceRemoveOutput(
             removed=found,
             dry_run=not input.apply,
             name=name,
             operations=operations,
+            cards_kept=kept,
             summary=remove_summary(
                 name,
                 ns,
@@ -707,20 +738,36 @@ async def handle_remove(input: LiveSourceRemoveInput) -> LiveSourceRemoveOutput:
                 applied=input.apply,
                 sealed=bool(head and head.credential_enc),
                 operations=operations,
+                cards_kept=kept,
             ),
         )
 
-    async with registrations.writing(org, ns):
+    if not input.apply:
+        async with registrations.writing(org, ns):
+            head = await registrations.row(org, ns, name, fresh=True)
+            if head is None or head.deleted:
+                return answer(None, 0)
+            operations = await sources.count_operations(org, ns, name, head.active_spec)
+        log.info("live source %s/%s remove: dry run", ns, name)
+        return answer(head, operations)
+    await registrations.require_fleet()
+    async with cards.retiring(org, ns, name):
         head = await registrations.row(org, ns, name, fresh=True)
         if head is None or head.deleted:
             return answer(None, 0)
-        operations = await sources.count_operations(org, ns, name, head.active_spec)
-        if input.apply:
+        kept = await cards.retire_registration(head)
+        async with registrations.writing(org, ns):
+            # Read again: a re-add or a rotate since is removed as it stands now.
+            head = await registrations.row(org, ns, name, fresh=True)
+            if head is None or head.deleted:
+                return answer(None, 0)
+            operations = await sources.count_operations(org, ns, name, head.active_spec)
             await registrations.write_next(
                 head, started, deleted=1, credential_enc="", check_state="refused"
             )
-    log.info("live source %s/%s remove: %s", ns, name, "applied" if input.apply else "dry run")
-    return answer(head, operations)
+    cards.publish(org, ns)
+    log.info("live source %s/%s remove: applied", ns, name)
+    return answer(head, operations, kept)
 
 
 async def _cards(
@@ -730,14 +777,14 @@ async def _cards(
     admit: an operation whose audience the caller is not in, or whose verdict could not
     be read, is left out."""
     return [
-        _card(ns, name, a.operation, a.probe_state)
-        for a in ops
-        if await reach.audience_admits(ns, a.operation.audience)
+        _card(ns, name, a) for a in ops if await reach.audience_admits(ns, a.operation.audience)
     ]
 
 
-def _card(ns: str, name: str, op: Operation, probe_state: str) -> LiveOperationCard:
+def _card(ns: str, name: str, active: ActiveOp) -> LiveOperationCard:
+    op = active.operation
     form = spec.canonical_operation(op)
+    state = active.probe_state
     return LiveOperationCard.model_validate(
         {
             "id": op.id,
@@ -748,7 +795,9 @@ def _card(ns: str, name: str, op: Operation, probe_state: str) -> LiveOperationC
             "tags": form["tags"],
             "params": form["params"],
             "columns": form["columns"],
-            "probe_state": probe_state if probe_state in ("ok", "failing") else "unknown",
+            "probe_state": state if state in ("ok", "failing") else "unknown",
+            "probed_at": active.probed_at,
+            "probe_reason": active.probe_reason,
         }
     )
 
@@ -759,9 +808,7 @@ async def _answer(row: SourceRow, ops: Iterable[ActiveOp] | None = None) -> Live
     ns, name = row.namespace, row.source_name
     if ops is None:
         ops = await spec_store.active_ops(row.org, ns, name, row.active_spec)
-    return view(
-        row, admin=True, operations=[_card(ns, name, a.operation, a.probe_state) for a in ops]
-    )
+    return view(row, admin=True, operations=[_card(ns, name, a) for a in ops])
 
 
 async def handle_list(input: LiveSourceListInput) -> LiveSourceListOutput:
@@ -852,11 +899,21 @@ async def _live_head(org: str, ns: str, name: str) -> SourceRow:
     return head
 
 
+def _check_card_tables(parsed: Spec, head: SourceRow) -> None:
+    """Refuse card text that names a table the registration may not read, or a column
+    its table lacks as the last checklist described it (422 `card_unknown`)."""
+    described = {o.object: o for o in schema_text.objects_from_json(head.objects_json)}
+    refusal = card_text.override_refusal(parsed.header, head.objects, described)
+    if refusal is not None:
+        raise ValidationError(refusal.sentence, reason="card_unknown", field=refusal.field)
+
+
 def _lint_cards(parsed: Spec) -> None:
-    """The card lint of every agent-facing text of the spec: each operation's title,
-    description and tags, and each parameter's description. A refusing finding answers
-    422 `description_lint` with every refusing finding, and nothing is stored. No link
-    is allowed: a card names no origin a link could go to."""
+    """The card lint of every agent-facing text of the spec: the source's description,
+    each table's card text, each operation's title, description and tags, and each
+    parameter's description. A refusing finding answers 422 `description_lint` with every
+    refusing finding, and nothing is stored. No link is allowed: a card names no origin a
+    link could go to."""
     # Imported here: the live plane loads no knowledge module at import time.
     from server.knowledge.app import catalog_admin
     from server.knowledge.domain import catalog_card as card
@@ -871,6 +928,14 @@ def _lint_cards(parsed: Spec) -> None:
         )
 
     found: list[card.LintFinding] = []
+    described = parsed.header.get("description")
+    if isinstance(described, str):
+        found += lint(described, "description", card.DESCRIPTION_MAX)
+    for obj, text in sorted(card_text.overrides_of(parsed.header).items()):
+        at = f"cards.{obj}"
+        found += lint(text.description or "", f"{at}.description", card.DESCRIPTION_MAX)
+        for column, said in sorted(text.columns.items()):
+            found += lint(said, f"{at}.columns.{column}", card_text.COLUMN_TEXT_MAX)
     # A parsed spec holds its operations in the order sent, which each path counts.
     for i, op in enumerate(parsed.operations.values()):
         at = f"operations[{i}]"
@@ -938,6 +1003,7 @@ async def handle_set_spec(input: LiveSourceSetSpecInput) -> LiveSourceSetSpecOut
     )
     if isinstance(parsed, list):
         raise _spec_refusal(parsed)
+    _check_card_tables(parsed, head)
     _lint_cards(parsed)
     active = await spec_store.read(org, ns, name, head.active_spec)
     async with registrations.writing(org, ns):
@@ -1034,6 +1100,8 @@ async def handle_approve(input: LiveSourceApproveInput) -> LiveSourceRow:
     approved = SourceRow.of(row)
     egress_hosts.note_approved(approved)
     log.info("live source %s/%s spec approved: %s", ns, name, row["check_state"])
+    # The approved card text and operations reach the schema cards and the catalogue.
+    cards.schedule_refresh(org, ns, name)
     probed = {str(r["operation"]): str(r["probe_state"]) for r in stored}
     ops = [
         ActiveOp(op, probed.get(op_id, "unknown"))

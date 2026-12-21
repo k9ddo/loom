@@ -184,7 +184,10 @@ async def test_a_source_whose_ad_hoc_sql_is_off_names_operations_and_its_schema(
             "example": {"op": "team/events/daily", "params": {"service": "api"}},
         }
     ]
-    assert off.rewrite["excerpt"][0].startswith("Table db.events\n| column | type | comment |")
+    # The excerpt names the table's schema card, where the whole schema is.
+    assert off.rewrite["excerpt"][0].startswith(
+        "Table db.events\nSchema card: live-card:events:db.events\n| column | type | comment |"
+    )
     assert engine.legs == []
 
 

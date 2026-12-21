@@ -59,7 +59,7 @@ from server.knowledge.domain.ingest_states import (
     TURN_MAP_RETRYING,
     published_waiting,
 )
-from server.knowledge.domain.sources import json_object
+from server.knowledge.domain.sources import json_object, require_live_card_writer
 from server.knowledge.store import ingestions, pg_uploads
 from server.settings import settings
 
@@ -236,6 +236,8 @@ async def handle_knowledge_ingest(input: KnowledgeIngestInput) -> KnowledgeInges
     # A link or a date the document cannot store is refused here, before the job is queued.
     input = input.model_copy(update={"metadata": folded_metadata(input)})
     author = authorship(input)
+    # A live source's schema card takes no upload: its cards writer writes it alone.
+    require_live_card_writer(input.source_uri, author["actor"])
     # Under the Postgres authority a key a commit cannot store is refused here (422),
     # before the job spends an extraction and an embedding to fail at its publish.
     documents_repo.check_storable(

@@ -3086,6 +3086,9 @@ type LiveCallSource = wire.LiveCallSource
 // LiveCallStats is a model used by Loom operations.
 type LiveCallStats = wire.LiveCallStats
 
+// LiveCardView is a model used by Loom operations.
+type LiveCardView = wire.LiveCardView
+
 // LiveCheckItem is a model used by Loom operations.
 type LiveCheckItem = wire.LiveCheckItem
 
@@ -3107,8 +3110,14 @@ type LiveOpChange = wire.LiveOpChange
 // LiveOperationCard is a model used by Loom operations.
 type LiveOperationCard = wire.LiveOperationCard
 
+// LiveOperationView is a model used by Loom operations.
+type LiveOperationView = wire.LiveOperationView
+
 // LiveParamIn is a model used by Loom operations.
 type LiveParamIn = wire.LiveParamIn
+
+// LiveParamView is a model used by Loom operations.
+type LiveParamView = wire.LiveParamView
 
 // LiveQueryInput is the request to live.query.
 type LiveQueryInput = wire.LiveQueryInput

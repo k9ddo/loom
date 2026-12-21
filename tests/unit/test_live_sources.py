@@ -41,7 +41,7 @@ from server.live.api.models_sources import (
     LiveSourceRotateInput,
     LiveSourceRow,
 )
-from server.live.app import broker, checklist, engines, registrations
+from server.live.app import broker, cards, checklist, engines, registrations
 from server.live.app import sources as handlers
 from server.live.domain import checks
 from server.live.domain.model import LegFailure, Limits, SourceRow
@@ -77,6 +77,12 @@ class Store:
     race: Callable[[], Any] | None = None
     # The target's answers to the checklist's statements after the login.
     target: FakeTarget = field(default_factory=FakeTarget)
+    # The cards runs scheduled, the registrations whose schema cards were retired, the
+    # namespaces whose catalogue index was refreshed, and the cards a hold keeps.
+    refreshes: list[tuple[str, str, str]] = field(default_factory=list)
+    retired: list[str] = field(default_factory=list)
+    published: list[tuple[str, str]] = field(default_factory=list)
+    cards_kept: int = 0
 
     def newest(self, org: str, ns: str, name: str) -> dict[str, Any] | None:
         mine = [
@@ -261,6 +267,10 @@ def store(monkeypatch: pytest.MonkeyPatch) -> Iterator[Store]:
     async def row_reach(org: str, ns: str, role: Any = None) -> bool | None:
         return True
 
+    async def retire_registration(row: SourceRow) -> int:
+        s.retired.append(row.source_name)
+        return s.cards_kept
+
     class NoSpecs:
         """The spec store's reads: no spec rows."""
 
@@ -289,6 +299,9 @@ def store(monkeypatch: pytest.MonkeyPatch) -> Iterator[Store]:
     monkeypatch.setattr(remote_clickhouse, "query", s.target.query)
     monkeypatch.setattr(authz, "row_reach", row_reach)
     monkeypatch.setattr(spec_store, "_default_client", NoSpecs)
+    monkeypatch.setattr(cards, "schedule_refresh", lambda *key: s.refreshes.append(key))
+    monkeypatch.setattr(cards, "retire_registration", retire_registration)
+    monkeypatch.setattr(cards, "publish", lambda *where: s.published.append(where))
     yield s
 
 
@@ -737,12 +750,21 @@ async def test_remove_dry_run_then_apply(store: Store, monkeypatch: pytest.Monke
     store.seed(active_spec="d2")
     store.operations[("acme", "team", "events", "d2")] = 2
     dry = await handlers.handle_remove(_remove(apply=False))
-    assert (dry.removed, dry.dry_run, dry.operations) == (True, True, 2)
-    assert dry.summary == "Removes events, its stored credential and its 2 operations."
-    assert len(store.rows) == 1
+    assert (dry.removed, dry.dry_run, dry.operations, dry.cards_kept) == (True, True, 2, 0)
+    assert dry.summary == (
+        "Removes events, its stored credential and its 2 operations. "
+        "Its cards are retired from search."
+    )
+    assert len(store.rows) == 1 and store.retired == [] and store.published == []
     done = await handlers.handle_remove(_remove(apply=True))
-    assert (done.removed, done.dry_run) == (True, False)
-    assert done.summary == "Removed events, its stored credential and its 2 operations."
+    assert (done.removed, done.dry_run, done.cards_kept) == (True, False, 0)
+    assert done.summary == (
+        "Removed events, its stored credential and its 2 operations. "
+        "Its cards were retired from search."
+    )
+    # The cards go before the tombstone, under the registration's cards claim, and the
+    # namespace's catalogue index is refreshed after it.
+    assert store.retired == ["events"] and store.published == [("acme", "team")]
     gone = store.rows[-1]
     assert (gone["deleted"], gone["credential_enc"], gone["check_state"]) == (1, "", "refused")
     assert {
@@ -760,17 +782,50 @@ async def test_remove_dry_run_then_apply(store: Store, monkeypatch: pytest.Monke
     store.seed(source_name="events", version=90, active_spec="d1")
     store.operations[("acme", "team", "events", "d1")] = 1
     one = await handlers.handle_remove(_remove(apply=False))
-    assert one.summary == "Removes events, its stored credential and its operation."
+    cards_said = " Its cards are retired from search."
+    assert one.summary == "Removes events, its stored credential and its operation." + cards_said
     store.seed(source_name="events", version=91)
     assert (await handlers.handle_remove(_remove(apply=False))).summary == (
-        "Removes events and its stored credential."
+        "Removes events and its stored credential." + cards_said
     )
     store.seed(source_name="events", version=92, credential_enc="", active_spec="d1")
     assert (await handlers.handle_remove(_remove(apply=False))).summary == (
-        "Removes events and its operation."
+        "Removes events and its operation." + cards_said
     )
     store.seed(source_name="events", version=93, credential_enc="")
-    assert (await handlers.handle_remove(_remove(apply=False))).summary == "Removes events."
+    assert (await handlers.handle_remove(_remove(apply=False))).summary == (
+        "Removes events." + cards_said
+    )
+
+
+async def test_an_applied_remove_names_the_cards_a_hold_keeps(store: Store) -> None:
+    store.seed(credential_enc="")
+    store.cards_kept = 2
+    done = await handlers.handle_remove(_remove(apply=True))
+    assert done.cards_kept == 2
+    assert done.summary == (
+        "Removed events. Its cards were retired from search, except 2 kept under a legal hold."
+    )
+
+
+async def test_a_remove_waits_for_no_cards_step_past_its_bound(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cards step that keeps the claim refuses the remove before anything is retired
+    or written; the remove may be sent again."""
+    monkeypatch.setattr(cards, "RETIRE_WAIT_S", 0.05)
+    store.seed()
+    store.held.add("live.cards/acme/team/events")
+    e = await _refusal(handlers.handle_remove(_remove(apply=True)))
+    assert e.code == "OVERLOADED"
+    assert store.retired == [] and len(store.rows) == 1
+
+
+async def test_add_and_rotate_schedule_a_cards_run(store: Store) -> None:
+    await handlers.handle_add(_first())
+    assert store.refreshes == [("acme", "team", "events")]
+    await handlers.handle_rotate(_rotate(credential="n3w"))
+    assert store.refreshes == [("acme", "team", "events")] * 2
 
 
 async def test_first_add_takes_the_engine_default_port(

@@ -289,8 +289,32 @@ async def _served(org: str, ranked: Sequence[RankedCard], top_k: int) -> list[Ca
     return hits
 
 
+def _operation_hit(r: RankedCard, card: CatalogCard) -> CatalogSearchHit | None:
+    """The hit of an operation's line from its live source's card, whose `next` calls the
+    operation with its golden parameters; None when the card does not list it, as for an
+    operation the reader's role or subject is not admitted to."""
+    ops = card.live.operations if card.live is not None else []
+    op = next((o for o in ops if o.id == r.item_key), None)
+    if op is None:
+        return None
+    return CatalogSearchHit(
+        type="operation",
+        name=op.address,
+        namespace=card.namespace,
+        kind=op.kind,
+        description=first_sentence(op.description or op.title, INDEX_LINE_MAX) or None,
+        mode=rung_text(card.mode.computed) if card.mode is not None else None,
+        state=card.state,
+        probe_state=op.probe_state,
+        next=op.example,
+    )
+
+
 def _hit(r: RankedCard, card: CatalogCard) -> CatalogSearchHit | None:
-    """The hit of `r` from the card its reader is shown; None for an item it is not."""
+    """The hit of `r` from the card its reader is shown; None for an item or an operation
+    it is not."""
+    if r.card_type == "operation":
+        return _operation_hit(r, card)
     name, description, full = card.name, card.description, True
     if r.item_key:
         item = next((i for i in card.items if i.key == r.item_key), None)

@@ -47,6 +47,66 @@ is `now`, `now-1h` or `now+2d` (units `s`, `m`, `h`, `d`, `w`), or an ISO 8601 t
 `Z` or an offset. Values are sent to the source as bound query parameters, never in the
 statement's text, so a value that looks like SQL matches only itself.
 
+## Find an operation
+
+Each live source has a [catalogue](knowledge.md) card, and each of its approved
+operations has an index line of its own, so `search.query` (`loom_search`) finds an
+operation by what it does. An operation's hit has `type: "operation"`, its address as
+`name`, its `kind`, the first sentence of its description, the source's `state`, and
+`probe_state`, what its last golden-parameter probe found (`ok`, `failing` or `unknown`).
+Its `next` is a `live.query` call with the spec's golden parameters, which can be sent
+unchanged:
+
+```json
+{
+  "op": "live.query",
+  "arguments": {
+    "calls": [
+      { "op": "analytics/events/errors_by_service", "params": { "start": "now-1h", "end": "now" } }
+    ]
+  }
+}
+```
+
+`knowledge.get` of `catalog://<namespace>/<live source>` reads the source's card: its
+operations with their parameters and last probe, an example call of each, the addresses of
+its tables' schema cards, and whether it runs ad hoc SQL. A reader sees only the
+operations whose audience admits them, in hits and on the card. The index lines hold no
+probe state, so a probe that changes state embeds nothing again.
+
+## Schema cards
+
+Each table a live source may read has a schema card: a knowledge document at
+`live-card:<live source>:<db>.<table>` in the source's namespace, which `knowledge.get`
+reads and `knowledge.search` finds like any document, so a column's name finds its
+table's card. A card holds:
+
+- the table's description: the approved spec's card text for it, else the first sentence
+  of the table's comment, else "No description.";
+- its sort and partition keys, and how many of its columns carry a comment
+  (`Columns with a comment: 7 of 9.`);
+- for a table an admin attested, the band of its row count, never the count itself;
+- every column with its type and comment, a column's card text replacing its comment;
+- for an attested table, the values of the columns an admin chose: an Enum column's from
+  its type, any other column's from the first rows of the table, so that list is a sample
+  and a value missing from it may still exist. A column with more distinct values than
+  `live_value_index_max_values`, a value longer than 256 characters, or a read that did not
+  finish in 20 s, leaves the column out of the list with the reason.
+
+The cards are written as `worker:live-schema-cards`, with the class `derived`, right after
+an add, a rotate and an approval, and after a re-check that found the tables described
+differently. A card changes only through the table's comments or the source's approved
+spec: any other writer's `knowledge.upsert`, `knowledge.add`, `knowledge.bulk_add`,
+`knowledge.ingest`, `knowledge.update_metadata`, `knowledge.delete`, `knowledge.bulk_delete`,
+`knowledge.move`, `knowledge.restore` or `knowledge.dedup_resolve` at a card's address answers
+422 `LIVE_CARD_LOCKED`. An applied `live.source.remove` retires every card of the source; one
+a legal hold keeps stays, and `cards_kept` counts it.
+
+A call the source refuses for a name it no longer knows answers a `rewrite` with
+`class: "unknown_identifier"`; when a table held that name at the last check, the rewrite's
+`card` names the table's schema card. The schema excerpt of a refused ad hoc statement
+names each table's card too.
+
 ## Answers
 
 An answered call reads `status: ok` with:
@@ -363,6 +423,7 @@ Every statement Loom sends to a source carries, in the source's `system.query_lo
 | `live_handle_max_bytes_per_org` | 1 GiB   | Unexpired handle bytes of one organization; past it a cut call gets no `next`.   |
 | `live_sql_enabled`              | off     | Whether any live source may run ad hoc SQL.                                      |
 | `live_sql_approval_role`        | `admin` | Who may turn on a live source's ad hoc SQL: `admin` or `org_admin`.              |
+| `live_value_index_max_values`   | 1000    | Distinct values of one chosen column a schema card lists; 0 lists none.          |
 
 The Python and TypeScript SDKs wait 130 s for this op; a deadline above 125 s needs a
 longer client timeout.

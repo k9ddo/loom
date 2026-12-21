@@ -1028,6 +1028,7 @@ type CatalogCard struct {
 	Probe         Optional[ProbeView]           `json:"probe,omitempty"`
 	MissingFields *[]string                     `json:"missing_fields,omitempty"`
 	Rate          Optional[KnowledgeSourceRate] `json:"rate,omitempty"`
+	Live          Optional[LiveCardView]        `json:"live,omitempty"`
 }
 
 // CatalogColumn is a model used by Loom operations.
@@ -1062,6 +1063,7 @@ type CatalogSearchHit struct {
 	Description Optional[string]   `json:"description,omitempty"`
 	Mode        Optional[string]   `json:"mode,omitempty"`
 	State       string             `json:"state"`
+	ProbeState  Optional[string]   `json:"probe_state,omitempty"`
 	Evidence    *string            `json:"evidence,omitempty"`
 	Next        Optional[NextCall] `json:"next,omitempty"`
 }
@@ -12791,6 +12793,16 @@ type LiveCallStats struct {
 	CancelConfirmed Optional[bool]  `json:"cancel_confirmed,omitempty"`
 }
 
+// LiveCardView is a model used by Loom operations.
+type LiveCardView struct {
+	SourceName  string               `json:"source_name"`
+	Engine      string               `json:"engine"`
+	ActiveSpec  string               `json:"active_spec"`
+	Operations  *[]LiveOperationView `json:"operations,omitempty"`
+	SchemaCards *[]string            `json:"schema_cards,omitempty"`
+	AdHocSQL    *bool                `json:"ad_hoc_sql,omitempty"`
+}
+
 // LiveCheckItem is a model used by Loom operations.
 type LiveCheckItem struct {
 	Item      int64   `json:"item"`
@@ -12848,15 +12860,32 @@ type LiveOpChange struct {
 
 // LiveOperationCard is a model used by Loom operations.
 type LiveOperationCard struct {
-	ID          string          `json:"id"`
-	Address     string          `json:"address"`
-	Kind        string          `json:"kind"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	Tags        *[]string       `json:"tags,omitempty"`
-	Params      *[]LiveParamIn  `json:"params,omitempty"`
-	Columns     *[]LiveColumnIn `json:"columns,omitempty"`
-	ProbeState  *string         `json:"probe_state,omitempty"`
+	ID          string           `json:"id"`
+	Address     string           `json:"address"`
+	Kind        string           `json:"kind"`
+	Title       string           `json:"title"`
+	Description string           `json:"description"`
+	Tags        *[]string        `json:"tags,omitempty"`
+	Params      *[]LiveParamIn   `json:"params,omitempty"`
+	Columns     *[]LiveColumnIn  `json:"columns,omitempty"`
+	ProbeState  *string          `json:"probe_state,omitempty"`
+	ProbedAt    Optional[string] `json:"probed_at,omitempty"`
+	ProbeReason *string          `json:"probe_reason,omitempty"`
+}
+
+// LiveOperationView is a model used by Loom operations.
+type LiveOperationView struct {
+	ID          string           `json:"id"`
+	Address     string           `json:"address"`
+	Kind        string           `json:"kind"`
+	Title       string           `json:"title"`
+	Description *string          `json:"description,omitempty"`
+	Params      *[]LiveParamView `json:"params,omitempty"`
+	Columns     *[][2]string     `json:"columns,omitempty"`
+	ProbeState  *string          `json:"probe_state,omitempty"`
+	ProbedAt    Optional[string] `json:"probed_at,omitempty"`
+	ProbeReason *string          `json:"probe_reason,omitempty"`
+	Example     NextCall         `json:"example"`
 }
 
 // LiveParamIn is a model used by Loom operations.
@@ -12872,6 +12901,17 @@ type LiveParamIn struct {
 	MaxRangeS   Optional[float64] `json:"max_range_s,omitempty"`
 	Pair        Optional[string]  `json:"pair,omitempty"`
 	Narrows     *bool             `json:"narrows,omitempty"`
+	Description *string           `json:"description,omitempty"`
+}
+
+// LiveParamView is a model used by Loom operations.
+type LiveParamView struct {
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	Required    *bool             `json:"required,omitempty"`
+	Values      *[]string         `json:"values,omitempty"`
+	MaxRangeS   Optional[float64] `json:"max_range_s,omitempty"`
+	Pair        Optional[string]  `json:"pair,omitempty"`
 	Description *string           `json:"description,omitempty"`
 }
 
@@ -13028,6 +13068,7 @@ type LiveSourceRemoveOutput struct {
 	DryRun      bool               `json:"dry_run"`
 	Name        string             `json:"name"`
 	Operations  *int64             `json:"operations,omitempty"`
+	CardsKept   *int64             `json:"cards_kept,omitempty"`
 	Summary     string             `json:"summary"`
 }
 

@@ -160,8 +160,10 @@ the time the last passing run stands until.
   `generation`.
 - `live.source.rotate` replaces the password, and optionally the login. Loom logs in with
   the new one first; a failed check keeps the old password.
-- `live.source.remove` without `apply` says what it would remove; with `apply` it removes
-  the source and its stored password. A source added again under the name starts afresh.
+- `live.source.remove` without `apply` says what it would remove; with `apply` it retires
+  the source's [schema cards](#schema-cards), then removes the source and its stored
+  password. A card under a legal hold stays, and the answer's `cards_kept` counts it. A
+  source added again under the name starts afresh.
 
 At most `live_sources_max_per_namespace` sources (50 by default) live in one namespace.
 
@@ -343,7 +345,39 @@ item 12 there, or set the approved spec again to make its digest the pending one
 
 `live.source.list` shows each source's approved `operations` that the caller's audience
 admits, each with its `address` (`<namespace>/<source>/<operation>`), card text,
-parameters and columns. The answer to an add, rotate, check or approval lists every one.
+parameters, columns and last probe (`probe_state`, `probed_at`, `probe_reason`). The
+answer to an add, rotate, check or approval lists every one.
+
+## Schema cards
+
+Loom writes a schema card for each table in `objects`: a knowledge document at
+`live-card:<source>:<db>.<table>` in the namespace, which agents find by searching for a
+column or a table ([schema cards](../features/live-queries.md#schema-cards)). Loom builds it
+from what the checklist stored of the table and from the approved spec, right after an
+add, a rotate and an approval, and after a scheduled check finds the tables described
+differently. Nobody edits a card as a document: a write, move, restore or delete at its
+address answers 422 `LIVE_CARD_LOCKED`. To change what it says:
+
+- Write a comment on the table and on each column, on the target. The card counts the
+  columns that have one (`Columns with a comment: 7 of 9.`), and its description is the
+  first sentence of the table's comment.
+- Give the spec's `cards` an entry for the table: its `description`, and `columns` with
+  the text that replaces a column's comment. Loom lints that text as it lints an
+  operation's, and refuses an entry for a table outside `objects`, or for a column the
+  table did not have at the last check, with `reason` `card_unknown` and the `field` it
+  names. The text serves once the spec is approved.
+- To list a column's values on its card, name it in `value_columns`
+  (`<db>.<table>.<column>`) and attest its table in `attested_objects`: a card shows a
+  table's values, and a band of its row count, only for a table whose rows no row policy
+  hides. Prefer an `Enum` column, whose values come from its type with no statement sent;
+  any other column's values are read from the first 100,000 rows of the table, so they are
+  a sample. Choose columns that hold categories, never a column of people's names,
+  identifiers or contact details: every reader of the namespace reads the card.
+  `live_value_index_max_values` (1000 by default) bounds the distinct values of one
+  column; a column past it is listed as not indexed.
+
+Each value read runs as the registered user with `max_execution_time` of 10 s, its
+`log_comment` `{"loom_check": "values"}` and its `query_id` `loom_check_<hex>_values`.
 
 ## Ad hoc SQL
 

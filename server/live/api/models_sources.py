@@ -252,6 +252,10 @@ class LiveOperationCard(BaseModel):
     columns: list[LiveColumnIn] = Field(default_factory=list)
     # What the operation's last golden-parameter probe found.
     probe_state: Literal["ok", "failing", "unknown"] = "unknown"
+    # When the last probe ran; null before the first.
+    probed_at: datetime | None = None
+    # Why the last probe failed; "" when it passed or none ran.
+    probe_reason: str = ""
 
 
 class LiveSourceRow(ProjectedRow):
@@ -324,6 +328,8 @@ class LiveSourceRemoveOutput(BaseModel):
     name: str
     # The approved spec's operations the source held.
     operations: int = 0
+    # Schema cards a legal hold kept in search after an applied remove; 0 for a dry run.
+    cards_kept: int = 0
     # One sentence saying what was, or would be, removed.
     summary: str
 

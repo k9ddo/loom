@@ -117,6 +117,7 @@ async def test_sql_without_ad_hoc_names_an_operation_and_a_schema_excerpt(
     assert rewrite["rule"] is None and rewrite["operations"]
     events = rewrite["excerpt"][0]
     assert events.startswith(f"Table {db}.events: events by day\n")
+    assert f"\nSchema card: live-card:events:{db}.events\n" in events
     assert "| day | Date | the day |" in events
     assert "| n | UInt64 | events that day |" in events
     assert _parts(live_targets, out["request_id"]) == []

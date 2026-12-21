@@ -4727,6 +4727,7 @@ OPS: dict[str, OpSpec] = {
         1000,
         True,
         False,
+        client_timeout_s=180,
     ),
     "live.source.rotate": OpSpec(
         "live.source.rotate",
@@ -18536,6 +18537,7 @@ class CatalogCard(TypedDict, total=False):
     probe: NotRequired[Optional["ProbeView"]]
     missing_fields: NotRequired[list[str]]
     rate: NotRequired[Optional["KnowledgeSourceRate"]]
+    live: NotRequired[Optional["LiveCardView"]]
 
 
 class ModeView(TypedDict, total=False):
@@ -18613,6 +18615,45 @@ class KnowledgeSourceRate(TypedDict, total=False):
     rate_rps: NotRequired[Optional[float]]
     paused_until: NotRequired[str]
     rate_limited_24h: NotRequired[int]
+
+
+class LiveCardView(TypedDict, total=False):
+    "What a live source's card adds: its operations and the schema cards of its tables."
+
+    source_name: Required[str]
+    engine: Required[str]
+    active_spec: Required[str]
+    operations: NotRequired[list["LiveOperationView"]]
+    schema_cards: NotRequired[list[str]]
+    ad_hoc_sql: NotRequired[bool]
+
+
+class LiveOperationView(TypedDict, total=False):
+    "One approved operation of a live source, as `live.query` calls it."
+
+    id: Required[str]
+    address: Required[str]
+    kind: Required[str]
+    title: Required[str]
+    description: NotRequired[str]
+    params: NotRequired[list["LiveParamView"]]
+    columns: NotRequired[list[tuple[str, str]]]
+    probe_state: NotRequired[Literal["ok", "failing", "unknown"]]
+    probed_at: NotRequired[Optional[str]]
+    probe_reason: NotRequired[str]
+    example: Required["NextCall"]
+
+
+class LiveParamView(TypedDict, total=False):
+    "One parameter of a live operation, as its approved spec declares it."
+
+    name: Required[str]
+    type: Required[str]
+    required: NotRequired[bool]
+    values: NotRequired[list[str]]
+    max_range_s: NotRequired[Optional[float]]
+    pair: NotRequired[Optional[str]]
+    description: NotRequired[str]
 
 
 class KnowledgeCitationsCheckInput(TypedDict, total=False):
@@ -25516,6 +25557,8 @@ class LiveOperationCard(TypedDict, total=False):
     params: NotRequired[list["LiveParamIn"]]
     columns: NotRequired[list["LiveColumnIn"]]
     probe_state: NotRequired[Literal["ok", "failing", "unknown"]]
+    probed_at: NotRequired[Optional[str]]
+    probe_reason: NotRequired[str]
 
 
 class LiveParamIn(TypedDict, total=False):
@@ -25647,6 +25690,7 @@ class LiveSourceRemoveOutput(TypedDict, total=False):
     dry_run: Required[bool]
     name: Required[str]
     operations: NotRequired[int]
+    cards_kept: NotRequired[int]
     summary: Required[str]
 
 
@@ -37063,6 +37107,7 @@ class CatalogSearchHit(TypedDict, total=False):
     description: NotRequired[Optional[str]]
     mode: NotRequired[Optional[str]]
     state: Required[Literal["current", "behind", "not_syncing", "paused", "unknown"]]
+    probe_state: NotRequired[Optional[Literal["ok", "failing", "unknown"]]]
     evidence: NotRequired[Literal["discovery"]]
     next: NotRequired[Optional["NextCall"]]
 

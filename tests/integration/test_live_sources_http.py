@@ -246,9 +246,12 @@ async def test_live_source_list_out_of_reach_answers_as_missing(
 
 
 def _spec() -> dict[str, Any]:
-    """The fixture spec: its operations name a table only the test registration reads."""
+    """The fixture spec: its operations name a table only the test registration reads. It
+    carries no card text, which may name only a table the registration reads."""
     path = Path(__file__).resolve().parents[1] / "fixtures/live/spec_events.json"
-    return json.loads(path.read_text())
+    raw = json.loads(path.read_text())
+    raw.pop("cards")
+    return raw
 
 
 async def test_live_source_set_spec_out_of_reach_answers_as_missing(

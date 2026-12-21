@@ -49,6 +49,9 @@ from tests.unit.test_live_sources import _T, Store, store  # noqa: F401 — fixt
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW: dict[str, Any] = json.loads((ROOT / "tests/fixtures/live/spec_events.json").read_text())
+# The card text names a table the seeded registration reads: a spec whose card names a
+# table it may not read is refused.
+RAW["cards"] = {"db.events": RAW["cards"]["analytics.errors"]}
 _PASSED = json.dumps(
     checks.items_of(
         [
@@ -501,6 +504,8 @@ async def test_approve_runs_the_golden_check_and_activates(
     assert {r["version"] for r in rows} == {head["version"]}
     assert [o.address for o in out.operations] == [f"team/events/{o}" for o in _OPS]
     assert out.operations[0].params[0].name == "start"
+    # The approved card text reaches the schema cards and the catalogue: a cards run starts.
+    assert store.refreshes == [("acme", "team", "events")]
 
 
 async def test_the_golden_statements_read_no_rows_and_carry_the_item(

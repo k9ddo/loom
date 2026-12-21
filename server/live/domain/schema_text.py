@@ -124,10 +124,12 @@ def first_sentence(comment: str, chars: int) -> str:
     return _flat(found.group(1) if found else comment, chars)
 
 
-def excerpt(obj: ObjectSchema, *, max_columns: int, comment_chars: int) -> str:
-    """`Table <db>.<table>: <the first sentence of its comment>`, then its columns
-    (`column_table`)."""
+def excerpt(obj: ObjectSchema, *, max_columns: int, comment_chars: int, card: str = "") -> str:
+    """`Table <db>.<table>: <the first sentence of its comment>`, then `Schema card:
+    <card>` when one is named, then its columns (`column_table`)."""
     sentence = first_sentence(obj.comment, comment_chars)
     head = f"Table {obj.object}: {sentence}" if sentence else f"Table {obj.object}"
+    if card:
+        head += f"\nSchema card: {card}"
     table = column_table(obj.columns, max_columns=max_columns, comment_chars=comment_chars)
     return f"{head}\n{table}" if table else head

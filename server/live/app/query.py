@@ -70,6 +70,7 @@ from server.live.app import sources as source_handlers
 from server.live.app.handles import HandleOrigin, HandleOwner, HandleRef, HandleRows
 from server.live.app.reach import LiveReach
 from server.live.domain import (
+    cards,
     digests,
     fairshare,
     formats,
@@ -467,7 +468,8 @@ async def suggestion_rewrite(
     """The `rewrite` of an ad hoc call refused `sql_disabled` (`refusal` None) or
     `sql_refused`: the rule's sentence and name, the source's operations the caller's
     audience admits that best match what the statement names (`suggest.rank_operations`),
-    and an excerpt of the schema of the tables it most likely meant, within
+    and an excerpt of the schema of the tables it most likely meant, each naming its
+    schema card, within
     `suggest.REWRITE_MAX_CHARS`. Operations are best effort: a store that fails while
     they are read leaves the sentence, which then never says none is open to the caller,
     and the excerpt."""
@@ -504,6 +506,7 @@ async def suggestion_rewrite(
         {"text": text, "rule": refusal.rule if refusal is not None else None},
         [_suggestion(f"{prefix}/{op.id}", op) for op in ranked],
         [described[t] for t in tables if t in described],
+        {t: cards.card_address(row.source_name, t) for t in tables},
     )
 
 
@@ -730,6 +733,8 @@ async def _answer(plan: _Planned, r: LegResult, reach: LiveReach) -> LiveCallRes
     if r.state == "unavailable" and r.reason == "reach_unverified":
         return _reach_unverified(leg.id, plan.op)
     rewrite = _rewrite(leg.registration.source_name, r)
+    if rewrite is not None and rewrite.get("class") == "unknown_identifier":
+        rewrite = await _drifted(leg.registration, plan.row, rewrite)
     adhoc = leg.kind == "sql"
     if adhoc and r.reason == "sql_refused" and plan.row is not None and leg.lexed is not None:
         refusal = GuardRefusal.of_detail(r.detail)
@@ -1089,6 +1094,25 @@ async def _handle_page(input: LiveQueryInput, handle_id: str, request_id: str) -
 def _again(call: Mapping[str, Any]) -> dict[str, Any]:
     """The call that makes an expired handle's result again, as a `next` names it."""
     return NextCall(op="live.query", arguments={"calls": [dict(call)]}).model_dump()
+
+
+async def _drifted(
+    reg: Registration, row: SourceRow | None, rewrite: dict[str, Any]
+) -> dict[str, Any]:
+    """An `unknown_identifier` rewrite that names the schema card listing the identifier
+    as of the last check (`card`), when a table of the source held it then."""
+    identifier = rewrite.get("identifier")
+    if not identifier:
+        return rewrite
+    if row is None:
+        row = await registrations.row(reg.org, reg.namespace, reg.source_name)
+    if row is None:
+        return rewrite
+    obj = cards.section_for(schema_text.objects_from_json(row.objects_json), str(identifier))
+    if obj is None:
+        return rewrite
+    address = cards.card_address(reg.source_name, obj)
+    return {**rewrite, "card": address, "text": cards.drift_text(str(identifier), address, obj)}
 
 
 def _rewrite(name: str, r: LegResult) -> dict[str, Any] | None:

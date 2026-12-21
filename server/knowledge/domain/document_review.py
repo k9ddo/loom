@@ -124,6 +124,7 @@ ROUTES: tuple[Route, ...] = (
             "knowledge.source.held",
             "instance.import",
             "internal:repo-documents",
+            "internal:live-schema-cards",
             "internal:source-sync",
             "internal:source-retire",
             "internal:rechunk",
@@ -137,10 +138,10 @@ ROUTES: tuple[Route, ...] = (
             "internal:held-release",
             "internal:held-purge",
         ),
-        "the text's owner (a source, the repository mirror, an operator command, erasure, "
-        "retention, a privacy removal, namespace deletion, an attribution opt-out, a "
-        "namespace admin's release or purge of a held value) or a rewrite of the stored "
-        "revision's own text: never refused",
+        "the text's owner (a source, the repository mirror, a live source's schema cards, an "
+        "operator command, erasure, retention, a privacy removal, namespace deletion, an "
+        "attribution opt-out, a namespace admin's release or purge of a held value) or a "
+        "rewrite of the stored revision's own text: never refused",
     ),
 )
 

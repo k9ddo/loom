@@ -909,6 +909,10 @@ HTTP 422, raised as `server.core.errors.KnownAsOfInFutureError`. 422 — a read 
 
 HTTP 423, raised as `server.core.errors.LegalHoldError`. 423 — a legal hold preserves a document the call would delete, move or strip of its source:* tags (knowledge.delete, knowledge.bulk_delete, knowledge.move, knowledge.source.exclude… Category `input`, retryable: no. What to do: [common errors](#common-errors-and-what-to-do).
 
+#### `LIVE_CARD_LOCKED`
+
+Raised in `server/knowledge/domain/sources.py`.
+
 #### `LOCKED`
 
 HTTP 423, raised as `server.core.errors.DocumentLockedError`. 423 — nothing was stored because what the call changes is locked: a memory under a lock (only its user unlocks it), a document mirrored from a repository file (edit that file and commit), or a… Category `input`, retryable: no. What to do: [common errors](#common-errors-and-what-to-do).

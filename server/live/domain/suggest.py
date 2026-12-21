@@ -92,11 +92,13 @@ def bounded_rewrite(
     base: Mapping[str, Any],
     operations: Sequence[Mapping[str, Any]],
     objects: Sequence[ObjectSchema],
+    cards: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """`base` with the `operations` and the schema `excerpt` of `objects`, within
-    `REWRITE_MAX_CHARS` of JSON: the excerpt lists fewer columns first, then leaves out
-    its second table, then its first, and only then are operations left out, from the
-    last."""
+    """`base` with the `operations` and the schema `excerpt` of `objects`, each naming its
+    schema card's address from `cards` (by table), within `REWRITE_MAX_CHARS` of JSON: the
+    excerpt lists fewer columns first, then leaves out its second table, then its first,
+    and only then are operations left out, from the last."""
+    addresses = cards or {}
     for kept in range(len(operations), -1, -1):
         for shown in range(len(objects), -1, -1):
             for columns in _COLUMN_STEPS if shown else (0,):
@@ -104,7 +106,12 @@ def bounded_rewrite(
                     **base,
                     "operations": list(operations[:kept]),
                     "excerpt": [
-                        excerpt(o, max_columns=columns, comment_chars=EXCERPT_COMMENT_CHARS)
+                        excerpt(
+                            o,
+                            max_columns=columns,
+                            comment_chars=EXCERPT_COMMENT_CHARS,
+                            card=addresses.get(o.object, ""),
+                        )
                         for o in objects[:shown]
                     ],
                 }

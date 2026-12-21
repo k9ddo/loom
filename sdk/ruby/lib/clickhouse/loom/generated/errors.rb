@@ -655,6 +655,11 @@ module ClickHouse
       CODE = "LEGAL_HOLD"
     end
 
+    # `LIVE_CARD_LOCKED`: Server code
+    class LiveCardLocked < Error
+      CODE = "LIVE_CARD_LOCKED"
+    end
+
     # `LOCKED`: HTTP 423. 423 — nothing was stored because what the call changes is locked: a memory under a lock (only its user unlocks it), a document mirrored from a repository file (edit that file and commit), or a…
     class Locked < Error
       CODE = "LOCKED"
@@ -1587,6 +1592,7 @@ module ClickHouse
       "KEY_HOLDS_FACT" => KeyHoldsFact,
       "KNOWN_AS_OF_IN_FUTURE" => KnownAsOfInFuture,
       "LEGAL_HOLD" => LegalHold,
+      "LIVE_CARD_LOCKED" => LiveCardLocked,
       "LOCKED" => Locked,
       "MAIL_UNAVAILABLE" => MailUnavailable,
       "MAPPING_FAILED" => MappingFailed,

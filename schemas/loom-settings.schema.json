@@ -4998,6 +4998,13 @@
           "type": "boolean",
           "description": "Whether a live source may run ad hoc SQL at all; it also needs its own switch. Off, every ad hoc call reads refused: sql_disabled."
         },
+        "live_value_index_max_values": {
+          "default": 1000,
+          "maximum": 100000,
+          "minimum": 0,
+          "type": "integer",
+          "description": "Distinct values of one admin-selected column that join its table's schema card. A column with more is left out of the index. Zero turns the value index off."
+        },
         "llm_anthropic_effort": {
           "default": "",
           "type": "string",

@@ -209,6 +209,10 @@ class _World:
     probe_reads: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> _World:
+        # The world holds document sources alone: no provider the composition root
+        # registers, such as the live sources', adds cards to it.
+        monkeypatch.setattr(catalog, "_providers", [])
+
         async def list_sources(org: str, namespace: str) -> list[KnowledgeSource]:
             return list(self.sources.get(namespace, []))
 

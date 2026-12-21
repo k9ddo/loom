@@ -76,6 +76,8 @@ live_source_remove = Operation(
     required_role=Role.ADMIN,
     audit=True,
     audit_subject=audit_subject,
+    # An applied remove retires the source's schema cards inline, one per allowed table.
+    client_timeout_s=180,
 )
 live_source_list = Operation(
     name="live.source.list",

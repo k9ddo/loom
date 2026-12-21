@@ -6,16 +6,27 @@ not shown and one that does not exist answer as a missing document."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 
 from server.core.errors import ValidationError
-from server.knowledge.api.models_catalog import CatalogCard, CatalogItem, ClocksView, ModeView
+from server.knowledge.api.models_catalog import (
+    CatalogCard,
+    CatalogItem,
+    ClocksView,
+    LiveCardView,
+    LiveOperationView,
+    LiveParamView,
+    ModeView,
+)
 from server.knowledge.api.models_knowledge import KnowledgeGetInput, KnowledgeGetOutput
 from server.knowledge.app import catalog
 from server.knowledge.domain import doc_lines
 from server.knowledge.domain.catalog_card import parse_card_uri, rung_text
 from server.knowledge.domain.hidden_text import Served
 
+# The op a live operation's example call names.
+_LIVE_QUERY = "live.query"
 CARD_FIELDS_REFUSED = (
     "catalog:// addresses a current catalogue card: include_superseded, known_as_of, "
     "revision, draft, draft_id, include_turns, turns_cursor and include_hidden do not apply. "
@@ -104,9 +115,49 @@ def _section(title: str, lines: Iterable[str]) -> list[str]:
     return ["", f"## {title}", *body] if body else []
 
 
+def _cell(text: str) -> str:
+    """`text` as one Markdown table cell: on one line, `|` escaped."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def _param(p: LiveParamView) -> str:
+    said = f": {p.description}" if p.description else ""
+    return f"`{p.name}` {p.type}{'' if p.required else ', optional'}{said}"
+
+
+def _probe(op: LiveOperationView) -> str:
+    at = f" at {op.probed_at.isoformat()}" if op.probed_at is not None else ""
+    why = f" ({op.probe_reason})" if op.probe_reason else ""
+    return f"{op.probe_state}{at}{why}"
+
+
+def _live_lines(live: LiveCardView) -> list[str]:
+    """A live source's operations as a table, an example call of each, its schema cards
+    and whether it runs ad hoc SQL."""
+    rows = [
+        "| operation | title | parameters | probe |",
+        "| --- | --- | --- | --- |",
+        *(
+            f"| `{op.address}` | {_cell(op.title)} | "
+            f"{_cell('; '.join(map(_param, op.params))) or 'none'} | {_cell(_probe(op))} |"
+            for op in live.operations
+        ),
+    ]
+    examples = [
+        f"- `{op.address}`: `{json.dumps(op.example.arguments, sort_keys=True)}`"
+        for op in live.operations
+    ]
+    out = _section("Operations", rows if live.operations else ())
+    out += _section(f"Example calls (`{_LIVE_QUERY}`)", examples)
+    out += _section("Schema cards", (f"- `{address}`" for address in live.schema_cards))
+    out += _section("Ad hoc SQL", [f"- {'on' if live.ad_hoc_sql else 'off'}"])
+    return out
+
+
 def render_card(card: CatalogCard) -> str:
     """The card as Markdown: its name, description and facts, then its clocks, facets,
-    items, data sets, examples and last probe, each part it holds."""
+    items, data sets, examples and last probe, each part it holds, and a live source's
+    operations, schema cards and ad hoc SQL switch."""
     out = [f"# {card.name}"]
     if card.description:
         out += ["", card.description]
@@ -150,4 +201,6 @@ def render_card(card: CatalogCard) -> str:
         if card.missing_fields:
             probe.append(f"- Fields missing: {', '.join(card.missing_fields)}")
         out += _section("Probe", probe)
+    if card.live is not None:
+        out += _live_lines(card.live)
     return "\n".join(out) + "\n"

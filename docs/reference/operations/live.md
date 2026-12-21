@@ -225,6 +225,7 @@ Remove a live source and its stored credential; without `apply`, say what would 
 | `dry_run` | `bool` |  |
 | `name` | `str` |  |
 | `operations` | `int` | The approved spec's operations the source held. |
+| `cards_kept` | `int` | Schema cards a legal hold kept in search after an applied remove; 0 for a dry run. |
 | `summary` | `str` | One sentence saying what was, or would be, removed. |
 
 ## `live.source.rotate`

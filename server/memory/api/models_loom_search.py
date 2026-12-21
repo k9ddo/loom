@@ -297,7 +297,7 @@ class CatalogSearchHit(BaseModel):
     """A catalogue card the query names or means: where to read, never an answer.
 
     Its `next` fetches the whole card (`catalog://<namespace>/<card>`); an item's fetches
-    its source's card."""
+    its source's card, and an operation's calls it."""
 
     # source, item, repository_set, registration, operation or composite.
     type: IndexCardType
@@ -311,8 +311,13 @@ class CatalogSearchHit(BaseModel):
     # `none`); null for an item the reader sees by name alone.
     mode: str | None = None
     state: SourceState
+    # An operation's last golden-parameter probe: ok, failing or unknown; null for every
+    # other hit.
+    probe_state: Literal["ok", "failing", "unknown"] | None = None
     # A catalogue hit carries no record time: it says where to look.
     evidence: Literal["discovery"] = "discovery"
+    # How to read on: `knowledge.get` of the card, or for an operation a `live.query` call
+    # with its golden parameters that can be sent unchanged.
     next: NextCall | None = None
 
 
