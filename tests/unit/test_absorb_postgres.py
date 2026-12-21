@@ -444,6 +444,15 @@ def test_the_plan_of_a_pass_while_the_source_serves_marks_what_waits_for_the_las
         expected = ["  document_blobs: 2 rows", "  memory: 2 rows", accounts]
     # The SLI roll-up first, under its alias, in every pass.
     assert lines[1:6] == ["  loom_telemetry.sli_minute: 2 rows", *expected, "  8 rows in all"]
+    # A later pass replaces the orgs' rows in each unit it copies again, a token's included.
+    assert lines[-2:] == [
+        "  until the last run lands, use no token for these orgs here: each pass replaces",
+        "  their rows in the partitions it copies again, rows such a token wrote included",
+    ]
+    lines.clear()
+    stopped = ia.Request(clickhouse="http://source:8123", source_root="root")
+    ia._plan(None, source, ["globex"], stopped, False, lines.append, sli=sli, postgres=postgres)
+    assert not any("use no token" in line for line in lines)
 
 
 class _StepsConn:

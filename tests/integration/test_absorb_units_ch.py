@@ -502,16 +502,28 @@ def test_a_first_pass_refuses_orgs_with_rows_here_in_any_table_it_copies(
     pass of the same absorb reads its own copies there."""
     from server.cli import instance_absorb as ia
 
-    _, here = stores
+    there, here = stores
     dst = move_ch.connect(here)
-    ia._target_checks(dst, here.database, ORGS, False)
+    ia._target_checks(dst, here.database, None, ORGS, False)
     _insert(here, "memory_events", ("acme", "k1", 1), ("globex", "k2", 1))
     _insert(here, "retained", ("acme", "k1", 1), ("acme", "k2", 1))
     assert cc.held_orgs(dst, here.database, ORGS) == {}
-    assert cc.held_rows(dst, here.database, ORGS) == {"memory_events": 1, "retained": 2}
-    with pytest.raises(ia.AbsorbRefused, match=r"holds rows of these orgs \(memory_events 1"):
-        ia._target_checks(dst, here.database, ORGS, False)
-    ia._target_checks(dst, here.database, ORGS, True)
+    assert cc.held_rows(dst, here.database, ORGS) == {
+        "memory_events": {"acme": 1},
+        "retained": {"acme": 2},
+    }
+    with pytest.raises(
+        ia.AbsorbRefused, match=r"holds rows of acme \(memory_events 1, retained 2\), though"
+    ):
+        ia._target_checks(dst, here.database, None, ORGS, False)
+    ia._target_checks(dst, here.database, None, ORGS, True)
+    # The SLI roll-up's database beside this deployment's: a first pass deletes there too.
+    move_ch.connect(here).command(f"TRUNCATE TABLE `{here.database}`.memory_events")
+    move_ch.connect(here).command(f"TRUNCATE TABLE `{here.database}`.retained")
+    ia._target_checks(dst, here.database, there.database, ORGS, False)
+    _insert(there, "sso_links", ("acme", "k1", 1))
+    with pytest.raises(ia.AbsorbRefused, match=rf"acme \({there.database}\.sso_links 1\)"):
+        ia._target_checks(dst, here.database, there.database, ORGS, False)
 
 
 def test_an_absorb_copies_the_org_tables_but_the_grants_to_sql_users(

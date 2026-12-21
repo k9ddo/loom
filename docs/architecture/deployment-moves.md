@@ -244,10 +244,11 @@ instead of replacing:
   land behind this deployment's reads, and a restore here holds none of the orgs' rows
   from before the absorb. A KeeperMap table holds only leases and is skipped.
 - **Appending.** The orgs are new here: a first pass refuses one this deployment holds
-  an account, namespace or memory of (`held_orgs`), or any row of in a table the absorb
-  copies (`held_rows`, as a ledger row of a token minted here for it), as the Postgres
-  side refuses its rows (`consolidate_pg.held`). So their rows collide with none: ids are random, every content key starts with `org`,
-  and accounts are rows of their org. Each source partition's rows of the orgs are read
+  an account, namespace or memory of (`held_orgs`), or rows of in any table the absorb
+  copies, the SLI roll-up's included (`held_rows`, such as a ledger row of a token minted
+  here for it), as the Postgres side refuses its rows (`consolidate_pg.held`). So their
+  rows collide with none: ids are random, every content key starts with `org`, and
+  accounts are rows of their org. Each source partition's rows of the orgs are read
   into a staging copy of this deployment's table, checked there against the source's by
   count and row-hash sum (the source's part set unchanged across the read and the check;
   a collapsing engine's rows copied a part at a time in block order and read with `FINAL`
@@ -330,11 +331,17 @@ instead of replacing:
   state this deployment's workers derived from them, and records the orgs without it. Once
   the Postgres copy committed, any change of the orgs refuses instead, an org the source
   took on included, before a unit copies a row of it. Once a `*` absorb has begun, a first
-  run of some of its orgs is refused until it lands, as it would copy them twice. A later
+  run of some of its orgs is refused until it lands, as it would copy them twice. A run of
+  some orgs whose source has let its other orgs go since names every org the source holds:
+  it resumes the record of those orgs, landed or not, unless a `*` absorb was begun. A later
   run copies again only a partition whose parts or tally changed, after deleting the orgs'
   rows the earlier pass attached there (the orgs held nothing here before the first pass,
-  so those rows are the absorb's own). A pass while the source serves (`--live`) holds
-  back the identity tables (`IDENTITY_LAST`), so nobody signs in to an org still landing;
+  so those rows are the absorb's own). Under the ClickHouse authority an org with no
+  directory row here serves as its tokens claim, so a token for the orgs used here between
+  passes would write rows that the next copy of their unit deletes: the plan of a pass
+  while the source serves says to use none until the last run lands. A pass while the
+  source serves (`--live`) holds back the identity tables (`IDENTITY_LAST`), so nobody
+  signs in to an org still landing;
   the last pass, with the source stopped, attaches them and records the absorb in this
   deployment's `deployment_moves` (state `moved`). A later run of the same absorb reads
   that row and copies nothing: a copy then would bring the source's fence along. A run of

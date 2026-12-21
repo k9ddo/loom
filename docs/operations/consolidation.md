@@ -127,16 +127,19 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
 
 - **While the team works.** `--live --apply` copies while the source serves, its
   service-level minutes included, and holds back its accounts, bots, grants and sign-in links,
-  so nobody signs in to an org still landing.
+  so nobody signs in to an org still landing. Use no token for the team's orgs here until
+  the last run lands: each run replaces their rows in the partitions it copies again,
+  rows such a token wrote included, as its plan says.
   Run it as often as wanted: each run copies again only the partitions whose parts
   changed. Without `--org` it brings every org the source holds, an org created there
   between runs included; a run that names every org the source holds is the same absorb.
   An org deleted there between runs takes what earlier runs copied of it here with it.
   Once such an absorb has begun, a run that names only some of its orgs is refused: finish
-  it without `--org`. Once it landed, an org the team creates after (with the source
-  released) comes with `--org`, and a run without `--org` names it. Under the Postgres
-  authority an absorb takes the whole source, so such an org comes with
-  `loom instance merge` instead.
+  it without `--org`. A run that names some orgs goes on as the same absorb once the
+  source holds no other org, with `--org` or without. Once it landed, an org the team
+  creates after (with the source released) comes with `--org`, and a run without `--org`
+  names it. Under the Postgres authority an absorb takes the whole source, so such an org
+  comes with `loom instance merge` instead.
 - **The cutover.** With every process of the source stopped (the check reads the
   heartbeats, which a `loom` command does not write: run none that writes to the source
   until the cutover ends), `--apply` waits for the source's roll-ups (costs, spend,

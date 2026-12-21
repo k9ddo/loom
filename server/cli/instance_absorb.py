@@ -256,7 +256,7 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     (src, source), (dst, target) = checked.there, checked.here
     pg_side, held_there = checked.pg_side, checked.held_there
     orgs = _absorbed_orgs(request, held_there, source)
-    absorb_id = record_key(checked.deployment_id, orgs, held_there)
+    absorb_id = _absorb_key(checked, orgs)
     if set(request.orgs) - set(held_there):
         brought = cc.recorded_orgs(cc.recorded(dst, target.database, absorb_id))
         _refuse_unheld(request.orgs, held_there, brought, source)
@@ -302,6 +302,28 @@ def record_key(deployment_id: str, orgs: list[str], held_there: list[str]) -> st
     appeared since an earlier pass has its rows copied by the next."""
     whole = set(orgs) == set(held_there)
     return f"absorb:{deployment_id}:{'*' if whole else ','.join(orgs)}"
+
+
+def _absorb_key(checked: _Checked, orgs: list[str]) -> str:
+    """`record_key`, but for a pass of every org the source holds that finds no absorb of
+    the whole source begun here and one of exactly these orgs begun: the source let its
+    other orgs go since, and the pass resumes that record rather than open one whose first
+    pass would refuse the rows it copied (`_target_checks`)."""
+    key = record_key(checked.deployment_id, orgs, checked.held_there)
+    named = record_key(checked.deployment_id, orgs, [])
+    if key == named or _begun(checked, key) or not _begun(checked, named):
+        return key
+    return named
+
+
+def _begun(checked: _Checked, key: str) -> bool:
+    """Whether this deployment records a pass of the absorb `key`, landed or not."""
+    from server.cli import consolidate_ch as cc
+
+    dst, target = checked.here
+    return bool(cc.recorded(dst, target.database, key)) or (
+        _move_row(dst, target.database, key, "target") is not None
+    )
 
 
 def _refuse_taken_on(brought: list[str], orgs: list[str], *, postgres: bool) -> None:
@@ -421,7 +443,7 @@ def _preflight(
     copy committed here."""
     (src, source), (dst, target), side = checked.there, checked.here, checked.pg_side
     resuming = bool(done) or copied
-    _target_checks(dst, target.database, orgs, resuming)
+    _target_checks(dst, target.database, checked.telemetry.here, orgs, resuming)
     _refuse_custom_retention(src, source.database, orgs, side)
     _refuse_unrevoked(checked, orgs)
     found = {"ClickHouse": _bucket_objects(src, source.database, orgs)}
@@ -949,9 +971,12 @@ def _check_mode_steps(side: _PgSide | None) -> None:
         )
 
 
-def _target_checks(dst: Any, database: str, orgs: list[str], resuming: bool) -> None:
-    """On a first pass, refuse orgs this deployment's ClickHouse holds rows of: a later pass
-    reads the rows there as its own copies, which it deletes to copy again."""
+def _target_checks(
+    dst: Any, database: str, sli: str | None, orgs: list[str], resuming: bool
+) -> None:
+    """On a first pass, refuse orgs this deployment's ClickHouse holds rows of, in its
+    database or in the SLI roll-up's beside it (`sli`): every pass, the first included,
+    deletes the orgs' rows in each unit it copies as its own copies."""
     from server.cli import consolidate_ch as cc
 
     if resuming:
@@ -963,13 +988,21 @@ def _target_checks(dst: Any, database: str, orgs: list[str], resuming: bool) -> 
             + ": an absorb lands orgs that are new here; merge into an org that exists with "
             "`loom instance merge`"
         )
-    if rows := cc.held_rows(dst, database, orgs):
+    rows = {
+        (name if db == database else f"{db}.{name}"): by_org
+        for db in filter(None, (database, sli))
+        for name, by_org in cc.held_rows(dst, db, orgs).items()
+    }
+    if rows:
+        named = sorted({org for by_org in rows.values() for org in by_org})
+        shown = [f"{t} {sum(by_org.values()):,}" for t, by_org in sorted(rows.items())[:5]]
+        more = f", and {len(rows) - 5} tables more" if len(rows) > 5 else ""
         raise AbsorbRefused(
-            "this deployment's ClickHouse holds rows of these orgs ("
-            + ", ".join(f"{t} {n:,}" for t, n in sorted(rows.items())[:5])
-            + "), though no account, namespace or memory: an absorb replaces the orgs' rows "
-            "in each table it copies, so it lands orgs that hold none here; bring them with "
-            "`loom instance merge`, which adds to them"
+            f"this deployment's ClickHouse holds rows of {', '.join(named)} ("
+            + ", ".join(shown)
+            + f"{more}), though no account, namespace or memory: an absorb replaces the orgs' "
+            "rows in each table it copies, so it lands orgs that hold none here; bring them "
+            "with `loom instance merge`, which adds to them"
         )
 
 
@@ -1101,6 +1134,9 @@ def _plan(
     say("  caches, leases, and bots whose name another org holds here or that wield")
     say("  platform_admin; this deployment's audit verifier reports the windows the copied")
     say("  audit rows land in as late inserts")
+    if request.live:
+        say("  until the last run lands, use no token for these orgs here: each pass replaces")
+        say("  their rows in the partitions it copies again, rows such a token wrote included")
 
 
 def _root(path: Path | None) -> str | None:

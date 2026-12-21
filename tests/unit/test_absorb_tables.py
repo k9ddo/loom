@@ -457,6 +457,46 @@ def test_every_org_the_source_holds_is_one_absorb_across_its_passes() -> None:
     assert key("d1", ["acme"], ["acme", "globex"]) == "absorb:d1:acme"
 
 
+def test_a_named_absorb_resumes_its_record_once_the_source_holds_only_its_orgs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pass of acme, whose source let globex go since an earlier pass of acme alone, brings
+    every org the source holds: it resumes the record of acme, landed or not, rather than
+    open one whose first pass would refuse the rows acme's passes copied. An absorb of the
+    whole source begun here keeps its own record."""
+    begun: dict[str, dict[tuple[str, str], cc.Done]] = {}
+    states: dict[str, str] = {}
+    monkeypatch.setattr(cc, "recorded", lambda client, database, key: begun.get(key, {}))
+    monkeypatch.setattr(
+        instance_absorb,
+        "_move_row",
+        lambda client, db, key, role: {"state": states[key]} if key in states else None,
+    )
+    here = argparse.Namespace(database="loom")
+    checked = instance_absorb._Checked(
+        (None, None), (None, here), None, "d1", ["acme"], instance_absorb._Telemetry(None, None)
+    )
+    key = instance_absorb._absorb_key
+    assert key(checked, ["acme"]) == "absorb:d1:*"
+    begun["absorb:d1:acme"] = {("memory", "all"): cc.Done("p1", 3, 7)}
+    assert key(checked, ["acme"]) == "absorb:d1:acme"
+    begun.clear()
+    states["absorb:d1:acme"] = "moved"
+    assert key(checked, ["acme"]) == "absorb:d1:acme"
+    begun["absorb:d1:*"] = {("memory", "all"): cc.Done("p1", 3, 7)}
+    assert key(checked, ["acme"]) == "absorb:d1:*"
+    # A pass of some of the orgs keys its own record.
+    some = instance_absorb._Checked(
+        (None, None),
+        (None, here),
+        None,
+        "d1",
+        ["acme", "globex"],
+        instance_absorb._Telemetry(None, None),
+    )
+    assert key(some, ["acme"]) == "absorb:d1:acme"
+
+
 def test_a_pass_of_some_orgs_refuses_once_an_absorb_of_all_was_begun(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

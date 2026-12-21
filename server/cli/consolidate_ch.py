@@ -220,21 +220,22 @@ def held_orgs(client: Any, database: str, orgs: Sequence[str]) -> dict[str, int]
     return out
 
 
-def held_rows(client: Any, database: str, orgs: Sequence[str]) -> dict[str, int]:
-    """This side's tables an absorb copies that hold rows of `orgs`: table -> rows. Until the
-    Postgres copy commits, a pass deletes the orgs' rows in each unit it copies, and every
-    row of an org that left the source (`_Unit._drop_ours`, `drop_orgs`): those are the
-    absorb's own copies only when its first pass found none."""
+def held_rows(client: Any, database: str, orgs: Sequence[str]) -> dict[str, dict[str, int]]:
+    """This side's tables an absorb copies that hold rows of `orgs`: table -> org -> rows.
+    Until the Postgres copy commits, a pass deletes the orgs' rows in each unit it copies,
+    and every row of an org that left the source (`_Unit._drop_ours`, `drop_orgs`): those
+    are the absorb's own copies only when its first pass found none."""
     where, params = _where(orgs, None)
     out = {}
     for name in sorted(org_tables(client, database)):
-        n = client.query(
-            f"SELECT count() FROM {move_ch.quoted(database)}.{move_ch.quoted(name)} WHERE {where}",
+        rows = client.query(
+            f"SELECT org, count() FROM {move_ch.quoted(database)}.{move_ch.quoted(name)} "
+            f"WHERE {where} GROUP BY org ORDER BY org",
             parameters=params,
             settings=dict(move_ch.READ_SETTINGS),
-        ).result_rows[0][0]
-        if n:
-            out[name] = int(n)
+        ).result_rows
+        if rows:
+            out[name] = {str(org): int(n) for org, n in rows}
     return out
 
 

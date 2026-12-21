@@ -86,6 +86,30 @@ def _checked(side: Any = None) -> Any:
     )
 
 
+def test_a_named_absorb_whose_source_holds_only_its_orgs_finds_its_landing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`absorb` keys a pass by `_absorb_key`: a pass of acme, whose source let its other
+    orgs go since acme's absorb landed, finds that landing, not a record of the whole
+    source whose first pass would refuse the rows acme's absorb copied."""
+    named = "absorb:d:acme"
+    monkeypatch.setattr(ia, "_checked", lambda request, say: _checked())
+    monkeypatch.setattr(
+        cc,
+        "recorded",
+        lambda client, db, key: (
+            {cc.ORGS_RECORD: cc.Done(json.dumps(["acme"]), 1, 0)} if key == named else {}
+        ),
+    )
+    monkeypatch.setattr(
+        ia, "_move_row", lambda client, db, key, role: {"state": "moved"} if key == named else None
+    )
+    lines: list[str] = []
+    request = ia.Request(clickhouse="http://source:8123", orgs=["acme"], dry_run=True)
+    assert ia.absorb(request, say=lines.append).orgs == ["acme"]
+    assert lines[-1] == "✓ acme were absorbed here already"
+
+
 def test_an_org_the_source_does_not_hold_refuses_before_the_landed_record_is_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

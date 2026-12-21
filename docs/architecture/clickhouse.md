@@ -2942,12 +2942,15 @@ versions.
   `ALTER TABLE … DELETE IN PARTITION ID … WHERE org IN …` and `mutations_sync = 2`; an org
   the source no longer holds at a later pass loses every row earlier passes copied of it,
   table by table, with `ALTER TABLE … DELETE WHERE org IN …`. Those rows are the absorb's
-  own copy: its first pass refuses orgs with any row here in a table it copies
-  (`held_rows`), and their accounts, grants and sign-in links land last, in the last pass
-  with the source stopped. Once the Postgres
-  copy committed, nothing of the orgs is deleted. A unit copied again in a pass while the
-  source serves holds rows nobody of the orgs could write here; in the last pass the source
-  no longer changes, so a unit is copied again there only when a run ended inside it. The
+  own copy: its first pass refuses orgs with any row here in a table it copies, the SLI
+  roll-up's included (`held_rows`), and their accounts, grants and sign-in links land
+  last, in the last pass with the source stopped. Once the Postgres copy committed,
+  nothing of the orgs is deleted. Between passes no account of the orgs signs in here,
+  but a token minted here for one of them would serve, as an org with no directory row
+  serves as its tokens claim, and the rows it wrote in a unit copied again would go: the
+  plan of a pass while the source serves says to use none until the last run lands. In
+  the last pass the source no longer changes, so a unit is copied again there only when a
+  run ended inside it. The
   table name is the unit's, so the inventory test, which reads `loom.<table>` in a
   statement, does not list it
   ([deployment moves](deployment-moves.md#absorbing-an-installation)).
