@@ -577,6 +577,34 @@ async def test_a_saved_configuration_the_secret_does_not_open_refuses_as_its_loa
 
 
 @pytest.mark.asyncio
+async def test_a_committed_reset_to_another_embedding_space_refuses_as_its_load_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server refuses to start where a committed reset recorded other embedding settings
+    than the environment's, before any embedder check, so the check before enrolling
+    refuses with the load's message, not the environment's missing key, which an operator
+    would set only to meet this refusal next. Fails with a reset read as the environment's
+    settings serving."""
+    import json
+
+    monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
+    recorded = {
+        "embedding_provider": "",
+        "embedding_model": "local",
+        "embedding_dim": 384,
+        "embedding_base_url": "",
+        "embedding_send_dimensions": False,
+    }
+    progress = {"action": "environment", "environment": json.dumps(recorded)}
+    rows = [{**_RESET, "progress": json.dumps(progress)}, _OLDER_SAVED]
+    _saved(monkeypatch, rows)
+    with pytest.raises(RuntimeError, match="differ from the committed reset") as early:
+        await boot.require_embedder_before_enrolling(object())
+    later = await _after_enrolling(monkeypatch, rows)
+    assert type(later) is RuntimeError and str(later) == str(early.value)
+
+
+@pytest.mark.asyncio
 async def test_rows_that_cannot_be_read_leave_the_check_to_its_load(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

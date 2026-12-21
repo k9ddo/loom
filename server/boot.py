@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         SavedEmbedder,
     )
     from server.erasure.domain.scopes import Unfinished
+    from server.insights.api.models_provider_setup import ProviderSetupInput
 
 # What a process that skipped the boot step is serving without — the pending migration files
 # named at boot, carried by /v1/health.
@@ -2038,14 +2039,15 @@ def _refuse_embedder(refused: EmbedderKeyMissing | LocalEmbedderRefused) -> NoRe
 
 
 async def require_embedder_before_enrolling(ch: Any) -> None:
-    """Raise, before this process enrolls as a provider participant, what
-    `require_embedder` raises once the model configuration loads, where the environment's
-    embedder cannot embed and the configurations (`held_configuration_rows`) tell that the
-    served one cannot either: the environment's serves (nothing saved in Settings → Models
-    & keys is committed, a reset to the environment's is, or there is no table or database
-    yet), or the committed saved configuration's embedder cannot embed with the keys it
-    holds and the environment's (`_saved_refusal`); or, where that configuration's envelope
-    does not open, the RuntimeError its load raises (`provider_runtime.committed_setup`).
+    """Raise, before this process enrolls as a provider participant, what the boot's step
+    after enrolling (`load_model_configuration`) raises, where the environment's embedder
+    cannot embed and the configurations (`held_configuration_rows`) tell that the served
+    one cannot either: the environment's serves (nothing saved in Settings → Models & keys
+    is committed, a reset to the environment's is, or there is no table or database yet),
+    or the committed saved configuration's embedder cannot embed with the keys it holds and
+    the environment's (`_saved_refusal`). A committed row the load refuses to start on
+    raises its RuntimeError first (`provider_runtime.committed_setup`): an envelope that
+    does not open, or a reset whose embedding settings differ from the environment's.
     Return otherwise; rows that cannot be read leave the refusal to `require_embedder`,
     which stays the authority: a configuration committed after this read decides there.
     Under the Postgres authority it reads Postgres before `require_storage_authority`, so
@@ -2054,7 +2056,8 @@ async def require_embedder_before_enrolling(ch: Any) -> None:
     Neither writes. Why it runs before enrolling:
     docs/architecture/llm-architecture.md#selection."""
     from server.core import pg_profile
-    from server.insights.domain.provider_setup import saved_configuration
+    from server.insights.app.provider_runtime import committed_setup
+    from server.insights.domain.provider_setup import committed_configuration
 
     if (refused := embedder_refusal()) is None:
         return
@@ -2063,29 +2066,25 @@ async def require_embedder_before_enrolling(ch: Any) -> None:
         rows = await held_configuration_rows(ch)
     except Exception:  # noqa: BLE001 — rows that cannot be read leave the refusal to require_embedder
         return
-    if (saved := saved_configuration(rows)) is not None:
-        refused = _saved_refusal(saved)
+    active = committed_configuration(rows)
+    # As the load: `committed_setup` raises where it refuses to start, and answers None for
+    # a reset, where the environment's refusal stands.
+    if active is not None and (setup := committed_setup(active)) is not None:
+        refused = _saved_refusal(setup)
     if refused is not None:
         _refuse_embedder(refused)
 
 
-def _saved_refusal(saved: dict[str, Any]) -> EmbedderKeyMissing | LocalEmbedderRefused | None:
-    """What `require_embedder` raises once the committed saved configuration `saved` loads,
-    read from its envelope as `loom doctor` reads it: its embedder graded over the keys it
-    holds and then the environment's (`provider_runtime.setup_embedder`). None where that
-    embedder embeds, and where the gateway check refuses the configuration: its keys are
-    not installed then, model work is held and `require_embedder` lets the process start.
-    An envelope LOOM_JWT_SECRET (or LOOM_JWT_SECRET_PREVIOUS) does not open raises what
-    loading it raises (`provider_runtime.committed_setup`), as the load refuses to start on
-    it too."""
-    from server.insights.app.provider_runtime import (
-        committed_setup,
-        gateway_refusal,
-        setup_embedder,
-    )
+def _saved_refusal(setup: ProviderSetupInput) -> EmbedderKeyMissing | LocalEmbedderRefused | None:
+    """What `require_embedder` raises once the committed saved configuration `setup`, opened
+    from its envelope, loads, read as `loom doctor` reads it: its embedder graded over the
+    keys it holds and then the environment's (`provider_runtime.setup_embedder`). None
+    where that embedder embeds, and where the gateway check refuses the configuration: its
+    keys are not installed then, model work is held and `require_embedder` lets the
+    process start."""
+    from server.insights.app.provider_runtime import gateway_refusal, setup_embedder
 
-    setup = committed_setup(saved)
-    if setup is None or gateway_refusal(setup):
+    if gateway_refusal(setup):
         return None
     served = setup_embedder(setup)
     return _refusal(served.model, setup.embedding.provider, served.reason, served)

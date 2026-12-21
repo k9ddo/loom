@@ -80,12 +80,15 @@ command such as `loom reembed`), `/v1/health` and the `session_search` line of
 saves empty.
 
 Where the environment's embedder cannot embed, the server reads the configurations before
-it enrolls as a provider participant and refuses there with what `boot.require_embedder`
-would raise once they load (`boot.require_embedder_before_enrolling`): a boot refused once
-enrolled cannot certify its retirement, and its participant row would block every later
-reconfiguration's drain. Where no saved configuration is committed, or a reset to the
-environment's is, the environment's embedder is refused. Where a saved one is committed,
-the check opens its envelope in memory with `LOOM_JWT_SECRET`, as
+it enrolls as a provider participant and refuses there with what
+`boot.load_model_configuration` would raise once they load
+(`boot.require_embedder_before_enrolling`): a boot refused once enrolled cannot certify its
+retirement, and its participant row would block every later reconfiguration's drain. Where
+no saved configuration is committed, or a reset to the environment's is, the environment's
+embedder is refused, unless that reset recorded other embedding settings than the
+environment's: the load refuses to start on such a reset before any embedder check, so the
+check refuses with the load's own message (`provider_runtime.committed_setup`). Where a
+saved one is committed, the check opens its envelope in memory with `LOOM_JWT_SECRET`, as
 `load_active_configuration` does, and refuses, naming that configuration, where its
 embedder cannot embed with the keys it holds and then the environment's
 (`provider_runtime.setup_embedder`); an envelope the secret does not open refuses with the
