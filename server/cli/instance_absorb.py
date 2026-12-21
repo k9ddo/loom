@@ -274,7 +274,7 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     done = cc.recorded(dst, target.database, absorb_id)
     if not done and set(orgs) != set(held_there):
         _refuse_beside_whole(dst, target.database, checked, source)
-    elif not done and absorb_id == record_key(checked.deployment_id, orgs, held_there):
+    elif not done:
         _refuse_beside_named(dst, target.database, checked, orgs, source)
     copied = pg_side is not None and pg_side.copied(absorb_id)
     _check_pass(request, copied)
@@ -379,8 +379,7 @@ def _refuse_beside_whole(dst: Any, database: str, checked: _Checked, source: Any
 
     every = checked.held_there
     whole = record_key(checked.deployment_id, every, every)
-    landed = _move_row(dst, database, whole, "target")
-    if landed and landed["state"] == "moved":
+    if _landed(dst, database, whole):
         return
     if cc.recorded(dst, database, whole):
         raise AbsorbRefused(

@@ -1888,7 +1888,7 @@ module ClickHouse
       # The `instance.*` operations.
       class InstanceOps < OpGroup
         # `instance.absorb` (platform_admin, no replay, experimental).
-        # Queue an absorb of another deployment's orgs, read from its stores: a plan, a pass
+        # Queue an absorb of another deployment's orgs, read from its stores (platform admin).
         # Required: from_clickhouse.
         def absorb(body = nil, request_options: nil, **fields)
           call_op("instance.absorb", body, fields, request_options)

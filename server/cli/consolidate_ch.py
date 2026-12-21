@@ -61,6 +61,7 @@ IDENTITY_LAST: tuple[str, ...] = (
     "namespace_invites",
     "namespace_grants",
     "acl_versions",
+    "person_aliases",
     "sso_links",
     "namespaces",
     "org_directory",

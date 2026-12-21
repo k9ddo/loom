@@ -137,6 +137,8 @@ def test_an_org_a_released_source_took_on_comes_once_it_holds_none_of_those_it_g
     monkeypatch.setattr(
         ia, "_move_row", lambda client, db, key, role: {"state": "moved"} if key == whole else None
     )
+    # The landed absorb's record is the one begun here: it brought none of these orgs.
+    monkeypatch.setattr(cc, "begun_absorbs", lambda client, db, prefix: {whole: ["acme"]})
     monkeypatch.setattr(ia, "_preflight", lambda *args: {})
     keys: list[str] = []
 
@@ -157,6 +159,38 @@ def test_an_org_a_released_source_took_on_comes_once_it_holds_none_of_those_it_g
     with pytest.raises(_Planned):
         ia.absorb(dataclasses.replace(request, orgs=()), say=lambda line: None)
     assert keys == ["absorb:d:globex", "absorb:d:globex"]
+
+
+def test_a_released_source_s_next_org_names_the_absorb_its_earlier_one_began(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An absorb of every org the source held landed acme; the source, released, let acme
+    go and took on globex, whose pass began the record of globex; then it took on beta. A
+    first pass of beta and globex, keyed apart from the landed record as globex's was, names
+    globex's absorb to finish and beta's --org, where its first pass would refuse globex's
+    copied rows as held here toward a merge into rows that absorb still owns."""
+    whole, globex = "absorb:d:*", "absorb:d:globex"
+    records = {
+        whole: {cc.ORGS_RECORD: cc.Done(json.dumps(["acme"]), 1, 0)},
+        globex: {cc.ORGS_RECORD: cc.Done(json.dumps(["globex"]), 1, 0)},
+    }
+    monkeypatch.setattr(ia, "_checked", lambda request, say: _checked(None, ("beta", "globex")))
+    monkeypatch.setattr(cc, "recorded", lambda client, db, key: records.get(key, {}))
+    monkeypatch.setattr(
+        cc,
+        "begun_absorbs",
+        lambda client, db, prefix: {k: cc.recorded_orgs(v) for k, v in records.items()},
+    )
+    monkeypatch.setattr(
+        ia, "_move_row", lambda client, db, key, role: {"state": "moved"} if key == whole else None
+    )
+    monkeypatch.setattr(ia, "_target_checks", lambda *args: pytest.fail("ran the first pass"))
+    with pytest.raises(ia.AbsorbRefused) as refused:
+        ia.absorb(ia.Request(clickhouse="http://source:8123", dry_run=True), say=lambda line: None)
+    assert str(refused.value) == (
+        "an absorb of globex from x was begun here, which this pass would copy again: run "
+        "--org globex until it lands, then bring the others with --org beta"
+    )
 
 
 @pytest.mark.parametrize(

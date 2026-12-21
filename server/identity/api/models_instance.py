@@ -126,9 +126,10 @@ class InstanceImportInput(BaseModel):
 
 
 class InstanceAbsorbInput(BaseModel):
-    """Queue an absorb of another deployment's orgs, read from its stores: a plan, a pass
-    while it serves (`live`), or the last pass with it stopped, which lands its accounts and
-    fences it (platform admin)."""
+    """Queue an absorb of another deployment's orgs, read from its stores (platform admin).
+
+    A plan, a pass while the source serves (`live`), or the last pass with it stopped, which
+    lands its accounts and fences it."""
 
     from_clickhouse: str = Field(
         min_length=1,

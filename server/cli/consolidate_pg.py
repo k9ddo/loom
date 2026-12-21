@@ -102,6 +102,7 @@ CARRIED: frozenset[str] = frozenset(
         "org_scim_tokens",
         "org_token_issuers",
         "org_usage_counts",
+        "person_aliases",
         "principal_group_members",
         "principal_groups",
         "record_fields",
