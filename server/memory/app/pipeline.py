@@ -12,6 +12,9 @@ import asyncio
 import logging
 import time
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -260,17 +263,29 @@ async def _step_fetch_existing_memories(
 # What the extract step notes when LOOM_LLM_PROVIDER=none skips its extraction.
 _SKIPPED = "extraction_skipped"
 
+# Each skip the extract step makes under `skips_watched`, apart from the note: a unit's notes
+# are for the caller's reply, capped, and a failed note is dropped.
+_watched: ContextVar[list[str] | None] = ContextVar("extraction_skips", default=None)
+
+
+@contextmanager
+def skips_watched() -> Iterator[list[str]]:
+    """A list that gains an entry each time the extract step under it skips extraction for
+    LOOM_LLM_PROVIDER=none (`note_extraction_skipped`): a session replay acts on it."""
+    skips: list[str] = []
+    token = _watched.set(skips)
+    try:
+        yield skips
+    finally:
+        _watched.reset(token)
+
 
 def note_extraction_skipped() -> None:
-    """The note the extract step leaves when LOOM_LLM_PROVIDER=none skips its extraction.
-    Record mode leaves it too (`extract.handler`), and a session replay reads it
-    (`extraction_skipped`)."""
+    """The note the extract step leaves when LOOM_LLM_PROVIDER=none skips its extraction,
+    and the skip `skips_watched` records. Record mode leaves both too (`extract.handler`)."""
+    if (skips := _watched.get()) is not None:
+        skips.append(_SKIPPED)
     degradations.partial("llm", _SKIPPED, "LOOM_LLM_PROVIDER=none")
-
-
-def extraction_skipped() -> bool:
-    """Whether the notes of this unit (`degradations.unit`) hold `note_extraction_skipped`'s."""
-    return any(n.startswith(f"llm: {_SKIPPED} ") for n in degradations.current())
 
 
 async def _step_llm_extract(

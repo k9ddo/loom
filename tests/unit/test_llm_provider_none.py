@@ -672,6 +672,29 @@ async def test_a_replay_whose_answer_names_no_provider_without_the_skip_note_ret
     answer.assert_awaited_once()
 
 
+async def test_a_replay_refuses_on_a_skip_its_notes_had_no_room_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails when the replay reads the skip from the unit's notes: they are capped, so a
+    skip noted after eight other notes is dropped there, the replay returns 0 and
+    `observe_extract` marks the session done unextracted."""
+    from server.memory.api.models_bulk import MemorySetFromMessagesOutput
+    from server.memory.app import pipeline
+    from server.memory.app.extract import handler
+    from server.observability import degradations
+
+    async def answer(_inp: Any) -> MemorySetFromMessagesOutput:
+        for i in range(8):
+            degradations.partial("embedding", f"held_{i}")
+        pipeline.note_extraction_skipped()
+        assert not any("extraction_skipped" in n for n in degradations.current())
+        return MemorySetFromMessagesOutput()
+
+    monkeypatch.setattr(handler, "handle_memory_set_from_messages", answer)
+    with pytest.raises(LLMDisabledError):
+        await _replay()
+
+
 @pytest.fixture
 def replay_env(monkeypatch: pytest.MonkeyPatch, no_blacklisted_values: None) -> Iterator[Any]:
     """A replay over a recording ClickHouse on the unit suite's `fake` provider, with the
