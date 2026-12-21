@@ -263,8 +263,8 @@ async def _step_fetch_existing_memories(
 # What the extract step notes when LOOM_LLM_PROVIDER=none skips its extraction.
 _SKIPPED = "extraction_skipped"
 
-# Each skip the extract step makes under `skips_watched`, apart from the note: a unit's notes
-# are for the caller's reply, capped, and a failed note is dropped.
+# Each skip the extract step makes under `skips_watched`, apart from the note: degradation
+# notes are capped, and a failed note is dropped.
 _watched: ContextVar[list[str] | None] = ContextVar("extraction_skips", default=None)
 
 
