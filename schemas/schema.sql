@@ -16,13 +16,13 @@
 -- Do NOT hand-edit. Edit schemas/migrations/*.sql and re-dump.
 -- CI verifies this file matches what migrations would produce.
 --
--- Counts: 285 tables + 8 views + 26 materialized views.
+-- Counts: 286 tables + 8 views + 26 materialized views.
 
 CREATE DATABASE IF NOT EXISTS `loom`;
 CREATE DATABASE IF NOT EXISTS `loom_telemetry`;
 
 -- ======================================================================
--- Tables (285)
+-- Tables (286)
 -- ======================================================================
 
 -- loom.acl_versions
@@ -5770,6 +5770,82 @@ PARTITION BY record_type
 ORDER BY (record_type, id)
 TTL created_at + toIntervalDay(90)
 SETTINGS index_granularity = 8192, non_replicated_deduplication_window = 1000;
+
+-- loom.ontology_code_refs
+CREATE TABLE IF NOT EXISTS loom.ontology_code_refs
+(
+    `org` LowCardinality(String),
+    `code_namespace` LowCardinality(String),
+    `path` String,
+    `qualified_name` String,
+    `namespace` LowCardinality(String),
+    `kind` LowCardinality(String),
+    `name` String,
+    `ref_key` String,
+    `declared` String,
+    `repo_id` String,
+    `agent` LowCardinality(String) DEFAULT '-',
+    `user_id` String DEFAULT '-',
+    `session_id` String DEFAULT '-',
+    `actor` String DEFAULT '',
+    `symbol_kind` LowCardinality(String) DEFAULT '',
+    `def_kind` Enum8('' = 0, 'leaf' = 1, 'container' = 2, 'file' = 3) DEFAULT '',
+    `body_hash` String DEFAULT '',
+    `checked_hash` String DEFAULT '',
+    `start_line` UInt32 DEFAULT 0,
+    `end_line` UInt32 DEFAULT 0,
+    `state` Enum8('fresh' = 1, 'moved' = 2, 'changed' = 3, 'missing' = 4, 'pending' = 5, 'unresolved' = 6),
+    `checked_commit` String DEFAULT '',
+    `checked_path` String DEFAULT '',
+    `anchored_commit` String DEFAULT '',
+    `anchored_path` String DEFAULT '',
+    `anchored_hash` String DEFAULT '',
+    `anchored_name` String DEFAULT '',
+    `baseline_commit` String DEFAULT '',
+    `baseline_path` String DEFAULT '',
+    `baseline_name` String DEFAULT '',
+    `changed_since` String DEFAULT '',
+    `former` Array(Tuple(
+        path String,
+        name String,
+        hash String,
+        baseline_commit String,
+        baseline_path String,
+        baseline_name String)) DEFAULT [],
+    `carried` UInt8 DEFAULT 0,
+    `covered` UInt8 DEFAULT 0,
+    `fingerprint_version` LowCardinality(String) DEFAULT '',
+    `prints_version` UInt16 DEFAULT 0,
+    `checked_at` DateTime64(3) DEFAULT now64(3),
+    `sig_hash` String DEFAULT '',
+    `checked_sig_hash` String DEFAULT '',
+    `doc_blind_hash` String DEFAULT '',
+    `checked_doc_blind_hash` String DEFAULT '',
+    `own_hash` String DEFAULT '',
+    `checked_own_hash` String DEFAULT '',
+    `members_sig_hash` String DEFAULT '',
+    `checked_members_sig_hash` String DEFAULT '',
+    `change_kind` Enum8('' = 0, 'signature' = 1, 'members' = 2, 'columns' = 3) DEFAULT '',
+    `shown_state` Enum8('pending' = 1, 'current' = 2, 'renamed' = 3, 'changed' = 4, 'missing' = 5, 'unresolved' = 6),
+    `state_since` DateTime64(3) DEFAULT now64(3),
+    `last_change_commit` String DEFAULT '',
+    `baseline_signature` String DEFAULT '',
+    `checked_signature` String DEFAULT '',
+    `members_before` Array(String) DEFAULT [],
+    `members_now` Array(String) DEFAULT [],
+    `confirmed_by` String DEFAULT '',
+    `confirmed_at` Nullable(DateTime64(3)) DEFAULT NULL,
+    `confirmed_note` String DEFAULT '',
+    `tombstoned_at` Nullable(DateTime64(3)) DEFAULT NULL,
+    `kept_for_restore` UInt8 DEFAULT 0,
+    `version` UInt64,
+    INDEX idx_onto_refs_ns namespace TYPE bloom_filter GRANULARITY 1,
+    INDEX idx_onto_refs_former former.path TYPE bloom_filter GRANULARITY 1,
+    INDEX idx_onto_refs_anchored anchored_path TYPE bloom_filter GRANULARITY 1
+)
+ENGINE = ReplacingMergeTree(version)
+ORDER BY (org, code_namespace, path, qualified_name, namespace, kind, name, ref_key)
+SETTINGS index_granularity = 1024, non_replicated_deduplication_window = 1000;
 
 -- loom.operator_edges
 CREATE TABLE IF NOT EXISTS loom.operator_edges
