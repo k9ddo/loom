@@ -1400,13 +1400,13 @@ def _jobs_root(live: Any | None, url: str) -> str | None:
         with urllib.request.urlopen(f"{url}/v1/admin/models", timeout=5) as response:
             status = json.loads(response.read())
         provider, source = status.get("llm_provider"), status.get("llm_source")
-        saved = str(status.get("llm_base_url") or "")
+        reported = str(status.get("llm_base_url") or "")
     except (OSError, ValueError, AttributeError):
         return None
     if provider != "local":
         return None
-    if saved:
-        return saved
+    if reported:
+        return reported
     return str(live.local_llm_base_url) if source == "environment" and live is not None else None
 
 

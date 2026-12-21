@@ -961,7 +961,7 @@ def test_the_local_model_is_fetched_before_the_server_only_when_missing(
     assert lite._fetch_model(hosted, {}) and len(fetched) == 1
 
 
-def test_lite_says_whether_ask_ai_has_its_local_model() -> None:
+def test_a_model_server_line_says_whether_it_serves_the_model() -> None:
     root = "http://localhost:11434/v1"
     said = lite._served("Ask AI runs", "qwen3:8b", root, {"qwen3:8b"})
     assert said == f"  Ask AI runs qwen3:8b at {root}"
