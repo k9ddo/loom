@@ -6,8 +6,8 @@ index: every source is the first hit of a search for its name, and its hit's `ne
 its card with the description, mode, quality tier and facets; every indexed line is at most
 300 characters. A mirrored source's private item has no line and no hit, and its card
 shows the item to each reader as the item's access lists allow; an address is read only in
-the namespace the request names. Against the running server, a namespace's erasure deletes
-its lines and completes."""
+the namespace the request names, and no document write takes one. Against the running
+server, a namespace's erasure deletes its lines and completes."""
 
 from __future__ import annotations
 
@@ -187,6 +187,25 @@ async def test_an_address_is_read_only_in_the_namespace_the_request_names(
     assert under_b.status_code == document.status_code != 200
     assert under_b.json()["detail"]["code"] == document.json()["detail"]["code"]
     assert description not in under_b.text
+
+
+async def test_no_document_is_written_at_a_card_address(served: Any, mint_test_token: Any) -> None:
+    """A writer's `knowledge.add`, `.upsert` and `.bulk_add` at a `catalog://` address are
+    refused with 422 and store nothing, so no document hides behind a card's address."""
+    org, ns = unique_org("catalog-search-reserved"), "support"
+    writer = token(mint_test_token, org, [ns], "writer")
+    uri = f"catalog://{ns}/handbook"
+    entry = {"source_uri": uri, "content": "Refunds take five days."}
+    for op, body in (
+        ("knowledge.add", entry),
+        ("knowledge.upsert", entry),
+        ("knowledge.bulk_add", {"entries": [entry]}),
+    ):
+        r = await post(served, writer, op, {"org": org, "namespace": ns, **body})
+        assert r.status_code == 422, (op, r.text[:300])
+        assert r.json()["detail"]["code"] == "VALIDATION_FAILED" and "catalog://" in r.text
+    listed = await post(served, writer, "knowledge.list", {"org": org, "namespace": ns})
+    assert listed.status_code == 200 and uri not in listed.text, listed.text[:300]
 
 
 def test_a_namespace_erasure_deletes_its_index_lines(

@@ -592,6 +592,20 @@ probe outlives the pass. The pass counts the cards it probed as `cards_probed`, 
 gauge `loom.catalog.cards_probe_failing` counts the active sources whose newest probe
 flags their card ([telemetry](../features/observability/telemetry.md)).
 
+Beside the retags and the probes, an index lane refreshes the
+[catalogue index](../features/knowledge.md#catalogue-hits)
+(`catalog_section.refresh_index`) of each active namespace that holds an active source or
+rows of `loom.knowledge_catalog_index`, of an org that takes work, so the lines of a
+namespace whose last source was removed become tombstones too. Four namespaces refresh at
+once, each under its index lease, in no retag slot. A refresh embeds the lines whose text,
+model or emitted width changed, inside the pass, in batches of 64; it starts no batch once
+20 seconds have passed since it began or past 95% of the pass's deadline, so a batch
+started before then can run past it, and the next pass embeds the rest. A namespace not
+started by then marks the pass behind. Nothing is read or written until every live replica
+runs the index table's migration. A refresh that fails is noted on the pass and keeps the
+lines it had; it marks no owner's tags pending and does not mark the pass behind, and the
+other namespaces go on. A retag that raises stops this lane too.
+
 ### Attribution opt-out leg
 
 A namespace's attribution opt-out list

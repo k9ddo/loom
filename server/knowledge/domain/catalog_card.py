@@ -629,8 +629,8 @@ def _clip(text: str, max_chars: int) -> str:
 
 def first_sentence(text: str, max_chars: int) -> str:
     """The first sentence of `text`, its white space folded, at most `max_chars`."""
-    end = _SENTENCE_END_RE.search(text.strip())
     sentence = text.strip()
+    end = _SENTENCE_END_RE.search(sentence)
     if end is not None:
         sentence = sentence[: end.start()] if end.group() == "\n" else sentence[: end.end()]
     return _clip(" ".join(sentence.split()), max_chars)

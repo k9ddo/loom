@@ -36,7 +36,7 @@ WHAT: Ingest a document into the knowledge base for later retrieval via loom_sea
 | --- | --- | --- | --- |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
-| `source_uri` | `str` | required | The document's stable identifier in the namespace; `get`, `upsert` and `delete` name it. |
+| `source_uri` | `str` | required | The document's stable identifier in the namespace, any but a `catalog://` address (a catalogue card's); `get`, `upsert` and `delete` name it. |
 | `content` | `str` | required | The document's extracted text; it is split into chunks, and each chunk is embedded. |
 | `title` | `str` | `''` | Document title, stored on the document and in each chunk's context, which heads the chunk's embedded text and is scored by the lexical leg. |
 | `description` | `str` | `''` | Stored (with the title) in each chunk's context, so both search legs carry doc-level context. |
@@ -652,7 +652,7 @@ Extract an uploaded file (the extractor service parses it, the server checks wha
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
 | `upload_id` | `str` | `''` | The `upload_id` POST /v1/knowledge.upload returned for the file; '' with `recheck_hidden`. |
-| `source_uri` | `str` | required | The document's stable identifier in the namespace; a later ingest of the same source_uri publishes its next revision. |
+| `source_uri` | `str` | required | The document's stable identifier in the namespace, any but a `catalog://` address (a catalogue card's); a later ingest of the same source_uri publishes its next revision. |
 | `title` | `str` | `''` | Document title; empty takes the upload's file name, or for a `.transcript.json` upload the file's own `title` when it has one. |
 | `description` | `str` | `''` | Prepended with the title to each chunk before embedding. |
 | `tags` | `list[str]` | *(computed)* | Labels stored on the document and every chunk. |
@@ -2762,7 +2762,7 @@ Same fields as knowledge.add.
 | --- | --- | --- | --- |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespace` | `str` | required | The namespace the op reads or writes. |
-| `source_uri` | `str` | required | The document's stable identifier in the namespace; `get`, `upsert` and `delete` name it. |
+| `source_uri` | `str` | required | The document's stable identifier in the namespace, any but a `catalog://` address (a catalogue card's); `get`, `upsert` and `delete` name it. |
 | `content` | `str` | required | The document's extracted text; it is split into chunks, and each chunk is embedded. |
 | `title` | `str` | `''` | Document title, stored on the document and in each chunk's context, which heads the chunk's embedded text and is scored by the lexical leg. |
 | `description` | `str` | `''` | Stored (with the title) in each chunk's context, so both search legs carry doc-level context. |

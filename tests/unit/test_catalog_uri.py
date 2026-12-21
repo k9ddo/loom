@@ -1,13 +1,15 @@
 """A catalogue card's address, `catalog://<namespace>/<card>`, and `knowledge.get` of one:
 the address round-trips any name, only Loom's own spelling parses, an address outside the
 request's namespace or of a card the reader is not shown answers as a missing document,
-and a field of a document's past, drafts, turns or hidden text is refused."""
+a field of a document's past, drafts, turns or hidden text is refused, and no document
+write takes an address of the scheme."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
 
+import pydantic
 import pytest
 
 from server.core.errors import ValidationError
@@ -17,7 +19,13 @@ from server.knowledge.api.models_catalog import (
     ModeView,
     RungView,
 )
-from server.knowledge.api.models_knowledge import KnowledgeGetInput
+from server.knowledge.api.models_knowledge import (
+    KnowledgeAddInput,
+    KnowledgeBulkAddInput,
+    KnowledgeGetInput,
+    KnowledgeIngestInput,
+    KnowledgeUpsertInput,
+)
 from server.knowledge.app import catalog, catalog_fetch, document_reads
 from server.knowledge.domain.catalog_card import card_uri, parse_card_uri
 
@@ -160,3 +168,22 @@ async def test_a_long_card_pages_by_chars(cards: list[Any]) -> None:
     )
     assert out.found and out.content == catalog_fetch.render_card(_card())[:20]
     assert not out.complete
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda uri: KnowledgeAddInput(org=ORG, namespace=NS, source_uri=uri, content="x"),
+        lambda uri: KnowledgeUpsertInput(org=ORG, namespace=NS, source_uri=uri, content="x"),
+        lambda uri: KnowledgeIngestInput(org=ORG, namespace=NS, source_uri=uri, upload_id="u"),
+        lambda uri: KnowledgeBulkAddInput(
+            org=ORG, namespace=NS, entries=[{"source_uri": uri, "content": "x"}]
+        ),
+    ],
+)
+def test_no_document_write_takes_a_card_address(write: Any) -> None:
+    """Fails when a document can be stored at an address `knowledge.get` reads as a card's,
+    where no read would find it again."""
+    with pytest.raises(pydantic.ValidationError, match="catalog:// address names a catalogue card"):
+        write(card_uri(NS, "handbook"))
+    write("doc://handbook/catalog://")  # the scheme elsewhere in an address is plain text

@@ -1,8 +1,8 @@
 """`catalog_section.refresh_index` over a recorded ClickHouse that keeps the index's rows
-and a counting embedder: it embeds a line only when its text or model changed, reuses a
-vector of the same text, tombstones a card no longer listed and purges old tombstones by
-key and time, writes nothing for a line it could not embed, and reads nothing while the
-lease is held or the fleet is behind."""
+and a counting embedder: it embeds a line only when its text, model or emitted width
+changed, reuses a vector of the same text, tombstones a card no longer listed and purges
+old tombstones by key and time, writes nothing for a line it could not embed, and reads
+nothing while the lease is held or the fleet is behind."""
 
 from __future__ import annotations
 
@@ -78,7 +78,8 @@ class _IndexCH(RecordingCH):
 @dataclass
 class _Embedder:
     model_name: str = "fake-model"
-    dim: int = 3
+    dim: int = 3  # the configured width
+    emits: int = 3  # the width its vectors have, which the boot probe reads
     calls: list[list[str]] = field(default_factory=list)
     fails: bool = False
 
@@ -86,7 +87,7 @@ class _Embedder:
         self.calls.append(list(texts))
         if self.fails:
             raise RuntimeError("the embedding provider did not answer")
-        return [[float(len(t)), 1.0, 0.0][: self.dim] for t in texts]
+        return [[float(len(t)), 1.0, 0.0, 0.5][: self.emits] for t in texts]
 
     def embedded(self) -> list[str]:
         return [t for call in self.calls for t in call]
@@ -128,6 +129,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> _World:
     monkeypatch.setattr(catalog_section.machines, "fleet_at_cached", fleet_at_cached)
     monkeypatch.setattr(catalog_section.leases, "cluster_lease", cluster_lease)
     monkeypatch.setattr(catalog_section, "get_embedder", lambda: w.embedder)
+    monkeypatch.setattr(catalog_section, "effective_embedding_dim", lambda: w.embedder.emits)
     return w
 
 
@@ -209,6 +211,40 @@ async def test_another_model_embeds_every_line_again(world: _World) -> None:
     world.embedder.model_name = "other-model"
     await _refresh()
     assert sorted(world.embedder.embedded()) == sorted(line.line for line in world.lines)
+
+
+async def test_a_model_emitting_another_width_than_configured_embeds_once(
+    world: _World,
+) -> None:
+    """Fails when a refresh compares the stored width with the configured one rather
+    than the width the model emits: every refresh would embed every line again."""
+    world.embedder.dim, world.embedder.emits = 3, 4
+    await _refresh()
+    assert all(len(r["embedding"]) == 4 for r in world.ch.rows())
+    world.embedder.calls.clear()
+    world.ch.calls.clear()
+    world.lines = [*world.lines, _line("copy", card_key="copy", line=world.lines[0].line)]
+    await _refresh()
+    assert world.embedder.calls == []
+    [reused] = world.ch.rows()
+    assert (reused["card_key"], len(reused["embedding"])) == ("copy", 4)
+
+
+async def test_a_new_emitted_width_embeds_every_line_again(world: _World) -> None:
+    await _refresh()
+    world.embedder.calls.clear()
+    world.embedder.emits = 2
+    await _refresh()
+    assert sorted(world.embedder.embedded()) == sorted(line.line for line in world.lines)
+
+
+async def test_past_the_namespace_bound_only_the_first_lines_are_indexed(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(catalog_section, "INDEX_LINES_MAX", 2)
+    world.lines = [_line("chat"), _line("handbook"), _line("chat/a", card_type="item")]
+    await _refresh()
+    assert sorted(r["card_key"] for r in world.ch.rows()) == ["chat", "handbook"]
 
 
 async def test_a_failed_embed_writes_nothing(world: _World) -> None:

@@ -3,11 +3,13 @@ Catalogue hits).
 
 Each card of a namespace has one line in `loom.knowledge_catalog_index`, with its vector
 (`catalog.index_lines`): a source's name, kind, mode, quality tier and the first sentence
-of its description, and the name and description of each item of a source shown to every
-reader of the namespace. A mirrored source's items get no line. A refresh writes what
-changed: a line stored with the same text and model is not embedded again, a text
-another card of the namespace already embedded reuses that vector, and a card no longer
-listed gets a tombstone, purged TOMBSTONE_KEEP_DAYS later. It runs under the namespace's
+of its description, and the name and description of each of at most
+`catalog.INDEX_ITEMS_PER_SOURCE` items of a source shown to every reader of the namespace.
+A mirrored source's items get no line, and past INDEX_LINES_MAX lines a namespace's items
+get none either, every card keeping its own. A refresh writes what changed: a line stored
+with the same text, model and width is not embedded again, a text another card of the
+namespace already embedded reuses that vector, and a card no longer listed gets a
+tombstone, purged TOMBSTONE_KEEP_DAYS later. It runs under the namespace's
 index lease, after a card's text changes and a source is added or removed, and once per
 namespace in each governance pass; one that fails or runs out of time keeps the lines it
 has, and the next goes on. Nothing is written until every live replica runs the index
@@ -47,6 +49,7 @@ from server.core.hashing import sha256_text
 from server.core.read_envelope import LegCoverage, NextCall, fanout_leg
 from server.embedding import get_embedder
 from server.embedding.bound import bounded_embed
+from server.embedding.embedder import effective_embedding_dim
 from server.knowledge.api.models_catalog import CatalogCard
 from server.knowledge.app import catalog
 from server.knowledge.app.search import RRF_K
@@ -63,7 +66,7 @@ from server.knowledge.store import catalog as catalog_store
 from server.knowledge.store.catalog import IndexEntry
 from server.llm import customer
 from server.memory.api.models_loom_search import CatalogSearchHit
-from server.memory.app.loom_search.sections import SearchPlan, SectionResult
+from server.memory.app.loom_search.sections import SearchPlan, SectionResult, filter_skip
 from server.memory.app.search import date_window
 from server.settings import settings
 
@@ -77,7 +80,9 @@ CARDS_PER_HIT = 3  # not a setting: ranked rows read as cards per hit asked, for
 NAMES_MAX = 32  # not a setting: the query's words matched as names, and as shared words
 TERM_MIN = 3  # not a setting: a shorter word orders no line
 INDEX_EMBED_BATCH = 64  # not a setting: lines one embed call takes
-INDEX_LINES_MAX = 20_000  # not a setting: lines of one namespace; past it the rest is not indexed
+# not a setting: lines of one namespace, its cards' own first; past it the rest is not
+# indexed, which bounds the vectors one search compares in the namespace
+INDEX_LINES_MAX = 2_000
 TOMBSTONE_KEEP_DAYS = 30  # not a setting: a removed card's line is purged this long after removal
 PURGE_KEYS_MAX = 1_000  # not a setting: keys one purge statement names
 INDEX_LEASE_TTL_S = 60  # not a setting: how long the lease of a refresher that died holds on
@@ -190,23 +195,15 @@ class CatalogSection:
         if not plan.query.strip():
             return LegCoverage(leg=self.name, state="skipped", reason="no_query")
         asked = plan.input
-        if (
-            asked.reviewed_only
-            or plan.filters
-            or asked.tags
-            or asked.exclude_tags
-            or date_window.asked(asked)
-        ):
+        if asked.reviewed_only or asked.tags or asked.exclude_tags or date_window.asked(asked):
             return LegCoverage(leg=self.name, state="skipped", reason="filtered_out")
-        return None
+        return filter_skip(self.name, plan)
 
     async def run(self, plan: SearchPlan) -> SectionResult:
         hits, failed = await search(plan.org, plan.namespaces, plan.query, top_k=plan.top_k)
-        leg = (
-            LegCoverage(leg=self.name, state="partial", reason=failed)
-            if failed
-            else fanout_leg(self.name, plan.namespaces_skipped)
-        )
+        leg = fanout_leg(self.name, plan.namespaces_skipped)
+        if failed:  # the exact names alone; the namespaces the fan-out left unread stay named
+            leg.state, leg.reason = "partial", failed
         return SectionResult(self.name, {"results": hits}, leg)
 
 
@@ -366,7 +363,9 @@ async def _refresh(org: str, namespace: str, stop_at: float) -> None:
     lines = (await catalog.index_lines(org, namespace))[:INDEX_LINES_MAX]
     want = {(line.card_type, line.card_key): line for line in lines}
     embedder = get_embedder()
-    model, dim = embedder.model_name, embedder.dim
+    # The width the model emits: the configured one may be stale, and a line stored at
+    # another width is embedded again.
+    model, dim = embedder.model_name, effective_embedding_dim()
     have = await catalog_store.read_index(org, namespace)
     gone = [k for k, entry in have.items() if k not in want and not entry.removed]
     await catalog_store.write_index(

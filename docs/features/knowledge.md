@@ -2233,17 +2233,20 @@ item and no count.
 `search.query` (over MCP, `loom_search`) answers a `catalog` section beside its other
 sections: the cards a question names or means, best first, at most `top_k`. Each source's
 card has an index line of at most 300 characters: its name, kind, mode, quality tier and
-the first sentence of its description. Each item of a source shown to every reader of its
-namespace has one too: the source's and the item's names, the kind and the first sentence
-of the item's description. An item of a mirrored source has no line, since its name comes
-from the mirror, so no search finds one by name: the source's card lists the items its
-reader is shown. A line holds no count, so a sync leaves it as it is.
+the first sentence of its description. Up to 200 items of each source shown to every
+reader of its namespace have one too, the described items first and then by name: the
+source's and the item's names, the kind and the first sentence of the item's description.
+A namespace indexes at most 2,000 lines, every card's own line before any item's. An item
+of a mirrored source has no line, since its name comes from the mirror, so no search finds
+one by name: the source's card lists the items its reader is shown. A line holds no count,
+so a sync leaves it as it is.
 
 - A card is a hit when the question names it exactly (the question, or one of its words,
-  is the card's name) or when its line's cosine similarity to the question reaches
-  `mcp_loom_search_catalog_min_similarity` (0.30 by default, changeable at runtime). The
-  words a line shares with the question only order the hits: exact names first, then the
-  reciprocal rank fusion of the similarity and the shared words.
+  is the card's name or key, `<source>/<item key>` for an item) or when its line's cosine
+  similarity to the question reaches `mcp_loom_search_catalog_min_similarity` (0.30 by
+  default, changeable at runtime). The words a line shares with the question only order
+  the hits: exact names first, then the reciprocal rank fusion of the similarity and the
+  shared words.
 - A hit holds `type`, `name`, `namespace`, `kind`, `description`, `mode`, `state`,
   `evidence` and `next`. `type` is `source` or `item`; `repository_set`, `registration`,
   `operation` and `composite` are kept for the cards of other types. `description` is the
@@ -2259,20 +2262,22 @@ reader is shown. A line holds no count, so a sync leaves it as it is.
   that reader, and a long card pages by `chars` as a document does. An address in another
   namespace than `namespace`, of a card the reader is not shown or of none answers
   `found: false`. `known_as_of`, `revision`, `draft`, `draft_id`, `include_turns`,
-  `turns_cursor` and `include_hidden` are refused with 422 `VALIDATION_FAILED`. Every
-  `catalog://` address is read as a card's, so a document stored at one is read through
-  `knowledge.search` and `knowledge.list`, not `knowledge.get`.
+  `turns_cursor` and `include_hidden` are refused with 422 `VALIDATION_FAILED`. A
+  `catalog://` address names a card alone: `knowledge.add`, `.upsert`, `.bulk_add` and
+  `.ingest` refuse a `source_uri` that starts with it (422 `VALIDATION_FAILED`).
 - The section runs on the first page of a search that names no `sections`. A question
   with no words, `reviewed_only`, a literal filter (`contains`, `match: "all"`,
   `uri_prefix`), `tags`, `exclude_tags`, `since` and `until` skip it (`no_query`,
   `filtered_out`). When the question cannot be embedded, the section serves the cards it
-  names exactly and its leg is `partial`, with the error's code.
+  names exactly and its leg is `partial`, with the error's code and the namespaces the
+  fan-out left unread.
 - The lines and their vectors are refreshed when a card's text changes, when a source is
-  added or removed, and once per namespace in each pass of the governance worker. A line
-  is embedded again only when its text or the embedding model changed, and a refresh
-  that fails keeps the lines it had. A removed card's line is hidden at once and deleted
-  30 days later. Nothing is indexed until every replica runs the release that adds the
-  index, and a namespace erasure deletes the namespace's lines.
+  added or removed, and once per namespace in each pass of the governance worker (its
+  [index lane](../architecture/source-governance.md#card-tags)). A line is embedded again
+  only when its text, the embedding model or the width the model emits changed, and a
+  refresh that fails keeps the lines it had. A removed card's line is hidden at once and
+  deleted 30 days later. Nothing is indexed until every replica runs the release that adds
+  the index, and a namespace erasure deletes the namespace's lines.
 - No tool listing reads the catalogue: adding a source changes no `tools/list` answer,
   and no source's name reaches a tool description.
 - During a rolling upgrade a replica of the previous release answers no `catalog`

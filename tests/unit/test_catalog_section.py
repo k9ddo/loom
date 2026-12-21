@@ -8,6 +8,7 @@ import asyncio
 import inspect
 import random
 import string
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -147,10 +148,10 @@ def test_a_mirrored_sources_items_get_no_line(world: _World) -> None:
     lines = asyncio.run(catalog.index_lines(ORG, NS))
     assert [(line.card_type, line.card_key) for line in lines] == [
         ("source", "chat"),
+        ("source", "private"),
         ("item", "chat/channel:a"),
         ("item", "chat/channel:b"),
         ("item", "chat/channel:c"),
-        ("source", "private"),
     ]
     by_key = {line.card_key: line for line in lines}
     assert by_key["chat"].line.endswith("— Support chat.")
@@ -162,6 +163,38 @@ def test_a_mirrored_sources_items_get_no_line(world: _World) -> None:
     assert by_key["private"].line.endswith("— Private planning chat.")
     # The mirror is never read for the lines.
     assert all(ns == [NS] for ns, _ in world.stats_reads)
+
+
+def test_every_cards_line_comes_before_the_items_a_source_has_past_its_bound(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when a source's items past INDEX_ITEMS_PER_SOURCE get lines, a described item
+    loses its line to one that is not, or an item's line comes before a card's own: the
+    namespace's bound (`catalog_section.INDEX_LINES_MAX`) keeps the first lines."""
+
+    class _Sets:
+        async def cards(self, org: str, namespaces: Any) -> list[Any]:
+            return []
+
+        async def index_lines(self, org: str, namespace: str) -> list[catalog.IndexLine]:
+            return [
+                catalog.IndexLine("item", "api/path:docs", "docs", "api/docs · repository item"),
+                catalog.IndexLine("repository_set", "api", "api", "api · repository"),
+            ]
+
+    monkeypatch.setattr(catalog, "_providers", [])
+    catalog.register_provider(_Sets())
+    monkeypatch.setattr(catalog, "INDEX_ITEMS_PER_SOURCE", 2)
+    world.cards[("chat", SHARED.source_id)] = {"item_descriptions": {"channel:c": "Policies."}}
+    lines = asyncio.run(catalog.index_lines(ORG, NS))
+    assert [(line.card_type, line.card_key) for line in lines] == [
+        ("source", "chat"),
+        ("source", "private"),
+        ("repository_set", "api"),
+        ("item", "chat/channel:c"),  # described first
+        ("item", "chat/channel:a"),  # then by name: alpha before beta
+        ("item", "api/path:docs"),
+    ]
 
 
 @pytest.fixture
@@ -192,6 +225,25 @@ async def test_an_embed_timeout_serves_exact_names_alone_with_no_vector_read(
     assert len(statements) == 1
     assert all("cosineDistance" not in s.sql and "q" not in s.params for s in statements)
     assert statements[0].params["names"] == ["chat"]
+
+
+async def test_a_failed_embed_keeps_the_namespaces_the_fanout_left_unread(
+    world: _World, index: RecordingCH, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when the partial leg of a query that could not be embedded drops the names
+    the fan-out's limit left unread, which the section did not read either."""
+
+    async def timeout(*_args: Any) -> Any:
+        raise EmbedTimeoutError("the embedding provider did not answer")
+
+    monkeypatch.setattr(catalog_section, "bounded_embed", timeout)
+    index.on("lexical FROM", [])
+    plan = replace(_plan(query="chat"), namespaces_skipped=("archive", "legal"))
+    result = await catalog_section.CatalogSection().run(plan)
+    assert (result.leg.state, result.leg.reason) == ("partial", "EMBED_TIMEOUT")
+    assert result.leg.namespaces == ["archive", "legal"]
+    searched = await catalog_section.CatalogSection().run(replace(plan, namespaces_skipped=()))
+    assert (searched.leg.state, searched.leg.namespaces) == ("partial", None)
 
 
 async def test_the_similarity_floor_is_the_live_setting(

@@ -16,6 +16,7 @@ is computed at read from the registry: nothing read here is written.
 from __future__ import annotations
 
 import asyncio
+import heapq
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -94,6 +95,7 @@ OP = "knowledge.catalog"
 CATALOG_ITEMS_MAX = 5_000  # not a setting: the items one answer carries
 NAMESPACES_AT_ONCE = 4  # not a setting: namespaces one answer reads at once
 DOCUMENTS_SET = "documents"  # a document source's one data set
+INDEX_ITEMS_PER_SOURCE = 200  # not a setting: item lines one source gives the catalogue index
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,6 +385,14 @@ def _mode(
     return found, words
 
 
+def _tier(src: KnowledgeSource, found: modes.Mode) -> modes.QualityTier | None:
+    """The quality tier of the source's card at its mode `found`, on the card and on its
+    index line alike; a source's documents can always be fetched by address."""
+    return modes.quality_tier(
+        found.computed, mirrored=src.access != NAMESPACE_ACCESS, fetchable=True
+    )
+
+
 def _mode_view(found: modes.Mode) -> ModeView:
     return ModeView(
         computed=_rung(found.computed),
@@ -485,6 +495,10 @@ def _item_states(
     )
 
 
+def _item_name(row: ShownStat) -> str:
+    return row["item_name"] or row["item_key"]
+
+
 def _item(
     row: ShownStat,
     shown: Sequence[ShownStat],
@@ -503,7 +517,7 @@ def _item(
     listing, content = states
     item = CatalogItem(
         key=row["item_key"],
-        name=row["item_name"] or row["item_key"],
+        name=_item_name(row),
         visibility=visibility,
         follow_state=row["follow_state"],
         confirmation=row["confirmation"],
@@ -613,9 +627,7 @@ def _card(
         shown_mode = _mode_view(found)
         if want.has("mode"):
             card.mode = shown_mode
-            card.quality_tier = modes.quality_tier(
-                found.computed, mirrored=mirrored, fetchable=True
-            )
+            card.quality_tier = _tier(src, found)
         if want.has("capabilities"):
             card.capabilities = words
         if want.has("data_sets"):
@@ -801,8 +813,9 @@ async def full_card(org: str, namespace: str, card: str) -> CatalogCard | None:
 
 
 async def index_lines(org: str, namespace: str) -> list[IndexLine]:
-    """The namespace's index lines, with no visibility applied: a line of each active
-    source's card, of each listed item of a source shown to every reader of the
+    """The namespace's index lines, with no visibility applied, every card's own line
+    before any item's: a line of each active source's card, of at most
+    INDEX_ITEMS_PER_SOURCE listed items of each source shown to every reader of the
     namespace, and each provider's lines. A mirrored source's items get none: their names
     come from its mirror and stay there (docs/architecture/document-sources.md), and its
     card's line holds the configured name and description alone. A read that fails
@@ -811,7 +824,8 @@ async def index_lines(org: str, namespace: str) -> list[IndexLine]:
     lines = await _source_lines(org, namespace, srcs) if srcs else []
     for provider in _providers:
         lines += await provider.index_lines(org, namespace)
-    return lines
+    # Stable: a bound on the namespace's lines cuts items, never a card's own line.
+    return sorted(lines, key=lambda line: line.card_type == "item")
 
 
 async def _source_lines(
@@ -834,20 +848,28 @@ async def _source_lines(
         card = catalog_admin.shown_card(rows.get((src.name, src.source_id)))
         state = states.get((namespace, src.name))
         found, _ = _mode(src, json_object(state.get("detail", "")) if state else {}, admin=False)
-        tier = modes.quality_tier(
-            found.computed, mirrored=src.access != NAMESPACE_ACCESS, fetchable=True
-        )
-        line = index_line(src.name, src.kind, rung_text(found.computed), tier, card.description)
+        mode, tier = rung_text(found.computed), _tier(src, found)
+        line = index_line(src.name, src.kind, mode, tier, card.description)
         lines.append(IndexLine("source", src.name, src.name, line, src.source_id))
         held = stats.get(src.source_id)
-        for row in held.items if held is not None else ():
-            key, name = row["item_key"], row["item_name"] or row["item_key"]
-            said = (card.item_descriptions or {}).get(key)
-            item = index_item_line(src.name, name, src.kind, said)
+        said = card.item_descriptions or {}
+        for row in _indexed_items(held.items if held is not None else [], said):
+            key, name = row["item_key"], _item_name(row)
+            item = index_item_line(src.name, name, src.kind, said.get(key))
             lines.append(
                 IndexLine("item", index_key(src.name, key), name, item, src.source_id, key)
             )
     return lines
+
+
+def _indexed_items(rows: Sequence[ShownStat], described: Mapping[str, str]) -> list[ShownStat]:
+    """The items of one source that get an index line, at most INDEX_ITEMS_PER_SOURCE:
+    the described ones first, then by name, so the same listing keeps the same lines."""
+    return heapq.nsmallest(
+        INDEX_ITEMS_PER_SOURCE,
+        rows,
+        key=lambda r: (r["item_key"] not in described, _item_name(r), r["item_key"]),
+    )
 
 
 async def _namespaces(input: KnowledgeCatalogInput) -> list[str]:

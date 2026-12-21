@@ -30,10 +30,10 @@ clocks row. That phase has its own share of the pass, so a large retag never hol
 source's clocks back, and it writes nothing until every live replica runs the stats
 table's migration.
 
-Beside them an index lane refreshes the catalogue index of each namespace of an org that
-takes work that holds an active source or index rows, in active namespaces
-(`catalog_section.refresh_index`), CATALOG_CONCURRENCY at once; none starts past
-`stop_at`, and each embeds until then at most, leaving the rest for the next pass.
+Beside them an index lane refreshes the catalogue index (`catalog_section.refresh_index`)
+of each active namespace that holds an active source or index rows, of an org that takes
+work, CATALOG_CONCURRENCY at once; none starts past `stop_at`, and each embeds until then
+at most, leaving the rest for the next pass.
 
 Beside the retags, a probe lane runs the examples of every active source's card that are
 due (`catalog_probe.due`): changed since their last run, or a day old. One probe runs at a
@@ -426,9 +426,9 @@ async def probe_sources(reads: PassReads, refused: Collection[str] | None) -> li
 async def index_lane(
     reads: PassReads, refused: Collection[str] | None, *, stop_at: float, tally: Tally
 ) -> None:
-    """The catalogue index of each namespace of an org that takes work that holds an
-    active source or index rows, in active namespaces, refreshed CATALOG_CONCURRENCY at
-    once; none starts past `stop_at`, and one namespace's failure stops no other."""
+    """The catalogue index of each active namespace that holds an active source or index
+    rows, of an org that takes work, refreshed CATALOG_CONCURRENCY at once; none starts
+    past `stop_at`, and one namespace's failure stops no other."""
     try:
         srcs = await probe_sources(reads, refused)
         held = list(

@@ -145,9 +145,8 @@ def _start_probe(src: KnowledgeSource) -> None:
 
 def start_index(src: KnowledgeSource) -> None:
     """The catalogue index of the source's namespace refreshed, beside the caller."""
-    from server.knowledge.app import (
-        catalog_section,
-    )  # it reads the catalogue, which imports this module
+    # catalog_section reads the catalogue, which imports this module
+    from server.knowledge.app import catalog_section
 
     catalog_section.start_refresh(src.org, src.namespace)
 
