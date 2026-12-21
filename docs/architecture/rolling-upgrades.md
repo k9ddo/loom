@@ -12917,7 +12917,7 @@ in ClickHouse as before.
      `tests/unit/test_live_handles.py` checks the gate and the refusals; the
      mixed-version gate does not check this rule.
 
-591. **Catalogue hits** (`318_knowledge_catalog_index.sql`, a new table;
+590. **Catalogue hits** (`318_knowledge_catalog_index.sql`, a new table;
      `catalog.INDEX_MIGRATION`): N keeps one line per catalogue card in
      `loom.knowledge_catalog_index`, with its embedding, and answers `search.query`
      with a `catalog` section ranked from it
@@ -13000,7 +13000,7 @@ third process of this build with a changed dashboard bundle and one no-op migrat
   unknown tool unless it lists it (`fetch_tool_rename_across`, rule 457);
 - this build answers `search.query` with a `catalog` section and a base build without
   the section answers it without one, and each answers the `catalog://` address of a
-  card the namespace does not hold as `found: false` (`catalog_section_across`, rule 591);
+  card the namespace does not hold as `found: false` (`catalog_section_across`, rule 590);
 - a `knowledge.upsert` and a `knowledge.bulk_add` entry that name a revision that is not
   live are stored by neither on a build that knows `expected_revision`, which answers
   `conflict`; a base build that does not names the field in `ignored_args` on the upsert
