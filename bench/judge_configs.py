@@ -56,8 +56,9 @@ PLACEHOLDER_MODEL: Final = "-"
 # The request of every judge that goes through bench/judges.py: it fixes the
 # temperature and the JSON-object mode.
 _ACHAT: Final = "bench.judges:achat"
-# The chat-completions wire `achat` sends through, with `_error_body`, which decodes the
-# 400 the refusal readers read. Left out: the `traits` helpers the refusal readers
+# The chat-completions wire `achat` sends through, with `count`, which reads the reply's
+# token counts the reserve learns from, and `_error_body`, which decodes the 400 the
+# refusal readers read. Left out: the `traits` helpers the refusal readers
 # (`learn_from_refusal`, `resend_starved`) call (`learn_output_limit`, `starved_error`,
 # `lower_effort`, `refused_field`), which learn what a provider's 400 names, and
 # `traits.traits`, which reads the process's learned traits; the lists it starts from are
@@ -72,6 +73,7 @@ _CHAT_WIRE: Final = (
     "server.llm.chat_completions:ChatCompletions.cap_field",
     "server.llm.chat_completions:ChatCompletions.effort",
     "server.llm.chat_completions:ChatCompletions.reply",
+    "server.llm.openai:count",
     "server.llm.chat_completions:_answer",
     "server.llm.chat_completions:_reasoned",
     "server.llm.openai:is_starved",

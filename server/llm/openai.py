@@ -148,7 +148,8 @@ def learn_from_refusal(wire: Wire, model: str, r: httpx.Response, payload: dict[
     if traits.learn_output_limit(model, body):
         return True
     if traits.starved_error(body):
-        # It names the cap but refuses no field: `resend_starved` re-sends it.
+        # A starved 400 refuses no field, even when its param names the cap: `resend_starved`
+        # re-sends it when it has room, and the caller raises it when not.
         return False
     t = traits.traits(model)
     sent = wire.effort(payload)
