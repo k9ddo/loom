@@ -274,6 +274,8 @@ def knowledge_input(
         exclude=list(seen_refs(input.exclude).documents),
         dedupe=input.dedupe,
         collapse_documents=input.collapse_documents,
+        prefer=list(input.prefer),
+        rewrite=input.rewrite,
     )
 
 

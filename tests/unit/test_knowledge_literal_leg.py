@@ -5,7 +5,7 @@ coverage leg."""
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -22,6 +22,7 @@ from server.knowledge.app.knowledge_search import (
 from server.knowledge.app.search import ChunkHit, HybridSearchQuery, fuse_rrf, fused_order
 from server.knowledge.store import source_candidates
 from server.observability import degradations
+from server.settings.catalog import FUSION_LEGS
 from tests.fixtures.read_surface import WHOLE_ID_NEEDLE
 
 
@@ -197,11 +198,16 @@ async def test_its_pool_is_there_only_when_terms_ran(monkeypatch: pytest.MonkeyP
 # ---------------------------------------------------------------- how it ranks
 
 
+def _fuse(**pools: list[ChunkHit]) -> list[ChunkHit]:
+    legs = cast("dict[source_candidates.Leg, list[ChunkHit]]", pools)
+    return fuse_rrf(legs, top_k=20, weights=dict.fromkeys(FUSION_LEGS, 1.0), k=60.0)
+
+
 def test_a_literal_match_ranks_first_whatever_its_fused_score() -> None:
     """Fails when a chunk only the literal leg found ranks below a chunk two legs found,
     or loses what matched it."""
-    fused = fuse_rrf(
-        [_hit("a"), _hit("b")], [_hit("a", lexical=2.0)], literal=[_hit("lit")], top_k=5
+    fused = _fuse(
+        semantic=[_hit("a"), _hit("b")], lexical=[_hit("a", lexical=2.0)], literal=[_hit("lit")]
     )
     assert [h.source_uri for h in fused] == ["lit", "a", "b"]
     assert {h.source_uri: h.matched for h in fused} == {
@@ -209,7 +215,7 @@ def test_a_literal_match_ranks_first_whatever_its_fused_score() -> None:
         "a": ("meaning", "words"),
         "b": ("meaning",),
     }
-    both = fuse_rrf([_hit("a"), _hit("b")], [], literal=[_hit("b")], top_k=5)
+    both = _fuse(semantic=[_hit("a"), _hit("b")], literal=[_hit("b")])
     assert [(h.source_uri, h.matched) for h in both] == [
         ("b", ("literal", "meaning")),
         ("a", ("meaning",)),
@@ -222,7 +228,7 @@ def test_without_a_literal_pool_the_fused_order_is_unchanged() -> None:
     semantic = [_hit(f"s{i}", distance=0.1 * i) for i in range(6)]
     lexical = [_hit(f"s{i}", lexical=1.0) for i in (5, 3, 1)] + [_hit("w", lexical=1.0)]
     keyed = [_hit("s4"), _hit("k")]
-    fused = fuse_rrf(semantic, lexical, keyed=keyed, top_k=20)
+    fused = _fuse(semantic=semantic, lexical=lexical, keys=keyed)
     oracle = sorted(fused, key=lambda h: (-h.score, h.distance, *search.key_of(h)))
     assert [h.source_uri for h in fused] == [h.source_uri for h in oracle]
     assert all(fused_order(h)[0] for h in fused)  # no hit sorts in the literal group

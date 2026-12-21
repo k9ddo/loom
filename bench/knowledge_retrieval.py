@@ -221,6 +221,8 @@ SEARCH_FIELDS = frozenset(
         "rerank",
         "brute_force",
         "literal",
+        "prefer",
+        "rewrite",
     )
 )
 

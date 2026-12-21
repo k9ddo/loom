@@ -245,6 +245,14 @@ section that serves it:
 
 A server a release behind names `exclude` and `collapse_documents` in `ignored_args` and serves copies unfolded.
 
+### Ranking preferences and rewriting
+
+`prefer` and `rewrite` go to the knowledge section, which ranks by them as `knowledge.search` does
+([fusion, preferences and rewriting](./knowledge.md#fusion-preferences-and-rewriting)). `prefer` (`recent`, `current`,
+`authoritative`) reorders the passages the legs ranked and never removes one. `rewrite: "on"` adds a leg ranked by a
+model's hypothetical answer to the query where `search_rewrite_enabled` allows it. The answer's `applied` names a
+preference or a rewrite the section served otherwise, and why. A server a release behind names both in `ignored_args`.
+
 ### Reading the memory section
 
 The memory section has one paragraph per hit, `[date] [key] (type) excerpt`, in the order `memory.ask` would read

@@ -196,7 +196,9 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     # release behind answers every `page` with `page_expired`. One that does not fold
     # serves hits already seen and every passage of a document, and names `exclude` and
     # `collapse_documents`; `dedupe` is not checked, since serving the copies unfolded is
-    # the answer `dedupe: false` gives.
+    # the answer `dedupe: false` gives. One a release behind ranks by no preference and
+    # names `prefer`; `rewrite` is not checked, since a search with no rewrite is the
+    # answer a deployment with the rewrite leg off gives.
     "knowledge.search": {
         "collapse_documents": "",
         "contains_whole": "",
@@ -208,6 +210,7 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
         "kinds": "",
         "lifecycle": "",
         "page": "",
+        "prefer": "",
         "reply_chars": "",
         "sources": "",
     },
@@ -272,8 +275,8 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     # knowledge.search. A server a release behind gives the live sources its own deadline
     # and names `live_deadline_ms` in `ignored_args`. One a release behind serves hits
     # without the literal filters, and names `contains`, `contains_whole`, `match` and
-    # `uri_prefix` in `ignored_args`, and answers past `reply_chars`. `exclude` and
-    # `collapse_documents` as for knowledge.search.
+    # `uri_prefix` in `ignored_args`, and answers past `reply_chars`. `exclude`,
+    # `collapse_documents`, `prefer` and the unchecked `rewrite` as for knowledge.search.
     "search.query": {
         "collapse_documents": "",
         "contains": "",
@@ -287,6 +290,7 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
         "live_deadline_ms": "",
         "match": "",
         "order": "",
+        "prefer": "",
         "reply_chars": "",
         "since": "",
         "sources": "",

@@ -56,6 +56,8 @@ Search every plane of the caller's Loom content in one call.
 | `exclude` | `list[str]` | *(computed)* | Refs not to serve again, such as those of an earlier answer: a document hit's or a conversation turn's `ref`, or a memory key. |
 | `dedupe` | `bool` | `True` | Fold copies of one passage (the same text, the same link at its source at the same chunk, or a document another hit's document replaces) into one knowledge hit that lists the others in `alternates`; default true. |
 | `collapse_documents` | `bool` | `False` | Keep at most one knowledge hit per document, its best-ranked passage, which counts the others in `siblings_folded`; default false. |
+| `prefer` | `list[Literal['recent', 'current', 'authoritative']]` | *(computed)* | Bounded ranking preferences of the knowledge hits ranked by relevance: recent (a newer passage ranks higher, by a decay on its age; never a filter), current (a passage of a document neither replaced nor archived), authoritative (a passage… |
+| `rewrite` | `Literal['off', 'on']` | `'off'` | on: also rank knowledge hits by a model's hypothetical answer to the query, when the deployment allows it (`search_rewrite_enabled`); served off otherwise, and named in `applied`. |
 
 | Output field | Type | Meaning |
 | --- | --- | --- |

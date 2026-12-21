@@ -39,6 +39,11 @@ SeenRef = Annotated[str, Field(min_length=1, max_length=512)]
 EXCLUDE_WIRE_MAX = 2000  # not a setting: the wire bound of the setting
 # The date `since` and `until` compare: a document's last change, or its creation.
 DateBasis = Literal["modified", "created"]
+# A bounded ranking preference of a search (`prefer`): a newer passage, a passage of a
+# document neither replaced nor archived, a passage of a source graded authoritative.
+Preference = Literal["recent", "current", "authoritative"]
+# Whether a search also ranks by a model's hypothetical answer to its query (`rewrite`).
+Rewrite = Literal["off", "on"]
 # The most `uri_prefix` entries a search takes, and the longest one.
 URI_PREFIXES_MAX = 8  # not a setting: one OR arm each in every leg's statement
 _URI_PREFIX_MAX_CHARS = 1024  # not a setting: a stored address is no longer

@@ -26,6 +26,7 @@ from server.knowledge.app import lexical_leg, pg_serving, search, search_legs
 from server.knowledge.app.search import ChunkHit
 from server.knowledge.domain.serving import Serving
 from server.knowledge.store import pg_documents
+from server.settings.catalog import FUSION_LEGS
 from tests.unit.test_lexical_ranked_page import Chunks, Key, Row, _key, _q
 
 _HIT_COLUMNS = ("content", "context", "tags", "chunk_metadata")
@@ -429,6 +430,11 @@ async def test_a_hit_both_legs_return_takes_the_vector_legs_row() -> None:
         unread=True,
     )
     for semantic, keyed in (([read], []), ([], [read])):
-        (fused,) = search.fuse_rrf(semantic, [ranked], keyed=keyed, top_k=5)
+        (fused,) = search.fuse_rrf(
+            {"semantic": semantic, "lexical": [ranked], "keys": keyed},
+            top_k=5,
+            weights=dict.fromkeys(FUSION_LEGS, 1.0),
+            k=60.0,
+        )
         assert (fused.content, fused.context, fused.tags) == ("text", "c", ["t"])
         assert fused.distance == 0.2 and fused.lexical_score == 3.0 and not fused.unread

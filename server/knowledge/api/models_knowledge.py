@@ -75,6 +75,8 @@ from server.knowledge.api.models_docset import (
     LiteralOutcome,
     LiteralPass,
     LiteralText,
+    Preference,
+    Rewrite,
     SeenRef,
     SourceName,
     WholeIdentifier,
@@ -691,6 +693,17 @@ class KnowledgeSearchInput(ReplyChars):
         fail_fast=True,
         json_schema_extra=MCP_HIDDEN,
     )
+    # Bounded ranking preferences of the hits ranked by relevance: recent (a newer
+    # passage ranks higher, by a decay on its age; never a filter), current (a passage of a
+    # document neither replaced nor archived), authoritative (a passage of a source graded
+    # primary or authoritative). Not applied to an order by date. Empty = none.
+    prefer: list[Preference] = Field(
+        default_factory=list, max_length=3, json_schema_extra=MCP_HIDDEN
+    )
+    # on: also rank hits by a model's hypothetical answer to the query, when the
+    # deployment allows it (`search_rewrite_enabled`); served off otherwise, and named in
+    # `applied`. Default off.
+    rewrite: Rewrite = Field(default="off", json_schema_extra=MCP_HIDDEN)
     # Directory scope: only chunks whose source_uri starts
     # with one of these prefixes. A subtree of a hierarchical corpus
     # (`docs/guides/`, `repo://x/src/`) becomes a primary-key range on

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -87,12 +88,14 @@ def rank(
     legs: tuple[Leg, ...],
     fallback: list[ChunkHit],
     top_k: int,
-    lexical_weight: float = 1.0,
+    weights: Mapping[str, float],
+    k: float,
     recent_match: tuple[str, ...] = (),
 ) -> list[RankedHit]:
     """Fuse storage identities, then select complete copies before the public limit.
-    `recent_match` is what matched each copy the `recent` leg found
-    (`search.recent_match`), as its ordinary hits carry it."""
+    `weights` and `k` are the fusion's (`search_legs.fusion_weights`). `recent_match` is
+    what matched each copy the `recent` leg found (`search.recent_match`), as its
+    ordinary hits carry it."""
     shadows = ordinary_families({leg: ordinary.get(leg, []) for leg in legs})
     pools = {leg: list(ordinary.get(leg, [])) for leg in legs}
     proofs = {}
@@ -117,14 +120,7 @@ def rank(
         ranked = one_leg(legs[0], pools[legs[0]])
     else:
         # An early fused limit could be consumed by different copies of one chunk.
-        ranked = fuse_rrf(
-            pools.get("semantic", []),
-            pools.get("lexical", []),
-            keyed=pools.get("keys", []),
-            literal=pools.get("literal"),
-            top_k=sum(map(len, pools.values())),
-            w_lex=lexical_weight,
-        )
+        ranked = fuse_rrf(pools, top_k=sum(map(len, pools.values())), weights=weights, k=k)
     out, seen = [], set()
     for hit in ranked:
         proof = proofs.get(_key(hit))

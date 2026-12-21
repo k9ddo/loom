@@ -8,7 +8,7 @@ from server import embedding
 from server.knowledge.app import hit_documents, pg_serving, search
 from server.knowledge.app.knowledge_search import not_noise
 from server.knowledge.app.search import ChunkHit, HybridSearchQuery
-from server.knowledge.app.search_legs import LegPools
+from server.knowledge.app.search_legs import LegPools, fusion_weights
 from server.knowledge.app.source_access import ReadPlan
 from server.knowledge.app.source_corpus import LostCorpus
 from server.knowledge.app.source_search_passes import SearchPasses
@@ -79,12 +79,13 @@ async def collect(
         return HybridSearchQuery(org, (namespace,), embedder.model_name, vector, width)
 
     captured: list[LegPools] = []
+    weights, k = fusion_weights(1.0)
 
     async def ordinary(width: int) -> list[ChunkHit]:
         async def ranked(size: int) -> list[ChunkHit]:
             actual = query(size)
             hits = await search.hybrid_search(actual)
-            captured[:] = [LegPools(actual, {"semantic": hits}, size, 1.0)]
+            captured[:] = [LegPools(actual, {"semantic": hits}, size, weights, k)]
             return hits
 
         return (await pg_serving.served_search(org, ranked, width))[0]
@@ -93,7 +94,13 @@ async def collect(
         legs = captured[0]
         serving, fallback = await legs.serving(fallback)
         await passes.collect(
-            legs.query, serving, legs=("semantic",), fallback=fallback, top_k=width
+            legs.query,
+            serving,
+            legs=("semantic",),
+            fallback=fallback,
+            top_k=width,
+            weights=weights,
+            k=k,
         )
 
     first = await ordinary(top_k)

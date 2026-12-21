@@ -480,6 +480,21 @@ metrics and no interval. Reports that differ in corpus, query set, chunk count o
 are refused. The committed reports and their comparison are in
 [results](./results.md#document-search-with-and-without-a-model-reranker).
 
+A change to a ranking default, such as a fusion weight in `search_fusion_weights`, ships
+only with a `pass` from `bench/retrieval_gate.py`. It pairs two reports of one measurement,
+from `knowledge_retrieval.py` or `beir_knowledge.py`, that differ in one arm: a request
+knob both carry in `params` (`--arm-field rerank`), or a runtime setting changed between
+the two runs under equal `params` (`--arm-setting search_fusion_weights`). Per query class
+it judges the treatment's nDCG@10 non-inferior at -3 points by the paired bootstrap
+([the verdict](./methodology.md#the-verdict)). A class under 300 queries is `unresolved`,
+so the committed fixture is a smoke test; evidence takes a labelled set with 300 queries
+in each class, such as a BEIR set. The exit code is 0 only when every class passes:
+
+```bash
+PYTHONPATH=$PWD .venv/bin/python bench/retrieval_gate.py \
+  /tmp/beir_baseline.json /tmp/beir_weights.json --arm-setting search_fusion_weights
+```
+
 ### Windows per content class
 
 `bench/window_classes.py` chooses the default of each `knowledge_window_tokens_<class>`

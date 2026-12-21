@@ -240,9 +240,11 @@ def repo_input(input: KnowledgeSearchInput, repo_namespace: str) -> KnowledgeSea
         match=input.match,
         uri_prefix=list(input.uri_prefix),
         literal=input.literal,
-        # A model reranker would outlast this additive leg's deadline.
+        # A model reranker, or the rewrite leg's model call, would outlast this additive
+        # leg's deadline; its hits rank by the same preferences as the search's.
         rerank="none",
         lifecycle=input.lifecycle,
+        prefer=list(input.prefer),
     )
 
 

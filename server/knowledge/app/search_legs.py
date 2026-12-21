@@ -10,9 +10,11 @@ from typing import TYPE_CHECKING, Literal
 from server.core import ch
 from server.knowledge.app import bm25 as knowledge_bm25
 from server.knowledge.app import lexical_leg, pg_serving, search
+from server.settings import settings
+from server.settings.catalog import FUSION_LEGS, parse_fusion_weights
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     from server.knowledge.app.search import ChunkHit, HybridSearchQuery
     from server.knowledge.domain.search_cursor import Position
@@ -28,7 +30,9 @@ class LegPools:
     query: HybridSearchQuery
     pools: dict[Leg, list[ChunkHit]]
     top_k: int
-    lexical_weight: float
+    # Each leg's weight in fusion and the fusion's k (`fusion_weights`).
+    weights: Mapping[str, float]
+    k: float
     # Where the order statement of a search ordered by date stopped at its limit
     # (`search.RecentPage.cut_at`); None when it reached the end, and for any other leg.
     cut_at: Position | None = None
@@ -43,12 +47,7 @@ class LegPools:
         if len(self.pools) == 1:
             return search.one_leg(*next(iter(self.pools.items())))
         self.rest = search.fuse_rrf(
-            self.pools.get("semantic", []),
-            self.pools.get("lexical", []),
-            keyed=self.pools.get("keys", []),
-            literal=self.pools.get("literal"),
-            top_k=sum(map(len, self.pools.values())),
-            w_lex=self.lexical_weight,
+            self.pools, top_k=sum(map(len, self.pools.values())), weights=self.weights, k=self.k
         )
         return await self._take(self.top_k)
 
@@ -132,6 +131,17 @@ class LegPools:
         return out, page
 
 
+def fusion_weights(lexical_weight: float) -> tuple[dict[str, float], float]:
+    """The weight of each leg and the k one search fuses its legs with, read from the
+    live settings (`search_fusion_weights`, `search_fusion_rrf_k`) when the search
+    starts: 1 for a leg the setting names none for, the lexical leg's scaled by the
+    request's `lexical_weight`."""
+    named = parse_fusion_weights(settings.search_fusion_weights)
+    weights = {leg: named.get(leg, 1.0) for leg in FUSION_LEGS}
+    weights["lexical"] *= lexical_weight
+    return weights, float(settings.search_fusion_rrf_k)
+
+
 def fused_rows(top_k: int) -> int:
     """The rows each leg of a fused search fetches for a page of `top_k`: three times
     the page, and at least twenty, so a chunk one leg ranks low is still in its pool
@@ -152,25 +162,30 @@ async def collect(
     page are read after fusion (`LegPools.read`). `pooled_rows` reads the row of every
     pooled lexical hit in the leg, for a caller that ranks the pools again by distance
     (`source_ranking.rank`). A fused search with literal terms (`query.literals`) also
-    runs the literal leg, whose pool is there only then, so the passes over mirrored
-    copies run it only then too."""
+    runs the literal leg, and one with a rewrite vector (`query.rewrite_vec`) the rewrite
+    leg, each pool there only then, so the passes over mirrored copies run them only then
+    too."""
     top_k = query.top_k
+    weights, k = fusion_weights(lexical_weight)
     if query.recent:
         # Ordered by date, not by BM25: the leg reads no corpus statistics.
         page = await search.recent_page(query)
-        return LegPools(query, {"recent": page.hits}, top_k, lexical_weight, page.cut_at)
+        return LegPools(query, {"recent": page.hits}, top_k, weights, k, page.cut_at)
     if mode == "semantic" or not query.tokens:
-        if not query.keys and not query.literals:
+        if not query.keys and not query.literals and not query.rewrite_vec:
             semantic = await search.hybrid_search(query)
-            return LegPools(query, {"semantic": semantic}, top_k, lexical_weight)
+            return LegPools(query, {"semantic": semantic}, top_k, weights, k)
         wide = replace(query, top_k=fused_rows(top_k))
-        semantic, keyed, literal = await asyncio.gather(
-            search.hybrid_search(wide), search.keys_search(wide), search.literal_scan(wide)
+        semantic, keyed, literal, rewritten = await asyncio.gather(
+            search.hybrid_search(wide),
+            search.keys_search(wide),
+            search.literal_scan(wide),
+            _rewrite_search(wide),
         )
         pools: dict[Leg, list[ChunkHit]] = {"semantic": semantic}
         if wide.keys:
             pools["keys"] = keyed
-        return LegPools(wide, _with_literal(wide, pools, literal), top_k, lexical_weight)
+        return LegPools(wide, _added(wide, pools, literal, rewritten), top_k, weights, k)
     avgdl, idfs = await knowledge_bm25.lexical_stats(
         ch.get_client(),
         org=query.org,
@@ -181,20 +196,35 @@ async def collect(
     lexical_query = replace(query, idfs=idfs, avgdl=avgdl)
     if mode == "lexical":
         lexical = await search.lexical_search(lexical_query)
-        return LegPools(lexical_query, {"lexical": lexical}, top_k, lexical_weight)
+        return LegPools(lexical_query, {"lexical": lexical}, top_k, weights, k)
     wide = replace(lexical_query, top_k=fused_rows(top_k), rows_after_fusion=not pooled_rows)
-    semantic, lexical, keyed, literal = await asyncio.gather(
+    semantic, lexical, keyed, literal, rewritten = await asyncio.gather(
         search.hybrid_search(wide),
         search.lexical_search(wide),
         search.keys_search(wide),
         search.literal_scan(wide),
+        _rewrite_search(wide),
     )
     pools = {"semantic": semantic, "lexical": lexical, "keys": keyed}
-    return LegPools(wide, _with_literal(wide, pools, literal), top_k, lexical_weight)
+    return LegPools(wide, _added(wide, pools, literal, rewritten), top_k, weights, k)
 
 
-def _with_literal(
-    query: HybridSearchQuery, pools: dict[Leg, list[ChunkHit]], literal: list[ChunkHit]
+async def _rewrite_search(query: HybridSearchQuery) -> list[ChunkHit]:
+    """The rewrite leg: the vector leg ranked by `query.rewrite_vec`; [] without one."""
+    if not query.rewrite_vec:
+        return []
+    return await search.hybrid_search(replace(query, query_vec=query.rewrite_vec))
+
+
+def _added(
+    query: HybridSearchQuery,
+    pools: dict[Leg, list[ChunkHit]],
+    literal: list[ChunkHit],
+    rewritten: list[ChunkHit],
 ) -> dict[Leg, list[ChunkHit]]:
-    """`pools` with the literal leg's when `query` ran one."""
-    return {**pools, "literal": literal} if query.literals else pools
+    """`pools` with the literal leg's and the rewrite leg's, each when `query` ran it."""
+    if query.literals:
+        pools = {**pools, "literal": literal}
+    if query.rewrite_vec:
+        pools = {**pools, "rewrite": rewritten}
+    return pools

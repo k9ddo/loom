@@ -3771,7 +3771,8 @@ pages are paced half a second apart.
 ![Find a passage on the Documents page: three passages, each cited by its document, revision and lines](../assets/screenshots/document-search.webp)
 
 `knowledge.search` runs a vector leg and a BM25 leg per namespace, and in hybrid mode
-an exact-key leg, and fuses them by reciprocal rank:
+an exact-key leg, and fuses them by weighted reciprocal rank
+([fusion](#fusion-preferences-and-rewriting)):
 
 | Field                | Default     | Effect                                                                                                                                                                                                                                           |
 | -------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -3803,6 +3804,8 @@ an exact-key leg, and fuses them by reciprocal rank:
 | `brute_force`        | `false`     | Rank this request by brute force even where a namespace's vector index is on: slower, highest recall ([how the vector leg was ranked](#how-the-vector-leg-was-ranked)).                                                                          |
 | `lifecycle`          | `include`   | How hits of archived sources and namespaces rank: `include` keeps their rank, `down_rank` lowers it by a factor, `exclude_archived` leaves them out ([archived sources](#archived-sources)).                                                     |
 | `literal`            | `off`       | `auto` looks the query's identifiers up as whole identifiers and ranks a chunk holding one first ([identifiers in the query](#identifiers-in-the-query)).                                                                                        |
+| `prefer`             | `[]`        | Bounded ranking preferences: `recent` ranks a newer passage higher, `current` a passage of a document neither replaced nor archived, `authoritative` one of a graded source ([preferences](#fusion-preferences-and-rewriting)).                  |
+| `rewrite`            | `off`       | `on` also ranks by a model's hypothetical answer to the query, where the deployment allows it ([rewriting the query](#fusion-preferences-and-rewriting)).                                                                                        |
 
 Each hit carries `source_uri`, `chunk_idx`, `content`, `section` (the breadcrumb as
 text) and `section_path`, `similarity`, `lexical_score`, `score` (the fused rank in
@@ -3827,6 +3830,44 @@ on the page, so a hybrid search reads stored text for the hits it can return and
 for the whole of the BM25 leg's list
 ([rank, then read rows](../architecture/clickhouse.md#rank-then-read-rows)). The page
 and every field of its hits are the same either way.
+
+### Fusion, preferences and rewriting
+
+A fused search scores each hit, for every leg that ranked it, `w / (k + rank)`, its rank
+in that leg counted from 1: the vector, BM25, exact-key and literal legs, and the
+rewrite leg when it runs. A BM25 hit with no score of its own adds nothing. `k` is
+`search_fusion_rrf_k` (60) and each leg's weight `w` comes from `search_fusion_weights`,
+a JSON object such as `{"lexical": 1.2}` with weights from 0 to 4; a leg it does not name
+weighs 1, and a request's `lexical_weight` scales the BM25 leg's. Both are runtime
+settings, read when a search starts. Under the defaults the order is the one plain
+reciprocal-rank fusion gives. A change to either ships only with a `pass` from
+`bench/retrieval_gate.py`, the paired nDCG@10 verdict per query class
+([running the benchmarks](../benchmarks/running.md#document-search)).
+
+`prefer` reorders the hits the legs ranked, before the reranker, and never removes one:
+
+- `recent` adds a recency term to each hit's score, the term a first-ranked hit of a leg
+  earns (`w / (k + 1)`, with the `recency` weight), halved for every
+  `search_prior_recent_half_life_days` (30) of the passage's age: the date its source last
+  changed it, else when Loom wrote it. A hit with no date gets none. It is no filter.
+- `current` adds a prior to a hit whose document no live document replaces and whose
+  source and namespace are not archived.
+- `authoritative` adds a prior by the grade of the hit's source: all of it for `primary`,
+  three quarters for `authoritative`, a quarter for `corroborating`, none unrated.
+
+The priors of one hit add up to at most `search_prior_max_boost` (0.10) times the top
+fused score among the hits ranked. A search ordered by date keeps its date order, and
+names `prefer` served as none in `applied` (`reason: "order_recent"`).
+
+`rewrite: "on"` asks the model for a short hypothetical answer to the query, embeds it
+with the query and ranks it as one more vector leg, under the same filters and access
+checks as the others; a hit keeps the distance the vector leg measured from the query.
+The answer is used for the request alone and never stored. It runs only where
+`search_rewrite_enabled` is on (off by default), on a read that may call a model, in a
+search ranked by relevance with a vector leg. Otherwise, and when the model fails or
+outlasts `memory_search_hyde_timeout_s`, the search runs without it and `applied` names
+why: `setting` for the deployment's switch or `reads_llm_free`, `reason` for
+`order_recent`, `search_mode`, `no_answer` or `embed_failed`.
 
 ### Who said a passage of a meeting or chat
 

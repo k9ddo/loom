@@ -15,6 +15,7 @@ import pytest
 
 from server.knowledge.app.search import ChunkHit, HybridSearchQuery, fuse_rrf, keys_search
 from server.knowledge.domain.exact_keys import MAX_QUERY_KEYS, query_keys
+from server.settings.catalog import FUSION_LEGS
 
 
 class StubCH:
@@ -126,7 +127,15 @@ async def test_the_keys_leg_matches_the_chunks_keys_and_reads_their_structure() 
 def test_fusion_gives_a_keyed_hit_its_own_term_and_keeps_its_keys() -> None:
     sem = [_hit("a", distance=0.1), _hit("b", distance=0.2)]
     keyed = [_hit("c", distance=0.5, keys=("events",)), _hit("b", keys=("server.port",))]
-    by = {h.source_uri: h for h in fuse_rrf(sem, [], top_k=10, keyed=keyed)}
+    by = {
+        h.source_uri: h
+        for h in fuse_rrf(
+            {"semantic": sem, "keys": keyed},
+            top_k=10,
+            weights=dict.fromkeys(FUSION_LEGS, 1.0),
+            k=60.0,
+        )
+    }
     assert math.isclose(by["c"].score, 1 / 61)  # keyed-only: the key leg's term
     assert math.isclose(by["b"].score, 1 / 62 + 1 / 62)  # both legs
     assert by["c"].keys_matched == ("events",) and by["b"].keys_matched == ("server.port",)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
@@ -23,7 +24,9 @@ class _Pass:
     legs: tuple[Leg, ...]
     fallback: list[ChunkHit]
     top_k: int
-    lexical_weight: float
+    # The fusion's leg weights and k (`search_legs.fusion_weights`).
+    weights: Mapping[str, float]
+    k: float
     # The date of the copy that filled the `recent` leg's pool, where its stream was
     # closed; None when the stream ended, and for any other leg.
     mirrored_through: datetime | None = None
@@ -51,7 +54,8 @@ class _Pass:
             legs=self.legs,
             fallback=self.fallback,
             top_k=self.top_k,
-            lexical_weight=self.lexical_weight,
+            weights=self.weights,
+            k=self.k,
             recent_match=self.recent_match,
         )
 
@@ -85,9 +89,11 @@ class SearchPasses:
         legs: tuple[Leg, ...],
         fallback: list[ChunkHit],
         top_k: int,
-        lexical_weight: float = 1.0,
+        weights: Mapping[str, float],
+        k: float,
     ) -> None:
-        """Gather a statically selected pass without exposing provisional rankings."""
+        """Gather a statically selected pass without exposing provisional rankings.
+        `weights` and `k` fuse its legs (`search_legs.fusion_weights`)."""
         set_query_tag("knowledge.mirror.search_pass")
         mirrored = {}
         filled: dict[Leg, Admitted] = {}
@@ -118,7 +124,8 @@ class SearchPasses:
                 legs=legs,
                 fallback=fallback,
                 top_k=top_k,
-                lexical_weight=lexical_weight,
+                weights=weights,
+                k=k,
                 mirrored_through=through,
                 recent_match=recent_match(query),
             )

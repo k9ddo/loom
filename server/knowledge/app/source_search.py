@@ -52,7 +52,10 @@ async def collect_leg(
 
     A failed statement leaves every mirror unread, except the literal leg's: that leg
     is additive, so its failure drops its own pool and the other legs still serve, as
-    on the ordinary scan (`search.literal_scan`)."""
+    on the ordinary scan (`search.literal_scan`). The rewrite leg ranks by the query's
+    rewrite vector (`query.rewrite_vec`), its copies admitted as every leg's are."""
+    if leg == "rewrite":
+        query = replace(query, query_vec=query.rewrite_vec)
     sources = _asked(plan.discovery_sources, query)
     stale = _asked(plan.stale_sources, query) if coverage_tally.counting() else {}
     if not (sources or stale) or limit <= 0:

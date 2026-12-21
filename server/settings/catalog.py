@@ -5057,6 +5057,39 @@ class MemoryAskSettings(BaseModel):
 # ===== MemorySearch ===========================================================
 
 
+# The legs a document search fuses by reciprocal rank, each weighed by
+# `search_fusion_weights`.
+FUSION_LEGS: Final = ("semantic", "lexical", "keys", "literal", "recency", "rewrite")
+_FUSION_WEIGHT_MAX: Final = 4.0
+
+
+def parse_fusion_weights(raw: str) -> dict[str, float]:
+    """`search_fusion_weights` as {leg: weight}; ValueError names a leg that is no fusion
+    leg, or whose weight is not a number from 0 to 4."""
+    named = json.loads(raw) if raw.strip() else {}
+    if not isinstance(named, dict):
+        raise ValueError("must be a JSON object")
+    out: dict[str, float] = {}
+    for leg, weight in named.items():
+        if leg not in FUSION_LEGS:
+            raise ValueError(f"{leg!r} is no fusion leg; the legs are {', '.join(FUSION_LEGS)}")
+        number = isinstance(weight, int | float) and not isinstance(weight, bool)
+        if not number or not 0 <= weight <= _FUSION_WEIGHT_MAX:
+            raise ValueError(f"the weight of {leg} is a number from 0 to {_FUSION_WEIGHT_MAX:g}")
+        out[leg] = float(weight)
+    return out
+
+
+def _fusion_weights_map(raw: str) -> str:
+    parse_fusion_weights(raw)
+    return raw
+
+
+# Startup, the settings file and `loom settings set` refuse an unknown leg and a weight
+# out of bounds.
+FusionWeightsMap = AfterValidator(_fusion_weights_map)
+
+
 class MemorySearchSettings(BaseModel):
     """memory.search: legs, fusion, ranking and gates."""
 
@@ -5090,6 +5123,24 @@ class MemorySearchSettings(BaseModel):
     # Most refs one search may name in `exclude`; a request past it is refused naming
     # this setting.
     search_exclude_max: Annotated[int, LIVE] = Field(default=200, ge=1, le=2000)
+    # JSON {leg: weight} for the reciprocal-rank fusion of a document search's legs
+    # (semantic, lexical, keys, literal, recency, rewrite), each 0 to 4; a leg not named
+    # weighs 1. "" = every leg 1. Change it only with a paired benchmark result.
+    search_fusion_weights: Annotated[str, JsonObject, FusionWeightsMap, LIVE] = ""
+    # The k of reciprocal-rank fusion: a leg's rank r adds weight / (k + r).
+    search_fusion_rrf_k: Annotated[int, LIVE] = Field(default=60, ge=1, le=200)
+    # The age, in days, at which the recency leg of `prefer: ["recent"]` gives a passage
+    # half its weight.
+    search_prior_recent_half_life_days: Annotated[float, LIVE] = Field(
+        default=30.0, ge=1.0, le=3650.0
+    )
+    # The most the `current` and `authoritative` preferences together add to a hit, as a
+    # share of the top fused score of the hits ranked.
+    search_prior_max_boost: Annotated[float, LIVE] = Field(default=0.10, ge=0.0, le=0.5)
+    # Whether `rewrite: "on"` may ask the model for a hypothetical answer and search with
+    # it as one more leg; off serves the request with no rewrite, named in `applied`.
+    search_rewrite_enabled: Annotated[bool, LIVE] = False
+
     # Seconds memory.search's reranker (a named endpoint of rerank_endpoints_json,
     # builtin:cohere, builtin:openai or builtin:local) may take to answer, connect
     # included; past it the search keeps its input order and says so in `degraded`. It

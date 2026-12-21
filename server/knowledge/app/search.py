@@ -1,16 +1,18 @@
 """knowledge.search's legs over `loom.chunks`: the vector leg, the BM25 lexical leg,
-the exact-key leg and the literal leg, each under the same filters (tags required and
-excluded, recency, the document's date, URI prefix, session, class, format, block type,
-every word of the query, a literal string), and their reciprocal-rank fusion, the
-literal leg's matches first. A search ordered by date runs the lexical leg alone, newest
-document first. The vector leg of an unfiltered request reads a namespace's verified
-vector index where it has one (`vector_index_read`).
+the exact-key leg, the literal leg and the rewrite leg, each under the same filters
+(tags required and excluded, recency, the document's date, URI prefix, session, class,
+format, block type, every word of the query, a literal string), and their weighted
+reciprocal-rank fusion, the literal leg's matches first. A search ordered by date runs
+the lexical leg alone, newest document first. The vector leg of an unfiltered request
+reads a namespace's verified vector index where it has one (`vector_index_read`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypedDict
@@ -98,6 +100,11 @@ class HybridSearchQuery:
     literals: tuple[str, ...] = ()
     # This statement is the literal leg's: only chunks holding one of `literals`.
     literal_leg: bool = False
+    # The rewrite leg's vector: the query and a model's hypothetical answer to it,
+    # embedded together (`rewrite: "on"`); a fused search ranks it as a vector leg of its
+    # own. Set in process, by a search whose rewrite ran; no operation carries it. Empty
+    # = no rewrite leg.
+    rewrite_vec: list[float] = field(default_factory=list)
     # The lexical leg orders by the document's date, newest first, one row per document
     # version, in place of BM25 (`order: "recent"`): it reads no statistics and no vector.
     recent: bool = False
@@ -138,9 +145,9 @@ class ChunkHit:
     doc_version: int = 0
     # Heading breadcrumb from chunk_metadata; () when the document had no headings.
     section_path: tuple[str, ...] = ()
-    # Lexical leg: raw BM25 over the query tokens, and the fused ranking score
-    # (reciprocal rank of both legs). In semantic mode `score` is the similarity; in
-    # lexical mode the BM25 value.
+    # Lexical leg: raw BM25 over the query tokens, and the fused ranking score (the
+    # weighted reciprocal ranks of the legs, `fuse_rrf`). In semantic mode `score` is the
+    # similarity; in lexical mode the BM25 value.
     lexical_score: float = 0.0
     score: float = 0.0
     # When the chunk's document was written; None from a source without it.
@@ -189,13 +196,14 @@ class ChunkHit:
         return " > ".join(self.section_path)
 
 
-RRF_K = 60.0
-# What a hit's place in each leg says matched it (`ChunkHit.matched`).
-_LEG_MATCH: dict[str, str] = {
+# What a hit's place in each leg says matched it (`ChunkHit.matched`), in the order a
+# fused score adds the legs' terms up.
+_LEG_MATCH: dict[source_candidates.Leg, str] = {
+    "literal": "literal",
     "semantic": "meaning",
     "lexical": "words",
     "keys": "key",
-    "literal": "literal",
+    "rewrite": "meaning",
 }
 
 
@@ -211,72 +219,61 @@ def fused_order(hit: ChunkHit) -> tuple[bool, float, float, str, str, int, int]:
 
 
 def fuse_rrf(
-    semantic: list[ChunkHit],
-    lexical: list[ChunkHit],
+    pools: Mapping[source_candidates.Leg, list[ChunkHit]],
     *,
     top_k: int,
-    w_lex: float = 1.0,
-    keyed: list[ChunkHit] | None = None,
-    literal: list[ChunkHit] | None = None,
+    weights: Mapping[str, float],
+    k: float,
 ) -> list[ChunkHit]:
-    """Reciprocal-rank fusion of the legs: score = 1/(k + rank_sem) +
-    w_lex/(k + rank_lex) + 1/(k + rank_key) + 1/(k + rank_lit), k = 60, over the union
-    of candidates. A hit present in one leg only takes that leg's term. The literal leg's
-    matches come first (`fused_order`); ties break on distance, then on the chunk key, so
-    the order is a function of the inputs. A chunk is keyed by its version too, so two
-    versions read as live stay two candidates for the check that keeps one
-    (`pg_serving`), not one merged from both. A lexical hit ranked without its row
-    (`ChunkHit.unread`) that another leg returns takes that leg's row; one no other leg
-    returns stays unread, after the read hits of its score."""
-    keyed, literal = keyed or [], literal or []
+    """Weighted reciprocal-rank fusion over the union of the pools: a hit scores, for
+    each leg that holds it, `weights[leg] / (k + rank)`, its rank in that leg from 1.
+    The lexical term counts only for a hit whose lexical score is above 0, and a hit one
+    leg holds takes that leg's term alone. The literal leg's matches come first
+    (`fused_order`); ties break on distance, then on the chunk key, so the order is a
+    function of the inputs. A chunk is keyed by its version too, so two versions read as
+    live stay two candidates for the check that keeps one (`pg_serving`), not one merged
+    from both. A lexical hit ranked without its row (`ChunkHit.unread`) that another leg
+    returns takes that leg's row; one no other leg returns stays unread, after the read
+    hits of its score. A hit keeps the distance a leg measured from the query: the
+    rewrite leg's, from the query and its hypothetical answer, stands only for a hit no
+    other leg measured."""
     by_key: dict[source_candidates.VersionKey, ChunkHit] = {}
-    for h in [*semantic, *lexical, *keyed, *literal]:
-        key = key_of(h)
-        prev = by_key.get(key)
-        if prev is None:
-            by_key[key] = h
-        else:
+    # The rewrite leg merges last, so a distance from the query is kept where one is known.
+    for leg, pool in sorted(pools.items(), key=lambda item: item[0] == "rewrite"):
+        for h in pool:
+            key = key_of(h)
+            prev = by_key.get(key)
+            if prev is None:
+                by_key[key] = h
+                continue
+            measured = leg == "rewrite" and math.isfinite(prev.distance)
             # Merge: keep the smaller distance and the larger leg scores.
             by_key[key] = dataclasses.replace(
                 prev if h.unread else h,
-                distance=min(prev.distance, h.distance),
+                distance=prev.distance if measured else min(prev.distance, h.distance),
                 section_path=prev.section_path or h.section_path,
                 lexical_score=max(prev.lexical_score, h.lexical_score),
                 ingested_at=prev.ingested_at or h.ingested_at,
                 keys_matched=prev.keys_matched or h.keys_matched,
             )
-
-    def rank(leg: list[ChunkHit]) -> dict[source_candidates.VersionKey, int]:
-        return {key_of(h): r + 1 for r, h in enumerate(leg)}
-
-    sem_rank, lex_rank, key_rank, lit_rank = (
-        rank(semantic),
-        rank(lexical),
-        rank(keyed),
-        rank(literal),
-    )
+    ranks = {leg: {key_of(h): r for r, h in enumerate(pool, 1)} for leg, pool in pools.items()}
     fused: list[ChunkHit] = []
     for key, h in by_key.items():
         score = 0.0
         matched: list[str] = []
-        if key in lit_rank:
-            score += 1.0 / (RRF_K + lit_rank[key])
-            matched.append("literal")
-        if key in sem_rank:
-            score += 1.0 / (RRF_K + sem_rank[key])
-            matched.append("meaning")
-        if key in lex_rank and h.lexical_score > 0:
-            score += w_lex / (RRF_K + lex_rank[key])
-            matched.append("words")
-        if key in key_rank:
-            score += 1.0 / (RRF_K + key_rank[key])
-            matched.append("key")
+        for leg, match in _LEG_MATCH.items():
+            rank = ranks.get(leg, {}).get(key)
+            if rank is None or (leg == "lexical" and h.lexical_score <= 0):
+                continue
+            score += weights[leg] / (k + rank)
+            if match not in matched:
+                matched.append(match)
         fused.append(dataclasses.replace(h, score=score, matched=tuple(matched)))
     fused.sort(key=fused_order)
     return fused[:top_k]
 
 
-def one_leg(leg: str, hits: list[ChunkHit]) -> list[ChunkHit]:
+def one_leg(leg: source_candidates.Leg, hits: list[ChunkHit]) -> list[ChunkHit]:
     """`hits`, one leg's page served unfused, each marked with what the leg matched; a
     leg that names no match kind (one ordered by date, whose reads mark their hits with
     `recent_match`) leaves them as they are."""

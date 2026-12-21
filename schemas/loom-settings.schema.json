@@ -8405,12 +8405,43 @@
           "type": "integer",
           "description": "Most refs one search may name in `exclude`; a request past it is refused naming this setting."
         },
+        "search_fusion_rrf_k": {
+          "default": 60,
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+          "description": "The k of reciprocal-rank fusion: a leg's rank r adds weight / (k + r)."
+        },
+        "search_fusion_weights": {
+          "default": "",
+          "type": "string",
+          "description": "JSON {leg: weight} for the reciprocal-rank fusion of a document search's legs (semantic, lexical, keys, literal, recency, rewrite), each 0 to 4; a leg not named weighs 1. \"\" = every leg 1. Change it only with a paired benchmark result."
+        },
         "search_page_ttl_s": {
           "default": 1800,
           "maximum": 86400,
           "minimum": 60,
           "type": "integer",
           "description": "Seconds a parked page stays readable: a `paging=true` memory search's ranked tail, or the hits a reply budget cut from a search. A page past it answers `page_expired`."
+        },
+        "search_prior_max_boost": {
+          "default": 0.1,
+          "maximum": 0.5,
+          "minimum": 0.0,
+          "type": "number",
+          "description": "The most the `current` and `authoritative` preferences together add to a hit, as a share of the top fused score of the hits ranked."
+        },
+        "search_prior_recent_half_life_days": {
+          "default": 30.0,
+          "maximum": 3650.0,
+          "minimum": 1.0,
+          "type": "number",
+          "description": "The age, in days, at which the recency leg of `prefer: [\"recent\"]` gives a passage half its weight."
+        },
+        "search_rewrite_enabled": {
+          "default": false,
+          "type": "boolean",
+          "description": "Whether `rewrite: \"on\"` may ask the model for a hypothetical answer and search with it as one more leg; off serves the request with no rewrite, named in `applied`."
         },
         "search_scope_ceiling_rows": {
           "default": 1000000,

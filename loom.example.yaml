@@ -5888,6 +5888,27 @@ settings:
   # setting. [live]
   # search_exclude_max: 200
 
+  # JSON {leg: weight} for the reciprocal-rank fusion of a document search's legs
+  # (semantic, lexical, keys, literal, recency, rewrite), each 0 to 4; a leg not named
+  # weighs 1. "" = every leg 1. Change it only with a paired benchmark result. [live]
+  # search_fusion_weights: ""
+
+  # The k of reciprocal-rank fusion: a leg's rank r adds weight / (k + r). [live]
+  # search_fusion_rrf_k: 60
+
+  # The age, in days, at which the recency leg of `prefer: ["recent"]` gives a passage
+  # half its weight. [live]
+  # search_prior_recent_half_life_days: 30.0
+
+  # The most the `current` and `authoritative` preferences together add to a hit, as a
+  # share of the top fused score of the hits ranked. [live]
+  # search_prior_max_boost: 0.1
+
+  # Whether `rewrite: "on"` may ask the model for a hypothetical answer and search with
+  # it as one more leg; off serves the request with no rewrite, named in `applied`.
+  # [live]
+  # search_rewrite_enabled: false
+
   # Seconds memory.search's reranker (a named endpoint of rerank_endpoints_json,
   # builtin:cohere, builtin:openai or builtin:local) may take to answer, connect
   # included; past it the search keeps its input order and says so in `degraded`. It

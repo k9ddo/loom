@@ -12989,6 +12989,19 @@ in ClickHouse as before.
      checks that N serves the alternates the caller still reads, and the mixed-version
      gate does not check this rule.
 
+596. **Weighted fusion, ranking preferences and the rewrite leg** (no migration; wire
+     change). N's `search.query` and `knowledge.search` take `prefer` and `rewrite`.
+     N-1 names both in `ignored_args` and ranks by plain reciprocal-rank fusion; the
+     SDKs raise their not-applied error for `prefer`, and none checks `rewrite`, which
+     N also serves off while `search_rewrite_enabled` is off. N's settings
+     `search_fusion_weights` and `search_fusion_rrf_k` start at the fusion N-1 runs
+     (every leg weight 1, k 60), so both builds rank a request without `prefer` and
+     `rewrite` alike; change them only once every replica runs N, since N-1 ranks
+     with its fixed fusion whatever they hold. The rewrite leg's hypothetical answer
+     lives for one request: nothing stores it. A cursor's digest gains `prefer` and
+     `rewrite` only when they are set, so a cursor either build issued without them
+     reads on the other. The mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

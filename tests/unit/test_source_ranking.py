@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 
 import pytest
@@ -11,6 +12,7 @@ from server.knowledge.app import source_ranking as app
 from server.knowledge.app.search import ChunkHit
 from server.knowledge.app.source_access import Admitted
 from server.knowledge.app.source_search import Hydrated
+from server.settings.catalog import FUSION_LEGS
 
 
 def copy(label, *, uri="drive:file", distance=0.1, lexical=0.0, matched=()):
@@ -32,6 +34,10 @@ def copy(label, *, uri="drive:file", distance=0.1, lexical=0.0, matched=()):
     )
 
 
+# Every leg at weight 1 and k 60, the settings' defaults.
+_rank = functools.partial(app.rank, weights=dict.fromkeys(FUSION_LEGS, 1.0), k=60.0)
+
+
 def ordinary(uri="drive:ordinary", *, score=0.8):
     return ChunkHit("docs", uri, 0, "ordinary content", ["ordinary"], 0.2, score=score)
 
@@ -39,20 +45,20 @@ def ordinary(uri="drive:ordinary", *, score=0.8):
 def test_public_mirror_hits_omit_internal_ownership_tags():
     item = copy("A")
     item.row["tags"] = ["source-id:private", "kind:notes"]
-    [result] = app.rank({}, {"semantic": [item]}, legs=("semantic",), fallback=[], top_k=1)
+    [result] = _rank({}, {"semantic": [item]}, legs=("semantic",), fallback=[], top_k=1)
     assert result.chunk.tags == ["kind:notes"]
 
 
 def test_public_ordinary_hits_keep_their_existing_tags():
     hit = ordinary()
     hit.tags[:] = ["source-id:ordinary", "kind:notes"]
-    [result] = app.rank({"semantic": [hit]}, {}, legs=("semantic",), fallback=[hit], top_k=1)
+    [result] = _rank({"semantic": [hit]}, {}, legs=("semantic",), fallback=[hit], top_k=1)
     assert result.chunk is hit and result.chunk.tags == ["source-id:ordinary", "kind:notes"]
 
 
 def test_different_semantic_and_lexical_copies_never_mix_text_distance_or_credit():
     a, b = copy("A"), copy("B", distance=0.5, lexical=4.0)
-    [result] = app.rank(
+    [result] = _rank(
         {},
         {"semantic": [a], "lexical": [b]},
         legs=("semantic", "lexical"),
@@ -76,7 +82,7 @@ def test_different_semantic_and_lexical_copies_never_mix_text_distance_or_credit
 
 def test_lexical_and_key_credit_can_choose_one_copy_without_borrowing_semantic_distance():
     a, b = copy("A"), copy("B", distance=0.5, lexical=4.0, matched=("key",))
-    [result] = app.rank(
+    [result] = _rank(
         {},
         {"semantic": [a], "lexical": [b], "keys": [b]},
         legs=("semantic", "lexical", "keys"),
@@ -97,7 +103,7 @@ def test_lexical_and_key_credit_can_choose_one_copy_without_borrowing_semantic_d
 
 def test_same_storage_copy_combines_its_own_leg_credit():
     a = copy("A", lexical=4.0)
-    [result] = app.rank(
+    [result] = _rank(
         {},
         {"semantic": [a], "lexical": [a]},
         legs=("semantic", "lexical"),
@@ -111,7 +117,7 @@ def test_different_versions_at_one_storage_address_keep_separate_payload_and_cre
     a, b = copy("A"), copy("A", distance=0.5, lexical=4)
     b.admitted.candidate["doc_version"] = 20
     b.row["content"] = "different version"
-    [result] = app.rank(
+    [result] = _rank(
         {},
         {"semantic": [a], "lexical": [b]},
         legs=("semantic", "lexical"),
@@ -124,7 +130,7 @@ def test_different_versions_at_one_storage_address_keep_separate_payload_and_cre
 
 
 def test_copy_collapse_happens_before_final_page_limit():
-    out = app.rank(
+    out = _rank(
         {},
         {
             "semantic": [copy("A"), copy("A", uri="drive:second", distance=0.8)],
@@ -145,7 +151,7 @@ def test_copy_collapse_happens_before_final_page_limit():
 
 def test_serving_ordinary_family_wins_across_legs_without_changing_its_fields():
     hit = ordinary(uri="drive:file")
-    [result] = app.rank(
+    [result] = _rank(
         {"semantic": [hit]},
         {"lexical": [copy("A", lexical=99)]},
         legs=("semantic", "lexical"),
@@ -157,7 +163,7 @@ def test_serving_ordinary_family_wins_across_legs_without_changing_its_fields():
 
 def test_ordinary_pool_from_an_unselected_leg_cannot_shadow_a_mirror():
     hit = ordinary(uri="drive:file")
-    [result] = app.rank(
+    [result] = _rank(
         {"keys": [hit]},
         {"lexical": [copy("A", lexical=3)]},
         legs=("lexical",),
@@ -169,7 +175,7 @@ def test_ordinary_pool_from_an_unselected_leg_cannot_shadow_a_mirror():
 
 def test_no_admitted_mirrors_preserves_fallback_order_identity_and_scores():
     a, b = ordinary("drive:z", score=0.7), ordinary("drive:a", score=0.7)
-    out = app.rank(
+    out = _rank(
         {"semantic": [a, b]},
         {},
         legs=("semantic",),
@@ -182,7 +188,7 @@ def test_no_admitted_mirrors_preserves_fallback_order_identity_and_scores():
 
 
 def test_semantic_scores_and_native_uri_fragments_survive_projection():
-    [result] = app.rank(
+    [result] = _rank(
         {},
         {"semantic": [copy("A", uri="drive:file#native", distance=0.25)]},
         legs=("semantic",),
@@ -194,7 +200,7 @@ def test_semantic_scores_and_native_uri_fragments_survive_projection():
 
 def test_ordinary_semantic_hit_keeps_its_payload_and_similarity_when_mirrors_match():
     hit = ordinary()
-    out = app.rank(
+    out = _rank(
         {"semantic": [hit]},
         {"semantic": [copy("A")]},
         legs=("semantic",),
@@ -211,7 +217,7 @@ def test_a_copy_found_by_date_says_what_matched_it_as_an_ordinary_hit_does(match
     """Fails when a copy a search ordered by date found is served without the match its
     ordinary hits carry: a query word, or with no word the literal alone."""
     hit = dataclasses.replace(ordinary(), matched=match)
-    out = app.rank(
+    out = _rank(
         {"recent": [hit]},
         {"recent": [copy("A")]},
         legs=("recent",),

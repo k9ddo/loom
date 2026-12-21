@@ -153,6 +153,13 @@ def test_refs_to_exclude_are_stored_as_their_count_and_the_fold_switches_verbati
     assert "prefs/editor" not in json.dumps(out)
 
 
+def test_the_ranking_preferences_and_the_rewrite_switch_are_stored_as_sent():
+    """Fails when a search's preferences or its rewrite switch, closed enums, are not
+    recorded verbatim."""
+    out = project_args({"query": "deploy", "prefer": ["recent", "current"], "rewrite": "on"})
+    assert (out["prefer"], out["rewrite"]) == ("recent,current", "on")
+
+
 def test_the_copies_a_search_folded_are_counted_once():
     """Fails when the folds are not summed, or a search that folded none records a zero."""
     folded = {"same_text": 2, "replaced": 1}

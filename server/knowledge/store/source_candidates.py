@@ -15,8 +15,9 @@ from server.knowledge.domain.live_chunks import live_chunk_sql
 from server.knowledge.store import lexical
 
 # `recent` is the lexical leg of a search ordered by date (`recent_statement`); `literal`
-# ranks as `semantic` does, under its own filter (`search.literal_scan`).
-Leg = Literal["semantic", "lexical", "keys", "recent", "literal"]
+# ranks as `semantic` does, under its own filter (`search.literal_scan`); `rewrite` ranks
+# as `semantic` does, by the distance from the vector its caller binds as the query's.
+Leg = Literal["semantic", "lexical", "keys", "recent", "literal", "rewrite"]
 ChunkKey = tuple[str, str, int, int, int]
 _CHUNK_KEY_FIELDS = 5
 # A chunk's key without its revision, as a ranking statement returns it.
@@ -350,7 +351,7 @@ def statement(
         where.append("hasAny(keys, {keys:Array(String)})")
         matched = "arrayIntersect(keys, {keys:Array(String)})"
         order = "length(matched) DESC, distance ASC"
-    elif leg not in ("semantic", "literal"):
+    elif leg not in ("semantic", "literal", "rewrite"):
         raise ValueError("unknown candidate leg")
     return (
         f"""{prelude}

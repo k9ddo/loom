@@ -489,6 +489,8 @@ async def test_the_mirrored_pass_orders_the_same_way(monkeypatch: pytest.MonkeyP
         legs=("recent",),
         fallback=pool,
         top_k=3,
+        weights={},
+        k=60.0,
     )
     # The copy of `wharf` is shadowed by the ordinary document at that address.
     assert [(r.chunk.namespace, r.chunk.source_uri, r.mirrored) for r in ranked] == [

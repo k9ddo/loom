@@ -40,6 +40,8 @@ from server.knowledge.api.models_docset import (
     DateBasis,
     LiteralPass,
     LiteralText,
+    Preference,
+    Rewrite,
     SeenRef,
     SourceName,
     WholeIdentifier,
@@ -223,6 +225,17 @@ class SearchInput(ReplyChars):
     # Keep at most one knowledge hit per document, its best-ranked passage, which counts
     # the others in `siblings_folded`; default false.
     collapse_documents: bool = Field(default=False, json_schema_extra=MCP_HIDDEN)
+    # Bounded ranking preferences of the knowledge hits ranked by relevance: recent (a newer
+    # passage ranks higher, by a decay on its age; never a filter), current (a passage of a
+    # document neither replaced nor archived), authoritative (a passage of a source graded
+    # primary or authoritative). Not applied to an order by date. Empty = none.
+    prefer: list[Preference] = Field(
+        default_factory=list, max_length=3, json_schema_extra=MCP_HIDDEN
+    )
+    # on: also rank knowledge hits by a model's hypothetical answer to the query, when the
+    # deployment allows it (`search_rewrite_enabled`); served off otherwise, and named in
+    # `applied`. Default off.
+    rewrite: Rewrite = Field(default="off", json_schema_extra=MCP_HIDDEN)
 
     @field_validator("contains")
     @classmethod

@@ -83,6 +83,8 @@ def world(monkeypatch):
                 legs=("semantic",),
                 fallback=[hit],
                 top_k=1,
+                weights={"semantic": 1.0},
+                k=60.0,
             )
             is None
         )

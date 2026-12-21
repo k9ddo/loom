@@ -151,7 +151,7 @@ async def test_ordinary_stale_copy_is_removed_before_it_can_shadow_a_mirror(monk
 
     stale, live = hit("docs").chunk, hit("other").chunk
     query = HybridSearchQuery("acme", ("docs", "other"), "fake", [1.0], 2)
-    pools = search_legs.LegPools(query, {"semantic": [stale, live]}, 2, 1.0)
+    pools = search_legs.LegPools(query, {"semantic": [stale, live]}, 2, {"semantic": 1.0}, 60.0)
     monkeypatch.setattr(search_legs, "collect", AsyncMock(return_value=pools))
     monkeypatch.setattr(pg, "enabled", lambda: True)
 
@@ -190,7 +190,8 @@ async def test_ordinary_head_retired_after_legacy_search_is_removed_from_fallbac
         HybridSearchQuery("acme", ("docs",), "fake", [1.0], 2),
         {"semantic": [retired]},
         2,
-        1.0,
+        {"semantic": 1.0},
+        60.0,
     )
     monkeypatch.setattr(search_legs, "collect", AsyncMock(return_value=pools))
     monkeypatch.setattr(pg, "enabled", lambda: True)
@@ -232,7 +233,8 @@ async def test_new_serving_version_cannot_keep_the_retired_fallback_version(monk
         HybridSearchQuery("acme", ("docs",), "fake", [1.0], 2),
         {"semantic": [old, new]},
         2,
-        1.0,
+        {"semantic": 1.0},
+        60.0,
     )
     monkeypatch.setattr(search_legs, "collect", AsyncMock(return_value=pools))
     monkeypatch.setattr(pg, "enabled", lambda: True)

@@ -3,11 +3,20 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from server.knowledge.app.search import ChunkHit, fuse_rrf, one_leg
+from server.knowledge.store.source_candidates import Leg
+from server.settings.catalog import FUSION_LEGS
 
 
 def _hit(uri: str, *, lexical: float = 0.0, distance: float = 0.3) -> ChunkHit:
     return ChunkHit("team", uri, 0, f"text of {uri}", [], distance, lexical_score=lexical)
+
+
+def _fuse(**pools: list[ChunkHit]) -> list[ChunkHit]:
+    legs = cast("dict[Leg, list[ChunkHit]]", pools)
+    return fuse_rrf(legs, top_k=5, weights=dict.fromkeys(FUSION_LEGS, 1.0), k=60.0)
 
 
 def _matched(fused: list[ChunkHit]) -> dict[str, tuple[str, ...]]:
@@ -16,35 +25,36 @@ def _matched(fused: list[ChunkHit]) -> dict[str, tuple[str, ...]]:
 
 def test_lexical_only_membership_matched_by_words() -> None:
     """Fails when a chunk only the lexical leg found claims its meaning matched."""
-    fused = fuse_rrf([], [_hit("a", lexical=2.0)], top_k=5)
+    fused = _fuse(lexical=[_hit("a", lexical=2.0)])
     assert _matched(fused) == {"a": ("words",)}
 
 
 def test_semantic_only_membership_matched_by_meaning() -> None:
     """Fails when a chunk only the vector leg found claims its words matched."""
-    fused = fuse_rrf([_hit("a")], [], top_k=5)
+    fused = _fuse(semantic=[_hit("a")])
     assert _matched(fused) == {"a": ("meaning",)}
 
 
 def test_both_legs_give_both_kinds() -> None:
     """Fails when a chunk both legs found names one of them only, or when a chunk the
     lexical leg returned with no score of its own claims a word match."""
-    fused = fuse_rrf(
-        [_hit("a"), _hit("b")], [_hit("a", lexical=1.5), _hit("b", lexical=0.0)], top_k=5
+    fused = _fuse(
+        semantic=[_hit("a"), _hit("b")],
+        lexical=[_hit("a", lexical=1.5), _hit("b", lexical=0.0)],
     )
     assert _matched(fused) == {"a": ("meaning", "words"), "b": ("meaning",)}
 
 
 def test_the_keys_leg_gives_key() -> None:
     """Fails when a chunk an identifier in the query found does not say so."""
-    fused = fuse_rrf([_hit("a")], [], keyed=[_hit("a"), _hit("k")], top_k=5)
+    fused = _fuse(semantic=[_hit("a")], keys=[_hit("a"), _hit("k")])
     assert _matched(fused) == {"a": ("meaning", "key"), "k": ("key",)}
 
 
 def test_the_literal_leg_gives_literal() -> None:
     """Fails when a chunk only the literal leg found claims another kind, or a chunk it
     found beside the vector leg drops either."""
-    fused = fuse_rrf([_hit("a")], [], literal=[_hit("a"), _hit("l")], top_k=5)
+    fused = _fuse(semantic=[_hit("a")], literal=[_hit("a"), _hit("l")])
     assert _matched(fused) == {"a": ("literal", "meaning"), "l": ("literal",)}
 
 
