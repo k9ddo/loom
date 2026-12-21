@@ -362,7 +362,7 @@ naming the org. Every vector leg filters `embedding_dim > 0`.
 
 A hold, for a refused key, a gateway's refusal or an unanswered probe, applies to the
 writer, not only to the call's rows. The next selections still take the writer's other
-rows and hold them without a call, each with the hold's retry time. The stub statement
+rows and hold them without a call, each with the hold's retry time. The stub selection
 reads the oldest `embedding_worker_batch_size` rows of the newest
 `embedding_worker_batch_size` x 4 by version, each key judged by its newest row: a key the
 worker has filled keeps its stub version in the table until a merge, newer than the stubs
@@ -376,7 +376,7 @@ The statement that picks the window keeps only the keys that hold a due stub row
 set, and skips every row below the oldest due stub row's version, its floor. A key counts
 in the key set even once the worker filled it, until a merge drops that row. A stub row in
 another month's partition than the key's newest row never merges with it: a stub queued
-from its memory row, as the orphan scan, a copy and a restore queue one, takes the
+from its memory row, as the orphan scan and `namespace.restore` queue one, takes the
 memory's month, and a write before the fill moves the key to the current month. Every
 pass, an idle one too, reads the granules of each such key, and its version can set the
 floor. Past 10,000 keys with a due stub row, the key set no longer prunes the statement
