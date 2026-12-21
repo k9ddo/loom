@@ -1463,8 +1463,8 @@ async def test_linked_trackers_compare_the_first_trackers_item_as_one_document(
 ) -> None:
     """Searched by an issue number, the trackers linked beside the first compare its item
     as the pass stores the item's row, without the caller's text, as the first tracker's
-    leg does: a document embedded at most once, whether the first tracker holds the row
-    or not."""
+    leg does: the row the first tracker holds, with no embed, else a document embedded
+    once."""
     from server.tracker.app import common
 
     calls: list[tuple[str, str]] = []
@@ -1501,10 +1501,11 @@ async def test_linked_trackers_compare_the_first_trackers_item_as_one_document(
                 org=ORG, namespace="code", issue_number=119601, text=text, legs=["vector"]
             )
         )
-        assert calls == [("document", f"{ITEM['title']}\n{ITEM['body']}")]
-        first = [0.9] * 8 if stored else [0.5] * 8  # the first tracker's row, if it holds one
+        embedded = [("document", f"{ITEM['title']}\n{ITEM['body']}")]
+        assert calls == ([] if stored else embedded)
+        item = [0.9] * 8 if stored else [0.5] * 8  # the first tracker's row, if it holds one
         scans = [c[1]["vector"] for c in s.calls if c[0] == "vector_local"]
-        assert scans == [first, [0.5] * 8, [0.5] * 8]
+        assert scans == [item] * 3
 
     class _Down(_Purposes):
         async def embed_many(self, texts):
@@ -1512,6 +1513,7 @@ async def test_linked_trackers_compare_the_first_trackers_item_as_one_document(
             raise RuntimeError("the provider's retries ran out")
 
     leg["emb"] = _Down()
+    leg["repo"] = _LegRepo(live=100, stored_vec=None)
     calls.clear()
     out = await tsim.handle_tracker_similar(
         TrackerSimilarInput(org=ORG, namespace="code", issue_number=119601, legs=["vector"])

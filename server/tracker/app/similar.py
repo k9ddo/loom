@@ -562,9 +562,9 @@ async def _vector_query(
     item_vector: _ItemVector | None = None,
 ) -> tuple[list[float] | None, int]:
     """The query vector: the item's own stored row when the table has one
-    (a point read, no embedding call); else, for an item, its text embedded as
-    the pass would store it (`embed_text`, a document), so it compares with the
-    stored rows as the row itself would, once for every tracker of the search
+    (a point read, no embedding call), which seeds `item_vector`; else, for an item, its
+    text embedded as the pass would store it (`embed_text`, a document), so it compares
+    with the stored rows as the row itself would, once for every tracker of the search
     (`item_vector`: the trackers linked beside the item's hold no row of it); else the
     free text embedded once as a query, through loom's embedder and the shared
     query-embedding cache; (None, 0) when there is no text."""
@@ -577,6 +577,8 @@ async def _vector_query(
             input.org, input.namespace, str(item.get("kind") or "issue"), q.number
         )
         if stored is not None:
+            if item_vector is not None:  # the linked trackers compare the same row
+                item_vector.seed(stored["embedding"])
             return stored["embedding"], int(stored["embedding_dim"])
     # A leg given a number whose own read found no item searches by the caller's text.
     if item_vector is not None and not (q.number > 0 and item is None):
@@ -598,12 +600,13 @@ async def _vector_query(
 
 
 class _ItemVector:
-    """The first tracker's item as the pass stores its row (`embed_text`), embedded once as
-    a document for the vector legs of that tracker, where it has no stored row, and of the
-    trackers linked beside it (`handle_tracker_similar`). The first leg to need it embeds
-    it, judged by the item's tracker (`org`, `namespace`) whichever leg that is; a failure,
-    the embedder's own retries spent or a hold, is raised in every leg, and a leg cancelled
-    while it embeds leaves the next one to embed it."""
+    """The first tracker's item as the pass stores its row (`embed_text`), for the vector
+    legs of that tracker and of the trackers linked beside it (`handle_tracker_similar`):
+    the row that tracker holds (`seed`), else the text embedded once as a document. The
+    first leg to need the embed makes it, judged by the item's tracker (`org`,
+    `namespace`) whichever leg that is; a failure, the embedder's own retries spent or a
+    hold, is raised in every leg, and a leg cancelled while it embeds leaves the next one
+    to embed it."""
 
     def __init__(self, text: str, *, org: str, namespace: str) -> None:
         self.text = text
@@ -623,6 +626,11 @@ class _ItemVector:
             str(item.get("title") or ""), str(item.get("body") or ""), body_chars=body_chars
         )
         return cls(text, org=org, namespace=namespace) if text.strip() else None
+
+    def seed(self, vector: list[float]) -> None:
+        """The item's row as its tracker stores it, so no leg embeds the item."""
+        if self._vector is None:
+            self._vector = list(vector)
 
     async def get(self) -> list[float]:
         from server.embedding.documents import document_vector

@@ -1101,8 +1101,7 @@ the square of the input.
   `memory.instructions_plan`'s close-match check fall back at their own timeouts. A
   knowledge search with `narrow_spans` has none, so a page of hits waits that long once
   per batch of its sentence windows, and nor do `tracker.similar` given an item with no
-  stored vector or of a repository linked to more than one tracker, or
-  `namespace.register_category`, which each wait it once.
+  stored vector or `namespace.register_category`, which each wait it once.
 - **Searches beside a long text.** A long text holds `local:qwen3-0.6b`'s one inference
   for seconds (3 s for 511 tokens and 27 s for 2048 in the table above), longer than the
   2.5 s a search gives each try at its query's vector (`LOOM_MEMORY_SEARCH_EMBED_BOUND_S`).
