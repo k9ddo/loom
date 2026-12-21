@@ -12432,15 +12432,34 @@ in ClickHouse as before.
      `tests/unit/test_media_lane.py` and `tests/unit/test_knowledge_transcribe_worker.py`
      check N's side; the mixed-version gate does not check this rule.
 
-579. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+579. **A person's email aliases** (`314_person_aliases.sql`, and the head's
+     `136_person_aliases.sql` under the Postgres authority; `alias_rows.ALIASES_MIGRATION`):
+     N reads a person's verified aliases as spellings of the person, from the store whose
+     accounts it reads. N-1 reads no alias row in either store, so an N-1 replica admits
+     by no alias, which is narrower. `person.alias_add`, `person.alias_remove` and
+     `person.alias_confirm`, whose ticket alone starts a proof, answer 503 `OVERLOADED`
+     (`reason: "rollout_incomplete"`, `retry_after_s` 30) and write nothing until
+     `machines.fleet_at` says every live process runs migration 314, under either
+     authority, so no alias row exists while N-1 serves. N-1 finishes an identity provider
+     round trip of an unknown kind as a sign-in, so the gate also keeps every
+     `alias_confirm` round trip, and the hand-off's `p=login`, which N-1's
+     `platform_sign_in` drops, away from N-1. Under the Postgres authority the head comes
+     with N's Postgres migration, which runs before N serves, and the first boot copies
+     the ClickHouse rows into it (`table_copied:person_aliases`). A rollback leaves both
+     tables: N-1 admits by none of the aliases, and a proof N started within its sign-in
+     record's 600 s (`PENDING_TTL`) whose callback N-1 receives is finished as a sign-in
+     with the alias's address. `tests/unit/test_person_aliases_ops.py` checks the gate;
+     the mixed-version gate does not check this rule.
+
+580. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
-     `314_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `136_absorb_copies.sql`; the transfer kind `absorb`; the op
+     `315_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
+     Postgres migration `137_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
      `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
-     replica, in every deployment sharing the database, has a schema version below 314, or
+     replica, in every deployment sharing the database, has a schema version below 315, or
      no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
      absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
      not serve. `loom deployment move` and `loom instance absorb` are N's commands: each
