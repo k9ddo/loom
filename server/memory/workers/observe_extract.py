@@ -341,9 +341,10 @@ async def _distill_session(
     # asks no model and `_extract_replay` raises LLMDisabledError, or the client factory
     # raises it. No source is marked DONE, and the session is taken again once an LLM is
     # in force; a replay that wrote no fact adds none when it runs again, though it writes
-    # its turns' evidence rows again. One whose extract step asked the model, or that the
-    # defer list queued, is marked DONE below whenever none takes effect: an extraction
-    # run again is worded anew, and a fact's hash check drops only the same text.
+    # its turns' evidence rows again. One whose replay returns after its extract step
+    # asked the model, or that the defer list queued, is marked DONE below whatever is
+    # then in force: an extraction run again is worded anew, and a fact's hash check drops
+    # only the same text.
     if settings.llm_disabled():
         raise LLMDisabledError("LOOM_LLM_PROVIDER=none: the session waits for an LLM")
     written = await _extract_replay(session, msgs, observation_date)

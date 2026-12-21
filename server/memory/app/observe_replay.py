@@ -169,7 +169,8 @@ async def _extract_replay(session: dict[str, Any], msgs: list[Any], observation_
     with suppress_chunk_layer():
         out = await handle_memory_set_from_messages(extract_in)
     # The extract step names the provider that answered, a cached answer's too, and names
-    # none only when it asked no model. A queued replay's job extracts the turns.
+    # none only when it asked no model. A queued replay is the extraction queue's, as any
+    # queued window is.
     if not out.deferred and not out.llm_provider:
         raise LLMDisabledError("LOOM_LLM_PROVIDER=none: the replay's turns were not extracted")
     return len(out.written)

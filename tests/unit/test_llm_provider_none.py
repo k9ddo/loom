@@ -623,6 +623,24 @@ async def test_a_capture_writes_its_turns_as_evidence_and_extracts_nothing(
     assert capture_env.calls == []
 
 
+async def test_a_replay_whose_extract_step_asked_no_model_refuses(
+    no_llm: Any, capture_env: Any
+) -> None:
+    """The real handler names no provider, and defers nothing, when its extract step
+    asked no model; `_extract_replay` reads that answer and raises, so `observe_extract`
+    marks none of the session's observations done."""
+    from server.memory.api.models_bulk import _Message
+    from server.memory.app.observe_replay import _extract_replay
+
+    session = {"org": "o", "namespace": "n", "agent": "a", "user_id": "u1", "session_id": "s1"}
+    turn = _Message(
+        role="user", content="[command_run] tool=Bash\ninput: pytest -q\noutput: 1 failed"
+    )
+    with pytest.raises(LLMDisabledError):
+        await _extract_replay(session, [turn], "2026-09-12")
+    assert capture_env.calls == []
+
+
 async def test_a_record_request_never_runs_the_pipeline_whose_forget_step_would_retire_rows(
     no_llm: Any, capture_env: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
