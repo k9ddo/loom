@@ -12935,10 +12935,27 @@ in ClickHouse as before.
      that a version 2 reader answers a version 3 list as missing, and the mixed-version
      gate checks both directions on both ops.
 
-593. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+593. **Shipped indexes are jobs under the Postgres authority** (Postgres migration
+     `140_job_headers.sql`, `loom.job_headers`). Under the Postgres authority N keeps a
+     `code.paths_ingest` batch as a `loom.jobs` row of kind `code_paths`, with a hash row
+     per part (rule 408) and its header in `loom.job_headers`; it writes no
+     `code_paths_batches` row and takes no start or part lease for a batch. No build before
+     N has the op, so no batch is staged before N boots and none is carried, and the full
+     stop the first release after 1.4 needs covers the new table: no N-1 process serves
+     beside N. With `document_object_store=s3` N keeps a job's parts in the document bucket
+     under the job's own prefix, else in `code_paths_parts`, as for a compiler-tier job
+     (rule 408). Under the ClickHouse authority the tables and leases are those of a build
+     without this rule. A batch staged in `code_paths_batches` is not carried when a
+     deployment moves to the Postgres authority later: it expires there, and its indexer
+     ships the entry again. A rollback is the full stop's restore; N-1 reads neither the
+     jobs nor `job_headers`, and the bucket's lifecycle rule expires their objects.
+     `tests/integration/test_code_paths_jobs_pg.py` checks the jobs; the mixed-version gate
+     does not check this rule.
+
+594. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `320_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `140_absorb_copies.sql`; the transfer kind `absorb`; the op
+     Postgres migration `141_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a

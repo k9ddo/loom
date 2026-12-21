@@ -15,7 +15,7 @@ from server.cli import absorb_objects, instance_absorb, move_ch
 from server.cli import consolidate_ch as cc
 from server.cli import consolidate_pg as cp
 from server.cli.secrets import PG_SEALED, SEALED
-from server.code.domain.index import scip_jobs
+from server.code.domain.index import paths_jobs, scip_jobs
 from server.erasure.store import org_scope
 from server.identity.domain import transfer_jobs
 from tests.unit._pg_tables import migrated_sql
@@ -64,11 +64,13 @@ def test_every_trigger_on_a_carried_table_is_known() -> None:
 
 
 def test_the_job_kinds_left_behind_are_the_ones_whose_bytes_stay_at_the_source() -> None:
-    assert set(cp.LEFT_JOB_KINDS) == {transfer_jobs.KIND, scip_jobs.KIND}
+    assert set(cp.LEFT_JOB_KINDS) == {transfer_jobs.KIND, scip_jobs.KIND, paths_jobs.KIND}
     assert "kind <> ALL($2)" in cp.where("jobs")
-    for child in ("job_users", "job_memories", "job_part_hashes"):
+    # Every table whose rows hang off a job stays or goes with it.
+    children = {t for t, body in _pg_org_tables().items() if "REFERENCES loom.jobs" in body}
+    assert children == set(cp._JOB_CHILDREN)
+    for child in children:
         assert cp.where(child).startswith("org = ANY($1) AND (org, job_id) IN")
-        assert re.search(r"FOREIGN KEY \(org, job_id\) REFERENCES loom\.jobs", migrated_sql())
     assert cp.where("tasks") == "org = ANY($1)"
 
 

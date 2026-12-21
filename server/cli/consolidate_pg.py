@@ -65,6 +65,7 @@ CARRIED: frozenset[str] = frozenset(
         "erased_messages",
         "erasure_ledger",
         "graph_writes",
+        "job_headers",
         "job_memories",
         "job_part_hashes",
         "job_users",
@@ -188,10 +189,10 @@ WHOLE_SOURCE_OWED = frozenset({"mirror_deliveries"})
 WORKER_STATE: Mapping[str, tuple[str, ...]] = {
     "chunk_vector_state": ("org", "namespace", "slot"),
 }
-# Jobs of these kinds stay behind with their rows: a transfer's bytes and a compiler-tier
-# upload's parts sit in the source's stores.
-LEFT_JOB_KINDS = ("instance_transfer", "code_scip")
-_JOB_CHILDREN = ("job_memories", "job_part_hashes", "job_users")
+# Jobs of these kinds stay behind with their rows: a transfer's bytes and the parts of a
+# compiler-tier upload or a shipped index sit in the source's stores.
+LEFT_JOB_KINDS = ("instance_transfer", "code_scip", "code_paths")
+_JOB_CHILDREN = ("job_headers", "job_memories", "job_part_hashes", "job_users")
 # The user triggers on carried tables, each with why it stays on during the copy.
 KNOWN_TRIGGERS: Mapping[str, str] = {
     "task_counts_insert": "counts the copied tasks into loom.task_counts",
