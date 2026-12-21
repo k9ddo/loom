@@ -201,13 +201,13 @@ async def find_embedding_stubs(
     #   queues thousands (an import, a restore), and the versions the worker filled are
     #   newer than those it has not.
     # - A held row is no holder, so held stubs neither fill the key set nor lower the
-    #   floor. A hold rewrites the stub at version + 1 (_carry_signals in the embedding
+    #   floor (below). A hold rewrites the stub at version + 1 (_carry_signals in the embedding
     #   worker); the earlier due row stays a holder until a merge drops it, and the
     #   newest-row check drops its key.
-    # - The `version` minmax index skips the rows older than the oldest holder row: such
-    #   a row is never a holder's newest, so no verdict changes. Past
+    # - The floor: the `version` minmax index skips the rows older than the oldest holder
+    #   row, which are never a holder's newest, so no verdict changes. Past
     #   _INDEX_SET_MAX_KEYS holder keys the primary index prunes by the holders'
-    #   namespaces alone. One floor serves every holder namespace, so a due stub as old
+    #   namespaces alone, and one floor serves them all: past the cap, a due stub as old
     #   as their rows makes the read take them whole, never the vectors.
     # The second is the FINAL read of those keys, pruned by the primary index.
     holding = f"""
