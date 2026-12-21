@@ -309,8 +309,9 @@ using it, and examples are not deployment facts.
 `insights.query` runs one read-only SQL statement over an allowlisted set of Loom
 tables and returns its rows, capped. The agent uses it for questions no other read
 answers, such as which agents wrote the most contradicted facts last week or what a
-namespace holds by kind and age. Any token with `viewer` on the namespaces it names can
-call it directly, on any transport, and it joins the
+namespace holds by kind and age. A statement can also read named document sets, which
+Loom resolves as the caller before it runs ([what it can read](#what-it-can-read)). Any
+token with `viewer` on the namespaces it names can call it directly, on any transport, and it joins the
 [assistant toolset](../reference/mcp.md#the-assistant-toolset). A token whose
 `read_scope` is narrower than its namespaces is refused it, as every op outside
 `SCOPED_OPS` and `NARROW_SAFE_OPS` is.
@@ -711,6 +712,15 @@ analyst too: its policy filters out the rows the saga tombstones (the table's `l
 filter in `server/insights/domain/analysis.py`), the saga deletes or scrubs its rows in
 place (as `agent_events.scrub` does), or the census lists it as holding no memory content. So a
 statement after an erasure cannot read what it removed.
+
+A statement can read named document sets as tables `docs_<name>`
+([document sets](../reference/sql-surface.md#document-sets)), which leave this boundary as
+it is. A set holds no text: each member is a document's address, title, tags, link and
+dates. Loom resolves a set before the statement runs, as the service user on behalf of
+the caller, through the reads and checks of a `knowledge.search` ordered by date, so it
+holds only the namespace's documents and the mirrored copies the caller may read. The
+analyst user then reads the set as a table sent with the statement or as a query
+parameter, under the same profile and row policies, and holds no grant for it.
 
 ### The catalog
 

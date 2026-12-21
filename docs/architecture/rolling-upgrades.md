@@ -354,6 +354,12 @@ in ClickHouse as before.
     `APPLIED_FIELDS` names it, so the SDKs raise `NotAppliedError` rather than read the
     first ops again. N-1 cuts the catalogue over MCP with no `cut.next`. Nothing is
     stored.
+    `insights.query`'s `doc_sets` does not hold on an N-1 replica, which runs the
+    statement without the sets and names the field in `ignored_args`: a statement that
+    reads a set's `docs_<name>` table fails there as a read of an unknown table (422),
+    and an answer without `doc_sets` raises `NotAppliedError` in the SDKs. An N replica
+    whose probe has not yet found the form a set takes answers a call with `doc_sets`
+    `OVERLOADED` with a retry. A set lives for its one statement, so nothing is stored.
     The Python, TypeScript, Ruby, Rust and Go SDKs check every 2xx answer against the
     fields `server/operations/applied_fields.py` names for the op: a field the request
     sent that the answer names in `ignored_args`, or answers without its proof field,

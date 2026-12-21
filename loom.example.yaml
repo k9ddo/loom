@@ -251,6 +251,21 @@ settings:
   # either compute's number of replicas. [restart]
   # ch_analyst_host: ""
 
+  # --- document sets of insights.query (`doc_sets`) ---
+
+  # Most named document sets one insights.query statement reads; a request with more is
+  # refused (422 limit_exceeded naming this setting). [live]
+  # insights_doc_sets_max: 8
+
+  # Most documents one set holds; a set with more is cut here and flagged (`truncated`,
+  # `cut.reason: "cap"`), and the statement still runs. [live]
+  # insights_doc_set_max_documents: 10000
+
+  # Seconds the sets of one statement take to resolve; a set still resolving then joins
+  # the statement with what it holds, flagged (`truncated`, `cut.reason: "deadline"`).
+  # [live]
+  # insights_doc_set_resolve_timeout_s: 5.0
+
   # --- traffic classes ---
 
   # JSON map {traffic class: ClickHouse settings} applied by

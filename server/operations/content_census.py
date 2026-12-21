@@ -566,6 +566,7 @@ NOT_CONTENT: dict[str, str] = {
     "server.insights.api.models_analysis:CatalogColumn.comment": "server_text",
     "server.insights.api.models_analysis:CatalogTable.comment": "server_text",
     "server.insights.api.models_analysis:CatalogTable.notes": "server_text",
+    "server.insights.api.models_analysis:InsightsQueryOutput.statement": "not_content:the request's statement and document sets, echoed",
     "server.insights.api.models_audit:AuditListOutput.document_sha256s": "hash",
     "server.insights.api.models_cost:CostAgentSummaryRow.consumer": "id",
     "server.insights.api.models_cost:CostRecordTurnsOutput.unpriced_models": "config",

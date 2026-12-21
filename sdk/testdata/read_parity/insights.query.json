@@ -3,24 +3,61 @@
   "request": {
     "org": "acme",
     "namespace": "team",
-    "sql": "SELECT memory_key, memory_type FROM memory WHERE status = 'active' ORDER BY memory_key",
+    "sql": "SELECT count() AS documents FROM docs_runbook WHERE source_uri IN (SELECT source_uri FROM docs_parity)",
+    "doc_sets": {
+      "parity": {
+        "tags": ["parity"]
+      },
+      "runbook": {
+        "contains": "staging cluster"
+      }
+    },
     "limit": 5
   },
   "answer": {
     "columns": [
       {
-        "name": "memory_key",
-        "type": "String"
-      },
-      {
-        "name": "memory_type",
-        "type": "LowCardinality(String)"
+        "name": "documents",
+        "type": "UInt64"
       }
     ],
-    "rows": [["parity-note", "semantic"]],
+    "rows": [[1]],
     "row_count": 1,
     "truncated": false,
-    "sql_digest": "sha256:dee79ce382502382/86"
+    "sql_digest": "sha256:f275e20c9d7fbf82/192",
+    "doc_sets": [
+      {
+        "name": "parity",
+        "documents": 1,
+        "from_mirrors": 0,
+        "form": "external",
+        "truncated": false,
+        "resolve_ms": 3
+      },
+      {
+        "name": "runbook",
+        "documents": 1,
+        "from_mirrors": 0,
+        "form": "external",
+        "truncated": false,
+        "resolve_ms": 3
+      }
+    ],
+    "statement": "-- doc_set parity: {\"tags\":[\"parity\"]}\n-- doc_set runbook: {\"contains\":\"staging cluster\"}\nSELECT count() AS documents FROM docs_runbook WHERE source_uri IN (SELECT source_uri FROM docs_parity)",
+    "coverage": {
+      "complete": true,
+      "legs": [
+        {
+          "leg": "knowledge",
+          "state": "searched",
+          "hits": 1
+        }
+      ],
+      "sources": [],
+      "withheld": {},
+      "trimmed": {},
+      "summary": "Searched documents."
+    }
   },
-  "volatile": []
+  "volatile": ["/doc_sets/0/resolve_ms", "/doc_sets/1/resolve_ms"]
 }

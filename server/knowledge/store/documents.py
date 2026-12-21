@@ -46,6 +46,7 @@ from server.knowledge.domain.legal_holds import (
 )
 from server.knowledge.domain.list_order import PathBound, Position
 from server.knowledge.domain.live_chunks import live_chunk_sql
+from server.knowledge.domain.source_fields import CREATED_KEY
 from server.knowledge.store import document_parses
 from server.knowledge.store import legal_holds as holds_store
 from server.observability.store.event_reads import MASKED_EVENTS
@@ -665,6 +666,30 @@ async def page_documents(
         )
         for r in rows
     ]
+
+
+async def set_members(
+    org: str, addresses: Sequence[tuple[str, str]], *, ch: _CHClient | None = None
+) -> list[dict[str, Any]]:
+    """What a document set holds of the live documents at these `(namespace,
+    source_uri)` addresses: `title`, `tags`, `source_link` and the creation time its
+    metadata records (`created`, '' for none), in keyed reads as `page_documents` makes
+    them. No text and no other metadata is read."""
+    wanted = sorted(set(addresses))
+    if not wanted:
+        return []
+    # No LIMIT: the addresses bound the answer at one live row each.
+    return await query_all_sliced(
+        ch or _default_client(),
+        "SELECT namespace, source_uri, title, tags, source_link, "
+        f"JSONExtractString(metadata, '{CREATED_KEY}') AS created "
+        "FROM loom.documents FINAL "
+        "WHERE org = {org:String} "
+        "AND (namespace, source_uri) IN {addresses:Array(Tuple(String, String))} "
+        "AND superseded_at IS NULL",
+        {"org": org, "addresses": wanted},
+        "addresses",
+    )
 
 
 class SectionSlice(NamedTuple):

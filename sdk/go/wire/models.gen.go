@@ -7097,6 +7097,33 @@ type DiscussionParticipant struct {
 	Email Optional[string] `json:"email,omitempty"`
 }
 
+// DocSetReport is a model used by Loom operations.
+type DocSetReport struct {
+	Name        string        `json:"name"`
+	Documents   *int64        `json:"documents,omitempty"`
+	FromMirrors *int64        `json:"from_mirrors,omitempty"`
+	Form        *string       `json:"form,omitempty"`
+	Truncated   *bool         `json:"truncated,omitempty"`
+	Cut         Optional[Cut] `json:"cut,omitempty"`
+	ResolveMs   *int64        `json:"resolve_ms,omitempty"`
+}
+
+// DocSetSpec is a model used by Loom operations.
+type DocSetSpec struct {
+	Query         Optional[string] `json:"query,omitempty"`
+	Match         *string          `json:"match,omitempty"`
+	Contains      Optional[string] `json:"contains,omitempty"`
+	ContainsWhole *bool            `json:"contains_whole,omitempty"`
+	Tags          *[]string        `json:"tags,omitempty"`
+	TagsEvery     *bool            `json:"tags_every,omitempty"`
+	URIPrefix     *[]string        `json:"uri_prefix,omitempty"`
+	Sources       *[]string        `json:"sources,omitempty"`
+	Kinds         *[]string        `json:"kinds,omitempty"`
+	Since         Optional[string] `json:"since,omitempty"`
+	Until         Optional[string] `json:"until,omitempty"`
+	Date          *string          `json:"date,omitempty"`
+}
+
 // DocumentChecksHeld is a model used by Loom operations.
 type DocumentChecksHeld struct {
 	SourceURI     string          `json:"source_uri"`
@@ -8868,11 +8895,12 @@ type InsightsCatalogOutput struct {
 
 // InsightsQueryInput is the request to insights.query.
 type InsightsQueryInput struct {
-	ReplyChars Optional[int64] `json:"reply_chars,omitempty"`
-	Org        string          `json:"org"`
-	Namespace  string          `json:"namespace"`
-	SQL        string          `json:"sql"`
-	Limit      *int64          `json:"limit,omitempty"`
+	ReplyChars Optional[int64]                 `json:"reply_chars,omitempty"`
+	Org        string                          `json:"org"`
+	Namespace  string                          `json:"namespace"`
+	SQL        string                          `json:"sql"`
+	Limit      *int64                          `json:"limit,omitempty"`
+	DocSets    Optional[map[string]DocSetSpec] `json:"doc_sets,omitempty"`
 }
 
 // InsightsQueryOutput is the response from insights.query.
@@ -8886,6 +8914,9 @@ type InsightsQueryOutput struct {
 	RowCount    *int64               `json:"row_count,omitempty"`
 	Truncated   *bool                `json:"truncated,omitempty"`
 	SQLDigest   *string              `json:"sql_digest,omitempty"`
+	DocSets     *[]DocSetReport      `json:"doc_sets,omitempty"`
+	Statement   *string              `json:"statement,omitempty"`
+	Coverage    Optional[Coverage]   `json:"coverage,omitempty"`
 }
 
 // InsightsSQLAccessInput is the request to insights.sql_access.

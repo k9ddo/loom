@@ -9806,6 +9806,21 @@ fn insights_query() {
         serde_json::from_str::<serde_json::Value>("\"\"").unwrap(),
         "insights.query:sql_digest"
     );
+    assert_eq!(
+        encoded["doc_sets"],
+        serde_json::from_str::<serde_json::Value>("[]").unwrap(),
+        "insights.query:doc_sets"
+    );
+    assert_eq!(
+        encoded["statement"],
+        serde_json::from_str::<serde_json::Value>("\"\"").unwrap(),
+        "insights.query:statement"
+    );
+    assert_eq!(
+        encoded["coverage"],
+        serde_json::from_str::<serde_json::Value>("null").unwrap(),
+        "insights.query:coverage"
+    );
 }
 #[test]
 fn insights_catalog() {

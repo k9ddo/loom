@@ -56,6 +56,10 @@ APPLIED_FIELDS: dict[str, dict[str, str]] = {
     # directions, trimmed per parent, with no chains, and names `closure` in
     # `ignored_args`.
     "facts.traverse": {"closure": ""},
+    # A server a release behind runs the statement without the document sets, so a
+    # statement that reads one fails, and names `doc_sets` in `ignored_args`; a current
+    # one answers `doc_sets`.
+    "insights.query": {"doc_sets": "doc_sets"},
     # A namespace's rules, the protected prefixes among them; a server that stores them
     # answers them in `document_rules`. A server that does not keep the `link_suggestions`
     # switch names it in `ignored_args`; nothing else in the answer tells. A server a

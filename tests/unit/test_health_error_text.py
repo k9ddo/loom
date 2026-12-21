@@ -159,6 +159,31 @@ def test_an_unreached_analysis_probe_shows_no_driver_text(monkeypatch: pytest.Mo
     assert shown == [] and "ch-internal-7" not in error
 
 
+def test_a_replica_that_reads_no_document_set_shows_no_driver_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # ClickHouse refuses both forms: health shows the finding's own words, and the
+    # driver's text goes to the log only.
+    from server.insights.app import analysis
+    from server.insights.domain import analysis as boundary
+    from server.observability import problems
+
+    async def refused(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("Code: 164. DB::Exception: (ch-internal-7:9440) READONLY")
+
+    monkeypatch.setattr(analysis, "_loaded", (bytes(range(32)), "pw"))
+    monkeypatch.setattr(analysis, "_setting_names", boundary.SettingNames("SQL_"))
+    monkeypatch.setattr(analysis, "_doc_set_form", None)
+    monkeypatch.setattr(analysis.store, "count_doc_set_probe", refused)
+    asyncio.run(analysis._probe_doc_set_form())
+    assert analysis.doc_set_form() == "none"
+    (shown,) = problems._analysis_problems(
+        settings, problems.HealthState(analysis_ok=True, analysis_doc_set_form="none")
+    )
+    assert shown.code == "analysis_doc_sets_unavailable"
+    assert "ch-internal-7" not in f"{shown.message} {shown.fix}"
+
+
 @pytest.mark.parametrize("manages", [False, True])
 def test_an_extra_analyst_grant_names_no_database(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, manages: bool

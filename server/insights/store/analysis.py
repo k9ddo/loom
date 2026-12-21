@@ -11,12 +11,16 @@ import logging
 import re
 from typing import Any, Protocol
 
+from clickhouse_connect.driver.external import ExternalData
+
 from server.core.ch import as_analyst, own_write_reads, uncaptured
 from server.core.ch_errors import error_code
 from server.core.ch_names import database, quote
 from server.core.repo_base import _CHClient, _default_client
 from server.core.sql_literal import sql_string
 from server.insights.domain import analysis as boundary
+from server.insights.domain import doc_sets
+from server.insights.domain.doc_sets import DocSetForm
 from server.insights.domain.observation_policy import analyst_policy_catalog_allows_writes
 
 log = logging.getLogger(__name__)
@@ -31,7 +35,11 @@ class _AnalystClient(_CHClient, Protocol):
     and types, which only these reads ask for."""
 
     async def query_columns(
-        self, sql: str, params: dict[str, Any] | None = None
+        self,
+        sql: str,
+        params: dict[str, Any] | None = None,
+        *,
+        external_data: ExternalData | None = None,
     ) -> tuple[list[str], list[str], list[tuple[Any, ...]]]: ...
 
 
@@ -368,10 +376,43 @@ async def read_unsigned(table: str, *, password: str) -> None:
 
 
 async def run_statement(
-    sql: str, *, password: str, extra: dict[str, Any], ch: _AnalystClient | None = None
+    sql: str,
+    *,
+    password: str,
+    extra: dict[str, Any],
+    ch: _AnalystClient | None = None,
+    params: dict[str, Any] | None = None,
+    external_data: ExternalData | None = None,
 ) -> tuple[list[str], list[str], list[tuple[Any, ...]]]:
     """Column names, column types and rows of one statement run as the analyst
-    user with `extra` (the signed scope and the caps) as its settings."""
+    user with `extra` (the signed scope and the caps) as its settings, with the
+    document sets it reads as `params` or as `external_data`."""
     ch = ch or await _analyst_client()
     with as_analyst(boundary.ANALYST_USER, password, extra):
-        return await ch.query_columns(sql)
+        return await ch.query_columns(sql, params, external_data=external_data)
+
+
+async def count_doc_set_probe(form: DocSetForm, *, password: str, extra: dict[str, Any]) -> int:
+    """The rows the analyst counts in the probe set sent in `form`: 1 when the form
+    works. ClickHouse's refusal is raised."""
+    row = doc_sets.PROBE_ROW
+    if form == "external":
+        params, tables = (
+            None,
+            ExternalData(
+                file_name=doc_sets.table(doc_sets.PROBE_SET),
+                data=doc_sets.external_data([row]),
+                fmt="JSONEachRow",
+                structure=doc_sets.DOC_SET_STRUCTURE,
+            ),
+        )
+    else:
+        params, tables = {doc_sets.table(doc_sets.PROBE_SET): [doc_sets.param_value(row)]}, None
+    _, _, rows = await run_statement(
+        doc_sets.probe_statement(form),
+        password=password,
+        extra=extra,
+        params=params,
+        external_data=tables,
+    )
+    return int(rows[0][0])

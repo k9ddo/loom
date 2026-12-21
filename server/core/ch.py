@@ -2009,11 +2009,16 @@ class CHClient:
         return [dict(zip(result.column_names, row, strict=False)) for row in result.result_rows]
 
     async def query_columns(
-        self, sql: str, params: dict[str, Any] | None = None
+        self,
+        sql: str,
+        params: dict[str, Any] | None = None,
+        *,
+        external_data: ExternalData | None = None,
     ) -> tuple[list[str], list[str], list[tuple[Any, ...]]]:
         """A SELECT's column names, column type names and rows, for a statement
-        whose columns the caller does not know (two columns may share a name)."""
-        result = await self._select("query_columns", sql, params)
+        whose columns the caller does not know (two columns may share a name).
+        `external_data` sends tables in the request's body (`query_all`)."""
+        result = await self._select("query_columns", sql, params, external_data=external_data)
         types = [t.name for t in result.column_types]
         return list(result.column_names), types, [tuple(r) for r in result.result_rows]
 

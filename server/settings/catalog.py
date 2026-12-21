@@ -1131,6 +1131,16 @@ class ClickHouseSettings(BaseModel):
     # computes' replicas: run it after setting this or changing either compute's number of
     # replicas.
     ch_analyst_host: str = ""
+    # --- document sets of insights.query (`doc_sets`) ---
+    # Most named document sets one insights.query statement reads; a request with more is
+    # refused (422 limit_exceeded naming this setting).
+    insights_doc_sets_max: Annotated[int, LIVE] = Field(default=8, ge=1, le=32)
+    # Most documents one set holds; a set with more is cut here and flagged (`truncated`,
+    # `cut.reason: "cap"`), and the statement still runs.
+    insights_doc_set_max_documents: Annotated[int, LIVE] = Field(default=10_000, ge=100, le=50_000)
+    # Seconds the sets of one statement take to resolve; a set still resolving then joins
+    # the statement with what it holds, flagged (`truncated`, `cut.reason: "deadline"`).
+    insights_doc_set_resolve_timeout_s: Annotated[float, LIVE] = Field(default=5.0, ge=0.5, le=30.0)
 
     # --- traffic classes ---
     # JSON map {traffic class: ClickHouse settings} applied by

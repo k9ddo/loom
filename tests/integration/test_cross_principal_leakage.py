@@ -1751,6 +1751,37 @@ def test_search_from_own_namespace_with_the_canary_text_finds_nothing(
             assert not seed.leaked(r.text), f"{who}/{scope}/{op}: {seed.leaked(r.text)}"
 
 
+@pytest.mark.lite_differs(
+    "insights.query answers 503 ANALYSIS_UNAVAILABLE: SQL access runs as the analyst user, "
+    "which chDB does not have"
+)
+@pytest.mark.parametrize("who", ["b_writer", "b_viewer"])
+def test_a_document_set_by_the_canary_text_holds_no_document_of_namespace_a(
+    control_plane_url, seed, tokens, who
+) -> None:
+    """B names a document set of its own namespace by A's verbatim text: the set is
+    resolved under B's reach, so it holds, counts and reports none of A's documents."""
+    sql = "SELECT count() FROM docs_canary"
+    for q in (seed.value_text, seed.nonces[0], seed.nonces[2]):
+        body = {
+            "org": seed.org,
+            "namespace": seed.ns_b,
+            "sql": sql,
+            "doc_sets": {"canary": {"contains": q}},
+        }
+        for _ in range(30):  # the replica's first probe of the form a set takes
+            r = _past_own_pace(control_plane_url, tokens[who], "insights.query", body)
+            if r.status_code != 503 or r.json()["detail"]["code"] != "OVERLOADED":
+                break
+            time.sleep(float(r.json()["detail"].get("retry_after_s") or 1))
+        assert r.status_code == 200, r.text[:300]
+        out = r.json()
+        assert out["rows"] == [[0]] and out["doc_sets"][0]["documents"] == 0, out
+        # The statement echoes the set's own text, which the caller sent.
+        shown = json.dumps({k: v for k, v in out.items() if k != "statement"})
+        assert not seed.leaked(shown), f"{who}: {seed.leaked(shown)}"
+
+
 @pytest.mark.parametrize("mode", ["lexical", "hybrid"])
 def test_a_lexical_search_pinned_to_one_user_finds_no_other_users_row(
     control_plane_url, mint_test_token, mode: str

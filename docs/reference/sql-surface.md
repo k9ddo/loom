@@ -186,6 +186,8 @@ experimental, and its rows
 are ClickHouse's copy, as the views' are: under the Postgres memory authority a
 document's commit is in Postgres first, and a count can miss a commit ClickHouse does
 not hold yet ([knowledge documents](../architecture/storage-authority.md#knowledge-documents)).
+To count the documents a search would find, mirrored ones included, the statement reads
+a [document set](#document-sets).
 
 The memory and conversation views read the tables the
 [erasure saga](../features/memory/retention-and-erasure.md) deletes from and its residue
@@ -193,6 +195,75 @@ census counts, so an erased user's or namespace's rows leave them with the table
 the runs view: a deleted run row stops showing, and an erased user's runs leave it with
 their rows. The ledger views keep their rows, which hold no content: a user erasure rewrites
 the user's `user_id` to `<erased>`, as it does in `loom.agent_events`.
+
+## Document sets
+
+An `insights.query` statement can read named document sets. `doc_sets` names each set
+with the filters of a `knowledge.search` ordered by date (`query`, `match`, `contains`,
+`contains_whole`, `tags`, `tags_every`, `uri_prefix`, `sources`, `kinds`, `since`,
+`until` and `date`), and the statement reads the set as the table `docs_<name>`:
+
+```json
+{
+  "sql": "SELECT count() FROM docs_oom",
+  "doc_sets": { "oom": { "contains": "out of memory", "tags": ["incident"] } }
+}
+```
+
+Loom resolves each set as the caller before the statement runs. A set holds the
+documents of the namespace, and the mirrored copies the caller may read, that a
+`knowledge.search` with the same filters and `order: "recent"` would list, newest first,
+each document once. It holds no text, only what names each document:
+
+| Column        | Type                 | Holds                                                      |
+| ------------- | -------------------- | ---------------------------------------------------------- |
+| `source_uri`  | `String`             | the document's address                                     |
+| `title`       | `String`             | its title, up to 512 characters                            |
+| `tags`        | `Array(String)`      | its tags                                                   |
+| `source_link` | `String`             | its link at the source, empty when it has none             |
+| `dated_at`    | `Nullable(DateTime)` | its source date                                            |
+| `created_at`  | `Nullable(DateTime)` | when its source says it was created; null when it does not |
+
+A set has six columns, so `source_uri IN docs_oom` fails: join on
+`source_uri IN (SELECT source_uri FROM docs_oom)`. The `loom.documents` table holds only
+the namespace's own documents, so count a set's mirrored members from the set's own
+columns.
+
+A name is a lower-case letter followed by up to 30 lower-case letters, digits or
+underscores. The statement must read every set it names after `FROM` or `JOIN`, and name
+every `docs_<name>` it reads that way; otherwise the call answers `VALIDATION_FAILED` with
+`reason` `doc_set_unreferenced` or `doc_set_unsupplied` and the set's `name`. A call names
+at most `insights_doc_sets_max` sets (8 by default, up to 32), and past it answers
+`limit_exceeded` naming the setting. A set's filters are refused as the search refuses
+them, and a `query` with no word to match (a run of three or more letters or digits)
+answers `reason` `doc_set_no_word`: a search ordered by date reads it as no query and
+would list every document.
+
+The answer's `doc_sets` reports each set: `documents`, its rows; `from_mirrors`, the
+members only a mirror holds; `form` (below); and `resolve_ms`. A set holds at most
+`insights_doc_set_max_documents` documents (10,000 by default) and an equal share of
+64 MiB across the call's sets; a set cut there answers `truncated: true` and
+`cut.reason: "cap"`. The sets resolve within `insights_doc_set_resolve_timeout_s`
+(5 seconds by default), and a set still resolving then is read with what it holds, with
+`cut.reason: "deadline"`. The statement runs in both cases, and `coverage` says what the
+reads left out. The answer's `statement` is the SQL headed by one comment line per set,
+`-- doc_set <name>: <filters as JSON>`, and `sql_digest` is that statement's digest, so a
+citation names the sets as well as the SQL. Without `doc_sets`, the answer has no
+`statement`, and `sql_digest` is the digest of the SQL alone.
+
+A set reaches the statement in one of two forms. Neither needs a grant:
+
+- `external`: a table sent with the statement, which needs the ClickHouse the analyst
+  user's statements run on (`LOOM_CH_ANALYST_HOST`, else the serving one) to accept
+  external data, as its HTTP interface does.
+- `parameter`: a query parameter the statement unrolls into the table, which needs that
+  ClickHouse to accept query parameters. A set in this form holds at most 1,500 documents
+  and 100,000 bytes.
+
+Each replica tries the external form first, then the parameter form, whenever its probe
+of the analyst user passes. Until the first try answers, a call with `doc_sets` answers
+`OVERLOADED`. Where neither form works, it answers `ANALYSIS_UNAVAILABLE`, statements
+without sets keep serving, and `/v1/health` reports `analysis_doc_sets_unavailable`.
 
 ## Freshness
 

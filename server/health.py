@@ -113,7 +113,7 @@ def _health_provider_fields(
     from server.core.vectors import codes_state
     from server.embedding.embedder import effective_embedding_dim, embedder_is_fake
     from server.insights.app import provider_runtime, sql_surface_pg
-    from server.insights.app.analysis import analysis_state
+    from server.insights.app.analysis import analysis_state, doc_set_form
     from server.knowledge.app import anchor_lag, extractors
     from server.llm import endpoint_posture
     from server.llm.client import llm_is_fake
@@ -164,6 +164,7 @@ def _health_provider_fields(
             analysis_ok=analysis_ok,
             analysis_error=analysis_error,
             analysis_fix=analysis_fix,
+            analysis_doc_set_form=doc_set_form(),
             assistant_ok=assistant_ok,
             assistant_error=assistant_error,
             sql_surface_closed=sql_surface_pg.closed(),

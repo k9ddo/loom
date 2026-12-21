@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -707,12 +708,14 @@ def _digest(db: str, profile: list[str], event_columns: str) -> str:
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32]
 
 
-def wrap_statement(sql: str, limit: int) -> str:
+def wrap_statement(sql: str, limit: int, *, ctes: Sequence[str] = ()) -> str:
     """The caller's statement, less one trailing `;`, as a subquery, so only a
     SELECT or WITH parses; the newline ends a trailing `--` comment before
-    the closing parenthesis."""
+    the closing parenthesis. `ctes` go in a `WITH` before it, which the
+    subquery reads."""
     body = sql.strip().removesuffix(";").rstrip()
-    return f"SELECT * FROM (\n{body}\n) LIMIT {int(limit) + 1}"
+    head = f"WITH {', '.join(ctes)}\n" if ctes else ""
+    return f"{head}SELECT * FROM (\n{body}\n) LIMIT {int(limit) + 1}"
 
 
 _PASSWORD_FIX = (

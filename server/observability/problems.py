@@ -107,6 +107,9 @@ class HealthState:
     analysis_error: str = ""
     # The finding's own fix, when it has one.
     analysis_fix: str = ""
+    # How insights.query's document sets reach a statement: `external`, `parameter`,
+    # `none` (the analyst user reads neither), or '' before a probe answered.
+    analysis_doc_set_form: str = ""
     # Native assistant configuration readiness; None when disabled.
     assistant_ok: bool | None = None
     assistant_error: str = ""
@@ -1141,8 +1144,23 @@ def _analysis_problems(settings: Any, state: HealthState) -> list[Problem]:
     """insights.query runs as the analyst user. A finding (the user missing or
     wider than the allowlist) answers ANALYSIS_UNAVAILABLE; a probe that has had
     no answer from ClickHouse for a while answers OVERLOADED, and its fix is
-    ClickHouse's reachability and load, not access."""
+    ClickHouse's reachability and load, not access. A user that serves statements but
+    reads no document set is a warning of its own."""
     del settings
+    if state.analysis_ok is True and state.analysis_doc_set_form == "none":
+        # Statements without sets keep serving: a warning of its own, not a failing user.
+        return [
+            Problem(
+                "analysis_doc_sets_unavailable",
+                "warn",
+                "insights.query doc_sets are unavailable: the analyst user can read neither "
+                "an external table nor a parameter list",
+                "Let the ClickHouse that runs the analyst user's statements accept external "
+                "data or query parameters (docs/reference/sql-surface.md#document-sets); the "
+                "next probe clears this.",
+                source="runtime",
+            )
+        ]
     if state.analysis_ok is True or not state.analysis_error:
         return []
     if state.analysis_ok is None:

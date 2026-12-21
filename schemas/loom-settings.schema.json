@@ -3797,6 +3797,27 @@
           "type": "number",
           "description": "Seconds one agents.connected answer per (org, namespace, window, caller) is reused: the sidebar badge asks every 30 s per tab and the answer is a 24 h scan of agent_events."
         },
+        "insights_doc_set_max_documents": {
+          "default": 10000,
+          "maximum": 50000,
+          "minimum": 100,
+          "type": "integer",
+          "description": "Most documents one set holds; a set with more is cut here and flagged (`truncated`, `cut.reason: \"cap\"`), and the statement still runs."
+        },
+        "insights_doc_set_resolve_timeout_s": {
+          "default": 5.0,
+          "maximum": 30.0,
+          "minimum": 0.5,
+          "type": "number",
+          "description": "Seconds the sets of one statement take to resolve; a set still resolving then joins the statement with what it holds, flagged (`truncated`, `cut.reason: \"deadline\"`)."
+        },
+        "insights_doc_sets_max": {
+          "default": 8,
+          "maximum": 32,
+          "minimum": 1,
+          "type": "integer",
+          "description": "Most named document sets one insights.query statement reads; a request with more is refused (422 limit_exceeded naming this setting)."
+        },
         "instance_bundle_retention_hours": {
           "default": 72,
           "maximum": 8760,

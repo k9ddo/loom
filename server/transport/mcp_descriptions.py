@@ -3177,5 +3177,9 @@ TOOL_DESCRIPTIONS["insights.query"] = (
     "reads only this namespace's rows, deleted and replaced versions excluded "
     "(FINAL is applied for you), and returns at most `limit` rows: aggregate "
     "rather than page. A statement over a cap fails with the cap it hit; add "
-    "a time or key filter. Cite the answer's `sql_digest` with the statement."
+    "a time or key filter. Cite the answer's `sql_digest` with the statement. "
+    "Name document sets in `doc_sets` and read each as `docs_<name>` (source_uri, "
+    "title, tags, source_link, dated_at, created_at); join with `source_uri IN "
+    "(SELECT source_uri FROM docs_<name>)`, and count mirrored documents from the "
+    "set's own columns, since `documents` holds only this namespace's."
 )

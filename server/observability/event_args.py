@@ -799,6 +799,37 @@ def _retrieval_work_columns(work: Any) -> dict[str, str]:
     return out
 
 
+# Of an `insights.query` answer's document sets, the most `out_doc_sets` holds: as many
+# as one request may name.
+_DOC_SETS_MAX = 32
+
+
+def _doc_set_columns(result: Mapping[str, Any], *, names: bool) -> dict[str, str]:
+    """`out_doc_sets` of an `insights.query` answer: its document sets, at most
+    `_DOC_SETS_MAX`, as compact JSON `[{name, documents, from_mirrors, form, truncated,
+    cut, resolve_ms}]`, `cut` the reason it was cut or null. Set names, counts and flags
+    only; `names` False leaves the names out."""
+    sets = result.get("doc_sets")
+    entries: list[dict[str, Any]] = []
+    for report in sets[:_DOC_SETS_MAX] if isinstance(sets, list) else ():
+        if not isinstance(report, Mapping):
+            continue
+        cut = report.get("cut")
+        entry = {"name": report.get("name")} if names else {}
+        entry |= {
+            "documents": report.get("documents"),
+            "from_mirrors": report.get("from_mirrors"),
+            "form": report.get("form"),
+            "truncated": report.get("truncated"),
+            "cut": cut.get("reason") if isinstance(cut, Mapping) else None,
+            "resolve_ms": report.get("resolve_ms"),
+        }
+        entries.append(entry)
+    if not entries:
+        return {}
+    return {RESULT_PREFIX + "doc_sets": json.dumps(entries, separators=(",", ":"))}
+
+
 def _json_list(entries: list[Any]) -> str:
     return json.dumps([str(e) for e in entries], ensure_ascii=False, separators=(",", ":"))
 
@@ -1095,6 +1126,8 @@ def project_result(result: Any, *, op_name: str = "", names: bool = True) -> dic
             out.update(coverage_columns(result))
         if op_name == "context.pack":
             out.update(_pack_size_columns(result))
+        if op_name == "insights.query":
+            out.update(_doc_set_columns(result, names=names))
         # A conditional poll returns the same id and version as a read of that revision.
         if op_name == "memory.get" and isinstance(unchanged := result.get("unchanged"), bool):
             out[RESULT_PREFIX + "unchanged"] = "true" if unchanged else "false"

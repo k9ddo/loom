@@ -69,6 +69,20 @@ class DocSetFilter:
     contains_whole: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class DocSetRow:
+    """One document of a named set as a statement reads it: its address and what it is
+    known by, never its text. Times are UTC epoch seconds, None when unknown."""
+
+    # The address it is served at: a mirrored copy's original address.
+    source_uri: str
+    title: str
+    tags: tuple[str, ...]
+    source_link: str
+    dated_at: int | None
+    created_at: int | None
+
+
 def _alnum(ch: str) -> bool:
     # Only ASCII: a non-ASCII letter is no identifier character.
     return ch.isascii() and ch.isalnum()
