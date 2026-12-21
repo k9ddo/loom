@@ -367,7 +367,7 @@ reads the oldest `embedding_worker_batch_size` rows of the newest
 `embedding_worker_batch_size` x 4 by version, each key judged by its newest row: a key the
 worker has filled keeps its stub version in the table until a merge, newer than the stubs
 the same write queued that wait, and takes no place among them. Past 10,000 keys with a
-due stub the key set no longer prunes that statement through the primary index: it reads
+due stub, the key set no longer prunes that statement through the primary index: it reads
 the key and flag columns, never the vectors, of the namespaces that hold a due stub, from
 the oldest due stub's version on, so a due stub as old as their rows (the orphan scan
 queues one at its memory's version) makes it read those namespaces whole. A writer held

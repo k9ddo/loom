@@ -215,8 +215,8 @@ _STUB_COLS = (
 
 class _KeyedCH(StubCH):
     """Answers each read of the stub selection from the keys it binds, ordered and
-    cut as ClickHouse would: the window's keys, then the FINAL read's rows, held
-    groups last, then the oldest first."""
+    cut as ClickHouse would: the window's keys, then the FINAL read's rows, the oldest
+    first."""
 
     def __init__(self, candidates: list[dict[str, Any]]) -> None:
         super().__init__()
@@ -228,16 +228,10 @@ class _KeyedCH(StubCH):
         if "PREWHERE embedding_dim = 0" in sql:
             return self.candidates[: params["cand_lim"]]
         rows = [dict(zip(_STUB_COLS, key, strict=True)) for key in params["keys"]]
-        held = set(params.get("held") or [])
         for r in rows:
             r["created_at"] = int(r["memory_key"].split("_")[2])  # the key's number
             r["version"] = 1
-        rows.sort(
-            key=lambda r: (
-                (r["org"], r["namespace"], r["agent"], r["user_id"]) in held,
-                r["created_at"],
-            )
-        )
+        rows.sort(key=lambda r: r["created_at"])
         return rows[: params["lim"]]
 
 

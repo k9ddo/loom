@@ -201,10 +201,11 @@ async def find_embedding_stubs(
     #   merge, so each holder is judged by its newest row before the LIMIT: one write
     #   queues thousands (an import, a restore), and the versions the worker filled are
     #   newer than those it has not.
-    # - A held row makes no key a holder, so held stubs neither fill the key set nor
-    #   lower the floor (below). A hold rewrites the stub at version + 1 (_carry_signals
-    #   in the embedding worker); the earlier due row keeps its key a holder until a
-    #   merge drops it, and the newest-row check drops the key.
+    # - A held row makes no key a holder. A hold rewrites the stub at version + 1
+    #   (_carry_signals in the embedding worker): until a merge drops the earlier due
+    #   row, that row puts its key in the key set and can set the floor, and the
+    #   newest-row check drops the key; after the merge, held stubs neither fill the key
+    #   set nor lower the floor (below).
     # - The floor: version >= the oldest due stub row's version. A row below it is never
     #   a holder's newest, so no verdict changes, and the `version` minmax index skips
     #   the granules whose rows all fall below it. Past _INDEX_SET_MAX_KEYS holder keys
