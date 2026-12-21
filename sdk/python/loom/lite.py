@@ -146,8 +146,9 @@ def start(
     model and applies the schema).
     `local_llm` sets `LOOM_LOCAL_MODELS` for a Lite this call starts (None: the application's
     own): "ollama" writes the local-LLM preset into `loom.env` only on a new directory's first
-    start with no LLM chosen, and "off" never does. `lite.log` says why when "ollama" writes
-    nothing; the models and keys guide's "On Loom Lite" section gives the rules.
+    start with no LLM chosen, and "off" never does. When "ollama" writes nothing, `lite.log`
+    says why unless Lite already runs the preset's lines; the models and keys guide's "On
+    Loom Lite" section gives the rules.
     Raises ValueError for any other `local_llm`, before anything starts; RuntimeError
     when the started Lite exits instead, with its log named; and TimeoutError past
     `timeout_s`, with the checks it still failed.
