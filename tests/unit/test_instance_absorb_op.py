@@ -79,10 +79,10 @@ def test_retention_of_their_own_is_read_from_the_source_s_authority() -> None:
     ia._refuse_custom_retention(Rows([]), "loom", ["acme"], None)
 
 
-def _checked(side: Any = None) -> Any:
+def _checked(side: Any = None, held: tuple[str, ...] = ("acme",)) -> Any:
     endpoint = move_ch.Endpoint("x", "loom", lambda: None, "server")
     return ia._Checked(
-        (object(), endpoint), (object(), endpoint), side, "d", ["acme"], ia._Telemetry("", "")
+        (object(), endpoint), (object(), endpoint), side, "d", list(held), ia._Telemetry("", "")
     )
 
 
@@ -108,6 +108,117 @@ def test_a_named_absorb_whose_source_holds_only_its_orgs_finds_its_landing(
     request = ia.Request(clickhouse="http://source:8123", orgs=["acme"], dry_run=True)
     assert ia.absorb(request, say=lines.append).orgs == ["acme"]
     assert lines[-1] == "✓ acme were absorbed here already"
+
+
+class _Planned(Exception):
+    pass
+
+
+@pytest.mark.parametrize("postgres", [False, True])
+def test_an_org_a_released_source_took_on_comes_once_it_holds_none_of_those_it_gave(
+    monkeypatch: pytest.MonkeyPatch, postgres: bool
+) -> None:
+    """An absorb of every org the source held landed acme here; the source, released, took
+    on globex and let acme go. Under the ClickHouse authority a pass of globex, which brings
+    every org the source holds, keys the record of globex and goes on to its plan, where
+    the landed record would refuse globex as taken on. Under the Postgres authority, where
+    an absorb takes the whole source once, the landed record refuses it toward a merge."""
+    whole = "absorb:d:*"
+    monkeypatch.setattr(
+        ia, "_checked", lambda request, say: _checked(postgres or None, ("globex",))
+    )
+    monkeypatch.setattr(
+        cc,
+        "recorded",
+        lambda client, db, key: (
+            {cc.ORGS_RECORD: cc.Done(json.dumps(["acme"]), 1, 0)} if key == whole else {}
+        ),
+    )
+    monkeypatch.setattr(
+        ia, "_move_row", lambda client, db, key, role: {"state": "moved"} if key == whole else None
+    )
+    monkeypatch.setattr(ia, "_preflight", lambda *args: {})
+    keys: list[str] = []
+
+    def landing(here: Any, there: Any, orgs: list[str], absorb_id: str, *args: Any) -> None:
+        keys.append(absorb_id)
+        raise _Planned
+
+    monkeypatch.setattr(ia, "_Landing", landing)
+    request = ia.Request(clickhouse="http://source:8123", orgs=["globex"], dry_run=True)
+    if postgres:
+        with pytest.raises(ia.AbsorbRefused, match="holds globex since: merge it with"):
+            ia.absorb(request, say=lambda line: None)
+        return
+    with pytest.raises(_Planned):
+        ia.absorb(request, say=lambda line: None)
+    assert keys == ["absorb:d:globex"]
+    # Without --org too: the pass names every org the source holds.
+    with pytest.raises(_Planned):
+        ia.absorb(dataclasses.replace(request, orgs=()), say=lambda line: None)
+    assert keys == ["absorb:d:globex", "absorb:d:globex"]
+
+
+@pytest.mark.parametrize(
+    ("held", "landed", "which", "then"),
+    [
+        (
+            ("acme", "globex"),
+            (),
+            "an absorb of acme from x was",
+            "run --org acme until it lands, then bring the others with --org globex",
+        ),
+        (
+            ("acme", "globex"),
+            ("absorb:d:acme",),
+            "an absorb of acme from x was",
+            "bring the others with --org globex",
+        ),
+        (
+            ("acme", "beta"),
+            ("absorb:d:acme", "absorb:d:beta"),
+            "absorbs of acme and of beta from x were",
+            "each landed here already",
+        ),
+        (
+            ("acme", "beta", "globex"),
+            ("absorb:d:beta",),
+            "absorbs of acme and of beta from x were",
+            "run --org acme until it lands, then bring the others with --org globex",
+        ),
+    ],
+)
+def test_a_pass_of_every_org_names_the_absorbs_of_some_begun_here(
+    monkeypatch: pytest.MonkeyPatch,
+    held: tuple[str, ...],
+    landed: tuple[str, ...],
+    which: str,
+    then: str,
+) -> None:
+    """A first pass of every org the source holds, once an absorb of some of them was begun
+    here, would copy them again, and its first pass would refuse their copied rows as held
+    here toward a merge: it names each such absorb, to finish with its own --org, and the
+    orgs that come by theirs."""
+    monkeypatch.setattr(ia, "_checked", lambda request, say: _checked(None, held))
+    monkeypatch.setattr(cc, "recorded", lambda client, db, key: {})
+    prefixes: list[str] = []
+
+    def begun(client: Any, db: str, prefix: str) -> dict[str, list[str]]:
+        prefixes.append(prefix)
+        return {"absorb:d:acme": ["acme"], "absorb:d:beta": ["beta"], "absorb:d:zeta": ["zeta"]}
+
+    monkeypatch.setattr(cc, "begun_absorbs", begun)
+    monkeypatch.setattr(
+        ia,
+        "_move_row",
+        lambda client, db, key, role: {"state": "moved"} if key in landed else None,
+    )
+    monkeypatch.setattr(ia, "_target_checks", lambda *args: pytest.fail("ran the first pass"))
+    request = ia.Request(clickhouse="http://source:8123", dry_run=True)
+    with pytest.raises(ia.AbsorbRefused) as refused:
+        ia.absorb(request, say=lambda line: None)
+    assert str(refused.value) == f"{which} begun here, which this pass would copy again: {then}"
+    assert prefixes == ["absorb:d:"]
 
 
 def test_an_org_the_source_does_not_hold_refuses_before_the_landed_record_is_read(
@@ -416,6 +527,43 @@ async def test_credentials_the_root_secret_no_longer_opens_fail_the_absorb(
     row = fleet.rows[t.id]
     assert row["status"] == "failed" and "do not open" in row["error"]
     assert row["sealed"] == ""
+
+
+async def test_the_source_s_hosts_pass_the_outbound_host_gate(
+    fleet: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In enforce mode the handler refuses a source host the allowlist does not admit, and
+    the worker checks again before it connects, for an allowlist changed since the absorb
+    was queued. In report mode the worker alone tells the host, once."""
+    from server.core import hosts
+
+    told: list[tuple[str, str]] = []
+    monkeypatch.setattr(hosts, "_observers", [lambda host, who, mode: told.append((host, mode))])
+    hosts._allow_cache.clear()
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "enforce")
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "")
+    with pytest.raises(ValidationError, match="^from_clickhouse: ch.team-a is not on the outbound"):
+        await h.handle_absorb(InstanceAbsorbInput(from_clickhouse=URL, orgs=["globex"]))
+    assert fleet.rows == {}
+    pg_dsn = "postgres://loom@pg.team-a:5432/loom"
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "ch.team-a")
+    assert h.absorb_egress_refusal(URL, pg_dsn).startswith("from_postgres: pg.team-a is not on")
+    assert h.absorb_egress_refusal(URL, None) == ""
+    t = await h.handle_absorb(InstanceAbsorbInput(from_clickhouse=URL, orgs=["globex"]))
+    monkeypatch.setattr(settings, "outbound_hosts_allowlist", "")
+    monkeypatch.setattr(ia, "absorb", lambda *a: pytest.fail("the engine ran"))
+    await _pass()
+    row = fleet.rows[t.id]
+    assert row["status"] == "failed" and row["sealed"] == ""
+    assert row["error"].startswith("from_clickhouse: ch.team-a is not on the outbound")
+    told.clear()
+    monkeypatch.setattr(settings, "outbound_hosts_mode", "report")
+    monkeypatch.setattr(ia, "absorb", lambda request, say, stop: ia.Outcome(["globex"]))
+    t = await h.handle_absorb(InstanceAbsorbInput(from_clickhouse=URL, orgs=["globex"]))
+    assert told == []
+    await _pass()
+    assert fleet.rows[t.id]["status"] == "done"
+    assert told == [("ch.team-a", "report")]
 
 
 async def test_a_running_absorb_saves_its_report_as_it_goes(

@@ -202,8 +202,8 @@ test-mixed-version:
 # The upgrade from the newest release (BASE overrides it), every move up the deployment
 # ladder and team deployments absorbed into a central one of each shape, on throwaway
 # ClickHouse and Postgres containers (docker), the same data read back after each; BULK
-# adds that many memories and agent events, STAGES picks some of ladder, lite, consolidate
-# and consolidate-pg.
+# adds that many agent events and up to 3000 memories, STAGES picks some of ladder, lite,
+# consolidate and consolidate-pg.
 test-deployment-moves:
 	$(PYTHON) scripts/gates/deployment_moves.py $(if $(BASE),--base $(BASE),) $(if $(BULK),--bulk $(BULK),) $(if $(REQUIRE),--require,) $(foreach s,$(STAGES),--stage $(s))
 

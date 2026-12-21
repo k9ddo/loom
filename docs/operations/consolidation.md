@@ -135,11 +135,15 @@ loom instance absorb --from-clickhouse https://loom@team-a-ch:8443/loom --source
   between runs included; a run that names every org the source holds is the same absorb.
   An org deleted there between runs takes what earlier runs copied of it here with it.
   Once such an absorb has begun, a run that names only some of its orgs is refused: finish
-  it without `--org`. A run that names some orgs goes on as the same absorb once the
-  source holds no other org, with `--org` or without. Once it landed, an org the team
-  creates after (with the source released) comes with `--org`, and a run without `--org`
-  names it. Under the Postgres authority an absorb takes the whole source, so such an org
-  comes with `loom instance merge` instead.
+  it without `--org`. Once a run that names some orgs has begun, a run without `--org` is
+  refused while the source holds other orgs: finish the named run with its `--org`, then
+  bring the others with theirs. A run that names some orgs goes on as the same absorb once
+  the source holds no other org, with `--org` or without. Once an absorb of every org
+  landed, an org the team creates after (with the source released) comes with `--org`, and
+  a run without `--org` names it; once the source holds none of the orgs that absorb
+  brought, a run brings the orgs it holds, with `--org` or without. Under the Postgres
+  authority an absorb takes the whole source, so such an org comes with
+  `loom instance merge` instead.
 - **The cutover.** With every process of the source stopped (the check reads the
   heartbeats, which a `loom` command does not write: run none that writes to the source
   until the cutover ends), `--apply` waits for the source's roll-ups (costs, spend,
@@ -411,7 +415,9 @@ settles it; any other error runs it again, as for every transfer. A pass the wor
 deadline (`LOOM_INSTANCE_TRANSFER_MAX_PASS_SECONDS`) cuts off stops between partitions and
 resumes from what it recorded at its next run; one too large for three such runs runs
 from the CLI instead. The servers must reach the team's stores, and only a platform admin
-names them. `instance.absorb` writes an audit row naming the orgs and the addresses; it
+names them. With `outbound_hosts_mode=enforce`, `outbound_hosts_allowlist` lists their
+hosts: `instance.absorb` refuses a host it does not admit, and a pass fails on one taken
+off it since. `instance.absorb` writes an audit row naming the orgs and the addresses; it
 answers 503 until every replica serves the absorb's columns.
 
 ```python

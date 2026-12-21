@@ -3575,12 +3575,15 @@ The outbound calls of a server process pass one check, `egress_check` in
   local model download and the cloud credential refresh before they connect. The
   download checks each redirect's host before it follows it: the model hub redirects a
   file to a file host on another domain.
+- an absorb's pass checks the hosts of the source deployment's ClickHouse and Postgres,
+  which a platform admin names in `instance.absorb`, before it opens either, and the
+  operation refuses them in `enforce` before it queues the pass.
 
-ClickHouse, Postgres, the SMTP relay, the telemetry exporter, DNS lookups and the cloud
-SDKs' own credential providers connect to what the deployment configures and are left to
-network rules outside the process. So is the repository code a build runs without the
-sandbox: the sandbox is what confines it. `tests/unit/test_outbound_clients.py` fails on
-a client built any other way.
+This deployment's ClickHouse and Postgres, the SMTP relay, the telemetry exporter, DNS
+lookups and the cloud SDKs' own credential providers connect to what the deployment
+configures and are left to network rules outside the process. So is the repository code a
+build runs without the sandbox: the sandbox is what confines it.
+`tests/unit/test_outbound_clients.py` fails on a client built any other way.
 
 ONNX Runtime, which runs a local embedding model, a local reranker and the extractor's
 speech models, reports usage to its vendor over connections of its own on Linux and

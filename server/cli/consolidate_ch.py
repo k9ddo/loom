@@ -927,6 +927,18 @@ def recorded_orgs(done: Mapping[tuple[str, str], Done]) -> list[str]:
     return [str(o) for o in json.loads(held.parts)] if held else []
 
 
+def begun_absorbs(client: Any, database: str, prefix: str) -> dict[str, list[str]]:
+    """The absorbs here whose record key starts with `prefix`, each with the orgs its
+    passes copied rows of (`ORGS_RECORD`), which its first pass writes before a copy."""
+    rows = client.query(
+        f"SELECT move_id, source_parts FROM {move_ch.quoted(database)}.{move_ch.PARTITIONS_TABLE} "
+        "FINAL WHERE startsWith(move_id, {p:String}) AND table_name = {t:String} "
+        "AND partition_id = {i:String}",
+        parameters={"p": prefix, "t": ORGS_RECORD[0], "i": ORGS_RECORD[1]},
+    ).result_rows
+    return {str(m): [str(o) for o in json.loads(s)] for m, s in rows}
+
+
 def record_orgs(dst: Any, database: str, absorb_id: str, orgs: Iterable[str]) -> None:
     """Write the absorb's record of the orgs it copied rows of here."""
     names = sorted(set(orgs))

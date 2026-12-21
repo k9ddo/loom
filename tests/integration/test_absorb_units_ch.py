@@ -526,6 +526,38 @@ def test_a_first_pass_refuses_orgs_with_rows_here_in_any_table_it_copies(
         ia._target_checks(dst, here.database, there.database, ORGS, False)
 
 
+def test_the_absorbs_begun_from_a_source_are_read_by_their_record_key(
+    stores: tuple[move_ch.Endpoint, move_ch.Endpoint],
+) -> None:
+    """`begun_absorbs` reads the orgs record of each absorb from one source, as its last
+    pass wrote it, and no other source's or record's: what a pass of every org the source
+    holds asks before it would copy an org of one again."""
+    _, here = stores
+    dst = move_ch.connect(here)
+    assert cc.begun_absorbs(dst, here.database, "absorb:d1:") == {}
+    cc.record_orgs(dst, here.database, "absorb:d1:acme", ["acme"])
+    cc.record_orgs(dst, here.database, "absorb:d1:beta,gamma", ["gamma", "beta"])
+    cc.record_orgs(dst, here.database, "absorb:d10:acme", ["acme"])
+    cc.record_orgs(dst, here.database, "absorb:d1:acme", [])  # acme left the source since
+    dst.insert(
+        f"{here.database}.move_partitions",
+        [["absorb:d1:zeta", "memory_events", "202601", "p1", 3, 7, datetime.now()]],
+        column_names=[
+            "move_id",
+            "table_name",
+            "partition_id",
+            "source_parts",
+            "rows",
+            "checksum",
+            "copied_at",
+        ],
+    )
+    assert cc.begun_absorbs(dst, here.database, "absorb:d1:") == {
+        "absorb:d1:acme": [],
+        "absorb:d1:beta,gamma": ["beta", "gamma"],
+    }
+
+
 def test_an_absorb_copies_the_org_tables_but_the_grants_to_sql_users(
     ch_client: Any, stores: tuple[move_ch.Endpoint, move_ch.Endpoint]
 ) -> None:

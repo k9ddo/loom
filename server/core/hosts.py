@@ -6,8 +6,10 @@ The outbound calls of a server process pass `egress_check`: the shared clients o
 `server/clients/_http.py` and every client built by `egress_client` run it as their first
 request hook, `vet_host` runs it before any lookup (the repository jobs' egress proxy
 too), a boto3 client runs it before each send (`guard_boto_client`), the model download
-and the cloud credential refresh run it before they open a connection, and a repository
-job without the sandbox before it starts (`server/code/app/index/sandbox.py`).
+and the cloud credential refresh run it before they open a connection, an absorb's pass
+before it opens the source deployment's ClickHouse and Postgres
+(`instance_transfers.absorb_egress_refusal`), and a repository job without the sandbox
+before it starts (`server/code/app/index/sandbox.py`).
 `outbound_hosts_mode` decides what an unlisted host does: `off` checks nothing, `report`
 tells the refusal observers (a log line, a metric and a ledger row, wired by
 `server/wiring.py`) and sends, `enforce` tells them and refuses (`EgressRefused`). A host

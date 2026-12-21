@@ -497,6 +497,38 @@ def test_a_named_absorb_resumes_its_record_once_the_source_holds_only_its_orgs(
     assert key(some, ["acme"]) == "absorb:d1:acme"
 
 
+def test_a_landed_absorb_of_the_whole_source_that_brought_none_of_the_orgs_keeps_no_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pass of globex, whose released source took globex on and let acme go since an
+    absorb of every org it held landed acme here, keys the record of globex under the
+    ClickHouse authority. A landed absorb that brought one of the orgs, or one not landed,
+    keeps the key, as under the Postgres authority, where an absorb takes the whole source
+    once and the orgs it did not bring come by a merge."""
+    whole = "absorb:d1:*"
+    begun = {whole: {cc.ORGS_RECORD: cc.Done(json.dumps(["acme"]), 1, 0)}}
+    states = {whole: "moved"}
+    monkeypatch.setattr(cc, "recorded", lambda client, database, key: begun.get(key, {}))
+    monkeypatch.setattr(
+        instance_absorb,
+        "_move_row",
+        lambda client, db, key, role: {"state": states[key]} if key in states else None,
+    )
+    here = argparse.Namespace(database="loom")
+
+    def checked(held: list[str], side: Any = None) -> Any:
+        return instance_absorb._Checked(
+            (None, None), (None, here), side, "d1", held, instance_absorb._Telemetry(None, None)
+        )
+
+    key = instance_absorb._absorb_key
+    assert key(checked(["globex"]), ["globex"]) == "absorb:d1:globex"
+    assert key(checked(["acme", "globex"]), ["acme", "globex"]) == whole
+    assert key(checked(["globex"], side=object()), ["globex"]) == whole
+    states[whole] = "copying"
+    assert key(checked(["globex"]), ["globex"]) == whole
+
+
 def test_a_pass_of_some_orgs_refuses_once_an_absorb_of_all_was_begun(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

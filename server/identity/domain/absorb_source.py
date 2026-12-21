@@ -63,6 +63,11 @@ def _check_params(query: str, shape: str, params: frozenset[str]) -> None:
         raise BadAddress(f"a {shape}, with sslmode one of {', '.join(sorted(SSL_MODES))}")
 
 
+def host(address: str) -> str:
+    """The host of an address `clickhouse` or `postgres` kept, which names one."""
+    return urllib.parse.urlsplit(address).hostname or ""
+
+
 def clickhouse(url: str) -> tuple[str, str]:
     """The source's ClickHouse URL without its password, and the password it held."""
     return _split(url, ("http", "https"), "ClickHouse URL reads https://user@host:8443[/database]")

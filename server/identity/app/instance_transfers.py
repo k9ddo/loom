@@ -14,7 +14,7 @@ import json
 from typing import Any
 
 from server.auth import authz, machines, tenancy
-from server.core import ch, leases, pg, secrets_at_rest
+from server.core import ch, hosts, leases, pg, secrets_at_rest
 from server.core.datetimes import naive_utc_now, to_naive_utc
 from server.core.errors import (
     NotFoundError,
@@ -244,6 +244,15 @@ async def absorb_ready() -> bool:
     return await machines.fleet_at(ch.get_client(), ABSORB_MIGRATION)
 
 
+def absorb_egress_refusal(clickhouse: str, postgres: str | None) -> str:
+    """The outbound host gate's refusal of the source's ClickHouse or Postgres host
+    (`hosts.egress_check`), or "": the worker that runs an absorb's pass opens both."""
+    for field, address in (("from_clickhouse", clickhouse), ("from_postgres", postgres)):
+        if address and (refused := hosts.egress_check(absorb_source.host(address))):
+            return f"{field}: {refused}"
+    return ""
+
+
 async def handle_absorb(inp: InstanceAbsorbInput) -> Transfer:
     """Queue an absorb of another deployment's orgs: a plan, or with `apply` a pass that
     copies them, while it serves (`live`) or, with it stopped, the last one. The worker
@@ -273,6 +282,11 @@ async def handle_absorb(inp: InstanceAbsorbInput) -> Transfer:
     for org in orgs:
         if reason := org_refusal(org):
             raise ValidationError(f"{quoted(org)}: {reason}")
+    # The worker checks again before it connects, so report mode tells a host once, there.
+    if settings.outbound_hosts_mode == "enforce" and (
+        refused := absorb_egress_refusal(ch_url, pg_dsn)
+    ):
+        raise ValidationError(refused)
     if not await absorb_ready():
         raise OverloadedError(
             "not every replica serves absorbs yet; retry once the rollout is done",

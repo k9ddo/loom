@@ -274,6 +274,8 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     done = cc.recorded(dst, target.database, absorb_id)
     if not done and set(orgs) != set(held_there):
         _refuse_beside_whole(dst, target.database, checked, source)
+    elif not done and absorb_id == record_key(checked.deployment_id, orgs, held_there):
+        _refuse_beside_named(dst, target.database, checked, orgs, source)
     copied = pg_side is not None and pg_side.copied(absorb_id)
     _check_pass(request, copied)
     owed = _preflight(request, checked, orgs, done, copied, say)
@@ -301,19 +303,29 @@ def record_key(deployment_id: str, orgs: list[str], held_there: list[str]) -> st
     recorded with the run's orgs (`consolidate_ch.Absorb.org_set`), so an org that
     appeared since an earlier pass has its rows copied by the next."""
     whole = set(orgs) == set(held_there)
-    return f"absorb:{deployment_id}:{'*' if whole else ','.join(orgs)}"
+    return f"{_key_prefix(deployment_id)}{'*' if whole else ','.join(orgs)}"
+
+
+def _key_prefix(deployment_id: str) -> str:
+    """The start of the record key of every absorb from the source `deployment_id`."""
+    return f"absorb:{deployment_id}:"
 
 
 def _absorb_key(checked: _Checked, orgs: list[str]) -> str:
-    """`record_key`, but for a pass of every org the source holds that finds no absorb of
-    the whole source begun here and one of exactly these orgs begun: the source let its
-    other orgs go since, and the pass resumes that record rather than open one whose first
-    pass would refuse the rows it copied (`_target_checks`)."""
+    """`record_key`, but a pass of every org the source holds takes the record of exactly
+    these orgs when no absorb of the whole source applies to them: none was begun here and
+    one of these orgs was (the source let its other orgs go since), or under the ClickHouse
+    authority one landed that brought none of them (the source, released, took them on and
+    let the orgs it brought go). The `*` record would refuse either pass: its first pass
+    the rows the named one copied (`_target_checks`), and once landed the orgs it did not
+    bring (`_refuse_taken_on`)."""
     key = record_key(checked.deployment_id, orgs, checked.held_there)
     named = record_key(checked.deployment_id, orgs, [])
-    if key == named or _begun(checked, key) or not _begun(checked, named):
+    if key == named:
         return key
-    return named
+    if _begun(checked, key):
+        return named if _landed_apart(checked, key, orgs) else key
+    return named if _begun(checked, named) else key
 
 
 def _begun(checked: _Checked, key: str) -> bool:
@@ -324,6 +336,20 @@ def _begun(checked: _Checked, key: str) -> bool:
     return bool(cc.recorded(dst, target.database, key)) or (
         _move_row(dst, target.database, key, "target") is not None
     )
+
+
+def _landed_apart(checked: _Checked, key: str, orgs: list[str]) -> bool:
+    """Whether the absorb `key` landed here bringing none of `orgs`, under the ClickHouse
+    authority: under the Postgres one an absorb takes the whole source once, and an org the
+    source took on since comes by a merge (`_refuse_taken_on`)."""
+    from server.cli import consolidate_ch as cc
+
+    if checked.pg_side is not None:
+        return False
+    dst, target = checked.here
+    if not _landed(dst, target.database, key):
+        return False
+    return not set(cc.recorded_orgs(cc.recorded(dst, target.database, key))) & set(orgs)
 
 
 def _refuse_taken_on(brought: list[str], orgs: list[str], *, postgres: bool) -> None:
@@ -361,6 +387,40 @@ def _refuse_beside_whole(dst: Any, database: str, checked: _Checked, source: Any
             f"an absorb of every org {source.describe} holds was begun here: run it again "
             "with no --org, which brings each org the source holds"
         )
+
+
+def _refuse_beside_named(
+    dst: Any, database: str, checked: _Checked, orgs: list[str], source: Any
+) -> None:
+    """Refuse a first pass of every org the source holds once an absorb of some of them was
+    begun here, landed or not: the pass would copy them again, and its first pass refuses
+    the rows that absorb copied as held here. Each such absorb goes on with its own --org,
+    and the orgs none of them brought come by theirs."""
+    from server.cli import consolidate_ch as cc
+
+    prefix = _key_prefix(checked.deployment_id)
+    begun = {k: o for k, o in cc.begun_absorbs(dst, database, prefix).items() if set(o) & set(orgs)}
+    if not begun:
+        return
+    steps = [
+        "run " + " ".join(f"--org {o}" for o in named) + " until it lands"
+        for key, named in sorted(begun.items())
+        if not _landed(dst, database, key)
+    ]
+    if rest := sorted(set(orgs).difference(*begun.values())):
+        steps.append("bring the others with " + " ".join(f"--org {o}" for o in rest))
+    which = " and of ".join(", ".join(named) for named in sorted(begun.values()))
+    them = "an absorb of {} from {} was" if len(begun) == 1 else "absorbs of {} from {} were"
+    raise AbsorbRefused(
+        f"{them.format(which, source.describe)} begun here, which this pass would copy "
+        f"again: {', then '.join(steps) or 'each landed here already'}"
+    )
+
+
+def _landed(dst: Any, database: str, key: str) -> bool:
+    """Whether the absorb `key` ran its cutover here."""
+    landed = _move_row(dst, database, key, "target")
+    return landed is not None and landed["state"] == "moved"
 
 
 def _check_pass(request: Request, copied: bool) -> None:

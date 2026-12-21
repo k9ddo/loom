@@ -48,6 +48,7 @@ from server.core.shielded import in_thread
 from server.identity.api.models_instance import BUNDLE_PART_BYTES
 from server.identity.app.instance_transfers import (
     BUNDLES,
+    absorb_egress_refusal,
     absorb_ready,
     fleet_ready,
     lease_name,
@@ -524,6 +525,8 @@ async def _absorb(row: dict[str, Any], run: _LedgerRun | _JobRun) -> dict[str, A
     from server.identity.domain.absorb_source import SEALED_PURPOSE
 
     source = json.loads(row["source"])
+    if refused := absorb_egress_refusal(source["clickhouse"], source["postgres"]):
+        raise TransferRefused(refused)
     opened = unseal(SEALED_PURPOSE, row["sealed"]) if row["sealed"] else ""
     if not opened:
         raise TransferRefused(
