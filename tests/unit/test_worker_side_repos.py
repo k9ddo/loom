@@ -173,44 +173,6 @@ async def test_find_embedding_stubs_skips_final_when_empty() -> None:
 
 
 @pytest.mark.asyncio
-async def test_find_embedding_stubs_judges_each_key_by_its_newest_version_before_the_limit() -> (
-    None
-):
-    """A stub the worker has filled keeps its stub version until a merge, newer than
-    the stubs one write queued beside it that wait: the holders of a stub row are
-    read through the embedding_dim index, and each is judged by its newest version
-    ahead of the LIMIT, so a filled key takes no place from a stub
-    (tests/integration/test_embedding_dim_index.py runs it on a live ClickHouse)."""
-    ch = StubCH()
-    ch.query_all_returns.append([])
-    await memory_repo.find_embedding_stubs(
-        batch_size=50, max_attempts=3, ch=ch, exclude_orgs=frozenset()
-    )
-    sql, _ = ch.query_all_calls[0]
-    holders = sql.index("PREWHERE embedding_dim = 0")
-    assert sql.index(" IN (") < holders < sql.index("GROUP BY")
-    # the holders' namespaces and their oldest version bound the read when their keys
-    # outnumber the index set
-    namespaces = sql.index("(org, namespace) IN (SELECT DISTINCT org, namespace")
-    oldest = sql.index("version >= (SELECT min(version)")
-    assert namespaces < holders < oldest < sql.index("GROUP BY")
-    assert sql.count("PREWHERE embedding_dim = 0") == 3
-    # a held row is no holder (each holders read), and the newest row must be due
-    assert sql.count("embed_retry_at IS NULL OR embed_retry_at <= now64(3)") == 4
-    judged = sql.index("HAVING argMax(embedding_dim, version) = 0")
-    assert holders < judged < sql.index("LIMIT {cand_lim:UInt32}")
-    # argMax skips NULLs, so liveness is tested inside it: an older tombstoned row (a
-    # high write's fence) must not hide the newer live stub above it
-    for newest in (
-        "argMax(tombstoned_at IS NULL, version) = 1",
-        "argMax(embed_failed_at IS NULL, version) = 1",
-        "argMax(embed_attempts, version) < {ma:UInt16}",
-        "argMax(embed_retry_at IS NULL OR embed_retry_at <= now64(3), version) = 1",
-    ):
-        assert judged < sql.index(newest) < sql.index("LIMIT {cand_lim:UInt32}"), newest
-
-
-@pytest.mark.asyncio
 async def test_find_embedding_stubs_prunes_the_final_read_to_the_batch_keys() -> None:
     ch = StubCH()
     key = {
