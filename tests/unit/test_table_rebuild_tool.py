@@ -753,7 +753,10 @@ def test_a_mutation_between_the_start_time_and_the_unfinished_check_stops_the_sw
 def test_a_twin_left_behind_is_a_lock_until_restart(capsys: Any) -> None:
     ch = _CH(code_test_facets=_table(OLD, 5), code_test_facets_rebuild=_table(NEW, 0))
     assert _run(ch, "--yes") == tool.REFUSED and ch.commands == []
-    assert "another run's lock" in capsys.readouterr().out
+    # Its creation time in UTC, as the tool prints every time.
+    assert "(created 2000-01-01T00:00:00Z, 0 rows) is another run's lock" in (
+        capsys.readouterr().out
+    )
     assert _run(ch, "--yes", "--restart") == tool.OK
     assert ch.commands[0] == "DROP TABLE loom.code_test_facets_rebuild SYNC"
 
@@ -2458,26 +2461,47 @@ def test_a_flagged_rollback_or_drop_names_the_drop_with_the_time_its_check_cover
     capsys: Any,
 ) -> None:
     """A rollback given `--history-checked` that finishes names the drop with the time its
-    check by hand covered to, which the drop needs on the same cut listings; a drop given it
-    that a signal stops names itself again with it."""
+    check by hand covered to, the time given where it is earlier than the run's start, which
+    the drop needs on the same cut listings; a drop given it that a signal stops names itself
+    again with that time, not its own start."""
     tables = _rolled_back_tables()
     # Both tables list one saga's delete, more than the server keeps: a cut history.
-    tables["code_test_facets"]["mutations"] = [(_ERASED, 1)]
-    tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1)]
+    tables["code_test_facets"]["mutations"] = [(_ERASED, 1, _at(5))]
+    tables["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1, _at(5))]
     ch = _Stopped("DROP TABLE", **tables)
-    ch.keep = 1
-    assert _run(ch, "--rollback", "--history-checked", "--yes") == tool.OK
-    flag = f" --history-checked {_STARTED}"
+    ch.keep, ch.clock = 1, iter([_at(20)])
+    assert _run(ch, "--rollback", "--history-checked", _at(10), "--yes") == tool.OK
+    flag = f" --history-checked {_at(10)}"
     assert f"holds the new one: {_DROP}{flag} --yes` drops it when done" in (
         capsys.readouterr().out
     )
     assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED and not _dropped(ch)
     capsys.readouterr()
-    assert _run(ch, "--drop-pre-rebuild", flag.split()[0], _STARTED, "--yes") == tr.INTERRUPTED
+    ch.clock = iter([_at(30)])
+    assert _run(ch, "--drop-pre-rebuild", "--history-checked", _at(10), "--yes") == tr.INTERRUPTED
     assert f"{_DROP}{flag} --yes`" in _next(capsys.readouterr().out)
     ch.stop = False
-    assert _run(ch, "--drop-pre-rebuild", flag.split()[0], _STARTED, "--yes") == tool.OK
+    assert _run(ch, "--drop-pre-rebuild", "--history-checked", _at(10), "--yes") == tool.OK
     assert _dropped(ch)
+
+
+def test_a_flagged_drop_of_a_kept_swap_names_the_rollback_with_its_own_start(
+    capsys: Any,
+) -> None:
+    """With the new layout live, a drop given `--history-checked` bare that a signal stops
+    names the rollback with the drop's start, until which the flag vouched for the check by
+    hand, never bare: a bare flag on the rollback would vouch for a check until the
+    rollback's own start, which nobody made."""
+    ch = _Stopped(
+        "DROP TABLE",
+        code_test_facets=_table(NEW, 5),
+        code_test_facets_pre_rebuild=_table(OLD, 5),
+    )
+    ch.clock = iter([_at(30)])
+    assert _run(ch, "--drop-pre-rebuild", "--history-checked", "--yes") == tr.INTERRUPTED
+    step = _next(capsys.readouterr().out)
+    assert f"{_ROLLBACK} --history-checked {_at(30)} --yes` undoes it" in step
+    assert "--rollback --history-checked --yes" not in step
 
 
 def _cut(on_live: list[tuple[Any, ...]], on_copy: list[tuple[Any, ...]]) -> _CH:
@@ -2621,18 +2645,20 @@ def test_a_resume_the_next_step_names_compares_each_delete_since_the_check_by_ha
     assert drop == ["--drop-pre-rebuild", "--history-checked", _at(38), "--yes"]
 
 
-def test_a_printed_time_is_in_utc_whatever_the_host_s_zone(monkeypatch: Any) -> None:
+def test_a_printed_time_is_in_utc_whatever_the_host_s_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The tool's client reads a `DateTime` in UTC: a time without a zone prints as it is,
     and one with a zone in UTC, on a host in a zone with daylight saving too."""
-    monkeypatch.setenv("TZ", "America/New_York")
-    time.tzset()
     try:
-        assert tool.shown(datetime(2000, 7, 1, 12, 0, 0)) == "2000-07-01T12:00:00Z"
-        assert tool.shown("2000-07-01 12:00:00") == "2000-07-01T12:00:00Z"
-        aware = datetime.fromisoformat("2000-07-01T08:00:00-04:00")
-        assert tool.shown(aware) == "2000-07-01T12:00:00Z"
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "America/New_York")
+            time.tzset()
+            assert tool.shown(datetime(2000, 7, 1, 12, 0, 0)) == "2000-07-01T12:00:00Z"
+            assert tool.shown("2000-07-01 12:00:00") == "2000-07-01T12:00:00Z"
+            aware = datetime.fromisoformat("2000-07-01T08:00:00-04:00")
+            assert tool.shown(aware) == "2000-07-01T12:00:00Z"
     finally:
-        monkeypatch.undo()
         time.tzset()
 
 

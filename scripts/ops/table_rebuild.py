@@ -1651,10 +1651,12 @@ class Rebuild:
         if live is None:
             log(f"REFUSED: no loom.{self.t}; loom.{self.pre} may be the only copy")
             return REFUSED
+        # Before the listings a rollback's checks compare, and what a bare `--history-checked`
+        # covers to in the rollback the next step may name.
+        self.started = self.server_now()
         # The old layout live: a rollback ran its exchange, and only its log shows whether it
         # finished.
         if live != self.target:
-            self.started = self.server_now()  # before the listings it compares
             if why := self.rolled_back_change(live):
                 log(f"REFUSED: {why}; loom.{self.pre} is kept")
                 return REFUSED
