@@ -304,7 +304,7 @@ def status_lines(s: Mapping[str, Any]) -> list[str]:
     lines += _written_left_lines(s)
     if copies:
         lines.append("Stores reached:")
-        lines += [f"  {_reach_line(c)}" for c in copies]
+        lines += _reach_lines(copies)
     return lines
 
 
@@ -321,6 +321,20 @@ _REACH_NOTES: Final = {
 
 def _store(copy: Mapping[str, Any]) -> str:
     return str(copy.get("label") or copy.get("store") or "")
+
+
+def _reach_lines(copies: Sequence[Mapping[str, Any]]) -> list[str]:
+    """One indented line per store that left something, expires by itself or says why it
+    is counted as it is; the stores with nothing left are counted on one line after
+    them, as the dashboard folds them (`--json` lists each)."""
+    lines = [f"  {_reach_line(c)}" for c in copies if not _nothing_left(c)]
+    if folded := len(copies) - len(lines):
+        lines.append(f"  {_plural(folded, 'more store', 'more stores')} with nothing left")
+    return lines
+
+
+def _nothing_left(copy: Mapping[str, Any]) -> bool:
+    return copy.get("residue") == 0 and not copy.get("gone_by") and not copy.get("note")
 
 
 def _reach_line(copy: Mapping[str, Any]) -> str:

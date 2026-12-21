@@ -1217,13 +1217,33 @@ def test_status_names_each_store_reached_by_its_label(
     assert lines[-5:] == [
         "Residue found: Earlier versions of document files 1",
         "Stores reached:",
-        "  Chunks 0",
         "  Earlier versions of document files 1 · no noncurrent expiry",
         "  Server caches 0 · gone by 2026-12-03 10:17 UTC · expire by time",
+        "  1 more store with nothing left",
     ]
     assert not [line for line in lines if "objects." in line or "loom." in line]
     assert cli.main(["erasure", "status", "7c2d", "--json"]) == 0
-    assert '"objects.noncurrent_versions"' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert '"objects.noncurrent_versions"' in out and '"loom.chunks"' in out
+
+
+def test_status_counts_the_stores_with_nothing_left_on_one_line(
+    wired: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A namespace erasure reaches a store per census table: the few that left something,
+    expire by themselves or say why they are counted as they are stay readable."""
+    quiet = [{"store": f"loom.t{i}", "label": f"T{i}", "residue": 0} for i in range(150)]
+    noted = {"store": "mirrors", "label": "Access mirrors", "residue": 0, "note": "codes_only"}
+    unread = {"store": "objects.noncurrent_versions", "label": "Earlier versions", "residue": None}
+    status = {**REACHED_STATUS, "copies_reached": [*quiet, noted, unread]}
+    wired((200, status))
+    assert cli.main(["erasure", "status", "7c2d"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[lines.index("Stores reached:") + 1 :] == [
+        "  Access mirrors 0 · mirrors: codes only",
+        "  Earlier versions not counted",
+        "  150 more stores with nothing left",
+    ]
 
 
 def test_list_by_email_refuses_an_answer_that_did_not_filter_by_it(

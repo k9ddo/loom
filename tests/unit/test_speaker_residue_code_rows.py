@@ -40,8 +40,3 @@ async def test_no_login_or_no_namespace_sends_no_statement() -> None:
     assert await count_code_rows("acme", ["code"], [], ch=ch) == {}  # type: ignore[arg-type]
     assert await count_code_rows("acme", [], ["p-login"], ch=ch) == {}  # type: ignore[arg-type]
     assert ch.sent == []
-
-
-def test_every_code_table_is_counted_under_its_census_key() -> None:
-    owned = {s.table: s.speaker_step for s in census._CENSUS if s.table in CODE_ROWS}
-    assert owned == dict.fromkeys(CODE_ROWS, census.CODE_ROWS_STEP)

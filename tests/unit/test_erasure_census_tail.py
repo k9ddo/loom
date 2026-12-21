@@ -324,6 +324,7 @@ async def test_the_terminal_row_keeps_the_last_step_reason_and_the_verify_column
         # and its tail counted residue
         return SimpleNamespace(
             status="failed",
+            completed_at=_now(),
             steps=[],
             residue_count=41,
             residue={"loom.entity_edges": 41},
@@ -392,6 +393,7 @@ async def test_an_abandoned_row_serves_its_last_runs_stores_under_its_own_time(
         row["detail"] = receipts.with_reach("", reach, ended)
         return SimpleNamespace(
             status="failed",
+            completed_at=ended,
             failure_reason="x",
             steps_completed=[],
             verified_at=None,
@@ -494,6 +496,7 @@ async def test_a_failed_abandonment_write_does_not_stop_the_next_sagas_recovery(
         ran.append(erasure_id)
         return SimpleNamespace(
             status="completed" if erasure_id == "e2" else "failed",
+            completed_at=_now(),
             steps=[],
             residue_count=0,
             residue={},
@@ -586,6 +589,46 @@ async def test_a_saga_whose_abandonment_never_landed_is_abandoned_next_pass(
         "verified_at": verified_at,
     }
     assert res.failed_permanently == 1
+
+
+@pytest.mark.parametrize("current", [True, False])
+async def test_an_exhausted_row_keeps_only_a_record_its_last_run_wrote(
+    monkeypatch, current: bool
+) -> None:
+    """A build N-1 run that ended the saga last kept the record an earlier run wrote,
+    stamped with that run's end: the abandoned row drops it rather than serve it as the
+    last run's."""
+    from server.erasure.domain import receipts
+    from server.erasure.workers import recovery as w
+
+    ended = datetime(2026, 3, 4, 10, 0, 0)
+    detail = receipts.with_reach("", (receipts.CopyReached("loom.memory", 0),), ended)
+    last = ended if current else datetime(2026, 3, 4, 11, 0, 0)
+    stored = _ledger_row(attempts=5, detail=detail, completed_at=last)
+    checkpoints: list[dict[str, Any]] = []
+
+    async def no_rows(**kw):
+        return []
+
+    async def exhausted(**kw):
+        return [stored]
+
+    async def fake_checkpoint(**kw):
+        checkpoints.append(kw)
+
+    async def fake_emit(**kw):
+        return None
+
+    monkeypatch.setattr(erasure_ledger, "list_stuck_in_progress", no_rows)
+    monkeypatch.setattr(erasure_ledger, "list_unabandoned_exhausted", exhausted)
+    monkeypatch.setattr(h, "checkpoint", fake_checkpoint)
+    monkeypatch.setattr(w.audit, "emit", fake_emit)
+    await w.run_pass(w.RecoveryConfig(max_attempts=5))
+    (t,) = checkpoints
+    kept = json.loads(t["row"]["detail"] or "{}")
+    assert (receipts.COPIES_REACHED in kept) is current
+    if current:
+        assert kept[receipts.REACHED_AT] == receipts.reached_stamp(t["completed_at"])
 
 
 def test_an_exhausted_row_without_a_census_abandons_with_no_verify_columns() -> None:

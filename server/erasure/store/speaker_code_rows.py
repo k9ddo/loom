@@ -12,7 +12,10 @@ from server.core.repo_base import _CHClient, _default_client
 _SCOPE = "org = {org:String} AND namespace IN {ns:Array(String)}"
 _AUTHORED = f"{_SCOPE} AND lowerUTF8(author) IN {{logins:Array(String)}}"
 # Each table of `census.CODE_AUTHOR_TABLES` and its rows of the person: by `author`, or
-# for a decision read by the change it read, whose history row names the author.
+# for a decision read by the change it read, whose history row names the author, as a
+# person preview lists them (`pr_history.rows_by_author`). A change's `assignees` name
+# logins but hold none of their words, which is what a person erasure removes, so a row
+# that only assigns the person is not counted.
 CODE_ROWS: dict[str, str] = {
     "loom.code_gh_items": _AUTHORED,
     "loom.code_pr_decision_reads": (

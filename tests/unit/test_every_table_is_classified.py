@@ -107,10 +107,14 @@ def test_the_review_moved_the_named_tables_into_the_census() -> None:
     assert erasure_census.STEP_ONLY_TABLES["idempotency.delete"] == ("loom.embedding_cache",)
 
 
-# A column that holds a person's identifier: an address, a member list, an upstream author
-# or login.
+# A column that holds a person's identifier: an email address, a member, participant or
+# assignee list, an upstream author, login or speaker, a person key, a requester. An
+# `address` alone is a person's: a prefixed one (`end_address`, `op_address`) is an item's
+# or an op's.
 _PERSON_ID = re.compile(
-    r"(^|_)(email|emails|members|member_ids|author|author_id|author_login|login|platform_user_id)$"
+    r"(^|_)(email|emails|members|member_ids|participants|assignees|author|author_id"
+    r"|author_login|login|platform_user_id|speaker|speaker_keys|person|requester)$"
+    r"|^addresses?$"
 )
 
 
@@ -146,15 +150,30 @@ def test_every_table_with_a_person_identifier_is_classified() -> None:
     schema = {f"loom.{t}": columns(t) for t in tables()}
     assert not set(erasure_census.PERSON_ID_TABLES) - set(schema)
     assert _person_id_failures(schema, erasure_census.PERSON_ID_TABLES, _speaker_steps()) == []
-    # A person erasure reaches the code tables an upstream author's login names.
+    # No person erasure step erases the code tables an upstream author's login names, so
+    # none is their census row's speaker step.
+    speaker = set(erasure_census.census_tables("speaker"))
     for table in erasure_census.CODE_AUTHOR_TABLES:
-        assert erasure_census.PERSON_ID_TABLES[table] == erasure_census.CODE_ROWS_STEP
+        assert erasure_census.PERSON_ID_TABLES[table].startswith("none: ")
+        assert table not in speaker
 
 
 def test_a_new_table_with_a_person_identifier_fails_until_classified() -> None:
     fixture = {"loom.acme_contacts": ["id", "contact_email"], "loom.acme_counts": ["n"]}
     [failure] = _person_id_failures(fixture, {}, {})
     assert "loom.acme_contacts" in failure and "['contact_email']" in failure
+    # A requester, a speaker or a bare address names a person; an item's address does not.
+    named = {
+        "loom.acme_asks": ["requester"],
+        "loom.acme_quotes": ["speaker", "speaker_keys"],
+        "loom.acme_aliases": ["person", "address"],
+        "loom.acme_links": ["from_address", "op_address"],
+    }
+    assert [f.split(" ", 1)[0] for f in _person_id_failures(named, {}, {})] == [
+        "loom.acme_aliases",
+        "loom.acme_asks",
+        "loom.acme_quotes",
+    ]
     assert "speaker step of its census row" in failure and "'none: " in failure
     assert _person_id_failures(fixture, {"loom.acme_contacts": "none: an example"}, {}) == []
     # The step it names is its census row's, and a step-owned table is no "none:".

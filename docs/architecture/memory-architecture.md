@@ -2678,8 +2678,8 @@ names the missing rule, and the run after an operator adds it passes. The regist
 | `NO_MEMORY_CONTENT`      | Every other table, each with the reason it holds no content in scope.                                                                                                                    |
 
 `PERSON_ID_TABLES` names, for each table with a column that holds a person's identifier
-(an address, a member list, an upstream author or login), the person erasure step that
-erases it (its census row's `speaker_step`) or why none does;
+(an address, a member list, an upstream author, login or speaker, a requester), the
+person erasure step that erases it (its census row's `speaker_step`) or why none does;
 `tests/unit/test_every_table_is_classified.py` finds those tables by their columns.
 
 The row links (`entity_triple_rows`, `entity_edge_rows`, `entity_type_rows`) carry the
@@ -2752,12 +2752,13 @@ The terminal row carries `residue_count`, `residue` (per table, and the object c
 store), and its `detail` the record of every store the run reached (`copies_reached`,
 `server/erasure/domain/receipts.py`): each census key with what is left there and the
 step that owns it, the bucket's noncurrent versions with when a lifecycle rule removes
-them, the process caches with when the longest lifetime an entry of a cache that expires
-can have ends, and the mirrors reached. The record is stamped with the run's terminal
+them, the process caches with when the longest life an entry of any server cache that
+expires can have (`ttl_cache.ENTRY_LIFE_MAX_S`) ends, and the mirrors reached. The record is stamped with the run's terminal
 time, and `erasure.status` serves it only when that time is the row's `completed_at`: a
 build N-1 run that resumes and ends the saga keeps the `detail` it read, and its row
 answers no record rather than the earlier run's. An abandoned row keeps its last run's
-record, restamped. A resumed saga re-runs the owning step of any table the last census
+record, restamped, when the record carries that run's end; a record a build N-1 run kept
+is dropped. A resumed saga re-runs the owning step of any table the last census
 found rows in, and always re-runs `verify.residue`. Every step deletes, none tombstones: lightweight
 `DELETE FROM` on the tables in `LIGHTWEIGHT_PURGE_TABLES`, `ALTER TABLE … DELETE` on the
 rest, each mutation tagged and polled to completion, and the census counts every row of the

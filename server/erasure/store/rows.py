@@ -68,6 +68,7 @@ class ResumeRow(RequestRow):
     steps_completed: list[str]
     failure_reason: str
     residue: str
+    completed_at: datetime | None  # when the last run ended it; the stores reached carry it
 
 
 class LedgerRow(ResumeRow):

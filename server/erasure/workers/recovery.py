@@ -303,6 +303,8 @@ async def _resume_one(
     if attempts >= cfg.max_attempts and (out is None or out.status == "failed"):
         from server.erasure.app.saga import verify_columns_from_output
 
+        if out is not None:  # this attempt's end, which stamped the stores it reached
+            row["completed_at"] = out.completed_at
         await _abandon(
             row=row,
             cfg=cfg,
@@ -394,7 +396,7 @@ async def _abandon(
             mirror_marked=bool(row.get("mirror_marked")),
             reference=str(row.get("reference") or ""),
             # The last run's stores reached, read under the abandoned row's time.
-            detail=restamped(str(row.get("detail") or ""), abandoned_at),
+            detail=restamped(str(row.get("detail") or ""), row.get("completed_at"), abandoned_at),
         ),
         status="failed",
         steps_completed=sorted(completed),

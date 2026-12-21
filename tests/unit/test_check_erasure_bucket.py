@@ -128,6 +128,31 @@ def test_an_original_a_hold_keeps_is_held_not_left(
     assert (out["current_left"], out["held_left"]) == (1, 1)
 
 
+def test_no_version_of_a_held_original_is_left(
+    monkeypatch: pytest.MonkeyPatch, settings_override: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A held document's earlier version stays with it, as the census leaves every version
+    of a held original out; another original's earlier version is still left."""
+    held = _original("legal", 5)
+    versions = {"originals": [_version(held, True), _version(held, False)]}
+    versions["replica"] = list(versions["originals"])
+    waiting = [{"hold_id": "H-7", "namespace": "legal", "documents": 1}]
+    late = datetime(2026, 3, 7, tzinfo=UTC)
+
+    def run() -> int:
+        return _run(
+            monkeypatch, settings_override, versions, now=late, replica="replica", waiting=waiting
+        )
+
+    assert run() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert (out["held_left"], out["noncurrent_left"], out["replica_noncurrent_left"]) == (1, 0, 0)
+    versions["originals"].append(_version(_original("legal", 6), False))
+    assert run() == 1
+    out = json.loads(capsys.readouterr().out)
+    assert (out["current_left"], out["held_left"], out["noncurrent_left"]) == (0, 1, 1)
+
+
 def test_nothing_left_passes_and_a_check_before_the_bound_waits(
     monkeypatch: pytest.MonkeyPatch, settings_override: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:

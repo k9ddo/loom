@@ -166,17 +166,22 @@ def with_reach(detail: str, reach: Sequence[CopyReached] | None, ended_at: datet
     return _dumped(parsed)
 
 
-def restamped(detail: str, ended_at: datetime) -> str:
+def restamped(detail: str, last_ended_at: datetime | None, ended_at: datetime) -> str:
     """`detail` with its record restamped to `ended_at`: the terminal row of an abandoned
-    saga keeps its last run's record under the time it was abandoned. A `detail` with no
-    record is returned as it is."""
+    saga keeps its last run's record under the time it was abandoned, when the record is
+    stamped with that run's end, `last_ended_at`. A record of an earlier run (one a build
+    N-1 run kept as it read it) is dropped. A `detail` with no record is returned as it is."""
     try:
         parsed = json.loads(detail) if detail else None
     except ValueError:
         return detail
     if not isinstance(parsed, dict) or COPIES_REACHED not in parsed:
         return detail
-    parsed[REACHED_AT] = reached_stamp(ended_at)
+    if last_ended_at is not None and parsed.get(REACHED_AT) == reached_stamp(last_ended_at):
+        parsed[REACHED_AT] = reached_stamp(ended_at)
+    else:
+        del parsed[COPIES_REACHED]
+        parsed.pop(REACHED_AT, None)
     return _dumped(parsed)
 
 
@@ -192,7 +197,19 @@ STORE_LABELS: Final[Mapping[str, str]] = {
     "provider_rebuild_copies": "Embedding rebuild copies",
     PROCESS_CACHES: "Server caches",
     MIRRORS: "Access mirrors",
+    "loom.code_gh_items": "Code host issues and pull requests",
     "loom.read_receipts_private": "Private read receipts",
+}
+# The words a table's name abbreviates, spelled out in its label.
+_WORDS: Final[Mapping[str, str]] = {
+    "doc": "document",
+    "freq": "frequencies",
+    "ids": "IDs",
+    "llm": "LLM",
+    "mcp": "MCP",
+    "pr": "pull request",
+    "scip": "index upload",
+    "stats": "statistics",
 }
 # A key that names a table's rows of one kind: its prefix and the words after the table.
 _PREFIX_LABELS: Final = (
@@ -206,15 +223,17 @@ _PREFIX_LABELS: Final = (
 
 def store_label(key: str) -> str:
     """The words for a receipt's store key: `STORE_LABELS`, else a table's name made
-    readable (`loom.knowledge_chunks` reads "Knowledge chunks", a Postgres table's gets
-    " (live memory store)"), and a key of one kind of a table's rows names the kind."""
+    readable (`loom.knowledge_chunks` reads "Knowledge chunks", `loom.code_pr_history`
+    "Code pull request history", a Postgres table's gets " (live memory store)"), and a
+    key of one kind of a table's rows names the kind."""
     if key in STORE_LABELS:
         return STORE_LABELS[key]
     for prefix, kind in _PREFIX_LABELS:
         if key.startswith(prefix):
             return f"{store_label(key.removeprefix(prefix))} ({kind})"
     postgres = key.startswith("pg:")
-    words = key.removeprefix("pg:").removeprefix("loom.").replace("_", " ").strip()
+    name = key.removeprefix("pg:").removeprefix("loom.")
+    words = " ".join(_WORDS.get(w, w) for w in name.split("_") if w)
     label = words[:1].upper() + words[1:] if words else key
     return f"{label} (live memory store)" if postgres else label
 

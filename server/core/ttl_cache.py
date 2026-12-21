@@ -4,11 +4,12 @@ A request path keeps small per-process answers (a person's spellings, a namespac
 rules, a mirror's lag) for seconds to minutes so a burst of calls reads once. Each is
 a `TtlCache`: an entry lives `ttl_s` after it is stored (a `put` may name its own
 TTL, e.g. a shorter one for a failed read; a cache whose TTL is a setting takes a
-callable that reads it at each `put`; `math.inf` never expires), and past `maxsize`
-entries the least recently used one is dropped, so no cache grows without bound and
-none empties itself when full. A cache of values whose size a repository chooses (a
-file's text) also takes `weigh` and `maxweight`: past `maxweight` in total, the least
-recently used entries are dropped too.
+callable that reads it at each `put`; `math.inf` never expires, and an entry that
+expires lives `ENTRY_LIFE_MAX_S` at most), and past `maxsize` entries the least
+recently used one is dropped, so no cache grows without bound and none empties itself
+when full. A cache of values whose size a repository chooses (a file's text) also takes
+`weigh` and `maxweight`: past `maxweight` in total, the least recently used entries are
+dropped too.
 
 Each cache has a `name`, unique in the code. `process_cache_entries` (a setting, read
 when the cache is built) may replace its `maxsize`, unless the cap is a setting of its
@@ -48,6 +49,14 @@ MISS: Any = object()
 # eviction, unless its cache or its put names `fresh_s`.
 # not a setting: it defines what loom.cache.evictions counts, alike on every deployment
 RECENT_USE_S = 3600.0
+
+# The longest an entry that expires lives, whatever TTL its cache or its put names: `put`
+# keeps none longer. It holds in every process, whichever caches the process has built,
+# so an erasure receipt bounds by it when no server cache holds an erased row any more.
+# It is the longest TTL of a cache in server/ (`auth.suspended_refresh`, a refresh
+# token's life); tests/unit/test_ttl_cache.py checks every cache against it.
+# not a setting: an erasure receipt's bound, alike on every deployment
+ENTRY_LIFE_MAX_S = 30 * 86400.0
 
 # Every name a `TtlCache` in server/ is built with, so a `process_cache_entries` entry
 # for a cache whose module is not imported yet is still known. The census in
@@ -359,7 +368,6 @@ class TtlCache[K, V]:
         self.maxweight = int(maxweight)
         self.weight = 0  # the sum of `weigh` over the entries held
         self.evicted = 0  # live entries the bound dropped
-        self.longest_put_s = 0.0  # the longest finite TTL a `put` gave since the last clear
         self.generation = 0  # moved by each pop, pop_where and clear: see `put`
         self.is_voided: Callable[[K, V], bool] | None = None
         _CACHES.append(self)
@@ -421,9 +429,10 @@ class TtlCache[K, V]:
         started: float | None = None,
         generation: int | None = None,
     ) -> None:
-        """Store `value` for `ttl_s` seconds (the cache's TTL by default), counted from
-        `started` when given: the `time.monotonic()` taken before the read the value comes
-        from, so a slow read is not kept past its TTL, and one slower than it not at all.
+        """Store `value` for `ttl_s` seconds (the cache's TTL by default; a finite one at
+        most `ENTRY_LIFE_MAX_S`), counted from `started` when given: the
+        `time.monotonic()` taken before the read the value comes from, so a slow read is
+        not kept past its TTL, and one slower than it not at all.
         Nothing is stored when `generation`, the cache's `generation` taken before that read,
         is no longer current: a drop while the read ran may have invalidated what it saw.
         Expired or voided entries at the least recently used end leave first, then the bound
@@ -432,8 +441,8 @@ class TtlCache[K, V]:
             return
         now = time.monotonic()
         life = self.ttl_s if ttl_s is None else float(ttl_s)
-        if life > self.longest_put_s and math.isfinite(life):
-            self.longest_put_s = life
+        if ENTRY_LIFE_MAX_S < life < math.inf:
+            life = ENTRY_LIFE_MAX_S
         if started is not None:
             life -= now - started
             if life <= 0:
@@ -492,7 +501,6 @@ class TtlCache[K, V]:
         self.generation += 1
         self._items.clear()
         self.weight = 0
-        self.longest_put_s = 0.0  # no entry is left to outlive the cache's TTL
 
     def __len__(self) -> int:
         return len(self._items)
@@ -507,17 +515,6 @@ def clear_all() -> None:
         cache.clear()
 
 
-def max_finite_ttl_s() -> float:
-    """The longest TTL an entry of the caches built so far can have that expires: each
-    cache's own (a callable TTL read now), or a longer one a `put` gave; 0.0 for none. An
-    erasure receipt's bound on what a process cache still holds of the erased rows. A
-    cache that never expires holds no memory content, serves an entry only once a store
-    read confirms it, or holds a repository's facts, the dashboard's files or what a
-    caller's own query text derives (`UNTIMED_CACHES` in tests/unit/test_ttl_cache.py)."""
-    ttls = (max(cache.ttl_s, cache.longest_put_s) for cache in _CACHES)
-    return max((t for t in ttls if math.isfinite(t)), default=0.0)
-
-
 def evictions() -> list[tuple[str, int]]:
     """(name, evicted) of every cache built so far, for `loom.cache.evictions`."""
     totals: dict[str, int] = {}
@@ -528,12 +525,12 @@ def evictions() -> list[tuple[str, int]]:
 
 __all__ = [
     "CACHE_NAMES",
+    "ENTRY_LIFE_MAX_S",
     "MISS",
     "OWN_SETTING_CAPS",
     "RECENT_USE_S",
     "TtlCache",
     "clear_all",
     "evictions",
-    "max_finite_ttl_s",
     "parse_entries",
 ]

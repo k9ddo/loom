@@ -364,35 +364,39 @@ def test_a_name_of_a_cache_sized_by_its_own_setting_is_logged_and_ignored(
     ]
 
 
-def test_the_longest_expiring_ttl_reads_a_callable_ttl_now(monkeypatch) -> None:
-    """An erasure receipt's process-cache bound: the longest TTL of a cache that expires."""
-    monkeypatch.setattr(ttl_cache, "_CACHES", [])
-    assert ttl_cache.max_finite_ttl_s() == 0.0
-    ttl = [30.0]
-    TtlCache(10.0, name="test")
-    TtlCache(math.inf, name="test")
-    TtlCache(lambda: ttl[0], name="test")
-    assert ttl_cache.max_finite_ttl_s() == 30.0
-    ttl[0] = math.inf
-    assert ttl_cache.max_finite_ttl_s() == 10.0
-
-
-def test_the_longest_expiring_ttl_counts_a_put_that_names_a_longer_one(monkeypatch) -> None:
-    """An entry a `put` keeps past its cache's TTL holds the bound until the cache is
-    cleared; a shorter one or one that never expires does not move it."""
-    monkeypatch.setattr(ttl_cache, "_CACHES", [])
-    cache: TtlCache[str, int] = TtlCache(10.0, name="test")
-    cache.put("short", 1, ttl_s=5.0)
+def test_no_entry_that_expires_outlives_the_entry_life_bound(clock: list[float]) -> None:
+    """An erasure receipt's bound on the server caches, alike in every process: a cache's
+    TTL or a put's past it keeps the entry that long only; one that never expires stays."""
+    bound = ttl_cache.ENTRY_LIFE_MAX_S
+    cache: TtlCache[str, int] = TtlCache(lambda: 2 * bound, name="test")
+    cache.put("long", 1)
+    cache.put("longer", 1, ttl_s=3 * bound)
     cache.put("forever", 1, ttl_s=math.inf)
-    assert ttl_cache.max_finite_ttl_s() == 10.0
-    cache.put("long", 1, ttl_s=3600.0)
-    assert ttl_cache.max_finite_ttl_s() == 3600.0
-    cache.clear()
-    assert ttl_cache.max_finite_ttl_s() == 10.0
+    cache.put("short", 1, ttl_s=5.0)
+    clock[0] += bound - 1
+    assert cache.get("long") == cache.get("longer") == 1 and cache.get("short") is None
+    clock[0] += 2
+    assert cache.get("long") is cache.get("longer") is None
+    assert cache.get("forever") == 1
+
+
+def test_the_entry_life_bound_is_the_longest_ttl_of_a_cache_in_server() -> None:
+    """So the bound shortens no cache's entries at the settings' defaults, and a cache
+    that keeps them longer raises it, which every erasure receipt then shows."""
+    import importlib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    for path in sorted((root / "server").rglob("*.py")):
+        if "TtlCache(" in path.read_text():
+            module = path.relative_to(root).with_suffix("")
+            importlib.import_module(".".join(module.parts).removesuffix(".__init__"))
+    finite = [c.ttl_s for c in ttl_cache._CACHES if math.isfinite(c.ttl_s)]
+    assert max(finite) == ttl_cache.ENTRY_LIFE_MAX_S
 
 
 # Every cache in server/ that never expires, and why an erasure receipt's process-cache
-# bound (`max_finite_ttl_s`) need not wait for it: it holds no memory content (`none:`),
+# bound (`ENTRY_LIFE_MAX_S`) need not wait for it: it holds no memory content (`none:`),
 # serves an entry only once a store read confirms it (`checked:`), holds a repository's
 # text or facts keyed by commit, path or mirror (`repository:`), or the dashboard's
 # files (`assets:`); or the entry derives from a caller's query text and is served only

@@ -151,14 +151,19 @@ def test_with_reach_keeps_the_speaker_counts_and_accepts_no_detail() -> None:
 
 def test_an_abandoned_row_restamps_the_last_runs_record_only() -> None:
     later = AT + timedelta(minutes=5)
-    detail = receipts.with_reach('{"counts": {"turns_removed": 1}}', _reach({}), AT)
-    moved = json.loads(receipts.restamped(detail, later))
+    speaker = '{"counts": {"turns_removed": 1}}'
+    detail = receipts.with_reach(speaker, _reach({}), AT)
+    moved = json.loads(receipts.restamped(detail, AT.replace(microsecond=9), later))
     assert moved[receipts.REACHED_AT] == receipts.reached_stamp(later)
     assert {k: v for k, v in moved.items() if k != receipts.REACHED_AT} == {
         k: v for k, v in json.loads(detail).items() if k != receipts.REACHED_AT
     }
-    for unrecorded in ("", '{"counts": {"turns_removed": 1}}', "not json"):
-        assert receipts.restamped(unrecorded, later) == unrecorded
+    # A later run that kept the record as it read it (a build N-1 one) ended the saga, or
+    # no run's end is known: the record is dropped, the rest kept.
+    for last in (AT + timedelta(minutes=1), None):
+        assert json.loads(receipts.restamped(detail, last, later)) == json.loads(speaker)
+    for unrecorded in ("", speaker, "not json"):
+        assert receipts.restamped(unrecorded, AT, later) == unrecorded
 
 
 def test_a_stored_gone_by_reads_back_as_utc() -> None:
@@ -203,4 +208,9 @@ def test_a_table_label_is_its_name_in_words() -> None:
     assert receipts.store_label("loom.read_receipts") == "Read receipts"
     assert receipts.store_label("loom.read_receipts_private") == "Private read receipts"
     assert receipts.store_label("pg:loom.memory_current") == "Memory current (live memory store)"
+    # A word the name abbreviates is spelled out.
+    assert receipts.store_label("loom.code_pr_history") == "Code pull request history"
+    assert receipts.store_label("loom.code_gh_items") == "Code host issues and pull requests"
+    assert receipts.store_label("loom.code_symbol_ids") == "Code symbol IDs"
+    assert receipts.store_label("loom.llm_response_cache") == "LLM response cache"
     assert receipts.store_label(NONCURRENT_RESIDUE) == "Earlier versions of document files"

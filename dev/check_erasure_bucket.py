@@ -20,10 +20,11 @@ prefix change). It prints:
 `bound` is the receipt's `gone_by` for the bucket's earlier versions, or `completed_at`
 when the bucket keeps none (not versioned). An original a legal hold keeps stays current:
 in a namespace whose documents the receipt lists as waiting on a hold (`waiting_on_holds`,
-which needs a token that may read those holds), up to that many current versions are
-`held_left` and fail nothing; any more are `current_left`. `replica_noncurrent_left`
-counts every version left in the replica, current or not, but those held ones (null
-without `--replica-bucket`).
+which needs a token that may read those holds), up to that many originals with a current
+version are held, counted in `held_left`, and none of their versions fails anything, as
+the census leaves every version of a held original out; any more are `current_left`.
+`replica_noncurrent_left` counts every version left in the replica, current or not, but
+those of held originals (null without `--replica-bucket`).
 
 Exit codes:
     0   nothing left, at or after the bound
@@ -74,13 +75,13 @@ def _when(value: str) -> datetime:
 
 def _versions(
     client: Any, bucket: str, org: str, namespaces: list[str], before: datetime
-) -> dict[str, tuple[int, int]]:
-    """Each namespace's (current, noncurrent) versions of its originals written by
-    `before`; a delete marker holds no bytes and is not counted."""
-    out: dict[str, tuple[int, int]] = {}
+) -> dict[str, dict[str, list[int]]]:
+    """Each namespace's originals written by `before`: key -> [current, noncurrent]
+    versions; a delete marker holds no bytes and is not counted."""
+    out: dict[str, dict[str, list[int]]] = {}
     pages = client.get_paginator("list_object_versions")
     for ns in namespaces:
-        current = noncurrent = 0
+        keys: dict[str, list[int]] = {}
         prefix = object_store.namespace_prefix(org, ns)
         for page in pages.paginate(Bucket=bucket, Prefix=prefix):
             for v in page.get("Versions", []):
@@ -88,20 +89,25 @@ def _versions(
                     v["Key"], org, {ns}
                 ):
                     continue
-                if v.get("IsLatest"):
-                    current += 1
-                else:
-                    noncurrent += 1
-        out[ns] = (current, noncurrent)
+                keys.setdefault(v["Key"], [0, 0])[0 if v.get("IsLatest") else 1] += 1
+        out[ns] = keys
     return out
 
 
-def _left(counts: dict[str, tuple[int, int]], held: dict[str, int]) -> tuple[int, int, int]:
-    """(current, held, noncurrent) versions left: a namespace's current versions are held
-    up to the documents a hold keeps there."""
-    kept = sum(min(c, held.get(ns, 0)) for ns, (c, _) in counts.items())
-    current = sum(c for c, _ in counts.values()) - kept
-    return current, kept, sum(n for _, n in counts.values())
+def _left(found: dict[str, dict[str, list[int]]], held: dict[str, int]) -> tuple[int, int, int]:
+    """(current, held, noncurrent) versions left. Up to the documents a hold keeps in a
+    namespace, its originals with a current version are held, and none of their versions
+    is left."""
+    current = kept = noncurrent = 0
+    for ns, keys in found.items():
+        live = sorted(k for k, (c, _) in keys.items() if c)
+        holds = set(live[: held.get(ns, 0)])
+        kept += len(holds)
+        for key, (c, n) in keys.items():
+            if key not in holds:
+                current += c
+                noncurrent += n
+    return current, kept, noncurrent
 
 
 def main(argv: list[str] | None = None) -> int:

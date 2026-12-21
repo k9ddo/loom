@@ -881,18 +881,18 @@ unless a lifecycle rule expires every noncurrent version under the document pref
 fails with a reason that says so; once an operator adds the rule (`loom doctor` names it
 on its `document_bucket_lifecycle` line), the next recovery pass completes the erasure,
 or `loom erasure-re-verify --id <id> --resume` does once recovery has stopped retrying it.
-A store that does not implement versioning reads as not versioned, and a versioned one
-that does not implement lifecycle rules as having no rule.
+A store that answers `NotImplemented` to the versioning read reads as not versioned, and a
+versioned one that answers it to the lifecycle read as having no rule. `MethodNotAllowed`,
+which a gateway or bucket policy in front of a versioned bucket can answer, is a refused read.
 Under a rule of n days the record's `gone_by` is n days after `completed_at`, counted to
 the next midnight UTC, plus a day for the store to apply the expiry: at most n + 2 days.
 The census reads the bucket's versioning and lifecycle and lists its versions, so the
 document store's credential needs `s3:GetBucketVersioning`,
 `s3:GetLifecycleConfiguration` and `s3:ListBucketVersions`; a refused read fails the
 namespace erasure, which the recovery pass retries. The caches' `gone_by` is
-`completed_at` plus the longest lifetime an entry of a server cache that expires can have,
-its cache's own or a longer one its write named, as the completing process holds them; a
-cache that never expires holds no memory content, or serves an entry only once its store
-confirms it.
+`completed_at` plus 30 days, the longest an entry of a server cache that expires lives in
+any server process, which is a refresh token's life; a cache that never expires holds no
+memory content, or serves an entry only once its store confirms it.
 
 The receipt is Loom's count. Keep the answer: `erasure.status` serves the ledger row for 89
 days after the request, and the `erasure.completed` audit row, which carries the census too,

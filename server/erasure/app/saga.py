@@ -869,7 +869,7 @@ async def _reach(
         erasure_census.step_owners(scope),
         completed_at=completed_at,
         bucket=bucket,
-        cache_ttl_s=ttl_cache.max_finite_ttl_s(),
+        cache_ttl_s=ttl_cache.ENTRY_LIFE_MAX_S,
         mirrors=int(run.verify.get("mirrors") or 0),
     )
 

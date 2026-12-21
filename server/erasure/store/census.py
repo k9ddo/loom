@@ -241,9 +241,9 @@ CODE_INDEX_TABLES: tuple[str, ...] = (
 )
 
 # The code tables whose rows a change's author wrote, or that read a change by its author
-# (`code_pr_decision_reads`, by the change's number): a person erasure's step for them,
-# and its census (`speaker_saga.speaker_residue`), match the person's code-host logins.
-CODE_ROWS_STEP = "speaker.code_rows"
+# (`code_pr_decision_reads`, by the change's number). A person's census counts their rows
+# by the code-host logins matched to the person (`speaker_code_rows`), so a person erasure
+# with such a row left fails; no step of it erases them.
 CODE_AUTHOR_TABLES: tuple[str, ...] = (
     "loom.code_gh_items",
     "loom.code_pr_decision_reads",
@@ -832,18 +832,8 @@ _CENSUS: tuple[Substrate, ...] = (
         "projection_failures.delete",
     ),
     # The repository index, counted for a namespace scope and owned by `code_index.purge`; no
-    # user axis (the rows are the repository's, not a subject's). The change history names
-    # its authors by their code-host logins, so a person erasure counts those tables too.
-    *(
-        Substrate(
-            table,
-            None,
-            "code_index.purge",
-            None,
-            speaker_step=CODE_ROWS_STEP if table in CODE_AUTHOR_TABLES else "",
-        )
-        for table in CODE_INDEX_TABLES
-    ),
+    # user axis (the rows are the repository's, not a subject's).
+    *(Substrate(table, None, "code_index.purge", None) for table in CODE_INDEX_TABLES),
     # The vocabulary refs anchored in a code namespace hold copies of its declaration heads
     # and member lines, no memory content: they leave with the code namespace, as its
     # index does. Its `namespace` column is the vocabulary's namespace, whose erasure
@@ -1523,30 +1513,48 @@ _PRINCIPALS = (
     "none: Loom principals and their sign-in addresses, which a user erasure or the "
     "account's own lifecycle erases; a person erasure never names a Loom user"
 )
-# A table that can hold a person's identifiers (an email, a member list, an upstream author
-# or login) names the person erasure's step that erases them, which is its census row's
-# `speaker_step`, or "none: <why no person erasure step does>".
+_REQUESTER = (
+    "none: who asked for a removal or a change, an address or a Loom principal: the "
+    "record of the request, which a user erasure blanks (`source_rules.blank_requester`)"
+)
+# A table that can hold a person's identifiers (an address, a member list, an upstream
+# author, login or speaker, a requester) names the person erasure's step that erases them,
+# which is its census row's `speaker_step`, or "none: <why no person erasure step does>".
 # tests/unit/test_every_table_is_classified.py finds each such table by its columns.
 PERSON_ID_TABLES: Mapping[str, str] = {
     "loom.assistant_service": "none: the assistant's own service account address",
-    **dict.fromkeys(CODE_AUTHOR_TABLES, CODE_ROWS_STEP),
+    **dict.fromkeys(
+        CODE_AUTHOR_TABLES,
+        "none: no person erasure step erases the code plane's rows; the person's census "
+        "counts those of the code-host logins matched to the person, and fails while one "
+        "is left",
+    ),
     "loom.code_repo_groups": "none: its members are repository namespaces, not people",
+    "loom.decision_sources": "speaker.decisions",
     "loom.discussion_turns": "speaker.rewrite",
     **dict.fromkeys(
         ("loom.document_marks", "loom.document_open_marks"),
         "none: the marked code's last commit author as the repository records it; the "
         "namespace's erasure deletes the mark",
     ),
+    "loom.erasure_requests": (
+        "none: who asked for each erasure, kept with the ledger for 90 days; a person "
+        "erasure stores a requester that is the person as its hash"
+    ),
     "loom.knowledge_group_members": (
         "none: an upstream group's members, the access evidence each sync reads again; a "
         "person erasure removes a person's words, not their access"
     ),
+    "loom.knowledge_source_changes": _REQUESTER,
+    "loom.knowledge_source_rules": _REQUESTER,
     "loom.live_sources": "none: a live source's service login, configuration an admin entered",
     "loom.memory_user_corrections": _PRINCIPALS,
     "loom.namespace_invites": _PRINCIPALS,
     "loom.namespaces": _PRINCIPALS,
     "loom.oauth_state": _PRINCIPALS,
     "loom.operator_edges": _PRINCIPALS,
+    # A Loom user's extra sign-in addresses, which `person_aliases.delete` deletes.
+    "loom.person_aliases": _PRINCIPALS,
     "loom.principal_groups": _PRINCIPALS,
     "loom.read_receipts": "speaker.receipts",
     "loom.read_receipts_private": "speaker.receipts",

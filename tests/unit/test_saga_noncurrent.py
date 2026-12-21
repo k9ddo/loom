@@ -60,16 +60,15 @@ def test_a_bucket_that_is_not_versioned_keeps_no_version(s3: FakeS3) -> None:
 
 
 @pytest.mark.parametrize("call", ["versioning", "lifecycle"])
-@pytest.mark.parametrize("code", ["NotImplemented", "MethodNotAllowed"])
 def test_a_store_without_versioning_or_lifecycle_rules_is_read_as_such(
-    s3: FakeS3, call: str, code: str
+    s3: FakeS3, call: str
 ) -> None:
     """One without versioning keeps no version; a versioned one without lifecycle rules
     has none to expire its versions, which stay residue."""
     if call == "versioning":
-        s3.versioning = client_error(code)
+        s3.versioning = client_error("NotImplemented")
     else:
-        s3.versioning, s3.lifecycle[BUCKET] = "Enabled", client_error(code)
+        s3.versioning, s3.lifecycle[BUCKET] = "Enabled", client_error("NotImplemented")
         _erased(s3, "a")
     counts, reach = asyncio.run(erasure_census.bucket_census("o", "a"))
     versioned = call == "lifecycle"
@@ -133,6 +132,14 @@ def test_a_refused_lifecycle_read_fails_the_census(s3: FakeS3) -> None:
     with pytest.raises(
         object_store.ObjectStoreError, match=r"read lifecycle failed \(AccessDenied\)"
     ):
+        asyncio.run(erasure_census.bucket_census("o", "a"))
+
+
+def test_a_versioning_read_a_gateway_does_not_allow_fails_the_census(s3: FakeS3) -> None:
+    """The bucket behind it may be versioned: its earlier versions are never read as
+    none."""
+    s3.versioning = client_error("MethodNotAllowed")
+    with pytest.raises(object_store.ObjectStoreError, match=r"\(MethodNotAllowed\)"):
         asyncio.run(erasure_census.bucket_census("o", "a"))
 
 

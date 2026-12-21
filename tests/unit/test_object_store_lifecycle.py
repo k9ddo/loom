@@ -56,13 +56,23 @@ async def test_no_lifecycle_is_no_rule_and_a_refused_read_names_its_permission(s
     assert (rules.versioned, rules.refused) == (False, "s3:GetBucketVersioning")
 
 
-@pytest.mark.parametrize("code", ["NotImplemented", "MethodNotAllowed"])
-async def test_a_store_without_versioning_reads_as_not_versioned(s3: FakeS3, code: str) -> None:
-    s3.versioning = client_error(code)
+async def test_a_store_without_versioning_reads_as_not_versioned(s3: FakeS3) -> None:
+    s3.versioning = client_error("NotImplemented")
     assert await object_store.bucket_rules_async(BUCKET, PREFIX) == BucketRules(False, None)
     # Versioned, without lifecycle rules: none expires a noncurrent version.
-    s3.versioning, s3.lifecycle[BUCKET] = "Enabled", client_error(code)
+    s3.versioning, s3.lifecycle[BUCKET] = "Enabled", client_error("NotImplemented")
     assert await object_store.bucket_rules_async(BUCKET, PREFIX) == BucketRules(True, None)
+
+
+async def test_a_read_a_gateway_does_not_allow_is_refused_not_unimplemented(s3: FakeS3) -> None:
+    """A versioned bucket behind a gateway or policy that answers MethodNotAllowed may
+    hold noncurrent versions: the read names the permission, as a denied one does."""
+    s3.versioning = client_error("MethodNotAllowed")
+    rules = await object_store.bucket_rules_async(BUCKET, PREFIX)
+    assert (rules.error, rules.refused) == ("MethodNotAllowed", "s3:GetBucketVersioning")
+    s3.versioning, s3.lifecycle[BUCKET] = "Enabled", client_error("MethodNotAllowed")
+    rules = await object_store.bucket_rules_async(BUCKET, PREFIX)
+    assert (rules.error, rules.refused) == ("MethodNotAllowed", "s3:GetLifecycleConfiguration")
 
 
 async def test_the_noncurrent_versions_of_owned_keys_are_counted_under_the_prefix(

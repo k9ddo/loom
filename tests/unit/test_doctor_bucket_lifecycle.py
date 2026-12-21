@@ -127,9 +127,15 @@ def _live_lines(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
             "grant s3:GetReplicationConfiguration",
         ),
         # A store that implements no lifecycle rules has none, and none that implements no
-        # replication replicates.
+        # replication replicates; a read a gateway does not allow may hold a rule.
         (_bucket("Enabled", client_error("NotImplemented")), "FAIL", "NoncurrentDays"),
-        (_bucket("Enabled", _COVERED, client_error("MethodNotAllowed")), "PASS", "within 72 h"),
+        (_bucket("Enabled", _COVERED, client_error("NotImplemented")), "PASS", "within 72 h"),
+        (
+            _bucket("Enabled", _COVERED, client_error("MethodNotAllowed")),
+            "WARN",
+            "unreadable (MethodNotAllowed): grant s3:GetReplicationConfiguration",
+        ),
+        (_bucket(client_error("MethodNotAllowed")), "WARN", "grant s3:GetBucketVersioning"),
         (_bucket(client_error("NoSuchBucket")), "WARN", "unreadable (NoSuchBucket)"),
         (_bucket("Enabled", EndpointConnectionError(endpoint_url="x")), "WARN", "(EndpointConn"),
         (
@@ -167,8 +173,8 @@ def test_the_doctor_grades_the_bucket_on_one_line_and_never_names_it(
     name, got, detail = doctor._doctor_bucket_lifecycle_check(settings)
     assert (name, got) == ("document_bucket_lifecycle", getattr(doctor, grade))
     assert words in detail and BUCKET not in detail and REPLICA not in detail
-    # A permission is named only for a read the store denied.
-    assert ("grant" in detail) == ("AccessDenied" in detail)
+    # A permission is named only for a read the store, or a gateway in front of it, refused.
+    assert ("grant" in detail) == ("AccessDenied" in detail or "MethodNotAllowed" in detail)
     # The run prints this line once, and no other line reads the bucket.
     assert _live_lines(monkeypatch) == [(name, got, detail)]
 
