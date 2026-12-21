@@ -95,7 +95,10 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Final, Literal
 
+from pydantic import BaseModel
+
 from server.auth import agents, org_host, tenancy
+from server.auth.sign_in_client import is_dashboard_session
 from server.clients._http_errors import ConfigurationRefused, provider_refusal
 from server.code.app.common import (
     NoCodeNamespaceError,
@@ -640,8 +643,8 @@ async def admitted(op: Operation, auth: AuthInfo | None, target: Target, *, tran
 async def handled(
     op: Operation, auth: AuthInfo | None, target: Target | None, input_obj: Any, *, transport: str
 ) -> Any:
-    """The handler's answer, with the per-item scope's `applied` entry when the scope
-    counts and the answer has `applied` (`per_item_scope.applied_entry`). Once the
+    """The handler's answer, with the per-item scope's `applied` entry when a read of the
+    request counted and the answer has `applied` (`per_item_scope.applied_entry`). Once the
     handler has answered or failed, the call leaves what its handler's own admission
     leaves (`_row_admitted`). A call a history rule refuses in its handler, after the
     handler's check (`policy_gate.gate_row`), leaves it too, as a call `policy` refuses
@@ -660,9 +663,7 @@ async def handled(
 
 def _with_per_item_entry(result: Any) -> Any:
     """`result` with the per-item scope's `applied` entry after its own, in a copy; as it
-    is when the scope does not count or the answer has no `applied`."""
-    from pydantic import BaseModel
-
+    is when no read of the request counted or the answer has no `applied`."""
     entry = per_item_scope.applied_entry()
     held = getattr(result, "applied", None)
     if entry is None or not isinstance(result, BaseModel) or not isinstance(held, list):
@@ -891,9 +892,8 @@ def per_item(
     (`server.core.per_item_scope`): from the op's census class, the `include_per_item` the
     call sent, the client build `sdk` names (`X-Loom-SDK`; an MCP call names none, and is
     never an earlier client's) and whether the client made the read on its own (`read`,
-    `X-Loom-Read: automatic`, or `request_work.mark_automatic`). Reads no store."""
+    `X-Loom-Read: automatic`). Reads no store."""
     from server.auth.own_namespace import person_behind
-    from server.auth.sign_in_client import is_dashboard_session
     from server.memory.app.provenance import writer_actor
 
     caller_kind: per_item_scope.CallerKind = (
@@ -903,7 +903,7 @@ def per_item(
         op=op.name,
         transport=transport,
         build=client_build.parse(sdk),
-        automatic=(read or "").strip().lower() == AUTOMATIC_READ or request_work.automatic(),
+        automatic=(read or "").strip().lower() == AUTOMATIC_READ,
         caller_kind=caller_kind,
         own_actor=writer_actor(),
     )

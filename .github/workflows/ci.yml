@@ -2327,6 +2327,7 @@ jobs:
           tests/integration/test_blacklist.py
           tests/integration/test_mirror_checked_search_http.py
           tests/integration/test_mirror_checked_list_http.py
+          tests/integration/test_per_item_reads.py
           tests/integration/test_analysis_isolation.py
           tests/integration/test_sensitivity_high_canary.py
           tests/integration/test_run_presence_leakage.py

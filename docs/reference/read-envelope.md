@@ -33,6 +33,11 @@ An `applied` entry:
 | `reason`    | Why it was served differently, as a code, such as `no_query`.                                                         |
 | `left_out`  | The `include_per_item` entry's count: the per-item items the caller may read that the read left out, 0 when none.     |
 
+The `include_per_item` entry's `served` is `{items, rows}`: which per-item documents the
+read served (`none`, `admitted`) and which rows carrying per-item entries (`none`, `own`,
+`admitted`) ([which reads serve per-item
+content](../architecture/access-lists.md#which-reads-serve-per-item-content)).
+
 `cut`:
 
 | Field       | Meaning                                                                                                   |

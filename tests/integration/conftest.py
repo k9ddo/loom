@@ -59,6 +59,7 @@ import pytest
 import pytest_asyncio
 
 from tests import _loop_state
+from tests._per_item_scope import handlers_run_as_a_read  # noqa: F401 — a fixture
 from tests.integration import _moved_tables
 from tests.integration._redact import redact
 from tests.integration._resources import (
@@ -336,20 +337,6 @@ def _writes_run_as_an_on_process() -> Iterator[None]:
         m.setattr(leader, "_CURRENT", None)
         yield
     election_fence.bind(election_fence.NO_TERM)
-
-
-@pytest.fixture(autouse=True)
-def _handlers_run_as_a_read() -> Iterator[None]:
-    """A handler a test runs in this process serves mirrored copies as a read op's request
-    does (`server.core.per_item_scope`): the op endpoint binds each request's own scope,
-    and nothing outside one serves any. A test of another scope binds its own."""
-    from server.core import per_item_scope
-
-    per_item_scope.bind(
-        per_item_scope.PerItemScope(per_item_scope.Items.ADMITTED, per_item_scope.Rows.ADMITTED)
-    )
-    yield
-    per_item_scope.clear()
 
 
 @pytest.fixture(autouse=True)

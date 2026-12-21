@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from server.auth import sharing
 from server.auth.fanout import namespaces_to_search
-from server.core import request_work, scan_slots
+from server.core import per_item_scope, request_work, scan_slots
 from server.core.cursor_envelope import filters_digest
 from server.core.diagnostics import private_work
 from server.core.errors import ValidationError
@@ -823,6 +823,9 @@ async def _run_search(request: SearchRequest, plan: ReadPlan) -> CheckedSearch:
     pool = _rerank_pool(endpoint)
     dropped = _Dropped()
     literals = literal_terms_for(input)
+    # The search counts what the request's per-item scope leaves out, none when it reads
+    # no left-out source, so the answer carries the scope's entry (`applied_entry`).
+    per_item_scope.note_left_out()
     search = _namespaces_search(
         input,
         embedder,

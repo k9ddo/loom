@@ -156,12 +156,6 @@ class RequestWork:
     # nothing. Diagnostic suppression must not hide this authorization state.
     mirror_marked: bool = False
     mirror_event_registered: bool = False
-    # Every mark came from per-item rows the caller wrote (`note_own_only`): the request
-    # is private work as any marked one, and its answer carries no `mirrored` flag.
-    mirror_own_only: bool = False
-    # A read the client makes on its own, not at a person's or a model's request
-    # (`mark_automatic`, or the `X-Loom-Read: automatic` header the gate reads).
-    automatic: bool = False
     # The counts made once a request (`count_once`): a search's scoped and wider passes
     # reach the same count, which the first of them makes.
     counted: set[str] = field(default_factory=set)
@@ -532,7 +526,6 @@ def mark_mirrored() -> bool:
     if bag is None:
         return False
     bag.mirror_marked = True
-    bag.mirror_own_only = False
     owner = _http_owner.get()
     if owner is not None:
         owner.mirror_marked = True
@@ -544,40 +537,9 @@ def mirror_marked() -> bool:
     return bag is not None and bag.mirror_marked
 
 
-def note_own_only() -> bool:
-    """Mark the request for per-item rows it serves that the caller wrote, all of them: it
-    is private work as `mark_mirrored` makes it, and its answer carries no `mirrored`
-    flag unless another read marks it (`flag_response`). False as `mark_mirrored`."""
-    bag = _current.get()
-    if bag is None:
-        return False
-    if bag.mirror_marked:
-        return True
-    mark_mirrored()
-    bag.mirror_own_only = True
-    return True
-
-
-def mark_automatic() -> None:
-    """Mark the request as a read its client makes on its own, as `X-Loom-Read: automatic`
-    does: a read the server makes for a client in process sets it before the gate
-    resolves the request's per-item scope (`server.core.per_item_scope`)."""
-    bag = _current.get()
-    if bag is not None:
-        bag.automatic = True
-
-
-def automatic() -> bool:
-    """Whether `mark_automatic` marked the request; False outside one."""
-    bag = _current.get()
-    return bag is not None and bag.automatic
-
-
 def flag_response(body: dict[str, Any]) -> dict[str, Any]:
-    """Place the server-owned privacy flag before a marked logical call's fields; none
-    when the call served per-item rows of the caller's own alone (`note_own_only`)."""
-    bag = _current.get()
-    if bag is None or not bag.mirror_marked or bag.mirror_own_only:
+    """Place the server-owned privacy flag before a marked logical call's fields."""
+    if not mirror_marked():
         return body
     return {"mirrored": True, **{k: v for k, v in body.items() if k != "mirrored"}}
 

@@ -71,10 +71,21 @@ def parse(header: str | None) -> ClientBuild | None:
     return ClientBuild(match["client"], (major, minor, patch))
 
 
+def _entry(client: str, version: str) -> tuple[int, int, int]:
+    build = parse(f"{client}/{version}")
+    if build is None:
+        raise ValueError(f"PER_ITEM_RELEASE gives {client} {version!r}, which is no version")
+    return build.version
+
+
+# Each client's entry as a version, parsed once.
+_ENTRIES: Final = {client: _entry(client, v) for client, v in PER_ITEM_RELEASE.items()}
+
+
 def at_least(build: ClientBuild | None) -> bool:
     """Whether `build` is its client's `PER_ITEM_RELEASE` entry or later; False for no
     build and for a client the map does not name."""
-    if build is None or build.client not in PER_ITEM_RELEASE:
+    if build is None:
         return False
-    entry = parse(f"{build.client}/{PER_ITEM_RELEASE[build.client]}")
-    return entry is not None and build.version >= entry.version
+    entry = _ENTRIES.get(build.client)
+    return entry is not None and build.version >= entry

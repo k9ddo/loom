@@ -390,17 +390,18 @@ async def test_the_copies_a_scope_leaves_out_are_counted_from_one_bounded_read_p
     world, monkeypatch
 ):
     """A plan whose per-item scope serves no copy counts those of its left-out sources
-    from one statement per leg, ended at `limit` rows (`ReadPlan.count_left_out`). Fails
-    when a leg's statement reads past its limit, when a namespace the search does not
-    read is counted, or when a failed count marks the mirror unread."""
+    from one statement per leg, ended at `limit` rows, and checks each chunk the legs
+    rank once (`ReadPlan.count_left_out`). Fails when a leg's statement reads past its
+    limit, when a namespace the search does not read is counted, when a chunk two legs
+    rank is checked twice, or when a failed count marks the mirror unread."""
     plan, q, _sizes, _opened, _closed, _install = world
     plan.discovery_sources = {}
     plan.left_out_sources = {(MIRROR, SID): "docs", (STALE_MIRROR, STALE_SID): "elsewhere"}
-    counted: list[tuple[str, int]] = []
+    counted: list[list[str]] = []
 
     async def count_left_out(batch, *, chunks):
         assert chunks
-        counted.append((batch[0]["namespace"], len(batch)))
+        counted.append([r["source_uri"] for r in batch])
 
     plan.count_left_out = count_left_out
     statements: list[dict[str, object]] = []
@@ -408,17 +409,19 @@ async def test_the_copies_a_scope_leaves_out_are_counted_from_one_bounded_read_p
     @asynccontextmanager
     async def candidates(sql, params):
         assert "LIMIT {stream_k:UInt32}" in sql
+        first = len(statements)  # the second leg ranks the first's last two, then one more
         statements.append(params)
 
         async def rows():
-            for i in range(params["stream_k"]):
+            for i in range(first, first + params["stream_k"]):
                 yield row(i)
 
         yield rows()
 
     monkeypatch.setattr(app.store, "candidates", candidates)
     await app.count_left_out(plan, q, legs=("semantic", "lexical"), limit=3)
-    assert counted == [(MIRROR, 3), (MIRROR, 3)]
+    assert len(counted) == 1
+    assert sorted(counted[0]) == [row(i)["source_uri"] for i in range(4)]
     assert [p["source_tags"] for p in statements] == [["source-id:" + SID]] * 2
 
     @asynccontextmanager

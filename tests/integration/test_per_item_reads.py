@@ -82,7 +82,7 @@ async def test_a_pack_leaves_a_mirrored_passage_out_unless_asked_and_a_search_se
             assert _per_item(unasked) == {
                 "field": "include_per_item",
                 "requested": None,
-                "served": "none",
+                "served": {"items": "none", "rows": "none"},
                 "setting": None,
                 "reason": "left_out",
                 "left_out": 1,
@@ -98,10 +98,11 @@ async def test_a_pack_leaves_a_mirrored_passage_out_unless_asked_and_a_search_se
             assert secret not in (await pack(y, include_per_item=True))["rendered"]
 
             # A search serves it unasked. A client of this release is told nothing; an
-            # earlier one is served its own rows alone and told what that left out.
+            # earlier one is served the passage and its own rows alone, and told so.
+            earlier = {"items": "admitted", "rows": "own"}
             for headers, entry in (
                 ({"X-Loom-SDK": release_build("loom-py")}, None),
-                (None, {**_per_item(unasked), "served": "own", "left_out": 0}),
+                (None, {**_per_item(unasked), "served": earlier, "left_out": 0}),
             ):
                 found = await call(
                     x, "knowledge.search", headers, query=secret, namespace_scope="this"

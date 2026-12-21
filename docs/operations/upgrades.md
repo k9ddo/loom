@@ -483,8 +483,7 @@ served each one the caller's list admitted, and its answer counts what it left o
 true` (`agent.context.pack(..., include_per_item=True)` in the Python SDK). Search,
 `knowledge.get`, `knowledge.list` and every other question or keyed read serve them as
 before. A client of an earlier release that calls one of these reads over HTTP without the
-field gets the same documents, and an `include_per_item` entry where the answer has
-`applied`.
+field gets the same documents, and from `knowledge.search` an `include_per_item` entry.
 
 No migration runs. During the rollout a replica of the previous build serves the pack's
 mirrored passages as before and names `include_per_item` in `ignored_args`. A rollback

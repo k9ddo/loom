@@ -154,13 +154,29 @@ def test_nothing_bound_serves_nothing_and_counts_nothing(unbound: None) -> None:
 
 def test_a_counting_scope_answers_one_entry_with_each_item_left_out_once(unbound: None) -> None:
     per_item_scope.bind(resolve(RECALL, None, MCP))
+    # No read of the request counted yet: the answer is told nothing.
+    assert per_item_scope.applied_entry() is None
+    per_item_scope.note_left_out()
     assert per_item_scope.applied_entry() == Applied(
-        field="include_per_item", requested=None, served="none", reason="left_out", left_out=0
+        field="include_per_item",
+        requested=None,
+        served={"items": "none", "rows": "none"},
+        reason="left_out",
+        left_out=0,
     )
     per_item_scope.note_left_out([("acl-1", "doc://a"), ("acl-1", "doc://b")])
     per_item_scope.note_left_out([("acl-1", "doc://a")])  # another leg finds it again
     entry = per_item_scope.applied_entry()
     assert entry is not None and entry.left_out == 2
+
+
+def test_the_entry_names_the_items_and_the_rows_served_apart(unbound: None) -> None:
+    """An earlier client's search serves admitted items and only its own rows."""
+    facts = RequestFacts(op="knowledge.search", transport="http")
+    per_item_scope.bind(resolve(READ, None, facts))
+    per_item_scope.note_left_out()
+    entry = per_item_scope.applied_entry()
+    assert entry is not None and entry.served == {"items": "admitted", "rows": "own"}
 
 
 def test_a_scope_that_does_not_count_answers_no_entry(unbound: None) -> None:

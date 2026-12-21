@@ -587,22 +587,16 @@ async def has_active_mirrored_sources(org: str, namespace: str) -> bool:
     return bool(await store.active_sources(org, [namespace], workers=_worker_copies()))
 
 
-async def prepare(
-    org: str,
-    namespaces: list[str],
-    *,
-    keeps_stale: bool = False,
-    items: per_item_scope.Items | None = None,
-) -> ReadPlan:
+async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False) -> ReadPlan:
     """Read public registrations first, then bind one marked, fail-closed mirror plan.
     `keeps_stale` for a read that counts what it holds back (`ReadPlan.keeps_stale`).
 
-    `items` is the request's per-item scope's (`per_item_scope.current`) unless given.
-    Under `Items.NONE` the plan serves no mirrored copy: it reads nothing, or, when the
-    scope counts what it leaves out, binds the sources it would serve to
-    `left_out_sources` without marking the request, which it serves nothing from."""
+    The plan follows the items of the request's per-item scope (`per_item_scope.current`).
+    Under `Items.NONE` it serves no mirrored copy: it reads nothing, or, when the scope
+    counts what it leaves out, binds the sources it would serve to `left_out_sources`
+    without marking the request, which it serves nothing from."""
     scope = per_item_scope.current()
-    serves = (scope.items if items is None else items) is per_item_scope.Items.ADMITTED
+    serves = scope.items is per_item_scope.Items.ADMITTED
     plan = ReadPlan(org, keeps_stale=keeps_stale and serves)
     auth = current_auth()
     plan._auth = auth

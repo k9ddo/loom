@@ -184,24 +184,30 @@ async def count_left_out(
     plan: ReadPlan, query: HybridSearchQuery, *, legs: tuple[store.Leg, ...], limit: int
 ) -> None:
     """Count the copies the request's per-item scope leaves out of a search
-    (`ReadPlan.left_out_sources`): for each of `legs`, those it ranks first, at most
-    `limit` rows, that the reader's access admits (`ReadPlan.count_left_out`). Each leg's
-    statement ends at `limit` rows, as `_count_stale`'s does, and the count is taken
-    before the page is cut. A failed read fails the plan and counts no more: the plan
-    serves no copy, so no mirror goes unread."""
+    (`ReadPlan.left_out_sources`) that the reader's access admits
+    (`ReadPlan.count_left_out`): those each of `legs` ranks first, at most `limit` rows a
+    leg. The legs' statements run at once, as `discover` runs its legs, each ended at
+    `limit` rows as `_count_stale`'s is, and a chunk several legs rank is checked once,
+    64 chunks a check. The count is taken before the page is cut. A failed read fails the
+    plan and counts no more: the plan serves no copy, so no mirror goes unread."""
     left_out = _asked(plan.left_out_sources, query)
     if not left_out or limit <= 0 or plan.failed:
         return
+
+    async def ranked(leg: store.Leg) -> list[dict[str, Any]]:
+        after = query.after if leg == "recent" else None
+        sql, params = _statement(plan, query, leg, left_out, after=after, limit=limit)
+        async with store.candidates(sql, params) as stream:
+            return [row async for row in stream]
+
     try:
         # Runs in the search's own task: the tag ends with the count.
         with query_tag("knowledge.mirror.count_left_out"), sequential_reads(), private_work():
-            for leg in legs:
-                after = query.after if leg == "recent" else None
-                sql, params = _statement(plan, query, leg, left_out, after=after, limit=limit)
-                async with store.candidates(sql, params) as stream:
-                    rows = [row async for row in stream]
-                for start in range(0, len(rows), 64):
-                    await plan.count_left_out(rows[start : start + 64], chunks=True)
+            async with asyncio.TaskGroup() as group:
+                reads = [group.create_task(ranked(leg)) for leg in legs]
+            rows = list({store.chunk_key(r): r for read in reads for r in read.result()}.values())
+            for start in range(0, len(rows), 64):
+                await plan.count_left_out(rows[start : start + 64], chunks=True)
     except Exception:  # noqa: BLE001 — a failed count serves nothing and leaves no mirror unread
         plan.failed = True
 

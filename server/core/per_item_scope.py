@@ -27,11 +27,13 @@ read the client marks automatic, none on a dashboard session's read or a person'
 (`UNCLAMPED_OPS`); a scope a limit bounds counts, so its answer reads the same whether or
 not the limit left anything out.
 
-A scope that counts puts one `include_per_item` entry in the answer's `applied`, with how
-many items and rows the caller's per-item check admits that it left out, 0 when none, so
-an answer reads the same whether or not unreadable content matched (`applied_entry`).
-Outside a request the transport bound (a route outside the op endpoint, the MCP primer's
-resources and prompts, a worker), `current()` serves neither and counts nothing.
+Under a scope that counts, each read that counts what it leaves out says so
+(`note_left_out`), and the answer then carries one `include_per_item` entry in its
+`applied`: the items and rows it served, and how many the caller's per-item check admits
+that it left out, 0 when none, so an answer reads the same whether or not unreadable
+content matched (`applied_entry`). Outside a request the transport bound (a route
+outside the op endpoint, the MCP primer's resources and prompts, a worker), `current()`
+serves neither and counts nothing.
 
 No I/O.
 """
@@ -166,6 +168,8 @@ def _earlier_client(facts: RequestFacts) -> bool:
 @dataclass(slots=True)
 class _Bound:
     scope: PerItemScope
+    # A read of the request counted what the scope leaves out (`note_left_out`).
+    counted: bool = False
     # What the request left out that the caller's per-item check admits, each once.
     left_out: set[Hashable] = field(default_factory=set)
 
@@ -200,25 +204,29 @@ def current() -> PerItemScope:
     return held.scope if held is not None else UNBOUND
 
 
-def note_left_out(items: Iterable[Hashable]) -> None:
-    """Count `items`, which the caller's per-item check admits, as left out by this
-    request's scope: each one once, however many reads find it. Nothing when the scope
-    does not count."""
+def note_left_out(items: Iterable[Hashable] = ()) -> None:
+    """Record that a read of this request counts what its scope leaves out, and count
+    `items` among it, which the caller's per-item check admits: each one once, however
+    many reads find it. A read that counts calls it before it knows what it will find, so
+    the answer's entry does not depend on what matched. Nothing when the scope does not
+    count."""
     held = _bound.get()
     if held is not None and held.scope.counts:
+        held.counted = True
         held.left_out.update(items)
 
 
 def applied_entry() -> Applied | None:
-    """The answer's `include_per_item` entry, or None when the scope does not count."""
+    """The answer's `include_per_item` entry: the items and rows the scope served, and the
+    count. None when the scope does not count or no read of the request counted."""
     held = _bound.get()
-    if held is None or not held.scope.counts:
+    if held is None or not held.counted:
         return None
     scope = held.scope
     return Applied(
         field=FIELD,
         requested=scope.requested,
-        served=scope.rows.value,
+        served={"items": scope.items.value, "rows": scope.rows.value},
         reason="left_out",
         left_out=len(held.left_out),
     )

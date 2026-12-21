@@ -182,25 +182,27 @@ read scope, from the op's class, the field, the client's build and the automatic
 and binds the answer for the request (`server/core/per_item_scope.py`); every read takes
 it from there and never reads the field. A mirrored copy follows the answer's items in
 the read plan (`source_access.prepare`), on every document read and in the knowledge
-section of `context.pack`. Rows follow the answer's rows once a row can carry per-item
-entries.
+section of `context.pack`. The answer's rows name which rows carrying per-item entries a
+read serves; no stored row carries any, so they leave no row out.
 
-A call that leaves per-item content out by its class, or by sending `false` or `"own"`,
-answers one `applied` entry, `{field: "include_per_item", requested, served, reason:
-"left_out", left_out}`, where `left_out` counts what it left out that the caller's
-per-item check admits: a search counts the left-out copies its statements rank, before
-the page is cut, with the same check a served copy takes. The entry is sent with 0 when
-nothing was left out, so an answer reads the same whether or not a copy the caller cannot
-open matched. A call that sends `true` answers the entry only on a `bulk` or `recall`
-op, or when the client marks the read automatic (below), and never from a person's
-dashboard session or on `erasure.export`.
+The document search of `knowledge.search`, `search.query` and `context.pack` counts what
+the call leaves out, and the answer carries one `applied` entry, `{field:
+"include_per_item", requested, served, reason: "left_out", left_out}`. `served` is
+`{items, rows}`, the answer's items (`none`, `admitted`) and rows (`none`, `own`,
+`admitted`). `left_out` counts the left-out copies the search's statements rank, before
+the page is cut, that the caller's per-item check admits, with the same check a served
+copy takes. The entry is sent with 0 when nothing was left out, so an answer reads the
+same whether or not a copy the caller cannot open matched. A call counts when it leaves
+per-item content out by its class or by sending `false` or `"own"`; one that sends
+`true` counts only on a `bulk` or `recall` op, or when the client marks the read
+automatic (below), and never from a person's dashboard session or on `erasure.export`.
+Other reads count nothing and answer no entry.
 
 Two facts beside the body change the default of a `read` op:
 
 - `X-Loom-Read: automatic` marks a read a client makes on its own, as a plugin hook or
-  an SDK recall callback does. The server's own reads for a client set the same mark in
-  process (`request_work.mark_automatic`). A marked call that sends `true` answers the
-  entry as a `recall` call does.
+  an SDK recall callback does. A marked call that sends `true` answers the entry as a
+  `recall` call does.
 - `X-Loom-SDK: <client>/<version>` names a first-party client's build. A build at or
   above its client's entry in `client_build.PER_ITEM_RELEASE` is of the release that
   serves these defaults. Over HTTP, a call that names no such build (an absent or
@@ -235,10 +237,6 @@ another does not inherit it. The claim says how a token was minted, not which pr
 holds it: a program given such a token, or a person's password to mint one, reads as that
 person's dashboard. A token without it, from a CLI login, a service account, an agent, a
 delegation or an earlier server, is no dashboard session.
-
-An answer whose per-item rows are all the caller's own carries no `mirrored` flag
-(`request_work.note_own_only`); the request is still private work, as every request that
-reads per-item content is.
 
 ## The fleet gate
 

@@ -804,13 +804,15 @@ async def test_a_failed_count_fails_the_plan_and_leaves_no_mirror_unread(world, 
     with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=True)):
         plan = await app.prepare("acme", ["docs"])
         world["metadata"].side_effect = RuntimeError("private row")
+        per_item_scope.note_left_out()  # the search counts, as `_run_search` says
         await plan.count_left_out([candidate()], chunks=True)
         entry = per_item_scope.applied_entry()
     assert plan.failed and not plan.unread and not world["bag"].mirror_marked
     assert entry is not None and entry.left_out == 0
 
 
-async def test_an_explicit_items_argument_overrides_the_scope(world):
-    with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=False)):
-        plan = await app.prepare("acme", ["docs"], items=per_item_scope.Items.ADMITTED)
-    assert plan.marked and len(await plan.check([candidate()], chunks=True)) == 1
+async def test_a_scope_that_admits_items_serves_the_copy(world):
+    with per_item_scope.bound(_scope(per_item_scope.Items.ADMITTED, counts=False)):
+        plan = await app.prepare("acme", ["docs"])
+    assert plan.left_out_sources == {} and plan.marked
+    assert len(await plan.check([candidate()], chunks=True)) == 1

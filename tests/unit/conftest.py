@@ -59,6 +59,7 @@ from server.auth.context import current_auth_var  # noqa: E402
 from server.code.app import common as code_common  # noqa: E402
 from server.settings import settings  # noqa: E402
 from tests import _loop_state  # noqa: E402
+from tests._per_item_scope import handlers_run_as_a_read  # noqa: E402, F401 — a fixture
 
 if TYPE_CHECKING:
     from server.clients.upstream_draw import DrawScope
@@ -99,20 +100,6 @@ def auth_account_lifecycle(monkeypatch):
     from server.knowledge.app.connected_accounts import stop_subjects
 
     monkeypatch.setattr(account_lifecycle, "_stopper", stop_subjects)
-
-
-@pytest.fixture(autouse=True)
-def _handlers_run_as_a_read() -> Iterator[None]:
-    """A handler a test calls serves mirrored copies as a read op's request does
-    (`server.core.per_item_scope`): the op endpoint binds each request's own scope, and
-    nothing outside one serves any. A test of another scope binds its own."""
-    from server.core import per_item_scope
-
-    per_item_scope.bind(
-        per_item_scope.PerItemScope(per_item_scope.Items.ADMITTED, per_item_scope.Rows.ADMITTED)
-    )
-    yield
-    per_item_scope.clear()
 
 
 @pytest.fixture(autouse=True)

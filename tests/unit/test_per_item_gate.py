@@ -5,12 +5,13 @@ in an answer's `applied`."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 
 import pytest
 
 from server.auth import sign_in_client
 from server.auth.jwt import mint_token, verify_token
-from server.core import per_item_scope, request_work
+from server.core import per_item_scope
 from server.core.per_item_scope import RECALL_LIMIT, Items, Rows
 from server.core.read_envelope import Applied
 from server.knowledge.api.models_knowledge import KnowledgeSearchOutput
@@ -58,22 +59,22 @@ def test_a_recall_read_without_the_field_serves_no_item_and_counts() -> None:
     )
 
 
-def test_the_field_and_the_automatic_header_reach_the_scope() -> None:
-    gates.per_item(PACK, None, _pack(include_per_item=True), transport="http", read="automatic")
+@pytest.mark.parametrize(
+    ("read", "clamp"), [("automatic", frozenset({RECALL_LIMIT})), (None, frozenset())]
+)
+def test_the_automatic_header_clamps_a_read_that_asks(
+    read: str | None, clamp: frozenset[str]
+) -> None:
+    """A read op's `true` is bounded as a recall read's only when the client marks it."""
+    asked = SimpleNamespace(include_per_item=True)
+    gates.per_item(SEARCH, None, asked, transport="http", read=read)
     scope = per_item_scope.current()
-    assert (scope.items, scope.clamp, scope.requested) == (
+    assert (scope.items, scope.clamp, scope.counts, scope.requested) == (
         Items.ADMITTED,
-        frozenset({RECALL_LIMIT}),
+        clamp,
+        bool(clamp),
         True,
     )
-
-
-def test_the_automatic_mark_reaches_the_scope() -> None:
-    with request_work.bind(request_work.RequestWork()):
-        request_work.mark_automatic()
-        gates.per_item(SEARCH, None, object(), transport="mcp")
-    scope = per_item_scope.current()
-    assert (scope.items, scope.counts) == (Items.ADMITTED, False)
 
 
 def test_the_build_header_decides_an_earlier_clients_read() -> None:
@@ -102,7 +103,11 @@ def test_a_counting_scope_adds_its_entry_to_an_answer_that_has_applied() -> None
     assert answer.applied == [
         held,
         Applied(
-            field="include_per_item", requested=False, served="none", reason="left_out", left_out=1
+            field="include_per_item",
+            requested=False,
+            served={"items": "none", "rows": "none"},
+            reason="left_out",
+            left_out=1,
         ),
     ]
     assert gates._with_per_item_entry({"applied": 1}) == {"applied": 1}
@@ -110,29 +115,15 @@ def test_a_counting_scope_adds_its_entry_to_an_answer_that_has_applied() -> None
 
 def test_a_scope_that_does_not_count_leaves_the_answer_as_it_is() -> None:
     gates.per_item(SEARCH, None, object(), transport="mcp")
+    per_item_scope.note_left_out()
     answer = KnowledgeSearchOutput(results=[], embedding_model="m")
     assert gates._with_per_item_entry(answer) is answer
 
 
-def test_own_rows_alone_mark_the_request_and_leave_the_answer_unflagged() -> None:
-    bag = request_work.RequestWork()
-    with request_work.bind(bag):
-        assert request_work.note_own_only()
-        assert bag.mirror_marked
-        assert request_work.flag_response({"rows": []}) == {"rows": []}
-
-
-@pytest.mark.parametrize("own_first", [True, False])
-def test_any_other_mark_flags_the_answer(own_first: bool) -> None:
-    with request_work.bind(request_work.RequestWork()):
-        if own_first:
-            request_work.note_own_only()
-        request_work.mark_mirrored()
-        if not own_first:
-            request_work.note_own_only()
-        assert request_work.flag_response({"rows": []}) == {"mirrored": True, "rows": []}
-
-
-def test_outside_a_request_own_rows_mark_nothing() -> None:
-    assert not request_work.note_own_only()
-    assert request_work.flag_response({"rows": []}) == {"rows": []}
+def test_an_answer_no_read_counted_for_carries_no_entry() -> None:
+    """A counting scope's answer whose reads count nothing, as a catalog's, is told
+    nothing rather than that nothing was left out."""
+    gates.per_item(SEARCH, None, SimpleNamespace(include_per_item=False), transport="mcp")
+    assert per_item_scope.current().counts
+    answer = KnowledgeSearchOutput(results=[], embedding_model="m")
+    assert gates._with_per_item_entry(answer) is answer
