@@ -363,6 +363,7 @@ _NOT_A_FILTER = {
     "avgdl",
     "recent",
     "after",
+    "list_all",  # a listing ordered by date: the lexical leg's scan, which reads no index
     "brute_force",
     "rows_after_fusion",  # when the lexical leg's rows are read; the vector leg reads its own
     "include_hidden",  # widens the scope past what an index holds: scanned, as a filter is
@@ -374,6 +375,8 @@ _FILTERS: dict[str, Any] = {
     "exclude_tags": ["draft"],
     "since_seconds": 3600,
     "dated": DateRange(datetime(2020, 1, 1, tzinfo=UTC), None),
+    "created": DateRange(datetime(2020, 1, 1, tzinfo=UTC), None),
+    "source_tags": ("source:wiki",),
     "uri_prefixes": ["doc://a"],
     "session_ids": ["s-1"],
     "source_classes": ["asserted"],

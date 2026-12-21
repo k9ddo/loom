@@ -476,7 +476,15 @@ async def test_a_knowledge_search_keeps_its_request_on_every_counted_read(
     monkeypatch.setattr(knowledge_search, "resolve_search", _scope)
     monkeypatch.setattr(knowledge_search, "_run_search", _search)
     search = _with_org(
-        "acme", include_hidden=False, page="", known_as_of=None, glossary=False, live_sources=[]
+        "acme",
+        include_hidden=False,
+        page="",
+        known_as_of=None,
+        glossary=False,
+        live_sources=[],
+        top_k=5,
+        sources=[],
+        kinds=[],
     )
     with request_work.bind(request_work.RequestWork()), ch_mod.query_tag("knowledge.search r1"):
         with pytest.raises(LookupError):
@@ -635,7 +643,7 @@ async def _knowledge_search() -> None:
 
     with pytest.raises(LookupError):
         await knowledge_search.handle_knowledge_search(
-            _with_org("acme", include_hidden=False, page="")
+            _with_org("acme", include_hidden=False, page="", top_k=5, sources=[], kinds=[])
         )
 
 

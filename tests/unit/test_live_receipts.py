@@ -278,7 +278,9 @@ def test_search_query_answers_the_served_legs_off_the_wire(
     leg = _leg()
 
     async def build_plan(_input: Any, **_: Any) -> Any:
-        return SimpleNamespace(repo_namespace="", live_applied=None, view=None)
+        return SimpleNamespace(
+            repo_namespace="", live_applied=None, view=None, order="relevance", order_applied=None
+        )
 
     async def sections(_plan: Any, _deadline: Any) -> tuple[dict[str, Any], Any]:
         return {"memory": {"results": []}, handler.SERVED_LIVE_LEGS: (leg,)}, SEARCHED
@@ -312,6 +314,7 @@ def test_the_live_section_hands_on_the_legs_as_served(monkeypatch: pytest.Monkey
         org="o",
         query="q",
         top_k=5,
+        selection=None,
         live_deadline_s=1.0,
         input=SimpleNamespace(bodies="none"),
     )
