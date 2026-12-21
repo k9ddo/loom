@@ -210,6 +210,13 @@ nothing applied or more than 25 pending files, the guard goes idle with one warn
   `loom.worker.partial_failures`.
 - **Status.** Each pass writes a `loom.worker_status` row (`GET /v1/admin/workers.status`);
   a resume cursor lets a new colour continue a long scan.
+- **Freshness objective.** A worker's objective is the bound past which its status reads
+  `stalled`: three waits, or one wait and one whole pass when that is longer. The process
+  that runs it exports `loom.worker.success_age_seconds{worker}`, the time since its last
+  pass that ended ok or idle (a pass with a failed leg is no success), beside the objective;
+  `LoomWorkerSuccessOld` fires past it. The age starts at the last such pass recorded in the
+  deployment, or at the process start when none is, and a process that stops running the
+  worker stops exporting it.
 - **Shutdown.** `stop_all` cancels the tasks, waits up to 10 s, then flushes status rows.
 
 A worker's exceptions stay in its task. Workers write absolute values or new versions, so
@@ -318,6 +325,37 @@ it.
   namespace admin re-queues either class the same way, and a failed ingest job with
   `knowledge.ingest_retry`
   ([document ingest](../features/knowledge.md#retrying-a-failed-job)).
+
+### Source freshness and an upstream that turned its API off
+
+Each source has a freshness bound: its sync interval times
+`LOOM_KNOWLEDGE_SOURCE_AGE_OBJECTIVE_FACTOR`, or for a source assigned to a worker subject
+the time its copies may go unverified. A source's freshness is dated by its last successful
+turn (`last_ok_at` in its sync state, since every turn stamps `last_synced_at`), or by its
+registration before any. Each pass over every source publishes, per kind, the oldest last
+success and each source's deadline from the states it already read
+(`server/knowledge/app/source_freshness.py`); the process counts the deadlines passed at
+scrape (`loom.knowledge.source.behind{kind}`), so a pass that stops publishing still lets a
+source read behind, and `LoomSourceSyncBehind` fires on any. Sources an admin paused export
+nothing. A process that stops running the sync worker stops exporting the count.
+
+An upstream answer that its admin turned the API off (a `403` whose error reason says so)
+ends the turn at once with status `upstream_disabled`, charges no item and records
+`disabled: {reason, action, at}`; a source worker's commit sends the same with the action
+its reader's mapping names. The sync pass then gives the source no turn, and no claim
+offers it to a worker, until an admin acts:
+
+- **An update or a sync request** after the answer lets the next pass run the source; the
+  status stays until that turn writes the source's real one.
+- **A passing check** (`knowledge.source.check`) clears the status, records the check as
+  the source's probe and records a sync request in the same write; a request already waiting
+  stands as it is, so an update's full request or a retry request is never narrowed. A
+  check that meets the API still off writes nothing and says so.
+
+A check, and the probes of `add`, `update` and `rotate`, word a disabled API as "the
+upstream API is turned off" with what an admin does (422 `SOURCE_UNREACHABLE`, reason
+`upstream_disabled`, for a request), never as a refused credential. An unreadable `at`
+releases the source, so a corrupt record never stops it for good.
 
 ## Blue/green rollback
 

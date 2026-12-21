@@ -29,6 +29,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Any
 
+from server.core.ch import query_tag
 from server.core.model_work_gate import get_model_work_gate
 from server.core.retirement import ProcessStopping, get_gate
 from server.observability.traffic_class import bind_background
@@ -48,6 +49,9 @@ log = logging.getLogger(__name__)
 # Failed passes in a row at which a worker is alerting (logged at ERROR, listed by
 # ops.incidents).
 ALERT_THRESHOLD = 3
+# The document sync worker (`source_sync.WORKER`), whose passes publish the sources'
+# freshness: a process that stops running it stops exporting that too.
+SOURCE_SYNC_WORKER = "knowledge_source_sync"
 
 
 @dataclass
@@ -265,6 +269,12 @@ class WorkerSupervisor:
         for spec in self._workers:
             if _task_name(spec) not in kept:
                 _publish_streak(spec.name, 0)
+                # Its success age would grow here and fire beside the new holder's.
+                metrics_gauges.clear_worker_success(spec.name)
+                if spec.name == SOURCE_SYNC_WORKER:
+                    # The snapshot holds absolute deadlines: left in place, every source
+                    # would read behind within one bound.
+                    metrics_gauges.clear_source_freshness()
         metrics.clear_live_registrations_unsafe()
         if not kept:
             metrics_gauges.clear_code_tier_sweeps()
@@ -569,7 +579,22 @@ async def _begin_loop(spec: WorkerSpec) -> tuple[float, LoopState]:
     # A workers pod's sharded worker continues where this pod's last pass stopped: each pod
     # runs its own entries.
     state.cursor = await status_store.resume_cursor(spec.name, this_host=_runs_sharded(spec))
+    await _seed_success(spec)
     return stagger, state
+
+
+async def _seed_success(spec: WorkerSpec) -> None:
+    """Start the worker's success age at its last pass that ended ok or idle in this
+    deployment family, or at the process start when none is recorded, so a worker that
+    never succeeds still crosses its objective."""
+    if _success_objective(spec) is None:
+        return
+    from server.observability.instance import instance_label
+
+    family = status_store.label_family(instance_label())
+    with query_tag("worker.supervisor.seed"):
+        last = await status_store.last_success_finished(spec.name, family)
+    _publish_success(spec, last.timestamp() if last is not None else None)
 
 
 # A worker whose last pass (in this deployment family) is older than its interval is
@@ -654,6 +679,8 @@ def _after_pass(
     A clean pass resets the streak; a pass that did private source work
     leaves it as it was."""
     partial = ctx.count
+    if not partial:
+        _publish_success(spec, time.time())
     if ctx.private_work:
         _finish_pass(
             spec.name,
@@ -984,6 +1011,26 @@ def _publish_partial(name: str, count: int) -> None:
         from server.observability import metrics_gauges as _gauges
 
         _gauges.set_worker_partial_failures(name, count)
+    except Exception:  # noqa: BLE001 — telemetry never breaks the loop
+        pass
+
+
+def _success_objective(spec: WorkerSpec) -> float | None:
+    """The longest the worker may go without a pass that ends ok or idle, as
+    `/v1/admin/workers.status` judges a stall; None for a worker with no cadence."""
+    return status_store.stall_bound_s(
+        spec.interval_seconds, spec.idle_interval_seconds or 0, spec.deadline_seconds()
+    )
+
+
+def _publish_success(spec: WorkerSpec, finished: float | None) -> None:
+    """`loom.worker.success_age_seconds{worker}` and its objective — fail-quiet; nothing
+    for a worker with no cadence."""
+    try:
+        from server.observability import metrics_gauges as _gauges
+
+        if (objective := _success_objective(spec)) is not None:
+            _gauges.set_worker_success(spec.name, finished, objective)
     except Exception:  # noqa: BLE001 — telemetry never breaks the loop
         pass
 

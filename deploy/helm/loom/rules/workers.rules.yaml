@@ -13,6 +13,19 @@ groups:
           summary: "The {{ $labels.worker }} worker failed three passes in a row"
           description: "The supervisor logs '{{ $labels.worker }}: DEGRADED' at this streak. /v1/admin/workers.status names its last pass, the process that ran it and its error."
           runbook_url: __RUNBOOK_URL__#loomworkerfailing
+      # A worker with no pass that ended ok or idle within its stall bound (three waits, or
+      # one wait and one whole pass), in the process that runs it.
+      - alert: LoomWorkerSuccessOld
+        expr: |
+          max by (worker) (loom_worker_success_age_seconds{job="__JOB__"})
+            > on (worker) max by (worker) (loom_worker_success_objective_seconds{job="__JOB__"})
+        labels:
+          severity: warning
+          job: __JOB__
+        annotations:
+          summary: "The {{ $labels.worker }} worker has not finished a pass successfully within its objective"
+          description: "No pass of {{ $labels.worker }} ended ok or idle for {{ $value | humanizeDuration }}. /v1/admin/workers.status names its last pass and error."
+          runbook_url: __RUNBOOK_URL__#loomworkersuccessold
       # A frequent worker failing on and off, whose streak keeps resetting.
       - alert: LoomWorkerFailingOften
         expr: |

@@ -129,6 +129,7 @@ _TABLE = [
     ("protocol", "partial", "failed", "protocol"),
     ("internal", "partial", "failed", "internal"),
     ("access_revoked", "partial", "revoked", ""),
+    ("upstream_disabled", "partial", "upstream_disabled", "upstream_disabled"),
 ]
 
 
@@ -271,6 +272,7 @@ def test_the_sync_block_shows_the_turn_without_its_cursor() -> None:
         "reader_stats": {"markdown_fallback": 2, "redirects_followed": 1},
         "profile_changed": False,
         "fields": None,
+        "disabled": None,
     }
     waiting = _ended({"copies": 40}, listing="partial", error="access_revoked")
     shown = schedule.shown(waiting, version=VERSION, interval=INTERVAL, now=NOW)

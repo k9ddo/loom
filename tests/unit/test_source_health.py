@@ -20,6 +20,7 @@ from pydantic import ValidationError as PydanticValidationError
 from server.auth import authz, context
 from server.auth.context import OrgScopeFilter
 from server.auth.jwt import AuthInfo
+from server.clients import _vendor
 from server.core.errors import AuthInsufficientError, ValidationError
 from server.core.read_envelope import Envelope, NextCall
 from server.knowledge.api.models_source_health import (
@@ -27,7 +28,11 @@ from server.knowledge.api.models_source_health import (
     SourceListOrgInput,
     SourceListOrgOutput,
 )
-from server.knowledge.api.models_sources import FailedCountsOut
+from server.knowledge.api.models_sources import (
+    DependencyHoldOut,
+    FailedCountsOut,
+    KnowledgeSourceDisabled,
+)
 from server.knowledge.app import source_health, sync_health
 from server.knowledge.app.sync_health import RateState
 from server.knowledge.domain.sources import MIRRORED_ACCESS, KnowledgeSource
@@ -280,6 +285,33 @@ async def test_a_row_carries_its_failed_items_by_class_as_its_readers_see_them(
     assert rows["counted"].failed_counts == FailedCountsOut(**counts)
     assert rows["unread"].failed_counts is None, "before a turn that read its waits"
     assert rows["mirrored"].failed_counts is None
+
+
+async def test_a_row_names_its_status_the_admin_action_and_the_dependency_held(
+    world: World,
+) -> None:
+    """Fails when a row cannot say that the upstream turned its API off and what an admin
+    does, which dependency holds the source, or reads anything more to say it."""
+    recent = NOW - timedelta(minutes=10)
+    off = {"reason": "accessnotconfigured", "action": _vendor.DEFAULT_ACTION, "at": "t"}
+    hold = {"dependency": "embedder", "since": "s", "until": "u", "backoff_s": 30.0}
+    world.sources = [_source("a", "off"), _source("a", "held"), _source("a", "new")]
+    for name, extra in (("off", {"disabled": off}), ("held", {"dependency_hold": hold})):
+        status = "upstream_disabled" if name == "off" else "dependency_hold"
+        state = _state(status, recent, "e")
+        state["detail"] = json.dumps({**json.loads(state["detail"]), **extra})
+        world.states[("a", name)] = state
+    rows = {r.name: r for r in (await _list()).sources}
+    assert (rows["off"].state, rows["off"].status) == ("not_syncing", "upstream_disabled")
+    assert rows["off"].disabled == KnowledgeSourceDisabled(**off)
+    assert rows["held"].status == "dependency_hold" and rows["held"].disabled is None
+    assert rows["held"].dependency_hold == DependencyHoldOut(**hold)
+    assert (rows["new"].status, rows["new"].disabled, rows["new"].dependency_hold) == (
+        "",
+        None,
+        None,
+    )
+    assert world.calls == {"states": 1, "rates": 1}
 
 
 async def test_a_connected_source_shows_no_rate_and_its_budget_is_not_read(

@@ -106,6 +106,12 @@ sync is asked for after it began, while the pass goes on with the other sources.
 turn ends `dependency_hold`, which reads as passed, not failing, and records no item's
 try.
 
+**A source whose upstream turned its API off.** A turn that meets the upstream's answer
+that its admin turned the API off ends at once `upstream_disabled`, a failing status, and
+charges no item. The pass skips the source until an admin updates it or asks for a sync
+after that answer, or a passing check clears the status with a request recorded
+([an upstream that turned its API off](failure-and-recovery.md#source-freshness-and-an-upstream-that-turned-its-api-off)).
+
 A sync request's `requested_at` is stamped to the microsecond, with the fraction always
 written. A turn that completes clears the request it read at its start, compared by
 equality, so a request recorded during the turn has another stamp and waits for the

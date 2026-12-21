@@ -353,3 +353,57 @@ tests:
       - eval_time: 20m
         alertname: LoomTranscriberQueueOld
         exp_alerts: []
+  - name: a worker whose last success grows past its objective
+    interval: 1m
+    input_series:
+      - series: loom_worker_success_age_seconds{job="loom/loom.loom",instance="loom-workers-1:12",worker="knowledge_source_sync"}
+        values: 0+60x30
+      - series: loom_worker_success_objective_seconds{job="loom/loom.loom",instance="loom-workers-1:12",worker="knowledge_source_sync"}
+        values: 900x30
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: LoomWorkerSuccessOld
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: LoomWorkerSuccessOld
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: LoomWorkerSuccessOld
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: loom/loom.loom
+              worker: knowledge_source_sync
+            exp_annotations:
+              summary: The knowledge_source_sync worker has not finished a pass successfully within its objective
+              description: "No pass of knowledge_source_sync ended ok or idle for 16m 0s. /v1/admin/workers.status names its last pass and error."
+              runbook_url: https://loom.clickhouse.com/docs/operations/alerts#loomworkersuccessold
+  - name: a pass that succeeds clears it
+    interval: 1m
+    input_series:
+      - series: loom_worker_success_age_seconds{job="loom/loom.loom",instance="loom-workers-1:12",worker="audit_verifier"}
+        values: 0+60x20 0+60x10
+      - series: loom_worker_success_objective_seconds{job="loom/loom.loom",instance="loom-workers-1:12",worker="audit_verifier"}
+        values: 900x30
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: LoomWorkerSuccessOld
+        exp_alerts: []
+  - name: the old lease holder stops exporting, the new holder starts its own age
+    interval: 1m
+    input_series:
+      - series: loom_worker_success_age_seconds{job="loom/loom.loom",instance="loom-workers-1:12",worker="code_ingest"}
+        values: 300+60x9 stale
+      - series: loom_worker_success_objective_seconds{job="loom/loom.loom",instance="loom-workers-1:12",worker="code_ingest"}
+        values: 900x9 stale
+      - series: loom_worker_success_age_seconds{job="loom/loom.loom",instance="loom-workers-2:12",worker="code_ingest"}
+        values: _x10 0+60x14
+      - series: loom_worker_success_objective_seconds{job="loom/loom.loom",instance="loom-workers-2:12",worker="code_ingest"}
+        values: _x10 900x14
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: LoomWorkerSuccessOld
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LoomWorkerSuccessOld
+        exp_alerts: []

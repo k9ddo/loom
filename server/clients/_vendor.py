@@ -9,6 +9,11 @@ request that got no answer `Unreachable`, a redirect `Redirected`, and any other
 failure `VendorError`. An answer that is no success is never read as data. Nothing
 here retries: the sync worker's next pass is the retry.
 
+A 403 that says the upstream's admin turned its API off raises `CredentialRefused` as any
+other 403 does, and is also noted for the scope a sync turn or a check opened
+(`watching`): the turn then stops with no retry, and the check names the API, never the
+credential (`disabled`).
+
 Every request but a token exchange draws from the upstream budget of the scope its
 entry point opened before it is sent, and reports its answer's rate-limit headers
 (`server.clients.upstream_draw`); a refused draw is `RateLimited`.
@@ -20,7 +25,11 @@ its own `get_client` name and a test replaces it there.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -97,6 +106,54 @@ _RATE_LIMIT_REASONS = {
 # large, the credential is not refused.
 _TOO_LARGE_REASONS = {"exportsizelimitexceeded"}
 
+# The reasons (lower-cased `error.errors[].reason` or `error.status`) an upstream answers
+# a 403 with when its admin turned the API off for the project or account. No rate-limit
+# reason: `_rate_limited` reads a 403 first.
+_DISABLED_REASONS = frozenset({"accessnotconfigured", "service_disabled"})
+# What an admin does about a disabled API, when the upstream's mapping names nothing else.
+DEFAULT_ACTION = (
+    "Ask an admin of the upstream account to turn the API back on, then check the source "
+    "or sync it now."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Disabled:
+    """An upstream's answer that its API is turned off."""
+
+    reason: str  # the matched reason, lower-cased, at most 64 characters
+    action: str  # what an admin does, at most 200 characters
+
+
+# The disabled answers noted in the scope `watching` opened; None outside one. A list, so
+# the tasks a turn or a probe starts note into the scope they were started in.
+_SIGNAL: contextvars.ContextVar[list[Disabled] | None] = contextvars.ContextVar(
+    "loom_upstream_disabled", default=None
+)
+
+
+@contextmanager
+def watching() -> Iterator[None]:
+    """A scope whose upstream answers that an API is turned off are noted (`disabled`):
+    one sync turn, one check or one probe of a request."""
+    token = _SIGNAL.set([])
+    try:
+        yield
+    finally:
+        _SIGNAL.reset(token)
+
+
+def note_disabled(found: Disabled) -> None:
+    """Note a disabled answer in the current scope; nothing outside `watching`."""
+    if (noted := _SIGNAL.get()) is not None:
+        noted.append(found)
+
+
+def disabled() -> Disabled | None:
+    """The first disabled answer noted in the current scope; None when none was."""
+    noted = _SIGNAL.get()
+    return noted[0] if noted else None
+
 
 def _error_reasons(resp: httpx.Response) -> set[str]:
     """The lower-cased `error.errors[].reason` and `error.status` of an error body, or
@@ -142,8 +199,12 @@ def raise_for_status(resp: httpx.Response, what: str) -> None:
     status = resp.status_code
     if _rate_limited(resp):
         raise RateLimited(f"{what}: rate_limited", status=status)
-    if status == 403 and _error_reasons(resp) & _TOO_LARGE_REASONS:
-        raise TooLarge(f"{what}: export_too_large", status=status)
+    if status == 403:
+        reasons = _error_reasons(resp)
+        if reasons & _TOO_LARGE_REASONS:
+            raise TooLarge(f"{what}: export_too_large", status=status)
+        if hit := reasons & _DISABLED_REASONS:
+            note_disabled(Disabled(min(hit)[:64], DEFAULT_ACTION))
     if status in (401, 403):
         raise CredentialRefused(f"{what}: http_{status}", status=status)
     if status == 404:

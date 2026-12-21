@@ -66,6 +66,7 @@ _SCOPED: dict[str, tuple[str, str]] = {
     "server.knowledge.app.source_sync_notion": (_UNDER, "source_sync._sync_turn"),
     "server.knowledge.app.source_sync_recording": (_UNDER, "source_sync._sync_turn"),
     "server.knowledge.app.source_sync_slack": (_UNDER, "source_sync._sync_turn"),
+    "server.knowledge.app.source_worker_turns": (_NONE, "imports a constant: DEFAULT_ACTION"),
     "server.knowledge.app.sources": (_OPENS, "add: adding_scope; update, check, rotate"),
     "server.knowledge.app.speaker_documents": (_OPENS, "resolve_slack_org: live_scope per token"),
     "server.knowledge.app.store_check": (_OPENS, "_slice: sync_scope"),

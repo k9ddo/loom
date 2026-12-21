@@ -249,6 +249,24 @@ First step: the worker's passes in `/v1/admin/workers.status` and its log lines,
 name the errors; an intermittent failure is often a timeout against ClickHouse or
 Postgres at a busy hour.
 
+## LoomWorkerSuccessOld
+
+A supervised worker has not finished a pass that ended ok or idle within its objective,
+in the process that runs it. The objective is the bound past which
+`/v1/admin/workers.status` reads the worker `stalled`: three of its waits, or one wait and
+one whole pass when that is longer, a wait being the longer of its interval and its idle
+interval. A pass with a failed leg is no success, so a worker that keeps finishing with a
+failed leg fires here even while its passes end. The age starts at the worker's last
+successful pass in the deployment when the process starts it, or at the process start when
+none is recorded, and a process that stops running the worker (a lost lease) stops
+exporting it, so the new holder's passes decide.
+
+First step: `/v1/admin/workers.status` (a platform admin's token) names the worker's last
+pass, its status and its error ([worker status](monitoring.md#worker-status)). A worker
+that fails also raises [LoomWorkerFailing](#loomworkerfailing); one whose passes stopped,
+or never end, raises only this alert: look for a pass held at its deadline or a process
+that stopped running it.
+
 ## LoomAuditVerifyBehind
 
 Audit rows older than four hours are not verified yet, for 30 minutes. The runbook is in
@@ -1125,6 +1143,41 @@ Causes and remedies:
 - Too many sources on one credential: split them over credentials, or raise
   `upstream_budget_sync_weight` to favour sync turns over live reads.
 - A long `Retry-After`: nothing to do, the pause ends by itself.
+
+## LoomSourceSyncBehind
+
+A source's last successful turn is older than its freshness bound: the sync interval
+(`LOOM_KNOWLEDGE_SOURCE_SYNC_INTERVAL_SECONDS`) times
+`LOOM_KNOWLEDGE_SOURCE_AGE_OBJECTIVE_FACTOR`, or for a source assigned to a worker subject
+the time its copies may go unverified. A source that never succeeded counts from when it
+was added. Every turn stamps `last_synced_at`, a failed or held one too, so the time a
+source last succeeded is kept apart (`last_ok_at` in its sync state). The sync pass
+publishes the count per kind from the states it reads; sources an admin paused are left
+out. The alert's label names the kind alone, never a source or an org.
+
+First step: Health → Sources, as an org admin, lists every source with its state, the last
+turn's status and error, and for a status that names its remedy what to do; as a namespace
+admin, `loom knowledge source list` shows the same within one namespace, and prints a line
+on stderr for each source whose upstream API is turned off.
+
+Causes and remedies:
+
+- A failing status (`failed`, `credential_invalid`, `needs_reconnect`, `blocked`): the
+  status and error name it; rotate the credential, reconnect, or fix what the error says.
+- `upstream_disabled`: the upstream's admin turned its API off. No turn runs until a
+  namespace admin updates the source or asks for a sync, or a check of the source passes
+  (`loom knowledge source check`). Ask an admin of the upstream account to turn the API
+  back on, then check the source.
+- A held dependency (`dependency_hold`): the embedder, an extractor, a store or the
+  upstream did not answer, and the turns charge no item while the hold lasts
+  ([a dependency that is down](../architecture/failure-and-recovery.md#document-ingest-and-source-sync-while-a-dependency-is-down)).
+- A budget pause: the upstream's rate limit keeps the source's turns waiting
+  ([LoomUpstreamThrottled](#loomupstreamthrottled)); lower the declared rate or spread the
+  sources over credentials.
+- A source larger than its share of the pass: each turn ends at the pass's document or
+  time bound and the listing goes on in the next pass. Raise
+  `LOOM_KNOWLEDGE_SOURCE_SYNC_DOCUMENTS_PER_PASS` or
+  `LOOM_KNOWLEDGE_SOURCE_SYNC_MAX_PASS_SECONDS`, or split the source.
 
 ## LoomAccessListStale
 

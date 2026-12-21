@@ -152,6 +152,9 @@ async def _synced_page(
                 else None,
                 can_retry=admin[s.namespace],
                 failed_counts=sync.get("failed_counts"),
+                status=str(sync.get("status", "")),
+                disabled=sync.get("disabled"),
+                dependency_hold=sync.get("dependency_hold"),
             )
         )
     more = len(found) > size

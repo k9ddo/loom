@@ -116,7 +116,12 @@ def test_every_claim_answers_the_servers_features(world: _World) -> None:
     none = _claim(budget_want_rps=1.0)
     assert none.status == "none"
     assert none.server_features == list(WORKER_FEATURES)
-    assert WORKER_FEATURES == ("budget_reservations", "contract_v2", "put_dates")
+    assert WORKER_FEATURES == (
+        "budget_reservations",
+        "contract_v2",
+        "put_dates",
+        "upstream_disabled",
+    )
     world.assign()
     claimed = _claim()
     assert claimed.status == "claimed"

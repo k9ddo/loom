@@ -2593,8 +2593,9 @@ async def test_the_namespace_row_keeps_the_hint_time_until_a_turn_records_a_late
 ) -> None:
     """Fails when a turn with no hinted read drops the stored time from the namespace's
     row, when a turn with one does not replace it there and record it under the mirror,
-    when the namespace's row gains anything else of a turn's bookkeeping, or when a row
-    written without the key (as a build without it writes one) is given a time."""
+    when the namespace's row gains anything else of a turn's bookkeeping beside the time of
+    its last ok turn, or when a row written without the key (as a build without it writes
+    one) is given a time."""
     writes: dict[tuple[str, str], dict[str, Any]] = {}
 
     async def write_state(org, namespace, key, *, source_id, state_value, detail) -> None:
@@ -2607,7 +2608,8 @@ async def test_the_namespace_row_keeps_the_hint_time_until_a_turn_records_a_late
     quiet = source_sync.TurnResult(mirror=_MIRROR, kind_state={WORKER_COPIES: {}})
     await source_sync._write_mirrored_state(src, {}, quiet, stored, {})
     row = writes[("team", "handbook")]
-    assert row[HINTED_AT] == first and set(row) == {"last_synced_at", "status", HINTED_AT}
+    assert row[HINTED_AT] == first
+    assert set(row) == {"last_synced_at", "last_ok_at", "status", HINTED_AT}
 
     hinted = source_sync.TurnResult(mirror=_MIRROR, kind_state={HINTED_AT: later})
     await source_sync._write_mirrored_state(src, {}, hinted, stored, {})
@@ -2616,7 +2618,7 @@ async def test_the_namespace_row_keeps_the_hint_time_until_a_turn_records_a_late
 
     without = {"detail": json.dumps({"status": "ok", "last_synced_at": first})}
     await source_sync._write_mirrored_state(src, {}, quiet, without, {})
-    assert set(writes[("team", "handbook")]) == {"last_synced_at", "status"}
+    assert set(writes[("team", "handbook")]) == {"last_synced_at", "last_ok_at", "status"}
 
 
 class _Companion(_PacedWorker):

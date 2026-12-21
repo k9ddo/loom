@@ -11140,6 +11140,13 @@ type KnowledgeSourceCrawlSubject struct {
 	Email string `json:"email"`
 }
 
+// KnowledgeSourceDisabled is a model used by Loom operations.
+type KnowledgeSourceDisabled struct {
+	Reason string `json:"reason"`
+	Action string `json:"action"`
+	At     string `json:"at"`
+}
+
 // KnowledgeSourceDocument is a model used by Loom operations.
 type KnowledgeSourceDocument struct {
 	SourceURI      string             `json:"source_uri"`
@@ -11642,56 +11649,58 @@ type KnowledgeSourceSetRulesOutput struct {
 
 // KnowledgeSourceSync is a model used by Loom operations.
 type KnowledgeSourceSync struct {
-	RequestedAt                   *string                             `json:"requested_at,omitempty"`
-	LastSyncedAt                  *string                             `json:"last_synced_at,omitempty"`
-	Status                        *string                             `json:"status,omitempty"`
-	Reason                        *string                             `json:"reason,omitempty"`
-	VerifiedAt                    *string                             `json:"verified_at,omitempty"`
-	CopiesExpiredAt               *string                             `json:"copies_expired_at,omitempty"`
-	LastFullAt                    *string                             `json:"last_full_at,omitempty"`
-	AbsentHeld                    *int64                              `json:"absent_held,omitempty"`
-	Copies                        *int64                              `json:"copies,omitempty"`
-	Silent                        *bool                               `json:"silent,omitempty"`
-	CopiesWithheldAt              *string                             `json:"copies_withheld_at,omitempty"`
-	CopiesDeleteAt                *string                             `json:"copies_delete_at,omitempty"`
-	CopiesWithheld                Optional[int64]                     `json:"copies_withheld,omitempty"`
-	VerifiedGapSeconds            *int64                              `json:"verified_gap_seconds,omitempty"`
-	OutsideBound                  *string                             `json:"outside_bound,omitempty"`
-	NextDueAt                     *string                             `json:"next_due_at,omitempty"`
-	PausedUntil                   *string                             `json:"paused_until,omitempty"`
-	ReaderStats                   *map[string]int64                   `json:"reader_stats,omitempty"`
-	ProfileChanged                *bool                               `json:"profile_changed,omitempty"`
-	Fields                        Optional[KnowledgeSourceSyncFields] `json:"fields,omitempty"`
-	SlackChangesReflectedAt       *string                             `json:"slack_changes_reflected_at,omitempty"`
-	SlackReplyEditsReflectedAt    *string                             `json:"slack_reply_edits_reflected_at,omitempty"`
-	SlackOldReplyEditsReflectedAt *string                             `json:"slack_old_reply_edits_reflected_at,omitempty"`
-	RevokedSince                  *string                             `json:"revoked_since,omitempty"`
-	RevokedPurgeAt                *string                             `json:"revoked_purge_at,omitempty"`
-	DocumentsSeen                 *int64                              `json:"documents_seen,omitempty"`
-	Changed                       *int64                              `json:"changed,omitempty"`
-	Removed                       *int64                              `json:"removed,omitempty"`
-	Unconverted                   *int64                              `json:"unconverted,omitempty"`
-	UnconvertedReasons            *map[string]int64                   `json:"unconverted_reasons,omitempty"`
-	TooLarge                      *int64                              `json:"too_large,omitempty"`
-	CommentsCut                   *int64                              `json:"comments_cut,omitempty"`
-	CommentsUnread                *int64                              `json:"comments_unread,omitempty"`
-	SecretsMasked                 *int64                              `json:"secrets_masked,omitempty"`
-	SecretsHeld                   *int64                              `json:"secrets_held,omitempty"`
-	DocumentsRefused              *int64                              `json:"documents_refused,omitempty"`
-	Skipped                       *int64                              `json:"skipped,omitempty"`
-	Error                         *string                             `json:"error,omitempty"`
-	ChecksHeld                    *[]DocumentChecksHeld               `json:"checks_held,omitempty"`
-	ChecksHeldTotal               *int64                              `json:"checks_held_total,omitempty"`
-	HeldNow                       Optional[int64]                     `json:"held_now,omitempty"`
-	DependencyHold                Optional[DependencyHoldOut]         `json:"dependency_hold,omitempty"`
-	FailedCounts                  Optional[FailedCountsOut]           `json:"failed_counts,omitempty"`
-	CutReason                     *string                             `json:"cut_reason,omitempty"`
-	PendingExtract                *int64                              `json:"pending_extract,omitempty"`
-	LastExtractedAt               *string                             `json:"last_extracted_at,omitempty"`
-	Extracted                     *int64                              `json:"extracted,omitempty"`
-	FlaggedPinned                 *int64                              `json:"flagged_pinned,omitempty"`
-	Unextracted                   *int64                              `json:"unextracted,omitempty"`
-	ExtractError                  *string                             `json:"extract_error,omitempty"`
+	RequestedAt                   *string                              `json:"requested_at,omitempty"`
+	LastSyncedAt                  *string                              `json:"last_synced_at,omitempty"`
+	Status                        *string                              `json:"status,omitempty"`
+	Reason                        *string                              `json:"reason,omitempty"`
+	VerifiedAt                    *string                              `json:"verified_at,omitempty"`
+	CopiesExpiredAt               *string                              `json:"copies_expired_at,omitempty"`
+	LastFullAt                    *string                              `json:"last_full_at,omitempty"`
+	AbsentHeld                    *int64                               `json:"absent_held,omitempty"`
+	Copies                        *int64                               `json:"copies,omitempty"`
+	Silent                        *bool                                `json:"silent,omitempty"`
+	CopiesWithheldAt              *string                              `json:"copies_withheld_at,omitempty"`
+	CopiesDeleteAt                *string                              `json:"copies_delete_at,omitempty"`
+	CopiesWithheld                Optional[int64]                      `json:"copies_withheld,omitempty"`
+	VerifiedGapSeconds            *int64                               `json:"verified_gap_seconds,omitempty"`
+	OutsideBound                  *string                              `json:"outside_bound,omitempty"`
+	NextDueAt                     *string                              `json:"next_due_at,omitempty"`
+	PausedUntil                   *string                              `json:"paused_until,omitempty"`
+	ReaderStats                   *map[string]int64                    `json:"reader_stats,omitempty"`
+	ProfileChanged                *bool                                `json:"profile_changed,omitempty"`
+	Fields                        Optional[KnowledgeSourceSyncFields]  `json:"fields,omitempty"`
+	SlackChangesReflectedAt       *string                              `json:"slack_changes_reflected_at,omitempty"`
+	SlackReplyEditsReflectedAt    *string                              `json:"slack_reply_edits_reflected_at,omitempty"`
+	SlackOldReplyEditsReflectedAt *string                              `json:"slack_old_reply_edits_reflected_at,omitempty"`
+	RevokedSince                  *string                              `json:"revoked_since,omitempty"`
+	RevokedPurgeAt                *string                              `json:"revoked_purge_at,omitempty"`
+	DocumentsSeen                 *int64                               `json:"documents_seen,omitempty"`
+	Changed                       *int64                               `json:"changed,omitempty"`
+	Removed                       *int64                               `json:"removed,omitempty"`
+	Unconverted                   *int64                               `json:"unconverted,omitempty"`
+	UnconvertedReasons            *map[string]int64                    `json:"unconverted_reasons,omitempty"`
+	TooLarge                      *int64                               `json:"too_large,omitempty"`
+	CommentsCut                   *int64                               `json:"comments_cut,omitempty"`
+	CommentsUnread                *int64                               `json:"comments_unread,omitempty"`
+	SecretsMasked                 *int64                               `json:"secrets_masked,omitempty"`
+	SecretsHeld                   *int64                               `json:"secrets_held,omitempty"`
+	DocumentsRefused              *int64                               `json:"documents_refused,omitempty"`
+	Skipped                       *int64                               `json:"skipped,omitempty"`
+	Error                         *string                              `json:"error,omitempty"`
+	ChecksHeld                    *[]DocumentChecksHeld                `json:"checks_held,omitempty"`
+	ChecksHeldTotal               *int64                               `json:"checks_held_total,omitempty"`
+	HeldNow                       Optional[int64]                      `json:"held_now,omitempty"`
+	DependencyHold                Optional[DependencyHoldOut]          `json:"dependency_hold,omitempty"`
+	Disabled                      Optional[KnowledgeSourceDisabled]    `json:"disabled,omitempty"`
+	Probe                         Optional[map[string]json.RawMessage] `json:"probe,omitempty"`
+	FailedCounts                  Optional[FailedCountsOut]            `json:"failed_counts,omitempty"`
+	CutReason                     *string                              `json:"cut_reason,omitempty"`
+	PendingExtract                *int64                               `json:"pending_extract,omitempty"`
+	LastExtractedAt               *string                              `json:"last_extracted_at,omitempty"`
+	Extracted                     *int64                               `json:"extracted,omitempty"`
+	FlaggedPinned                 *int64                               `json:"flagged_pinned,omitempty"`
+	Unextracted                   *int64                               `json:"unextracted,omitempty"`
+	ExtractError                  *string                              `json:"extract_error,omitempty"`
 }
 
 // KnowledgeSourceSyncFields is a model used by Loom operations.
@@ -11965,6 +11974,7 @@ type KnowledgeSourceWorkerCommitInput struct {
 	Done             *bool                                        `json:"done,omitempty"`
 	Listing          *string                                      `json:"listing,omitempty"`
 	Error            *string                                      `json:"error,omitempty"`
+	DisabledAction   *string                                      `json:"disabled_action,omitempty"`
 	Observations     *[]KnowledgeSourceWorkerObservation          `json:"observations,omitempty"`
 	AbsenceCut       *bool                                        `json:"absence_cut,omitempty"`
 	AbsenceChecked   *bool                                        `json:"absence_checked,omitempty"`
@@ -18861,16 +18871,19 @@ type OrgSetRetentionOutput = OrgRetentionOutput
 
 // OrgSourceRow is a model used by Loom operations.
 type OrgSourceRow struct {
-	Namespace    string                        `json:"namespace"`
-	Name         string                        `json:"name"`
-	Kind         string                        `json:"kind"`
-	State        *string                       `json:"state,omitempty"`
-	LastSyncedAt Optional[string]              `json:"last_synced_at,omitempty"`
-	LagBoundS    Optional[int64]               `json:"lag_bound_s,omitempty"`
-	Detail       *string                       `json:"detail,omitempty"`
-	Rate         Optional[KnowledgeSourceRate] `json:"rate,omitempty"`
-	CanRetry     *bool                         `json:"can_retry,omitempty"`
-	FailedCounts Optional[FailedCountsOut]     `json:"failed_counts,omitempty"`
+	Namespace      string                            `json:"namespace"`
+	Name           string                            `json:"name"`
+	Kind           string                            `json:"kind"`
+	State          *string                           `json:"state,omitempty"`
+	LastSyncedAt   Optional[string]                  `json:"last_synced_at,omitempty"`
+	LagBoundS      Optional[int64]                   `json:"lag_bound_s,omitempty"`
+	Detail         *string                           `json:"detail,omitempty"`
+	Rate           Optional[KnowledgeSourceRate]     `json:"rate,omitempty"`
+	CanRetry       *bool                             `json:"can_retry,omitempty"`
+	FailedCounts   Optional[FailedCountsOut]         `json:"failed_counts,omitempty"`
+	Status         *string                           `json:"status,omitempty"`
+	Disabled       Optional[KnowledgeSourceDisabled] `json:"disabled,omitempty"`
+	DependencyHold Optional[DependencyHoldOut]       `json:"dependency_hold,omitempty"`
 }
 
 // OrgSsoConnection is a model used by Loom operations.

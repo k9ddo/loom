@@ -1464,6 +1464,22 @@ def _slack_lines(args: argparse.Namespace, out: dict[str, Any]) -> list[str]:
     return _source_lines(out, lines_of)
 
 
+def _disabled_lines(out: dict[str, Any]) -> list[str]:
+    """For each listed source whose upstream API is turned off: its reason and what an
+    admin does. An answer without `disabled`, an older server's, names none."""
+
+    def lines_of(source: dict[str, Any], sync: dict[str, Any]) -> list[str]:
+        off = sync.get("disabled")
+        if sync.get("status") != "upstream_disabled" or not isinstance(off, dict):
+            return []
+        name, reason = str(source.get("name") or ""), str(off.get("reason") or "")
+        action = str(off.get("action") or "")
+        said = f"the upstream API is turned off ({_one_line(reason)}). {_one_line(action)}"
+        return [f"{_one_line(name)}: {said}"]
+
+    return _source_lines(out, lines_of)
+
+
 def _revoked_lines(args: argparse.Namespace, out: dict[str, Any]) -> list[str]:
     """For each listed source whose last sync pass found its token revoked for a day: since
     when, when its copies are deleted for good, and the rotation that stops it, with the
@@ -1663,6 +1679,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
             + _held_lines(args, out)
             + _suite_held_lines(args, out)
             + _slack_lines(args, out)
+            + _disabled_lines(out)
             + _revoked_lines(args, out)
             + _paused_lines(out)
             + _reader_option_lines(out)

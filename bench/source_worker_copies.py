@@ -70,8 +70,9 @@ pass it records:
   served and is not; the served, unserved and never listed counts are also kept by org;
 - the worker's own request counts by route and HTTP status, and its request durations;
 - the pass's source scan (`sources.all_active_sources`, its time and rows) and its
-  choice of the sources it syncs (`source_sync._usable`, its time and the sources it
-  kept), which show what the registrations no pass serves cost each pass.
+  choice of the sources of active namespaces it reads (`source_sync._active`, its time
+  and the sources it kept), which show what the registrations no pass serves cost each
+  pass.
 
 It writes one JSON document of fixed shape (`SCHEMA`, checked by `validate_metrics`) to
 `--out` before setup, after setup and after every pass, replacing the last one whole, and
@@ -1162,7 +1163,7 @@ class _Recorder:
         from server.knowledge.app import source_sync as sync
         from server.knowledge.store import sources as store
 
-        scan, choose, recorder = store.all_active_sources, sync._usable, self
+        scan, choose, recorder = store.all_active_sources, sync._active, self
 
         async def timed_scan(*args: Any, **kwargs: Any) -> Any:
             started = time.perf_counter()
@@ -1181,11 +1182,11 @@ class _Recorder:
             return usable
 
         store.all_active_sources = timed_scan
-        sync._usable = timed_choose
+        sync._active = timed_choose
 
         def restore() -> None:
             store.all_active_sources = scan
-            sync._usable = choose
+            sync._active = choose
 
         return restore
 

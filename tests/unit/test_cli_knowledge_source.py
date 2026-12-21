@@ -1617,6 +1617,28 @@ def test_list_says_until_when_a_source_is_rate_limited(
     assert _list_lines(monkeypatch, capsys, _slack_source(older, [])) == [""]
 
 
+def test_list_says_which_upstream_api_is_turned_off_and_what_an_admin_does(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    action = "Ask an admin of the upstream account to turn the API back on."
+    off = {"reason": "accessnotconfigured", "action": action, "at": "2026-03-02T12:00:00+00:00"}
+    source = {
+        "name": "decks",
+        "kind": "gdrive",
+        "sync": {"status": "upstream_disabled", "disabled": off},
+    }
+    _slack_server(monkeypatch, 200, {"sources": [source]})
+    argv = ["knowledge", "source", "list", "--namespace", "eng", "--org", "acme"]
+    assert cli._cmd_list(_command(argv)) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["sources"] == [source], "the answer prints as it came"
+    assert err.strip() == f"decks: the upstream API is turned off (accessnotconfigured). {action}"
+    # Another status, or an older server's answer without `disabled`, names nothing.
+    for sync in ({"status": "failed", "disabled": off}, {"status": "upstream_disabled"}):
+        quiet = {"name": "decks", "kind": "gdrive", "sync": sync}
+        assert _list_lines(monkeypatch, capsys, quiet) == [""]
+
+
 def test_list_says_when_a_revoked_token_s_copies_are_deleted_and_how_to_stop_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

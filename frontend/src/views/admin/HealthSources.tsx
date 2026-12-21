@@ -25,10 +25,14 @@ import { useVisiblePoll } from "../../lib/hooks";
 import {
   kindLabel,
   rateWords,
+  statusBadge,
+  syncBadge,
+  TIP_LINE_STATUSES,
   type FailedCounts,
   type FailureClass,
   type KnowledgeSourceRate,
   type KnowledgeSourceSync,
+  type SyncBadge,
 } from "../../lib/knowledgeSources";
 import { isOpAbsent } from "../../lib/opAbsent";
 import { hasOrgAdminClaim, hasPlatformAdminClaim } from "../../lib/role";
@@ -68,6 +72,9 @@ interface SyncedRow {
   kind: string;
   state: string | null;
   detail: string;
+  /** The status badge shown in place of `detail` for a status whose tip names the remedy or
+   *  the next try; null for any other status and for an older server's row. */
+  badge: SyncBadge | null;
   lastSynced: string | null;
   boundS: number | null;
   rate: KnowledgeSourceRate | null | undefined;
@@ -237,6 +244,14 @@ const fromOrgRow = (r: OrgSourcePage["sources"][number]): SyncedRow => ({
   kind: r.kind,
   state: r.state,
   detail: r.detail,
+  badge:
+    r.status !== undefined && badgeShown(r.status)
+      ? statusBadge(r.status, {
+          disabled: r.disabled,
+          dependency_hold: r.dependency_hold,
+          paused_until: r.rate?.paused_until ?? "",
+        })
+      : null,
   lastSynced: r.last_synced_at,
   boundS: r.lag_bound_s,
   rate: r.rate,
@@ -439,6 +454,7 @@ function fromNamespace(
       kind: s.kind,
       state: null,
       detail: s.sync.error,
+      badge: badgeShown(s.sync.status) ? syncBadge(s.sync) : null,
       lastSynced: s.sync.last_synced_at || null,
       boundS: null,
       rate: s.rate,
@@ -502,6 +518,20 @@ function Pager({ page, label }: { page: Pages; label: string }) {
         Next
       </Button>
     </nav>
+  );
+}
+
+/** Whether a row's State cell words its status as a badge and tip in place of the raw
+ *  detail: the remedy statuses, and a rate limit, whose tip says when the next request goes. */
+const badgeShown = (status: string) => TIP_LINE_STATUSES.has(status) || status === "rate_limited";
+
+/** A status badge under a row's state: its words, then its tip. */
+function StatusLine({ badge }: { badge: SyncBadge }) {
+  return (
+    <>
+      <div className="text-xs break-words">{badge.text}</div>
+      {badge.tip && <div className="text-xs text-text-muted break-words">{badge.tip}</div>}
+    </>
   );
 }
 
@@ -618,7 +648,7 @@ function SyncedTable({
             label: (
               <div className="text-xs">
                 {r.state === null ? ABSENT : stateWords(r.state)}
-                <LastError text={r.detail} />
+                {r.badge ? <StatusLine badge={r.badge} /> : <LastError text={r.detail} />}
                 <RetryFailed org={org} row={r} onRequeued={onRequeued} />
               </div>
             ),

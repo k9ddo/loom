@@ -133,7 +133,7 @@ from enum import Enum, StrEnum
 from typing import TYPE_CHECKING, Any, TypeGuard
 from uuid import UUID
 
-from server.clients import gdrive, upstream_draw
+from server.clients import _vendor, gdrive, upstream_draw
 from server.clients._checked_access import CheckedAccess, Credential
 from server.code.app.index import repo_registry
 from server.code.app.index.pass_budget import PassBudget, rotate_to
@@ -166,6 +166,7 @@ from server.knowledge.app import (
     screening,
     source_controls,
     source_draw,
+    source_freshness,
     source_gate,
     suite_checks,
     suppression,
@@ -211,6 +212,7 @@ from server.knowledge.domain.sources import (
     GDRIVE_MIME_TYPES,
     SYNC_WORKER_ACTOR,
     TURN_LEASE_TTL_S,
+    UPSTREAM_DISABLED,
     KnowledgeSource,
     checks_held_in,
     follow_item,
@@ -218,6 +220,7 @@ from server.knowledge.domain.sources import (
     has_home,
     home,
     include_in,
+    is_assigned,
     is_worker_source,
     json_object,
     mines,
@@ -230,7 +233,7 @@ from server.knowledge.domain.sources import (
     source_tag,
     turn_lease_name,
 )
-from server.knowledge.domain.sync_health import FAILING
+from server.knowledge.domain.sync_health import FAILING, disabled_released
 from server.knowledge.store import documents
 from server.knowledge.store import source_requests as request_markers
 from server.knowledge.store import sources as store
@@ -517,11 +520,25 @@ class TurnResult:
     dependency_hold: dict[str, Any] | None = None
     # The files a retry request's class grant gave one more try (`start_waits`).
     requeued: int = 0
+    # With `upstream_disabled`: {reason, action, at}, as the sync state records it.
+    disabled: dict[str, str] | None = None
 
     def fail(self, status: str, error: str) -> None:
         """The turn ends `status` with `error`, as a pair: the first plain failure
-        stays, and a turn-wide status (a rate limit, a refused credential) replaces it."""
+        stays, and a turn-wide status (a rate limit, a refused credential) replaces it.
+        Once the upstream answered that its API is turned off (`_vendor.disabled`) the
+        turn ends `upstream_disabled` whatever is passed, so no surface sends an admin to
+        rotate a credential that works."""
         self.complete = False
+        if (off := _vendor.disabled()) is not None:
+            if self.disabled is None:
+                # To the microsecond, as a request's stamp: only an admin's act after the
+                # answer releases the source, and a request the turn read is before it.
+                at = datetime.now(UTC).isoformat(timespec="microseconds")
+                self.disabled = {"reason": off.reason, "action": off.action, "at": at}
+            self.status = UPSTREAM_DISABLED
+            self.error = f"the upstream API is turned off ({off.reason})"
+            return
         if not self.error or status != "failed":
             self.status, self.error = status, error
 
@@ -712,7 +729,10 @@ async def run_sync(
     for each (`source_ops.request_full_sync`), as `sync_now(full=true)` does. While an
     embedder, extractor or store outage holds this process (`dependency_holds`), no turn,
     mirrored leg or mining starts (`_held`); a source whose upstream its last turn held
-    waits out the hold unless a sync was asked for since (`_upstream_held`)."""
+    waits out the hold unless a sync was asked for since (`_upstream_held`), and one whose
+    upstream turned its API off waits for an admin (`disabled_released`). A pass over
+    every source publishes their freshness from the states it read, a held pass too
+    (`source_freshness.publish`)."""
     result = PassResult()
     run = Pass(budget=_budget(), left=int(settings.knowledge_source_sync_documents_per_pass))
     found = await store.all_active_sources()
@@ -732,16 +752,20 @@ async def run_sync(
         # stop the pass (RegistryUnread) while it has never been read.
         await repo_registry.refresh_db_repos()
         require_registry_read()
-    usable = await _usable(found)
+    active = await _active(found)
+    usable = [s for s in active if _syncable(s)]
     # The orgs the pass serves: the sync and mining notes count against them.
     orgs = {s.org for s in usable}
     if full:
         for src in usable:
             await source_ops.request_full_sync(src)
-    states = await _states(usable)
+    # One read serves the turns' order and every active source's freshness.
+    states = await _states(active)
+    if not org and not only:
+        _publish_freshness(active, states)
     if (hold := dependency_holds.held_shared()) is not None:
         return _held(result, hold)
-    mirrored = [s for s in usable if _mirrored(s)]
+    mirrored = [s for s in usable if _mirrored(s) and _released(states, s)]
     if mirrored:
         # Until a third of the pass's start window; the namespace sources then have the
         # rest of the pass's own budget, and their document bound is their own.
@@ -749,7 +773,7 @@ async def run_sync(
     now = datetime.now(UTC)
     usable = [s for s in usable if not _mirrored(s)]
     held_back = {_cursor_of(s) for s in usable if _upstream_held(states, s, now)}
-    usable = [s for s in usable if _cursor_of(s) not in held_back]
+    usable = [s for s in usable if _cursor_of(s) not in held_back and _released(states, s)]
     asked = sorted(
         (s for s in usable if _requested(states, s)),
         key=lambda s: _requested(states, s),
@@ -781,6 +805,22 @@ def _held(result: PassResult, hold: dependency_holds.Hold) -> PassResult:
     result.held = {"dependency": hold.dependency, "until": hold.until.isoformat()}
     pass_context.mark_behind(despite_failures=True)
     return result
+
+
+def _publish_freshness(active: list[KnowledgeSource], states: dict[str, dict[str, str]]) -> None:
+    """Publish the sources' freshness for the gauges; a failure stops nothing."""
+    try:
+        source_freshness.publish(active, states, datetime.now(UTC))
+    except Exception as e:  # noqa: BLE001 — freshness telemetry must not stop the sync pass
+        log.debug("knowledge_source_sync: freshness not published: %s", e)
+
+
+def _released(states: dict[str, dict[str, str]], src: KnowledgeSource) -> bool:
+    """Whether no upstream API its admin turned off keeps the source waiting for an admin
+    (`disabled_released`). Such a source does not keep the pass from going idle: only an
+    admin's act turns it again."""
+    detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
+    return disabled_released(detail, src.updated_at)
 
 
 def _upstream_held(states: dict[str, dict[str, str]], src: KnowledgeSource, now: datetime) -> bool:
@@ -1000,15 +1040,19 @@ async def _start_mirrored(
         turns.start(_sync_one(src, run, result))
 
 
-async def _usable(found: list[KnowledgeSource]) -> list[KnowledgeSource]:
-    """The sources a pass syncs: those whose namespace is active, of the sources this
-    build serves and the mirrored ones its worker writes (worker copies among them), the
-    latter only while auth is on."""
+def _syncable(src: KnowledgeSource) -> bool:
+    """Whether a pass syncs `src`: a source this build serves, or a mirrored one its
+    worker writes (worker copies among them) while auth is on."""
     # With auth off there is no reader a mirror's lists could be checked against.
-    mirrors_on = settings.auth_actually_required()
-    syncable = [s for s in found if served(s) or (_mirrored(s) and mirrors_on)]
-    inactive = await store.inactive_namespaces(sorted({(s.org, s.namespace) for s in syncable}))
-    return [s for s in syncable if (s.org, s.namespace) not in inactive]
+    return served(src) or (_mirrored(src) and settings.auth_actually_required())
+
+
+async def _active(found: list[KnowledgeSource]) -> list[KnowledgeSource]:
+    """The sources of active namespaces whose freshness a pass publishes: those it syncs
+    (`_syncable`) and those assigned to a worker subject."""
+    kept = [s for s in found if _syncable(s) or is_assigned(s)]
+    inactive = await store.inactive_namespaces(sorted({(s.org, s.namespace) for s in kept}))
+    return [s for s in kept if (s.org, s.namespace) not in inactive]
 
 
 async def _states(found: list[KnowledgeSource], *, maps: bool = False) -> dict[str, dict[str, str]]:
@@ -1054,6 +1098,7 @@ async def _source_turn(src: KnowledgeSource, worker: str = WORKER) -> AsyncItera
             customer.for_org(src.org, namespace=src.namespace),
             pipeline_actor(SYNC_WORKER_ACTOR),
             query_tag(_source_tag(src, worker)),
+            _vendor.watching(),
         ):
             yield lease
 
@@ -1218,6 +1263,15 @@ async def _sync_turn(
                     await resolve_uncharged(src, json_object(state.get("detail", "")), turn)
                 _budget_ending(src, turn, draws)
                 await _end_turn(src, state, gate, turn, wait_s=lease_wait_s)
+                if turn.status == UPSTREAM_DISABLED:
+                    log.warning(
+                        "knowledge_source_sync: %s/%s/%s upstream disabled (%s); no turn "
+                        "until an admin acts or a probe passes",
+                        src.org,
+                        src.namespace,
+                        src.source_id,
+                        (turn.disabled or {}).get("reason", ""),
+                    )
                 if _mirrored(src) and turn.mirror:
                     # A mirror's copies are retagged in its private scope, never by the
                     # governance pass, under bounds of their own from the turn's end.
@@ -1301,6 +1355,9 @@ async def _kind_turn(
             log.warning("knowledge_source_sync: %s failed: %s", _cursor_of(src), e)
         turn = TurnResult()
         turn.fail("failed", type(e).__name__)
+    if _vendor.disabled() is not None:
+        # A kind's handler may have taken the answer as an item's own refusal.
+        turn.fail(UPSTREAM_DISABLED, UPSTREAM_DISABLED)
     return turn, gate
 
 
@@ -1492,7 +1549,7 @@ def _turn_of(src: KnowledgeSource) -> Callable[..., Awaitable[TurnResult]]:
 
         return source_sync_mirror.turn
     if not served(src):
-        # `_usable` keeps such a source out; reaching here is a bug, never a folder turn.
+        # `_syncable` keeps such a source out; reaching here is a bug, never a folder turn.
         raise ValueError(f"this build does not sync a {src.access} {src.kind!r} source")
     kind = src.kind
     if kind == "linear":
@@ -2579,10 +2636,22 @@ def _forget_held(turn: TurnResult, file_id: str) -> None:
     turn.checks_released.discard(file_id)
 
 
+def _stopped_disabled(turn: TurnResult) -> bool:
+    """Whether the upstream answered in this turn that its API is turned off: the turn
+    then ends `upstream_disabled` (`stop`), and no item is charged or recorded."""
+    if _vendor.disabled() is None:
+        return False
+    turn.fail(UPSTREAM_DISABLED, UPSTREAM_DISABLED)
+    return True
+
+
 def give_up(f: dict[str, Any], turn: TurnResult, reason: str) -> str:
     """A file refused for good: unconverted now, and recorded as given up on its
     revision, so later passes skip it without a fetch or any of the bound until it
-    changes or `start_waits` grants a retry."""
+    changes or `start_waits` grants a retry. `stop`, recording nothing, once the
+    upstream answered that its API is turned off (`_stopped_disabled`)."""
+    if _stopped_disabled(turn):
+        return "stop"
     turn.waits[str(f["id"])] = [str(f.get("modifiedTime") or ""), failures.GIVE_UP_PASSES, reason]
     turn.unconverted_for(reason)
     return "given_up"
@@ -2608,7 +2677,10 @@ def wait(f: dict[str, Any], turn: TurnResult, reason: str, error: str, *, servic
     (`TurnResult.answered`), else the turn's end asks the dependency
     (`resolve_uncharged`), and `failures.STREAK` of them in a row stop the turn for that
     check (`stop`); `service` names the extractor service an extractor failure came from,
-    the one that check asks. Any other is charged now (`_charge`)."""
+    the one that check asks. Any other is charged now (`_charge`). `stop`, recording
+    nothing, once the upstream answered that its API is turned off (`_stopped_disabled`)."""
+    if _stopped_disabled(turn):
+        return "stop"
     if (draws := upstream_draw.current()) is not None and draws.unavailable:
         turn.fail(BUDGET_UNAVAILABLE, BUDGET_UNAVAILABLE)
         return "stop"
@@ -3208,10 +3280,17 @@ def _record_turn(detail: dict[str, Any], turn: TurnResult, now: str) -> None:
         error=turn.error or turn.state_error,
         paused_until=turn.paused_until,
     )
-    if turn.status == "ok" and turn.complete:
-        # When every copy was last confirmed current, for a kind without a finer clock; a
-        # turn that fails or stops short keeps the last one.
-        detail["last_complete_at"] = now
+    if turn.status == "ok":
+        # What a source's freshness is dated by: every turn stamps `last_synced_at`.
+        detail["last_ok_at"] = now
+        if turn.complete:
+            # When every copy was last confirmed current, for a kind without a finer
+            # clock; a turn that fails or stops short keeps the last one.
+            detail["last_complete_at"] = now
+    if turn.disabled is not None and turn.status == UPSTREAM_DISABLED:
+        detail["disabled"] = turn.disabled
+    else:
+        detail.pop("disabled", None)
     if turn.dependency_hold is not None:
         detail["dependency_hold"] = turn.dependency_hold
     else:
@@ -3265,14 +3344,21 @@ async def _write_mirrored_state(
     the mirror. A turn that failed before it knew its mirror, or that raised (its
     result is then a fresh one), writes the codes only: the mirror row keeps what the
     last turn that returned recorded. The namespace row also keeps when a turn last
-    read a resource early on a change notice (`HINTED_AT`), a time and nothing else,
-    until a turn records a later one."""
+    read a resource early on a change notice (`HINTED_AT`) and when a turn last ended ok
+    (`last_ok_at`), times and nothing else, until a turn records a later one, and the
+    `disabled` record of a turn that ended `upstream_disabled`."""
     now = _now_iso()
     stored = json_object(current.get("detail", ""))
-    kept = (*REQUEST_KEYS, HINTED_AT)
+    kept = (*REQUEST_KEYS, HINTED_AT, "last_ok_at")
     shown: dict[str, Any] = {k: stored[k] for k in kept if k in stored}
     asked = json_object(read.get("detail", "")).get("requested_at")
     shown.update(last_synced_at=now, status=turn.status)
+    if turn.status == "ok":
+        shown["last_ok_at"] = now
+    if turn.status == UPSTREAM_DISABLED and turn.disabled is not None:
+        # The scheduler reads it from this row (`disabled_released`): a reason code, the
+        # admin action and a time, nothing about what the mirror holds.
+        shown["disabled"] = turn.disabled
     if HINTED_AT in turn.kind_state:
         shown[HINTED_AT] = turn.kind_state[HINTED_AT]
     if turn.complete and shown.get("requested_at") == asked:

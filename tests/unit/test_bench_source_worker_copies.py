@@ -1306,17 +1306,17 @@ def test_the_pass_records_its_source_scan_and_choice(monkeypatch):
         return found[:1]
 
     monkeypatch.setattr(store, "all_active_sources", scan)
-    monkeypatch.setattr(source_sync, "_usable", choose)
+    monkeypatch.setattr(source_sync, "_active", choose)
     recorder = swc._Recorder()
     restore = recorder.install_scan()
     try:
         recorder.current = record = PassRecord(index=0, started_s=0.0, seconds=0.0, sources=1)
         # Called as `run_sync` calls them.
         found = asyncio.run(source_sync.store.all_active_sources())
-        assert asyncio.run(source_sync._usable(found)) == ["a"]
+        assert asyncio.run(source_sync._active(found)) == ["a"]
     finally:
         restore()
-    assert store.all_active_sources is scan and source_sync._usable is choose
+    assert store.all_active_sources is scan and source_sync._active is choose
     assert (record.scan_rows, record.usable) == (3, 1)
     assert record.scan_seconds >= 0 and record.select_seconds >= 0
     metrics = build_metrics(config=_config(), environment={}, setup={}, passes=[record], errors=[])

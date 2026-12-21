@@ -10643,6 +10643,10 @@ export interface KnowledgeSourceSync {
   held_now?: number | null;
   /** The dependency the source's sync waits for while it does not answer; null when none is held. */
   dependency_hold?: DependencyHoldOut | null;
+  /** With status upstream_disabled: the reason, what an admin does and when it was recorded; null otherwise. */
+  disabled?: KnowledgeSourceDisabled | null;
+  /** The last passing check of the source's upstream: {status, at, failures, reason}; null before one. */
+  probe?: Record<string, string | number> | null;
   /** The source's failed items by class; null before a turn that read its waits, and for a source whose copies are in a mirror. */
   failed_counts?: FailedCountsOut | null;
   /** Which bound cut the last sync pass short: documents (the worker pass's document limit), time (the worker pass's time limit), rate_limited (the source limited th */
@@ -10673,6 +10677,15 @@ export interface DependencyHoldOut {
   until?: string;
   /** The hold's length in seconds, doubling on each renewal. */
   backoff_s?: number;
+}
+
+export interface KnowledgeSourceDisabled {
+  /** The fixed reason code the upstream answered, for example accessnotconfigured; never upstream text. */
+  reason: string;
+  /** What an admin of the upstream account does to turn the API back on. */
+  action: string;
+  /** When Loom recorded the disabled answer, ISO UTC. */
+  at: string;
 }
 
 export interface FailedCountsOut {
@@ -11088,6 +11101,12 @@ export interface OrgSourceRow {
   can_retry?: boolean;
   /** The source's failed items by class, as knowledge.source.list shows them; null for a source a worker syncs, a mirrored source, and before a turn that read its wa */
   failed_counts?: FailedCountsOut | null;
+  /** The last turn's sync status, as knowledge.source.list shows it: ok, failed, rate_limited, upstream_disabled and the others; empty before any turn. */
+  status?: string;
+  /** With status upstream_disabled: the reason, the admin action and when it was recorded. */
+  disabled?: KnowledgeSourceDisabled | null;
+  /** With status dependency_hold: the dependency the sync waits for, as knowledge.source.list shows it. */
+  dependency_hold?: DependencyHoldOut | null;
 }
 
 export interface OrgLiveRow {
@@ -11744,6 +11763,8 @@ export interface KnowledgeSourceWorkerCommitInput {
   listing?: "complete" | "partial";
   /** With `done`: why the turn failed, one of reconnect_required, tool_not_allowed, server_off, mapping_changed, rate_limited, upstream_unavailable, timeout, protoco */
   error?: string;
+  /** With `error: upstream_disabled` (the upstream's admin turned its API off, so no turn is offered until a person asks for a sync): what an admin of the upstream d */
+  disabled_action?: string;
   /** Documents the upstream no longer serves, at most the deployment's `LOOM_KNOWLEDGE_SOURCE_RETIRE_DOCUMENTS_PER_PASS` (40) a commit and never more than 500; one t */
   observations?: KnowledgeSourceWorkerObservation[];
   /** With `done`, where an `absent` observation is accepted, from a turn that reported none: the turn's time cut its absence check, so a held retirement stays held;  */

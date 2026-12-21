@@ -105,7 +105,8 @@ def test_a_mirrored_source_s_namespace_row_holds_only_its_codes(
     world.states["decks"] = {"state_value": "", "detail": json.dumps(left)}
     _pass(world, _mirrored())
     shown = _detail(world)
-    assert set(shown) == {"last_synced_at", "status"}  # the request was answered
+    # The request was answered; the times of the last turn and of the last ok one stay.
+    assert set(shown) == {"last_synced_at", "last_ok_at", "status"}
     own = _own(world)
     assert own["changed"] == 2 and own["error"].startswith("permissions:")
 

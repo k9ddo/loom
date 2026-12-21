@@ -28,6 +28,7 @@ import pydantic
 import pytest
 
 from server.auth import authz, machines, service_accounts
+from server.clients import _vendor
 from server.core import grant_cache, leases, ratelimit, shielded
 from server.core.errors import LoomServerError, OverloadedError
 from server.core.hashing import sha256_document_text
@@ -1299,6 +1300,40 @@ def test_a_worker_commit_never_clears_revoked(world: _World) -> None:
     assert renewed.status == "claimed"
     _done(renewed.claim)
     assert world.detail()["status"] == "ok"
+
+
+def test_a_commit_naming_a_disabled_api_holds_the_source_until_a_request(world: _World) -> None:
+    """Fails when the claim does not offer `upstream_disabled`, a commit that names it
+    loses the admin action or keeps its control characters, or the source is claimed
+    again before a person asks for a sync."""
+    world.assign()
+    answer = _claim()
+    assert "upstream_disabled" in answer.server_features
+    action = "Turn the API on\x00 in the account console\n"
+    _done(answer.claim, listing="partial", error="upstream_disabled", disabled_action=action)
+    detail = world.detail()
+    assert (detail["status"], detail["reason"]) == ("upstream_disabled", "upstream_disabled")
+    off = detail["disabled"]
+    assert (off["reason"], off["action"]) == (
+        "upstream_disabled",
+        "Turn the API on in the account console",
+    )
+    world.tick(30 * 86_400)
+    waiting = _claim()
+    assert waiting.status == "none" and waiting.attention[0].status == "upstream_disabled"
+    _sync_now()
+    again = _claim()
+    assert again.status == "claimed"
+    # No action named: the default; and any other ending clears the record.
+    _done(again.claim, listing="partial", error="upstream_disabled")
+    assert world.detail()["disabled"]["action"] == _vendor.DEFAULT_ACTION
+    _sync_now()
+    _done(_claim().claim)
+    assert world.detail()["status"] == "ok" and "disabled" not in world.detail()
+    with pytest.raises(pydantic.ValidationError):
+        KnowledgeSourceWorkerCommitInput(
+            org=ORG, namespace=HOME, name="notes", claim="c", seq=1, disabled_action="x" * 201
+        )
 
 
 def test_a_source_with_a_pending_retirement_is_not_claimed(world: _World) -> None:

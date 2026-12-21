@@ -78,6 +78,7 @@ import {
   sourceActions,
   SYNC_OFF,
   syncBadge,
+  TIP_LINE_STATUSES,
   waitingNote,
   syncCounts,
   syncRequestWords,
@@ -326,8 +327,14 @@ function SourceRow({
     : "";
   const follow = slack ? slackFollowLine(s.sync) : null;
   const waiting = waitingNote(s);
+  // A native row whose status names its remedy shows the badge's tip, never the raw error,
+  // which is a code or the upstream's words.
+  const tipLine = !assigned && !privateSync && TIP_LINE_STATUSES.has(s.sync.status) ? badge.tip : "";
   const errorShown =
-    !!s.sync.error && s.sync.status !== "ok" && (s.kind !== "slack" || slackErrorShown(s.sync, stoppedChannels));
+    !tipLine &&
+    !!s.sync.error &&
+    s.sync.status !== "ok" &&
+    (s.kind !== "slack" || slackErrorShown(s.sync, stoppedChannels));
   // Its retention, each confirmed change that deletes documents once its hour has passed
   // (an admin stops one from here), and the documents in scope that have no date.
   // With none and no deletion pending, what keeps its documents, on a source whose copies
@@ -560,6 +567,7 @@ function SourceRow({
           </div>
         )}
         {waits && <div className="text-xs text-text-muted break-words">{waits}</div>}
+        {tipLine && <div className="text-xs text-text-muted break-words">{tipLine}</div>}
         {held && <div className="text-xs text-text-muted break-words">{held}</div>}
         {expired && <div className="text-xs text-text-muted break-words">{expired}</div>}
         {withheld && <div className="text-xs text-text-muted break-words">{withheld}</div>}

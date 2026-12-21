@@ -80,12 +80,14 @@ import math
 import re
 import secrets
 import time
+import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import datetime
 from typing import Any, NamedTuple
 
 from server.auth import agents, authz, machines
 from server.auth.context import current_auth, current_caller
+from server.clients import _vendor
 from server.core import leases, request_work, source_context
 from server.core.ch import own_write_reads, sequential_reads
 from server.core.datetimes import utc_now
@@ -843,6 +845,7 @@ async def _commit(
                 # A `selected` source's listing names each document it holds.
                 absence_checked=checked or turn.config.selection != "listed",
                 absent_held=absent.held > 0,
+                disabled_action=_printable(input.disabled_action) or _vendor.DEFAULT_ACTION,
             )
         # A document reported gone, denied or absent is no longer one a suite holds.
         after = holds.observed(
@@ -886,6 +889,11 @@ async def _commit(
                 await _release(lease_name, turn.holder)
     answer.retired += await _past_lease(turn, input, held=held, revoked=revoked, whole=whole)
     return turn, answer
+
+
+def _printable(text: str) -> str:
+    """`text` without its control characters and line or paragraph separators."""
+    return "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Zl", "Zp")).strip()
 
 
 def _profile_read(

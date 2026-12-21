@@ -6,6 +6,7 @@ import type { Identity, RequestOpts } from "../api";
 import type {
   AccessRule,
   CapabilityKey,
+  DependencyHold,
   EffectiveRetention,
   FailedCounts,
   FailureClass,
@@ -31,6 +32,7 @@ import type {
   RulePreview,
   SourceForm,
   StoreCheck,
+  UpstreamDisabled,
   WouldDelete,
 } from "../lib/knowledgeSources";
 import type { RuleInput } from "../lib/sourceRules";
@@ -181,6 +183,13 @@ export interface OrgSourceRow {
   /** Its failed items by class; null for a source a worker syncs, a mirrored source, and
    *  before a turn that read its waits; absent from an older server. */
   failed_counts?: FailedCounts | null;
+  /** The last turn's status as the source's sync block shows it: ok, failed, rate_limited,
+   *  upstream_disabled and the others; "" before any turn; absent from an older server. */
+  status?: string;
+  /** With `upstream_disabled`: the upstream's reason and what an admin does; null otherwise. */
+  disabled?: UpstreamDisabled | null;
+  /** The dependency holding the source's sync; null when none holds it. */
+  dependency_hold?: DependencyHold | null;
 }
 
 /** One live registration with a leg in the last 24 hours or a breaker change in the last 7

@@ -19,7 +19,13 @@ from typing import Any
 from server.core.datetimes import as_aware_utc
 from server.knowledge.domain import source_worker_held as holds
 from server.knowledge.domain.mcp_worker_source import copied_at
-from server.knowledge.domain.sources import CUT_ABSENCE_CHECK, CUT_RATE_LIMITED, CUT_READER_BOUND
+from server.knowledge.domain.sources import (
+    CUT_ABSENCE_CHECK,
+    CUT_RATE_LIMITED,
+    CUT_READER_BOUND,
+    UPSTREAM_DISABLED,
+    disabled_record,
+)
 
 OK = "ok"
 IMPORTING = "importing"
@@ -27,9 +33,9 @@ NEEDS_RECONNECT = "needs_reconnect"
 BLOCKED = "blocked"
 FAILED = "failed"
 REVOKED = "revoked"
-# A status only a person ends: by changing the assignment, or for the first two by
-# asking for a sync.
-NEEDS_PERSON = frozenset({NEEDS_RECONNECT, BLOCKED, REVOKED})
+# A status only a person ends: by changing the assignment, or for the first two and an
+# API the upstream's admin turned off by asking for a sync.
+NEEDS_PERSON = frozenset({NEEDS_RECONNECT, BLOCKED, REVOKED, UPSTREAM_DISABLED})
 # What a turn that ended without an error leaves.
 HEALTHY = frozenset({OK, IMPORTING})
 
@@ -45,6 +51,7 @@ _ERRORS: dict[str, tuple[str, bool]] = {
     "protocol": (FAILED, True),
     "internal": (FAILED, True),
     "access_revoked": (REVOKED, False),
+    "upstream_disabled": (UPSTREAM_DISABLED, True),
 }
 ERROR_CODES = tuple(sorted(_ERRORS))
 MAX_BACKOFF_SECONDS = 6 * 3600  # not a setting: the longest a failing source waits
@@ -211,8 +218,8 @@ def gap_seconds(state: TurnState, *, interval: int) -> int:
 
 def needs_person(state: TurnState, version: int) -> bool:
     """Whether no turn starts until a person acts: the status was decided on this row
-    version and nothing has asked since. A request ends the wait of `needs_reconnect`
-    and `blocked`; only a new row version ends `revoked`."""
+    version and nothing has asked since. A request ends the wait of `needs_reconnect`,
+    `blocked` and `upstream_disabled`; only a new row version ends `revoked`."""
     if state.status not in NEEDS_PERSON or state.decided_version != version:
         return False
     return state.status == REVOKED or not state.requested_at
@@ -419,6 +426,7 @@ def ended(
     absence_cut: bool = False,
     absence_checked: bool = False,
     absent_held: bool = False,
+    disabled_action: str = "",
 ) -> dict[str, Any]:
     """The sync state a turn's last commit leaves, from the state `detail` it read; the
     turn was claimed at `claimed_at` on row version `version`, `absence_cut` says its
@@ -430,7 +438,9 @@ def ended(
     clears it (`source_worker_held`). One read under a changed field profile clears the
     mark when none of its turns noted a document unsent (`profile_noted`), every copy it
     did not name was judged and its absence check retired every copy it found absent,
-    and otherwise clears the note, so the next listing is judged on its own."""
+    and otherwise clears the note, so the next listing is judged on its own. A turn that
+    ended `upstream_disabled` records what an admin does (`disabled_action`) and when,
+    under the code alone: no upstream text leaves the worker; any other ending clears it."""
     state = turn_state(detail)
     own = own_request(state, claimed_at)
     was_full = claimed_full(
@@ -451,6 +461,9 @@ def ended(
     after.pop("not_before", None)
     after.pop("decided_version", None)
     after.pop("absence_cut_at", None)
+    after.pop("disabled", None)
+    if status == UPSTREAM_DISABLED:
+        after["disabled"] = {"reason": UPSTREAM_DISABLED, "action": disabled_action, "at": stamp}
     if absence_cut:
         after["absence_cut_at"] = stamp
     if status in NEEDS_PERSON:
@@ -532,7 +545,8 @@ def shown(detail: dict[str, Any], *, version: int, interval: int, now: datetime)
     retirement the share guard holds with the copies it was measured against (both 0
     when none is held), the turn's counts and the copies it retired as the sync block
     names them, the counts its reader last reported, whether a changed profile is still
-    to be rewritten, and what the turn's field profile did (None for nothing)."""
+    to be rewritten, what the turn's field profile did (None for nothing), and with
+    `upstream_disabled` what an admin of the upstream does."""
     state = turn_state(detail)
     counts = state.counts
     refused = {
@@ -566,6 +580,7 @@ def shown(detail: dict[str, Any], *, version: int, interval: int, now: datetime)
         "reader_stats": reader_stats(detail),
         "profile_changed": isinstance(detail.get(_PROFILE_CHANGED), dict),
         "fields": _fields(counts),
+        "disabled": disabled_record(detail) if state.status == UPSTREAM_DISABLED else None,
     }
 
 

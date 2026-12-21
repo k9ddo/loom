@@ -1143,6 +1143,10 @@ BUDGET_UNAVAILABLE = "upstream_budget_unavailable"
 # answer, which the next pass tries again; `dependency_hold` a turn a dependency outage
 # stopped, which charged no item and tries again once the hold ends.
 PASSED_STATUSES = ("", "ok", "provider_removed", BUDGET_UNAVAILABLE, "dependency_hold")
+# A turn's status when the upstream answered that its admin turned the API off: no turn
+# runs until an admin updates the source or asks for a sync, or a check or probe passes
+# (`clear_disabled`). The state's `disabled` names the reason and what an admin does.
+UPSTREAM_DISABLED = "upstream_disabled"
 
 # The files of one source whose write a required regression suite holds are recorded
 # in its sync state up to this many; past it a held file is counted and not recorded.
@@ -1198,7 +1202,23 @@ SYNC_FIELDS: dict[str, type] = {
     # turn waits for.
     "failed_counts": dict,
     "dependency_hold": dict,
+    # With `UPSTREAM_DISABLED`: {reason, action, at}; and the last passing check of the
+    # source's upstream, {status, at, failures, reason}.
+    "disabled": dict,
+    "probe": dict,
 }
+
+
+def clear_disabled(detail: dict[str, Any]) -> bool:
+    """Leave `UPSTREAM_DISABLED` in the sync state `detail`: `disabled` popped and
+    `status` and `error` set to '', so no surface keeps the disabled words and the next
+    turn writes the real status. True when the status was `UPSTREAM_DISABLED`; False,
+    changing nothing, for any other."""
+    if detail.get("status") != UPSTREAM_DISABLED:
+        return False
+    detail.pop("disabled", None)
+    detail["status"] = detail["error"] = ""
+    return True
 
 
 def meeting_id_of(metadata: Mapping[str, Any], title: str) -> str:
@@ -1236,7 +1256,23 @@ def sync_of_state(state: dict[str, Any]) -> dict[str, Any]:
     blocked = state.get("blocked")
     if isinstance(blocked, list) and (reasons := [r for r in blocked if isinstance(r, str)]):
         shown["status"], shown["reason"] = "blocked", reasons[0]
+    shown.pop("disabled", None)
+    if shown.get("status") == UPSTREAM_DISABLED and (off := disabled_record(state)) is not None:
+        shown["disabled"] = off
     return shown
+
+
+def disabled_record(state: Mapping[str, Any]) -> dict[str, str] | None:
+    """A sync state's `disabled` record as every surface shows it: its reason, action and
+    time as text within their bounds; None when it holds none."""
+    off = state.get("disabled")
+    if not isinstance(off, dict):
+        return None
+    return {
+        "reason": str(off.get("reason") or "")[:64],
+        "action": str(off.get("action") or "")[:200],
+        "at": str(off.get("at") or ""),
+    }
 
 
 def checks_held_shown(state: dict[str, Any]) -> dict[str, Any]:
@@ -1412,6 +1448,7 @@ __all__ = [
     "SYNC_STATE_CONSUMER",
     "SYNC_STATE_COPY",
     "SYNC_WORKER_ACTOR",
+    "UPSTREAM_DISABLED",
     "AccessRefused",
     "AccessRule",
     "KnowledgeSource",
@@ -1420,7 +1457,9 @@ __all__ = [
     "backfill_state_at",
     "channel_ids",
     "check_filters",
+    "clear_disabled",
     "config_from_items",
+    "disabled_record",
     "discovers_org_wide",
     "fits_id_list",
     "governed",

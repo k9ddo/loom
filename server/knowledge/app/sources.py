@@ -34,7 +34,7 @@ import dataclasses
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Container, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Container, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -43,6 +43,7 @@ from server.auth.context import current_auth
 from server.auth.personal_namespace import is_own_namespace
 from server.auth.sharing import is_collection
 from server.auth.single_user import acting_subject
+from server.clients import _vendor
 from server.clients._checked_access import Credential
 from server.code.domain.index.remote import written_ref
 from server.core import ch, governance_journal, leases, pg, request_work, rmt_carry
@@ -267,6 +268,24 @@ def _request_over(
     if set(retry) <= waiting:
         return None
     return _asked(full=True, retry=sorted(waiting | set(retry)))
+
+
+def release_request(detail: Mapping[str, Any]) -> dict[str, Any]:
+    """The sync request a release from `upstream_disabled` adds to `detail`. A request
+    already waiting (an update's full request, a retry request) stands with its stamp,
+    `full` and `retry_classes`, and only an empty turn's hold is cleared; otherwise a plain
+    request."""
+    if detail.get("requested_at"):
+        return {"request_idle_at": ""}
+    return _asked(full=False)
+
+
+def _restamped(detail: Mapping[str, Any]) -> dict[str, Any]:
+    """The request waiting in `detail` stamped now, with its `full` and its retry classes,
+    and an empty turn's hold cleared."""
+    stamp = _request_stamp()
+    retry = {"retry_for": stamp} if failures.retry_classes(detail) else {}
+    return {"requested_at": stamp, "request_idle_at": "", **retry}
 
 
 def credential_of(src: KnowledgeSource, *, warn: bool = True) -> str:
@@ -619,19 +638,37 @@ def _require_native(src: KnowledgeSource) -> None:
 @contextlib.contextmanager
 def _store_refusals(suffix: str = "", about: Container[str] | None = None) -> Iterator[None]:
     """A probe's or a lookup's refusal, as the op answers it; one about an item (of
-    `about`, when given) ends with `suffix`, which carries its own separator."""
-    try:
-        yield
-    except source_probes.CredentialRefused as e:
-        raise ValidationError(
-            f"the source refused the credential: {e}", code="CREDENTIAL_REFUSED", **e.detail
-        ) from None
-    except source_probes.SourceUnreachable as e:
-        named = e.item_id and (about is None or e.item_id in about)
-        message = f"the source could not be listed: {e}"
-        raise ValidationError(
-            message + (suffix if named else ""), code="SOURCE_UNREACHABLE", **e.detail
-        ) from None
+    `about`, when given) ends with `suffix`, which carries its own separator. An upstream
+    that answered its API is turned off is refused SOURCE_UNREACHABLE with reason
+    `upstream_disabled`, never as a refused credential."""
+    with _vendor.watching():
+        try:
+            yield
+        except source_probes.CredentialRefused as e:
+            if (off := _vendor.disabled()) is not None:
+                raise _disabled_refusal(off) from None
+            raise ValidationError(
+                f"the source refused the credential: {e}", code="CREDENTIAL_REFUSED", **e.detail
+            ) from None
+        except source_probes.SourceUnreachable as e:
+            if (off := _vendor.disabled()) is not None:
+                raise _disabled_refusal(off) from None
+            named = e.item_id and (about is None or e.item_id in about)
+            message = f"the source could not be listed: {e}"
+            raise ValidationError(
+                message + (suffix if named else ""), code="SOURCE_UNREACHABLE", **e.detail
+            ) from None
+
+
+def _disabled_words(off: _vendor.Disabled) -> str:
+    """What every answer says of an upstream whose API is turned off."""
+    return f"the upstream API is turned off ({off.reason}). {off.action}"
+
+
+def _disabled_refusal(off: _vendor.Disabled) -> ValidationError:
+    return ValidationError(
+        _disabled_words(off), code="SOURCE_UNREACHABLE", reason=domain.UPSTREAM_DISABLED
+    )
 
 
 def _answered_include(src: KnowledgeSource) -> list[str]:
@@ -2257,21 +2294,25 @@ async def _check(
             checked_at=checked_at,
         )
     checked = source_probes.sample(src.items, src.kind)
-    try:
-        found = await source_probes.probe(
-            src.kind, await probe_config(src), credential, items=checked
-        )
-    except source_probes.CredentialRefused as e:
+    refusal = ""
+    with _vendor.watching():
+        try:
+            found = await source_probes.probe(
+                src.kind, await probe_config(src), credential, items=checked
+            )
+        except source_probes.CredentialRefused as e:
+            refusal = f"credential refused: {e}"
+        except source_probes.SourceUnreachable as e:
+            refusal = f"unreachable: {e}"
+        # Whether the probe raised or a kind's handler took the answer as an item's own.
+        off = _vendor.disabled()
+    if off is not None:
+        refusal = f"{domain.UPSTREAM_DISABLED}: {_disabled_words(off)}"
+    if refusal:
         return KnowledgeSourceCheckOutput(
-            name=src.name,
-            reachable=False,
-            summary=f"credential refused: {e}",
-            checked_at=checked_at,
+            name=src.name, reachable=False, summary=refusal, checked_at=checked_at
         )
-    except source_probes.SourceUnreachable as e:
-        return KnowledgeSourceCheckOutput(
-            name=src.name, reachable=False, summary=f"unreachable: {e}", checked_at=checked_at
-        )
+    await _release_disabled(src, checked_at)
     plus = "+" if found.more else ""
     answer = _probe_answer(found, len(checked), _probed_of(src))
     if src.kind == "slack":
@@ -2295,6 +2336,25 @@ async def _check(
         participants=answer.participants,
         missing_scope=answer.missing_scope,
     )
+
+
+async def _release_disabled(src: KnowledgeSource, checked_at: str) -> None:
+    """A passing check of a source whose upstream API was turned off: it leaves
+    `upstream_disabled` (`domain.clear_disabled`), with the check recorded as its probe and
+    the next turn's request (`release_request`), in one write."""
+    with sequential_reads():
+        states = await store.read_states(src.org, src.namespace, {src.name: src.source_id})
+    if _state_detail(states.get(src.name)).get("status") != domain.UPSTREAM_DISABLED:
+        return
+
+    def release(detail: dict[str, Any]) -> bool:
+        if not domain.clear_disabled(detail):
+            return False
+        detail["probe"] = {"status": "ok", "at": checked_at, "failures": 0, "reason": ""}
+        detail.update(release_request(detail))
+        return True
+
+    await edit_sync_detail(src, release)
 
 
 def _probed_of(src: KnowledgeSource) -> int:
@@ -3590,6 +3650,10 @@ async def _ask(
     state = await _read_state(src)
     detail = domain.json_object(state.get("detail", ""))
     change = _asked(full=True) if full else _request_over(detail, full=False, retry=retry)
+    if change is None and detail.get("status") == domain.UPSTREAM_DISABLED:
+        # No turn runs while the upstream's API is off: the waiting request is stamped
+        # again, so the next pass reads the person's act (`disabled_released`).
+        change = _restamped(detail)
     if change is not None:
         await _update_state(src, state, change)
     return await start_soon(src, state), detail
@@ -3744,16 +3808,43 @@ async def request_full_sync(src: KnowledgeSource) -> None:
 
 
 async def save_sync_detail(src: KnowledgeSource, changes: dict[str, Any]) -> bool:
-    """Merge `changes` into the source's sync state now, re-read under the sources lease
-    as every write of it, keeping its stamp and every other key. False, writing nothing,
-    when the source is gone, replaced or a worker source; a failed write raises."""
+    """Merge `changes` into the source's sync state now (`edit_sync_detail`). False,
+    writing nothing, when the source is gone, replaced or a worker source; a failed write
+    raises."""
+
+    def merge(detail: dict[str, Any]) -> bool:
+        detail.update(changes)
+        return True
+
+    return await edit_sync_detail(src, merge) is not None
+
+
+async def edit_sync_detail(
+    src: KnowledgeSource, edit: Callable[[dict[str, Any]], bool]
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Apply `edit` to the source's sync state detail, re-read under the sources lease as
+    every write of it, keeping its stamp and every other key, and write it when `edit`
+    returns True. The detail before and after; None when nothing was written: the source
+    is gone, replaced or a worker source, or `edit` declined. A failed write raises."""
     async with sources_lease(src.org, src.namespace):
         with sequential_reads():
             fresh = await current_native_source(src)
         if fresh is None:
-            return False
-        await _update_state(fresh, await _read_state(fresh), changes)
-    return True
+            return None
+        state = await _read_state(fresh)
+        raw = state.get("detail", "")
+        before, after = domain.json_object(raw), domain.json_object(raw)
+        if not edit(after):
+            return None
+        await store.write_state(
+            fresh.org,
+            fresh.namespace,
+            fresh.name,
+            source_id=fresh.source_id,
+            state_value=state.get("state_value", ""),
+            detail=after,
+        )
+    return before, after
 
 
 async def request_full_turn(src: KnowledgeSource) -> None:

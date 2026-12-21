@@ -16,7 +16,7 @@ import { toast, toastError } from "../../components/Toast";
 import { ListTime } from "../../components/ui/ListTime";
 import { ApiError } from "../../lib/errors";
 import type { KnowledgeSource, KnowledgeSourceRate } from "../../lib/knowledgeSources";
-import { listTime } from "../../lib/format";
+import { listTime, listTimeTitle } from "../../lib/format";
 import { LIVE_COLUMNS, outcomeWord, STATE_WORDS, SYNCED_COLUMNS } from "../../lib/sourceHealthWords";
 import { useStore } from "../../lib/state";
 import { administered } from "./administered";
@@ -239,6 +239,56 @@ describe("HealthSources for an org admin", () => {
     expect(within(marked).getByText("<b>x</b>")).toBeInTheDocument();
     expect(marked.querySelector("b")).toBeNull();
     expect(within(cellsOf(await rowOf("Synced sources", "quiet"))[3]).queryByText("Show all")).toBeNull();
+  });
+
+  // Fails when a status whose tip names the remedy shows its raw code or the upstream's
+  // words, or another status loses its detail line.
+  it("words a remedy status or a rate limit as its badge and tip in place of the detail", async () => {
+    const until = ahead(3600_000);
+    const action = "Ask an admin of the upstream account to turn the API back on.";
+    answer(() =>
+      page({
+        sources: [
+          synced({
+            name: "off",
+            state: "not_syncing",
+            status: "upstream_disabled",
+            detail: "the upstream API is turned off (accessnotconfigured)",
+            disabled: { reason: "accessnotconfigured", action, at: ago(60_000) },
+          }),
+          synced({
+            name: "budget",
+            state: "not_syncing",
+            status: "upstream_budget_unavailable",
+            detail: "upstream_budget_unavailable",
+          }),
+          synced({
+            name: "limited",
+            state: "paused",
+            status: "rate_limited",
+            detail: "rate_limited",
+            rate: rate({ state: "paused", paused_until: until }),
+          }),
+          synced({ name: "failing", state: "not_syncing", status: "failed", detail: "http_500" }),
+          synced({ name: "older", state: "not_syncing", detail: "http_502" }),
+        ],
+      }),
+    );
+    render(<HealthSources />);
+    const headerRow = await syncedTable();
+    expect(headers(headerRow)).toEqual(SYNCED_COLUMNS);
+    const off = cells(await rowOf("Synced sources", "off"))[3];
+    expect(off).toBe(`${STATE_WORDS.not_syncing}Upstream API turned off${action}`);
+    const budget = cells(await rowOf("Synced sources", "budget"))[3];
+    expect(budget).toContain("Waiting to sync");
+    expect(budget).not.toContain("upstream_budget_unavailable");
+    const limited = cells(await rowOf("Synced sources", "limited"))[3];
+    expect(limited).toContain("Rate limited");
+    expect(limited).toContain(listTimeTitle(until));
+    expect(limited).not.toContain("rate_limited");
+    expect(cells(await rowOf("Synced sources", "failing"))[3]).toBe(`${STATE_WORDS.not_syncing}http_500`);
+    // An older server's row carries no status: its detail line stays.
+    expect(cells(await rowOf("Synced sources", "older"))[3]).toBe(`${STATE_WORDS.not_syncing}http_502`);
   });
 
   it("pages with Next and Previous, each reading its own cursor", async () => {
@@ -534,6 +584,31 @@ describe("HealthSources for a namespace admin", () => {
     expect(cells(await rowOf("Synced sources", "unsynced")).slice(3)).toEqual(["—", "never", "—", "—"]);
     expect(cells(await rowOf("Live sources", "warehouse"))).toEqual(["team-a", "warehouse", "clickhouse", "—", "—"]);
     expect(screen.queryByText(/live legs at once/)).toBeNull();
+  });
+
+  // Fails when the namespace path shows a remedy status's raw error in place of its badge.
+  it("words a namespace entry's remedy status as its badge and tip", async () => {
+    asNamespaceAdmin(["team-a"]);
+    const action = "Ask an admin of the upstream account to turn the API back on.";
+    vi.mocked(listKnowledgeSources).mockResolvedValue({
+      sources: [
+        entry("off", {
+          status: "upstream_disabled",
+          error: "the upstream API is turned off (accessnotconfigured)",
+          disabled: { reason: "accessnotconfigured", action, at: ago(60_000) },
+        }),
+        entry("budget", { status: "upstream_budget_unavailable", error: "upstream_budget_unavailable" }),
+        entry("failing", { status: "failed", error: "http_500" }),
+      ],
+      enabled: true,
+    });
+    vi.mocked(listLiveSources).mockResolvedValue({ sources: [] });
+    render(<HealthSources />);
+    expect(cells(await rowOf("Synced sources", "off"))[3]).toBe(`—Upstream API turned off${action}`);
+    const budget = cells(await rowOf("Synced sources", "budget"))[3];
+    expect(budget).toContain("Waiting to sync");
+    expect(budget).not.toContain("upstream_budget_unavailable");
+    expect(cells(await rowOf("Synced sources", "failing"))[3]).toBe("—http_500");
   });
 
   // Fails when a namespace past the live list's page drops its other sources without a word.

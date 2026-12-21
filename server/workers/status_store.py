@@ -585,6 +585,35 @@ async def last_pass_finished(
         return None
 
 
+# When this worker last finished a pass that ended ok or idle in this process's deployment
+# family: the start of its success age.
+LAST_SUCCESS_SQL = f"""
+SELECT max(pass_finished) AS finished
+FROM {TABLE}
+WHERE worker = {{worker:String}} AND startsWith(instance_label, {{family:String}})
+  AND status IN ('ok', 'idle')
+"""
+
+
+async def last_success_finished(
+    worker: str, family: str, *, ch: Any = None, timeout_s: float = 5.0
+) -> datetime | None:
+    """The newest `pass_finished` of a pass of `worker` in `family` that ended ok or idle;
+    None when there is none or the store cannot answer (the caller then counts from its
+    own start)."""
+    try:
+        client = ch if ch is not None else _client()
+        async with asyncio.timeout(timeout_s):
+            row = await client.query_one(LAST_SUCCESS_SQL, {"worker": worker, "family": family})
+        value = (row or {}).get("finished")
+        if not isinstance(value, datetime) or value.year < 2000:
+            return None
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    except Exception as e:  # noqa: BLE001 — unknown reads as no success recorded
+        log.debug("%s: last success not read (%s: %s)", worker, type(e).__name__, e)
+        return None
+
+
 async def read_resume_cursor(
     worker: str, *, this_host: bool = False, ch: Any = None, timeout_s: float = 5.0
 ) -> str:
@@ -915,14 +944,26 @@ def worker_state(row: dict[str, Any], now: datetime) -> str:
     last_run = _parse(row.get("last_run_at"))
     if last_run is None:
         return "waiting"
-    cadence = max(row.get("interval_seconds") or 0, row.get("idle_interval_seconds") or 0)
-    if cadence > 0:
-        # A worker reports when a pass ends, so one whose pass may outlast two waits is
-        # given one wait and one whole pass.
-        bound = max(3 * cadence, cadence + (row.get("max_pass_seconds") or 0))
-        if (_utc(now) - last_run).total_seconds() > bound:
-            return "stalled"
+    bound = stall_bound_s(
+        row.get("interval_seconds") or 0,
+        row.get("idle_interval_seconds") or 0,
+        row.get("max_pass_seconds") or 0,
+    )
+    if bound is not None and (_utc(now) - last_run).total_seconds() > bound:
+        return "stalled"
     return "healthy"
+
+
+def stall_bound_s(interval_s: float, idle_interval_s: float, max_pass_s: float) -> float | None:
+    """The longest a worker may go without finishing a pass: three waits, or one wait and
+    one whole pass when that is longer; None for a worker with no cadence. A wait is the
+    longer of the interval and the idle interval."""
+    cadence = max(interval_s, idle_interval_s)
+    if cadence <= 0:
+        return None
+    # A worker reports when a pass ends, so one whose pass may outlast two waits is given
+    # one wait and one whole pass.
+    return max(3 * cadence, cadence + max_pass_s)
 
 
 # --------------------------------------------------------------------------- helpers
