@@ -4,14 +4,16 @@ unit tests use: a reader during a rewrite of an item's set sees the old set or t
 one; a deleted document's rows go both ways and its purge leaves none of them, while a
 link another item owns toward it stays; a namespace's erasure leaves no residue of the
 rows the writer stored; a source's removal tombstones its items' rows and a second one
-writes none; one org's write never reads or tombstones another's rows; the owned reads
+writes none; an item a person's edit took from the sync keeps its lookup alias when the
+source goes; one org's write never reads or tombstones another's rows; the owned reads
 are keyed by owner; a declared link is stored without its signature parameters.
 
 A defect these fail on: a rewrite that splits an item over two statements; a tombstone
 that misses an end row; a census entry or a purge that misses a table the writer fills;
-a retraction statement that selects nothing, or selects again what it retracted; a read
-or a statement scoped by namespace alone; a read that scans the namespace instead of the
-owners' granules; a signature stored or keyed. Skips without LOOM_CH_HOST."""
+a retraction statement that selects nothing, or selects again what it retracted, or
+selects an item the source no longer wrote; a read or a statement scoped by namespace
+alone; a read that scans the namespace instead of the owners' granules; a signature
+stored or keyed. Skips without LOOM_CH_HOST."""
 
 from __future__ import annotations
 
@@ -263,6 +265,34 @@ async def test_a_source_removal_retracts_its_items_rows_and_a_second_writes_none
     assert {r.state for r in records.values()} == {"retracted"}
     gone = [r for u in uris for r in owned[u].values() if r.removed]
     assert {(r.actor, r.user_id) for r in gone} == {(REMOVER, "ada@example.com")}
+
+
+async def test_an_item_a_person_edited_keeps_its_lookup_alias_past_its_source(
+    writers: None,
+) -> None:
+    org, uri = unique_org("linkedit"), "kb://docs/e.md"
+    synced = _row(org, uri, refs=["kb://docs/x.md"])
+    edited = synced.model_copy(
+        update={
+            "actor": PERSON.actor,
+            "source_class": "user",
+            "revision": 2,
+            "content_sha256": "sha-2",
+        }
+    )
+    src = KnowledgeSource(
+        org=org, namespace=NS, name="docs", kind="web", source_id=str(uuid.uuid4())
+    )
+    async with stores():
+        await on_wave([_stored(synced)])
+        await on_wave([_stored(edited)])  # the sync's link goes, its record ends
+        removed = await retract_source(src)
+        owned = await store.live_owned(org, NS, [uri])
+        aliases = await store.live_aliases(org, NS, [uri])
+        record = (await store.derivation_records(org, NS, [uri]))[uri]
+    assert removed == 0
+    assert _live(owned[uri]) == set() and _live(aliases[uri]) == {uri}
+    assert (record.state, record.source_name, record.revision) == ("current", "", 2)
 
 
 async def test_one_orgs_write_never_reads_or_tombstones_anothers_rows(

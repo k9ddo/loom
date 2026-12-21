@@ -12861,6 +12861,33 @@ in ClickHouse as before.
      `source_worker/tests/test_main.py` that a resource profile without one keeps the
      digest a build without field profiles computes.
 
+590. **Items own their links** (`318_item_link_writers.sql`, no statement;
+     `item_links_write.LINK_WRITE_MIGRATION`; the sync-state keys `links_written`,
+     `links_retracted`, `links_invalid`, `links_capped` and `links_refused`): N writes
+     the rows of `loom.item_links`, `loom.address_aliases` and `loom.item_derivations`
+     that migration 317 created, which N-1 neither reads nor writes. N writes a link, an
+     alias or a record only once `machines.fleet_at` says every live replica runs
+     migration 318 (`links_open`), so no row exists while N-1 serves: until then a
+     document write derives nothing, and `assert_links` and `assert_aliases` answer 503
+     `OVERLOADED` (`reason: "rollout_incomplete"`, `retry_after_s` 30). A deletion, a
+     source's removal and a move touch only rows that exist, so they run whenever a row
+     may (`may_hold_rows`): a replica whose kept answer reads closed reads the fleet
+     again. N's `knowledge.source.remove` retracts the source's links before it records
+     the removal, and answers 503 `BACKEND_UNAVAILABLE` (`retry_after_s` 5) with the
+     source still active when that fails; N-1 removes a source without retracting,
+     which is safe because no row exists while N-1 serves. N's sync turn writes the five
+     sync-state keys, zeros while the gate is closed. N-1's turn keeps them as stored,
+     since its writers carry keys they do not know, and N-1's `knowledge.source.list`
+     and `knowledge.source.inspect` show none of them, which `loom knowledge source list`
+     and the dashboard read as no counts. A rollback below 318 after rows were written
+     leaves a gap: while any live replica is behind, `may_hold_rows` reads closed, so a
+     deletion, a removal or a move retracts nothing, and N-1 retracts nothing either.
+     Those rows stay live after the roll-forward until a later write of their address
+     replaces its writer's set or a privacy purge removes them, and a sync state shows
+     the counts of the last turn N ran until N's next turn of the source
+     ([links](links.md#rolling-upgrade)). `tests/unit/test_item_links_write.py` checks
+     the gate; the mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)

@@ -315,10 +315,17 @@ INVALIDS: Final = frozenset(
 EPOCH: Final = datetime(1970, 1, 1)
 _WEB: Final = re.compile(r"(?i)https?://")
 
-# One owned key of `item_links` after (org, namespace, owner_uri), and one of
-# `address_alias_owners` after (org, namespace, owner_uri).
-OwnedKey = tuple[str, str, int, int]  # (asserter, relation, to_key, from_key)
+# One owned key of `address_alias_owners` after (org, namespace, owner_uri).
 AliasKey = tuple[int, str]  # (alias_key, canonical_address)
+
+
+class OwnedKey(NamedTuple):
+    """One owned key of `item_links` after (org, namespace, owner_uri)."""
+
+    asserter: str
+    relation: str
+    to_key: int
+    from_key: int
 
 
 def stored_address(raw: str) -> tuple[str, bool]:
@@ -335,7 +342,7 @@ def stored_address(raw: str) -> tuple[str, bool]:
 
 def owned_key(a: LinkAssertion, org: str) -> OwnedKey:
     """The key `a` is stored under for its owner."""
-    return (a.asserter, a.relation, key(org, a.to_address), key(org, a.from_address))
+    return OwnedKey(a.asserter, a.relation, key(org, a.to_address), key(org, a.from_address))
 
 
 class LiveRow(NamedTuple):
@@ -367,7 +374,7 @@ class LiveRow(NamedTuple):
 
     @property
     def key(self) -> OwnedKey:
-        return (self.asserter, self.relation, self.to_key, self.from_key)
+        return OwnedKey(self.asserter, self.relation, self.to_key, self.from_key)
 
 
 class LiveAlias(NamedTuple):
@@ -418,7 +425,7 @@ class LinkWrite:
     @property
     def ends(self) -> tuple[int, int]:
         """The keys of its (from, to) addresses."""
-        return self.key[3], self.key[2]
+        return self.key.from_key, self.key.to_key
 
 
 @dataclass(frozen=True, slots=True)

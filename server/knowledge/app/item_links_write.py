@@ -457,36 +457,39 @@ def _record_row(e: Entry, counts: WriteCounts, state: State, version: int) -> di
 
 def _settled(o: Owned, state: RecordState) -> bool:
     """Whether the owner's record needs no new version once its rows are written: it
-    reads `state` at the owner's revision and text, or, for a retraction, there is none."""
+    reads `state` at the owner's revision, text and source, or, for a retraction, there
+    is none."""
     r, item = o.record, o.entry.item
     if r is None:
         return state == "retracted"
     if state == "retracted":
         return r.state == "retracted"
-    return (r.state, r.revision, r.content_sha256) == (
+    return (r.state, r.revision, r.content_sha256, r.source_name) == (
         "current",
         item.revision,
         o.entry.content_sha256,
+        item.source_name,
     )
 
 
-async def _write(p: Plan, *, records: RecordState | None) -> None:
+async def _write(p: Plan, *, records: RecordState | None, recorded_only: bool = False) -> None:
     """Store `p`: with `records`, first a `pending` record for each owner with rows to
     write, then the link rows and the alias rows in statements of whole owners (each
-    owner's new versions before its tombstones), then the final records. A failed
-    statement raises: the owners before it are on their new set, those after it on
-    their old one, and each keeps its pending record, which the next write of it reads
-    as a rewrite."""
+    owner's new versions before its tombstones), then the final records. With
+    `recorded_only`, an owner with no record gets none. A failed statement raises: the
+    owners before it are on their new set, those after it on their old one, and each
+    keeps its pending record, which the next write of it reads as a rewrite."""
     changed = [o for o in p.owners if o.writes]
+    recorded = [o for o in p.owners if o.record is not None] if recorded_only else p.owners
     base = {
         o.entry.item.owner_uri: passing(p.now_ns, o.record.version) if o.record else p.now_ns
-        for o in p.owners
+        for o in recorded
     }
-    if records and changed:
+    if records and (pending := [o for o in recorded if o.writes]):
         await store.insert_derivations(
             [
                 _record_row(o.entry, o.counts, "pending", base[o.entry.item.owner_uri])
-                for o in changed
+                for o in pending
             ]
         )
     for table, rows_of in ((store.insert_links, _link_rows), (store.insert_aliases, _alias_rows)):
@@ -498,7 +501,7 @@ async def _write(p: Plan, *, records: RecordState | None) -> None:
         for statement in packed:
             await table(statement)
     if records:
-        final = [o for o in p.owners if o.writes or not _settled(o, records)]
+        final = [o for o in recorded if o.writes or not _settled(o, records)]
         if final:
             await store.insert_derivations(
                 [
@@ -561,7 +564,7 @@ async def assert_links(
 async def assert_aliases(
     org: str,
     namespace: str,
-    owned: dict[str, Sequence[AliasAssertion]],
+    owned: Mapping[str, Sequence[AliasAssertion]],
     *,
     writer: Writer,
     reasons: frozenset[str],
@@ -671,15 +674,12 @@ async def _derived_items(org: str, pairs: Sequence[tuple[DocumentRow, str]]) -> 
     return out
 
 
-async def contribute(items: Sequence[_Derived]) -> list[Contribution]:
-    """Every registered contributor over each item's input, in registry order, the
-    results of one item merged: inline for a wave under `anchoring.PARSE_IN_THREAD_CHARS`
-    of title and text, else in one worker thread (`anchoring.off_loop`). The contributors
-    read only their input, built here only when one is registered: what they need is
-    read on the loop before."""
-    if not _CONTRIBUTORS or not items:
-        return [Contribution() for _ in items]
-    run, inputs = _CONTRIBUTORS, [_derive_input(d) for d in items]
+async def contribute(inputs: Sequence[DeriveInput]) -> list[Contribution]:
+    """Every registered contributor over each input, in registry order, the results of
+    one input merged: inline for a wave under `anchoring.PARSE_IN_THREAD_CHARS` of title
+    and text, else in one worker thread (`anchoring.off_loop`). The contributors read
+    only their input: what they need is read on the loop before."""
+    run = _CONTRIBUTORS
 
     def every() -> list[Contribution]:
         return [_merged([c.run(i) for c in run]) for i in inputs]
@@ -722,7 +722,12 @@ async def _derive(org: str, pairs: Sequence[tuple[DocumentRow, str]]) -> None:
     meanwhile wrote (`_after_removal`)."""
     items = await _derived_items(org, pairs)
     for ns, derived in _by_namespace(items).items():
-        made = await contribute(derived)
+        # an input is built only for a registered contributor to read
+        made = (
+            await contribute([_derive_input(d) for d in derived])
+            if _CONTRIBUTORS
+            else [Contribution() for _ in derived]
+        )
         entries = [
             Entry(
                 d.item,
@@ -752,18 +757,14 @@ async def _after_removal(org: str, sources: Iterable[tuple[str, str]]) -> None:
             await retract_source(gone)
 
 
-async def unsourced(
-    org: str,
-    namespace: str,
-    rows: Sequence[DocumentRow],
-    *,
-    records: bool = False,
-) -> None:
+async def unsourced(org: str, namespace: str, rows: Sequence[DocumentRow]) -> None:
     """The alias-only route for items no source wrote: each row owns one lookup alias
     from its canonical address to its stored one, so a link to it resolves in any
     readable namespace, and loses every source-written link and derive-owned alias it
-    still holds (an item a person's edit took from the sync). Explicit links and moved
-    aliases stay. With `records`, a repair of a failed wave, the record ends `current`."""
+    still holds. Explicit links and moved aliases stay. An item that has a derivation
+    record (a person's edit took it from the sync, or a failed wave left it `pending`)
+    takes a `current` one under no source name, so a removal of the source no longer
+    selects it; an item with none gets none."""
     entries = [
         Entry(
             ItemRef(org, namespace, r.source_uri, r.revision),
@@ -781,7 +782,7 @@ async def unsourced(
         aliases=DERIVE_ALIAS_REASONS,
         records=True,
     )
-    await _write(p, records="current" if records else None)
+    await _write(p, records="current", recorded_only=True)
 
 
 async def _retract(
@@ -867,7 +868,7 @@ async def on_wave(ctxs: Sequence[WriteContext]) -> None:
     with query_tag("knowledge.links.derive"):
         try:
             await _wave(org, ctxs)
-        except Exception as e:  # noqa: BLE001 — a stored document must not fail on its links; the skip check derives it again
+        except Exception as e:  # noqa: BLE001 — a stored document must not fail on its links; its record reads pending
             record_links_deferred(len(ctxs))
             log.warning(
                 "links of %d documents in %s deferred: %s", len(ctxs), org, type(e).__name__
@@ -899,12 +900,11 @@ async def _mark_pending(org: str, ctxs: Sequence[WriteContext]) -> None:
 
 
 async def _home_of(src: KnowledgeSource) -> str:
-    """Where the source's copies live: its namespace, or its namespace's live mirror ('':
-    none, so it holds no copy)."""
-    if has_home(src):
+    """Where the source's copies live: `home(src)`, or for a mirrored source whose row
+    names no mirror its namespace's live mirror ('': none, so it holds no copy).
+    ValueError, as `home` raises, for an access this build does not know."""
+    if has_home(src) or src.access != MIRRORED_ACCESS:
         return home(src)[0]
-    if src.access != MIRRORED_ACCESS:
-        return src.namespace
     # Imported here: the mirrors module imports the sources handlers, which import this.
     from server.knowledge.app.mirrors import live_mirror
 
@@ -962,8 +962,9 @@ async def catch_up(src: KnowledgeSource, uris: Sequence[str], exhausted: Callabl
     WAVE_MAX: each wave takes its documents' claims without waiting, reads their heads
     under them, derives the live ones and retracts those whose head was deleted or is
     absent. A wave whose claims are busy is left for the next pass, and so is the rest
-    once `exhausted()`. The copies derived. Never raises: a failure is logged, and the
-    next pass marks the copies left behind again."""
+    once `exhausted()`. The copies derived. Re-raises `ClaimNested`, which a caller
+    that already holds a claim gets: a programming error. Any other failure is logged,
+    and the next pass marks the copies left behind again."""
     if not uris or not await links_open():
         return 0
     unique = list(dict.fromkeys(uris))

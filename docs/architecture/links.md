@@ -501,8 +501,17 @@ characters runs off the event loop (`anchoring.off_loop`). No contributor is reg
 yet, so a derive writes the item's lookup alias and its derivation record. The lookup
 alias maps the canonical form of the item's address to its stored address, so a link that
 names the canonical form finds a mirrored copy. A derive never fails the document write
-it follows: a failed wave is logged and counted (`loom.links.derive_deferred`), its
-items' records read `pending`, and the source's next sync derives them again.
+it follows: a failed wave is logged and counted (`loom.links.derive_deferred`), and its
+items' records read `pending`. A sync that marks copies behind derives them again at its
+next turn (`catch_up`, below); any other sync derives such an item again when it changes
+upstream.
+
+A written document that no source sync wrote takes the unsourced route: it owns its
+lookup alias and loses every link and alias a derive wrote. When it has a derivation
+record, because a person's edit took it from the sync or a failed wave left it
+`pending`, the record is written again `current` under no source name, so a later
+removal of the source does not select the item and leaves its lookup alias and moved
+aliases live. A document with no record gets none.
 
 Each write takes its statements in this order: a `pending` derivation record for every
 item whose rows change, the link rows, the alias rows, then the items' final records
@@ -516,24 +525,27 @@ A source's removal retracts what the source's items own before the removal is re
 derivation record the source wrote and that is `pending` or `current`: the records
 marked `pending`, a tombstone for each live link of the source classes, then for each
 alias, then the records, marked `retracted` last. A failed statement leaves the records
-`pending`, so the retry selects the same items, a sync of the source derives them again
-while it stays, and a removal that already ran writes no row. These statements and a
-deletion's reads of the rows it tombstones are decision statements: they run with the
-query condition cache off. When a statement fails, the removal is refused
-(`BACKEND_UNAVAILABLE`, 503, retryable) and the source stays. A second pass after the
-removal tombstones what a write racing it stored. A declarer's links survive the
-removal; only their item's deletion removes them. A moved item's live links and aliases
-are written again under its new address at new versions with their `asserted_at` kept,
-before the old address's tombstone retracts them (`carry_on_move`); a failed carry is
-logged and the move stands.
+`pending`, so the retry selects the same items, and a removal that already ran writes no
+row; while the source stays, its syncs derive those items again as they do a failed
+wave's. These statements and a deletion's reads of the rows it tombstones are decision
+statements: they run with the query condition cache off. When a statement fails, the
+removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) and the source stays. A
+second pass after the removal tombstones what a write racing it stored. A declarer's
+links survive the removal; only their item's deletion removes them. A moved item's live
+links and aliases are written again under its new address at new versions with their
+`asserted_at` kept, before the old address's tombstone retracts them (`carry_on_move`);
+a failed carry is logged and the move stands.
 
-A sync turn reads the derivation records of the stored copies it compares. A copy whose
-record is missing, not `current`, or at another revision is behind: when it is unchanged
-upstream, the turn derives it again from its stored text once its listing ends
-(`catch_up`), 100 copies at a time under their claims, with no fetch. The catch-up runs
-after the turn's revalidation pass, on what the pass's bound leaves, so it never takes
-the bound from the source's freshness. A wave whose claims are busy, and every copy past
-the pass's bound, waits for the next pass.
+A sync turn of a `gdrive`, `notion` or `recording` source, unless the source is mirrored
+or a worker source, reads the derivation records of the stored copies it compares
+(`behind`). A copy whose record is missing, not `current`, or at another revision is
+behind: when it is unchanged upstream, the turn derives it again from its stored text
+once its listing ends (`catch_up`), 100 copies at a time under their claims, with no
+fetch. The catch-up runs after the turn's revalidation pass, on what the pass's bound
+leaves, so it never takes the bound from the source's freshness. A wave whose claims are
+busy, and every copy past the pass's bound, waits for the next pass. A `slack` or
+`linear` source, a mirrored source and a worker source mark no copy behind: an item of
+theirs left `pending` is derived again when it changes upstream.
 
 Every write counts the rows it stored and tombstoned, the links refused as invalid
 (an attribute, an address or the validity), refused by the registry by reason, and cut
@@ -603,7 +615,8 @@ only rows that exist, so they run whenever a row may: while the kept answer read
 they read the fleet again (`may_hold_rows`), and a replica whose answer lags the gate's
 opening never leaves live a row another replica wrote. A build that has only migration
 317 reads no row and writes none; the census, the erasure steps and the purge already
-cover the tables, so a row a later build writes is erased by this one.
+cover the tables, so a row a later build writes is erased by this one
+([rule 590](rolling-upgrades.md#the-rules)).
 
 A rollback below migration 318 after rows were written leaves a gap. While any live
 replica is behind, `may_hold_rows` reads closed, so a deletion, a source's removal or a

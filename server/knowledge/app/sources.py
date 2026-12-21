@@ -3169,8 +3169,9 @@ async def handle_knowledge_source_remove(
 async def _retract_links(src: KnowledgeSource) -> None:
     """Before anything of a removal is written: the links and aliases the source's items
     own, tombstoned. A failure answers 503 and leaves the source active; the items whose
-    links it reached read `pending`, so the retry, or the source's next sync, finishes
-    them."""
+    links it reached read `pending`, so the retry finishes them. Until then a sync that
+    marks copies behind (`item_links_write.behind`) derives them again at its next turn,
+    and any other sync an item that changes upstream."""
     try:
         await item_links_write.retract_source(src)
     except Exception as e:  # any store failure refuses the removal: the source stays active

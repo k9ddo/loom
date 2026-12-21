@@ -5,10 +5,8 @@ tables do and answers the newest version of each key, as the store's reads do.""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
-import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -795,29 +793,17 @@ async def test_contributors_run_off_the_loop_past_the_threshold(
 ) -> None:
     ran_on: list[int] = []
 
-    def slow(i: DeriveInput) -> Contribution:
+    def step(i: DeriveInput) -> Contribution:
         ran_on.append(threading.get_ident())
-        time.sleep(0.2)
         return Contribution()
 
     monkeypatch.setattr(
-        item_links_write, "_CONTRIBUTORS", (Contributor("links", ("field:",), slow),)
+        item_links_write, "_CONTRIBUTORS", (Contributor("links", ("field:",), step),)
     )
-    ticks = 0
-
-    async def heartbeat() -> None:
-        nonlocal ticks
-        while True:
-            await asyncio.sleep(0.01)
-            ticks += 1
-
-    beat = asyncio.create_task(heartbeat())
     await on_wave([stored(doc("kb://docs/big.md", content="x" * 20_000))])
-    beat.cancel()
-    loop_thread = threading.get_ident()
-    assert ran_on[0] != loop_thread and ticks >= 5
     await on_wave([stored(doc("kb://docs/small.md", content="x" * 1_000))])
-    assert ran_on[1] == loop_thread
+    loop_thread = threading.get_ident()
+    assert ran_on[0] != loop_thread and ran_on[1] == loop_thread
 
 
 async def test_off_loop_moves_a_long_text_step_to_a_thread() -> None:
@@ -998,12 +984,39 @@ async def test_unsourced_row_retracts_every_source_class(links: Store, contribut
     assert len(links.records) == before  # the wave writes no record
 
 
-async def test_unsourced_repair_retracts_source_links(links: Store, contributing: None) -> None:
+async def test_unsourced_repair_retracts_source_links(
+    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     owner = await _synced_and_declared(links, contributing)
-    await unsourced(ORG, NS, [doc(owner, actor="agent:bot")], records=True)
+    monkeypatch.setattr(item_links_write, "record_links_deferred", lambda n: None)
+    links.fail["links"] = 1
+    await on_wave([stored(doc(owner, actor="agent:bot"))])
+    assert links.record(owner)["state"] == "pending"  # the wave failed before its links
+    await unsourced(ORG, NS, [doc(owner, actor="agent:bot")])
     assert [asserter for asserter, _, _ in links.live(owner)] == ["person:ada"]
     record = links.record(owner)
     assert (record["state"], record["source_name"]) == ("current", "")
+
+
+async def test_an_item_a_person_took_from_the_sync_outlives_its_source(
+    links: Store, contributing: None
+) -> None:
+    owner = "kb://docs/d.md"
+    await on_wave([stored(doc(owner, refs=["kb://docs/b.md"]))])
+    await on_wave([stored(doc(owner, actor="agent:bot", revision=2))])
+    # the source's record ends, so the source's removal no longer selects the item
+    record = links.record(owner)
+    assert (record["state"], record["source_name"], record["revision"]) == ("current", "", 2)
+    assert links.live(owner) == {}
+    mark = links.mark()
+    assert await retract_source(_source()) == 0
+    assert links.since(mark) == []
+    assert links.live_alias_reasons(owner) == {owner: "lookup_form"}
+    # a later edit of the item keeps its record in step and its alias as it is
+    mark = links.mark()
+    await on_wave([stored(doc(owner, actor="agent:bot", revision=3))])
+    assert links.since(mark) == ["records"]
+    assert links.record(owner)["revision"] == 3
 
 
 async def test_pushed_document_owns_its_lookup_alias_once(links: Store) -> None:

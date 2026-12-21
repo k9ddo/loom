@@ -409,8 +409,9 @@ async def derivation_records(
 
 # The items a removal of a source retracts: those whose record the source wrote and that
 # are not retracted yet. Their records are marked `pending` first and `retracted` last,
-# so a retry after a failure selects the items left, and a source a failed removal left
-# active derives them again (`item_links_write.behind`).
+# so a retry after a failure selects the items left. While a failed removal leaves the
+# source active, a sync that marks copies behind (`item_links_write.behind`) derives them
+# again at its next turn, and any other sync an item that changes upstream.
 _OF_SOURCE: Final = (
     f"FROM {DERIVATION_TABLE} FINAL WHERE org = {{org:String}} AND namespace = {{ns:String}} "
     "AND source_name = {src:String}"
@@ -475,8 +476,8 @@ async def retract_source_rows(
     pending or current record `source_name` wrote, in four statements: their records
     marked `pending`, the link tombstones, the alias tombstones, then the records marked
     `retracted`. A failure leaves the records `pending`, so a retry selects the same
-    items and a sync of a source still active derives them again; a call after a whole
-    one writes no row. Each tombstone keeps its owner's identity columns, so it goes with
+    items (a source still active derives them again as `_OF_SOURCE` says); a call after
+    a whole one writes no row. Each tombstone keeps its owner's identity columns, so it goes with
     the owner's user, and takes `actor`. Decision statements: they choose what a removal
     retracts. The rows written, the views' copies included."""
     client = ch or _default_client()
