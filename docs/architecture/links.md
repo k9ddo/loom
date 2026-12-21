@@ -503,8 +503,8 @@ alias maps the canonical form of the item's address to its stored address, so a 
 names the canonical form finds a mirrored copy. A derive never fails the document write
 it follows: a failed wave is logged and counted (`loom.links.derive_deferred`), and its
 items' records read `pending`. A sync that marks copies behind derives them again at its
-next turn (`catch_up`, below); any other sync derives such an item again when it changes
-upstream.
+next turn (`catch_up`, below), any other sync derives such an item again when it changes
+upstream, and a document no source wrote is written again by its next write.
 
 A written document that no source sync wrote takes the unsourced route: it owns its
 lookup alias and loses every link and alias a derive wrote. When it has a derivation
@@ -542,10 +542,12 @@ or a worker source, reads the derivation records of the stored copies it compare
 behind: when it is unchanged upstream, the turn derives it again from its stored text
 once its listing ends (`catch_up`), 100 copies at a time under their claims, with no
 fetch. The catch-up runs after the turn's revalidation pass, on what the pass's bound
-leaves, so it never takes the bound from the source's freshness. A wave whose claims are
-busy, and every copy past the pass's bound, waits for the next pass. A `slack` or
-`linear` source, a mirrored source and a worker source mark no copy behind: an item of
-theirs left `pending` is derived again when it changes upstream.
+leaves, so it never takes the bound from the source's own freshness, and it derives at
+most 2,000 copies a turn, so it leaves the rest of the pass to the sources after it. A
+wave whose claims are busy, and every copy past the turn's 2,000 or the pass's bound,
+waits for a later pass. A `slack` or `linear` source, a mirrored source and a worker
+source mark no copy behind: an item of theirs left `pending` is derived again when it
+changes upstream.
 
 Every write counts the rows it stored and tombstoned, the links refused as invalid
 (an attribute, an address or the validity), refused by the registry by reason, and cut
@@ -651,7 +653,7 @@ the set its writer owns, and a privacy purge of the address removes every row it
   keys; `diff`, `alias_diff`, `cap`, `statements`, `WriteCounts`, `LinkTally`,
   `Contributor`.
 - `server/knowledge/store/item_links.py`: `link_row`, `alias_row`, `derivation_row`,
-  `tombstone_row`, `live_owned`, `live_aliases`, `derivation_records`,
+  `owned_row`, `live_owned`, `live_aliases`, `derivation_records`,
   `retract_source_rows` and the inserts.
 - `server/knowledge/app/item_links_write.py`: `links_open`, `may_hold_rows`, `plan`,
   `assert_links`, `assert_aliases`, `on_wave`, `unsourced`, `retract_source`, `behind`,

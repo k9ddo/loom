@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
@@ -52,6 +51,7 @@ from server.knowledge.store import item_links as store
 from server.knowledge.store.documents import DocumentRow
 from server.knowledge.store.item_links import alias_row, link_row
 from server.memory.domain.provenance import pipeline_actor_var
+from tests.fixtures.links.index_analysis import assert_key_read
 from tests.fixtures.links.relation_seed_world import world as relation_world
 from tests.integration._in_process import stores
 from tests.integration._resources import unique_org
@@ -314,37 +314,6 @@ async def test_one_orgs_write_never_reads_or_tombstones_anothers_rows(
     assert _count(ch_client, "loom.item_links", "owner_uri = {u:String}", params) == 2
 
 
-_GRANULES = re.compile(r"Granules: (\d+)/(\d+)")
-
-
-def _primary_key_read(
-    ch_client: Any, sql: str, params: dict[str, Any]
-) -> tuple[list[str], int, int]:
-    """The primary key columns `sql`'s read conditions on, and the granules it selects of
-    the granules there are (`EXPLAIN indexes = 1`)."""
-    plan = [
-        str(r[0])
-        for r in ch_client.query(f"EXPLAIN indexes = 1 {sql}", parameters=params).result_rows
-    ]
-    at = next(i for i, line in enumerate(plan) if line.strip() == "PrimaryKey")
-    block = plan[at + 1 :]
-    end = next(
-        (i for i, line in enumerate(block) if line.strip() in ("Skip", "MinMax", "Partition")),
-        len(block),
-    )
-    block = block[:end]
-    keys_at = next(i for i, line in enumerate(block) if line.strip() == "Keys:")
-    keys = []
-    for line in block[keys_at + 1 :]:
-        if ":" in line:
-            break
-        keys.append(line.strip())
-    [(selected, total)] = [
-        tuple(map(int, m.groups())) for line in block if (m := _GRANULES.search(line))
-    ]
-    return keys, selected, total
-
-
 async def test_owned_reads_are_keyed_by_owner(ch_client: Any) -> None:
     """Over a namespace of 20,000 items, ten owners' links and aliases are read from their
     own granules: the key condition holds `owner_uri`, and the granules read follow the
@@ -383,9 +352,14 @@ async def test_owned_reads_are_keyed_by_owner(ch_client: Any) -> None:
     asked = owners[::2_000]
     params = {"org": org, "ns": ns, "owners": asked}
     for sql in (store._LIVE_OWNED, store._LIVE_ALIASES):
-        keys, selected, total = _primary_key_read(ch_client, sql, params)
-        assert keys[:3] == ["org", "namespace", "owner_uri"], keys
-        assert total >= 20 and selected <= 2 * len(asked), (selected, total)
+        read = assert_key_read(
+            ch_client,
+            sql,
+            params,
+            key=("org", "namespace", "owner_uri"),
+            granules_max=2 * len(asked),
+        )
+        assert read.total >= 20, read
 
 
 async def test_a_declared_link_is_stored_without_its_signature(

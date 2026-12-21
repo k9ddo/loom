@@ -25,6 +25,7 @@ from server.knowledge.domain.item_links import (
     ALIAS_OWNERS_TABLE,
     ALIAS_TABLE,
     DERIVATION_TABLE,
+    EPOCH,
     LINK_TABLE,
     AliasKey,
     AliasReason,
@@ -110,8 +111,6 @@ DERIVATION_COLUMNS: Final = (
     "actor",
     "version",
 )
-# The open validity and the "not removed" time: the columns' zero.
-_EPOCH: Final = datetime(1970, 1, 1)
 
 
 def _identity(writer: Writer) -> dict[str, str]:
@@ -124,7 +123,7 @@ def _identity(writer: Writer) -> dict[str, str]:
 
 
 def _removal(removed_at: datetime | None) -> dict[str, Any]:
-    return {"removed": int(removed_at is not None), "removed_at": removed_at or _EPOCH}
+    return {"removed": int(removed_at is not None), "removed_at": removed_at or EPOCH}
 
 
 def link_row(
@@ -160,8 +159,8 @@ def link_row(
         "authority": str(a.authority),
         "authority_rule": a.authority_rule,
         "attributes": dict(a.attributes),
-        "valid_from": a.valid_from or _EPOCH,
-        "valid_to": a.valid_to or _EPOCH,
+        "valid_from": a.valid_from or EPOCH,
+        "valid_to": a.valid_to or EPOCH,
         "asserted_revision": item.revision,
         "asserted_at": asserted_at,
         **_removal(removed_at),
@@ -246,15 +245,10 @@ def derivation_row(
     }
 
 
-def tombstone_row(org: str, namespace: str, owner_uri: str, t: LiveRow) -> dict[str, Any]:
-    """The row of a link tombstone (or a tombstone sent again) the diff made of a live
-    row: every column of the live row, both addresses and keys among them."""
-    return {"org": org, "namespace": namespace, "owner_uri": owner_uri, **t._asdict()}
-
-
-def alias_tombstone_row(org: str, namespace: str, owner_uri: str, t: LiveAlias) -> dict[str, Any]:
-    """The row of an alias tombstone the diff made of a live alias."""
-    return {"org": org, "namespace": namespace, "owner_uri": owner_uri, **t._asdict()}
+def owned_row(org: str, namespace: str, owner_uri: str, r: LiveRow | LiveAlias) -> dict[str, Any]:
+    """A live link or alias as `owner_uri`'s row, every column of it kept, addresses and
+    keys among them: a tombstone the diff made (or sent again), or a row a move carries."""
+    return {"org": org, "namespace": namespace, "owner_uri": owner_uri, **r._asdict()}
 
 
 # The columns every link insert carries, whatever the table's live schema.
@@ -408,10 +402,7 @@ async def derivation_records(
 
 
 # The items a removal of a source retracts: those whose record the source wrote and that
-# are not retracted yet. Their records are marked `pending` first and `retracted` last,
-# so a retry after a failure selects the items left. While a failed removal leaves the
-# source active, a sync that marks copies behind (`item_links_write.behind`) derives them
-# again at its next turn, and any other sync an item that changes upstream.
+# are not retracted yet.
 _OF_SOURCE: Final = (
     f"FROM {DERIVATION_TABLE} FINAL WHERE org = {{org:String}} AND namespace = {{ns:String}} "
     "AND source_name = {src:String}"
@@ -476,10 +467,11 @@ async def retract_source_rows(
     pending or current record `source_name` wrote, in four statements: their records
     marked `pending`, the link tombstones, the alias tombstones, then the records marked
     `retracted`. A failure leaves the records `pending`, so a retry selects the same
-    items (a source still active derives them again as `_OF_SOURCE` says); a call after
-    a whole one writes no row. Each tombstone keeps its owner's identity columns, so it goes with
-    the owner's user, and takes `actor`. Decision statements: they choose what a removal
-    retracts. The rows written, the views' copies included."""
+    items; while the source stays active, a sync that marks copies behind derives them
+    again at its next turn, and any other sync an item that changes upstream. A call
+    after a whole one writes no row. Each tombstone keeps its owner's identity columns,
+    so it goes with the owner's user, and takes `actor`. Decision statements: they
+    choose what a removal retracts. The rows written, the views' copies included."""
     client = ch or _default_client()
     params = {
         "org": org,

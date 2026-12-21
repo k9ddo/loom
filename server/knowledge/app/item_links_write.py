@@ -112,6 +112,9 @@ WRITE_PATH_CLASSES: tuple[str, ...] = ()
 _CONTRIBUTORS: tuple[Contributor, ...] = ()
 # not a setting: the copies one catch-up wave derives
 WAVE_MAX: Final = 100
+# not a setting: the waves one turn's catch-up runs, so a turn derives 2,000 copies at most
+# and leaves the rest of the pass to the sources after it
+CATCH_UP_WAVES: Final = 20
 # Every metric label of a namespace's own relation, so the labels stay bounded.
 _OTHER_RELATION: Final = "other"
 
@@ -416,7 +419,7 @@ def _link_rows(p: Plan, o: Owned) -> tuple[list[dict[str, Any]], list[dict[str, 
             )
             for w in o.links.inserts
         ],
-        [store.tombstone_row(p.org, p.namespace, e.item.owner_uri, t) for t in o.links.tombstones],
+        [store.owned_row(p.org, p.namespace, e.item.owner_uri, t) for t in o.links.tombstones],
     )
 
 
@@ -435,10 +438,7 @@ def _alias_rows(p: Plan, o: Owned) -> tuple[list[dict[str, Any]], list[dict[str,
             )
             for w in o.aliases.inserts
         ],
-        [
-            store.alias_tombstone_row(p.org, p.namespace, e.item.owner_uri, t)
-            for t in o.aliases.tombstones
-        ],
+        [store.owned_row(p.org, p.namespace, e.item.owner_uri, t) for t in o.aliases.tombstones],
     )
 
 
@@ -666,7 +666,7 @@ async def _derived_items(org: str, pairs: Sequence[tuple[DocumentRow, str]]) -> 
         else:
             source = (row.namespace, _source_tag(row))
         item = ItemRef(
-            org, row.namespace, row.source_uri, row.revision, sid or source[1], source[0]
+            org, row.namespace, row.source_uri, row.revision, _source_key(row), source[0]
         )
         out.append(_Derived(row, actor, item, source))
     if unknown:
@@ -958,16 +958,17 @@ async def behind(src: KnowledgeSource, copies: list[dict[str, str]]) -> None:
 
 
 async def catch_up(src: KnowledgeSource, uris: Sequence[str], exhausted: Callable[[], bool]) -> int:
-    """Derive the stored copies `uris` again from their stored text, in waves of
-    WAVE_MAX: each wave takes its documents' claims without waiting, reads their heads
-    under them, derives the live ones and retracts those whose head was deleted or is
-    absent. A wave whose claims are busy is left for the next pass, and so is the rest
-    once `exhausted()`. The copies derived. Re-raises `ClaimNested`, which a caller
-    that already holds a claim gets: a programming error. Any other failure is logged,
-    and the next pass marks the copies left behind again."""
+    """Derive the stored copies `uris` again from their stored text, in at most
+    CATCH_UP_WAVES waves of WAVE_MAX: each wave takes its documents' claims without
+    waiting, reads their heads under them, derives the live ones and retracts those whose
+    head was deleted or is absent. A wave whose claims are busy is left for a later pass,
+    and so is every copy past the turn's waves or once `exhausted()`. The copies derived.
+    Re-raises `ClaimNested`, which a caller that already holds a claim gets: a
+    programming error. Any other failure is logged, and a later pass marks the copies
+    left behind again."""
     if not uris or not await links_open():
         return 0
-    unique = list(dict.fromkeys(uris))
+    unique = list(dict.fromkeys(uris))[: WAVE_MAX * CATCH_UP_WAVES]
     derived = 0
     with query_tag("knowledge.links.catch_up"):
         try:
@@ -1041,7 +1042,7 @@ async def _carried(doc: DocumentRow, dst: DocumentRow, actor: str) -> None:
     def moved(row: LiveRow | LiveAlias, past: LiveRow | LiveAlias | None) -> dict[str, Any]:
         version = passing(now_ns, max(row.version, past.version if past is not None else 0))
         out = row._replace(actor=actor, version=version)
-        return {"org": dst.org, "namespace": dst.namespace, "owner_uri": there_uri, **out._asdict()}
+        return store.owned_row(dst.org, dst.namespace, there_uri, out)
 
     link_rows = [moved(r, there.get(k)) for k, r in links.items()]
     alias_rows = [moved(r, their.get(k)) for k, r in aliases.items()]

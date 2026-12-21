@@ -1205,6 +1205,16 @@ async def test_catch_up_stops_once_the_pass_is_spent(
     assert await catch_up(_source(), list(heads), lambda: next(spent)) == 100
 
 
+async def test_catch_up_leaves_the_copies_past_its_waves_to_a_later_turn(
+    links: Store, heads: dict[str, DocumentRow], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(item_links_write, "CATCH_UP_WAVES", 2)
+    heads.update({f"kb://docs/{n}.md": doc(f"kb://docs/{n}.md") for n in range(250)})
+    assert await catch_up(_source(), list(heads), lambda: False) == 200
+    assert links.record("kb://docs/249.md") is None
+    assert await catch_up(_source(), list(heads)[200:], lambda: False) == 50
+
+
 async def test_a_failed_catch_up_defers_each_copy_once(
     links: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:

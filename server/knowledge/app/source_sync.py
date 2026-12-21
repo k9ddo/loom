@@ -1163,7 +1163,7 @@ async def _kind_turn(
     how it ended, and the gate it opened. Its last phase that reads the upstream is the
     kind's revalidation pass (`revalidation`), in the same gate and on the same budget;
     the links catch-up of its unchanged copies, which fetches nothing, follows on what
-    the pass bound leaves. Raises SourceGone."""
+    the pass bound leaves, a turn's waves at most. Raises SourceGone."""
     # Imported here: it builds on this module's turn types.
     from server.knowledge.app import revalidation
 
@@ -1186,7 +1186,8 @@ async def _kind_turn(
             turn = await _turn_of(src)(src, await _read_held(src, state), run)
             await revalidation.run_phase(src, state, run, turn)
             # The unchanged copies whose links are behind, from their stored text, on what
-            # the pass bound leaves: derived records never take it from source freshness.
+            # the pass bound leaves and in a turn's waves at most: neither this source's
+            # freshness nor the sources after it in the pass wait on derived records.
             await item_links_write.catch_up(src, turn.links_behind, run.budget.exhausted)
         turn.secrets_masked, turn.secrets_held = screened.masked, screened.held
         turn.documents_refused = screened.refused
