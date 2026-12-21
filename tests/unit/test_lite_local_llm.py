@@ -798,6 +798,29 @@ def test_a_terminal_start_is_not_asked_about_a_preset_lites_settings_refuse(
     assert "✗" not in capsys.readouterr().err
 
 
+def test_the_question_checks_the_data_directory_is_private_before_copying_loom_env_into_it(
+    monkeypatch: pytest.MonkeyPatch, data: Path
+) -> None:
+    """Fails when the settings check before the question copies the settings file into a
+    data directory not yet found private: the file can hold keys, which on Windows every
+    account that reads that directory could read."""
+    copied: list[str] = []
+
+    def shared(directory: Path) -> None:
+        raise SystemExit(f"Use a private Loom Lite directory. Check who can access {directory}.")
+
+    def refused_with(text: str, _data: Path) -> str | None:
+        copied.append(text)
+        return None
+
+    monkeypatch.setattr(lite, "_check_private", shared)
+    monkeypatch.setattr(lite, "_refused_with", refused_with)
+    asked = _on_terminal(monkeypatch, "y")
+    with pytest.raises(SystemExit, match="private Loom Lite directory"):
+        _lite(monkeypatch, data, health=[None, _UP], ollama=True)
+    assert copied == [] and asked == []
+
+
 @pytest.mark.parametrize(
     "shell",
     [

@@ -146,9 +146,10 @@ can stop both when it receives Ctrl-C.
     provider runs without the preset's other lines. The note names the option, or, with
     `LOOM_ENV_FILE` naming another file or empty, that setting.
   - **The question.** With neither the option nor the variable, that first start asks,
-    on a terminal, while Ollama answers `http://localhost:11434/api/version` and Lite
-    reads the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A
-    decline, or the end of input, writes nothing. The user service and
+    on a terminal, while Ollama answers `http://localhost:11434/api/version`, Lite reads
+    the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file) and
+    Lite's settings load with the preset's lines in it (below). A decline, or the end of
+    input, writes nothing. The user service and
     `loom.lite.start` have no terminal and are never asked. On Unix neither is a start
     outside the terminal's foreground process group, which a read would stop. An
     ephemeral start is never asked either: its answer would go with its directory, so
@@ -174,13 +175,15 @@ can stop both when it receives Ctrl-C.
   - **The edit.** It sets each preset key's first line in place, drops a later line for
     it, appends the missing keys, and keeps every other line and its line ending. A
     symlinked `loom.env` is written where it points, owner-only. On Windows the data
-    directory and the directory the file is written in must both pass the privacy check,
-    since a rewritten file takes the access list of its directory.
+    directory and the directory the file is written in must both pass the privacy check
+    before the file is read, for the question as for the write, since a rewritten file
+    takes the access list of its directory.
   - **Settings that refuse it.** Lite loads its settings from the edited text, in a
-    temporary file in the data directory, before it writes. When they refuse, as under a
-    required inference gateway that does not list the preset's model server, the start
-    refuses (exit 2) and `loom.env` stays as it was, so a later start, `--local-llm off`
-    included, still loads.
+    temporary file in the data directory, before it asks and before it writes. When they
+    refuse, as under a required inference gateway that does not list the preset's model
+    server, the question is not asked and the start goes on; with the option or the
+    variable the start refuses (exit 2). Either way `loom.env` stays as it was, so a
+    later start, `--local-llm off` included, still loads.
 - A Loom serving the directory is the server `lite.json` names, when the process that
   answers `/v1/health` at its URL is that server (the body's `instance` is
   `hostname:pid`); it is reported, and nothing starts. A file that names any other

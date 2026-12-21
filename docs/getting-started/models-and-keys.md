@@ -549,11 +549,11 @@ setting names the same model.
 Loom Lite writes the same preset into its data directory's `loom.env`. Three things
 write it:
 
-| Trigger                                                                                     | In the Python SDK                           | Writes the preset                                                                             |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| The `--local-llm ollama` option                                                             | `loom.lite.ephemeral(local_llm="ollama")`   | At every start given it, over any LLM `loom.env` chooses                                      |
-| `LOOM_LOCAL_MODELS=ollama` in Lite's environment                                            | `loom.lite.start(local_llm="ollama")`       | On the first start of a new data directory with no LLM chosen                                 |
-| A yes to the question a start from a terminal asks when Ollama answers on `localhost:11434` | Not offered: the SDK's Lite has no terminal | On the first start of a new data directory with no LLM chosen, when Lite reads its `loom.env` |
+| Trigger                                                                                     | In the Python SDK                           | Writes the preset                                                                                                                   |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| The `--local-llm ollama` option                                                             | `loom.lite.ephemeral(local_llm="ollama")`   | At every start given it, over any LLM `loom.env` chooses                                                                            |
+| `LOOM_LOCAL_MODELS=ollama` in Lite's environment                                            | `loom.lite.start(local_llm="ollama")`       | On the first start of a new data directory with no LLM chosen                                                                       |
+| A yes to the question a start from a terminal asks when Ollama answers on `localhost:11434` | Not offered: the SDK's Lite has no terminal | On the first start of a new data directory with no LLM chosen, when Lite reads its `loom.env` and its settings load with the preset |
 
 No LLM is chosen while neither Lite's environment nor the settings file it reads
 (`loom.env`, or the file `LOOM_ENV_FILE` names) sets `LOOM_LLM_PROVIDER`, a non-empty
@@ -589,6 +589,12 @@ note is left out. Where the preset cannot apply:
   with a note naming them. A `LOOM_LLM_MODEL` there without such a provider runs on the
   preset's `local` provider: the option writes the preset and says that the variable
   wins over `loom.env`.
+- Where Lite's settings refuse to load with the preset's lines, as under a required
+  inference gateway whose `LOOM_INFERENCE_GATEWAY_HOSTS` does not list the preset's
+  model server, the option and the variable stop the start with exit 2
+  (`loom.lite.start()` and `loom.lite.ephemeral()` raise `RuntimeError`), printing why
+  the settings refuse, and leave `loom.env` as it was. A start from a terminal does not
+  ask, and goes on.
 
 On an ephemeral start (`--ephemeral`), the option, or the variable with no LLM chosen,
 writes the preset into its new temporary directory: it applies to that run alone and is

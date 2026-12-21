@@ -808,14 +808,28 @@ def _preset_refused(data: Path, target: Path) -> bool:
     `_write_local_llm` would write it (`_refused_with`). A file that cannot be read is left
     to that write to report."""
     try:
-        with target.resolve().open(encoding="utf-8", newline="") as f:
+        _, text, _ = _preset_edit(data, target.resolve())
+    except (OSError, ValueError):
+        return False
+    return _refused_with(text, data) is not None
+
+
+def _preset_edit(data: Path, path: Path) -> tuple[str, str, list[str]]:
+    """The text of the settings file at `path` ('' while it is missing), that text with
+    the preset's lines set, and the keys whose lines the preset replaces. Raises what a
+    read that fails raises."""
+    # The file can hold keys, and on Windows a rewrite takes the access list of the
+    # directory it is written in, which a symlink can put outside the data directory:
+    # both are checked before the text is read or copied into the data directory.
+    for directory in dict.fromkeys((data, path.parent)):
+        _check_private(directory)
+    try:
+        with path.open(encoding="utf-8", newline="") as f:
             old = f.read()
     except FileNotFoundError:
         old = ""
-    except (OSError, ValueError):
-        return False
-    text, _ = local_llm_preset.updated(old, local_llm_preset.lite_preset())
-    return _refused_with(text, data) is not None
+    text, changed = local_llm_preset.updated(old, local_llm_preset.lite_preset())
+    return old, text, changed
 
 
 def _refused_with(text: str, data: Path) -> str | None:
@@ -843,20 +857,13 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
     said."""
 
     path = target.resolve()
-    # The file can hold keys, and on Windows a rewrite takes the access list of the
-    # directory it is written in, which a symlink can put outside the data directory.
-    for directory in dict.fromkeys((data, path.parent)):
-        _check_private(directory)
     values = local_llm_preset.lite_preset()
+    # Read again after a question's answer, which can wait while the file changes.
     try:
-        with path.open(encoding="utf-8", newline="") as f:
-            old = f.read()
-    except FileNotFoundError:
-        old = ""
+        old, text, changed = _preset_edit(data, path)
     except (OSError, ValueError) as e:
         print(f"✗ cannot read {path}: {e}", file=sys.stderr)
         return None
-    text, changed = local_llm_preset.updated(old, values)
     for key in values:
         if (binding := _environ(key)) and not _reads_as_preset(key, binding[1]):
             print(f"! {binding[0]} in Lite's environment wins over {SETTINGS_FILE}")
