@@ -12953,13 +12953,11 @@ in ClickHouse as before.
      every replica runs N. N adds `changes_from` and `first_full_at` to a source's sync
      state, times N-1 keeps as they are and does not read. No gate holds the rollout.
      `tests/unit/test_knowledge_source_sync_order.py` checks that a turn takes
-     `turn_lease_name` without waiting, and, over a lease that raises `LeaseBusy` while
-     another holder has it, that a leader-mode pass and a workers pod never turn one
-     source at once and that two pods turn each source once.
-     `tests/integration/test_lease_rows_pg.py` holds the Postgres lease to that contract:
-     a take refused by a live row raises `LeaseBusy` naming its holder, and two processes
-     contending for one name hold it one after the other. The mixed-version gate does
-     not check this rule.
+     `turn_lease_name` without waiting. `tests/integration/test_source_sync_pods.py` runs
+     each pass in a process of its own against Postgres: two workers pods turn every
+     source once, eight turns at once between them, and a leader-mode pass beside a pod
+     never turns a source while the pod does. The mixed-version gate does not check this
+     rule.
 
 ## What checks them
 

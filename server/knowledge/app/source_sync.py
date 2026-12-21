@@ -757,7 +757,13 @@ async def run_sync(
         # (RegistryUnread) while it has never been read.
         await repo_registry.refresh_db_repos()
         require_registry_read()
-    usable = [s for s in await _usable(found) if deployment_wide or not _mirrored(s)]
+    usable = await _usable(found)
+    # A pod without the deployment lease leaves the mirrored sources and the delete
+    # requests to the lease's holder. Its pass is not idle while there are any: its loop
+    # runs on should the lease move to this pod, and its next pass, which then takes them,
+    # comes an interval later, not an idle interval.
+    left_to_holder = not deployment_wide and await _holder_work(usable)
+    usable = [s for s in usable if deployment_wide or not _mirrored(s)]
     serving = usable  # the sources whose orgs the sync note counts against
     if full:
         for src in usable:
@@ -772,17 +778,20 @@ async def run_sync(
         await _sync_mirrored(mirrored, states, run.budget, result)
     now = datetime.now(UTC)
     usable = [s for s in usable if not _mirrored(s)]
-    held_back = {_cursor_of(s) for s in usable if _upstream_held(states, s, now)}
+    # Each source's sync detail, decoded once for the checks below.
+    details = {_cursor_of(s): _detail_of(states, s) for s in usable}
+    held_back = {key for key, detail in details.items() if _upstream_held(detail, now)}
     usable = [s for s in usable if _cursor_of(s) not in held_back]
-    asked = sorted(
-        (s for s in usable if _requested(states, s)),
-        key=lambda s: _requested(states, s),
-    )
-    rest = sorted((s for s in usable if not _requested(states, s)), key=_rank, reverse=True)
+
+    def requested(src: KnowledgeSource) -> str:
+        return _requested(details[_cursor_of(src)])
+
+    asked = sorted(filter(requested, usable), key=requested)
+    rest = sorted(itertools.filterfalse(requested, usable), key=_rank, reverse=True)
     # On a workers pod, a source another copy turned lately is left before its leases are
     # taken; `_turn_start` judges the rest again on the state it reads fresh. The rotation
     # runs over the whole ranking, so the cursor keeps its place.
-    lately = {_cursor_of(s) for s in rest if _turned_lately(_detail_of(states, s))}
+    lately = {_cursor_of(s) for s in rest if _turned_lately(details[_cursor_of(s)])}
     result.left_to_others |= lately
     rotated = rotate_to(rest, pass_context.resume_cursor(), key=_cursor_of)
     order = asked + [s for s in rotated if _cursor_of(s) not in lately]
@@ -805,8 +814,8 @@ async def run_sync(
         "mining", {s.org for s in turned} - left_out, unit="documents", least=_LEAST_TRIES
     )
     # A source an upstream hold kept out turns again at the next pass, not the idle one, and
-    # so does one another copy turned lately.
-    if not order and not mirrored and not result.retired and not held_back and not lately:
+    # so does one another copy turned lately or the deployment lease's holder works on.
+    if not (order or mirrored or result.retired or held_back or lately or left_to_holder):
         pass_context.mark_idle()
     return result
 
@@ -820,6 +829,15 @@ def _deployment_wide() -> bool:
     return not leader.runs_shards() or leader.leading_term() is not None
 
 
+async def _holder_work(usable: list[KnowledgeSource]) -> bool:
+    """Whether a deployment-wide leg has work this process leaves to the deployment lease's
+    holder: a mirrored source among `usable`, or a removed source whose documents an admin
+    asked to retire and which this build retires (`_retire_removed_sources`)."""
+    if any(_mirrored(s) for s in usable):
+        return True
+    return any(served(s) for s in await store.pending_delete_sources())
+
+
 def _held(result: PassResult, hold: dependency_holds.Hold) -> PassResult:
     """A pass a shared dependency's hold stopped. Marked behind, never idle, so the next
     pass comes after `knowledge_source_sync_held_interval_seconds`, never the interval or
@@ -830,11 +848,11 @@ def _held(result: PassResult, hold: dependency_holds.Hold) -> PassResult:
     return result
 
 
-def _upstream_held(states: dict[str, dict[str, str]], src: KnowledgeSource, now: datetime) -> bool:
-    """Whether the source's last turn held its upstream past `now` and no sync was asked
-    for since the hold began: a person's request ends an upstream hold. The hold is never
-    longer than `failures.HOLD_MAX_S`, so the source turns again within a pass or two."""
-    detail = _detail_of(states, src)
+def _upstream_held(detail: Mapping[str, Any], now: datetime) -> bool:
+    """Whether the source's last turn, by its sync detail, held its upstream past `now` and
+    no sync was asked for since the hold began: a person's request ends an upstream hold.
+    The hold is never longer than `failures.HOLD_MAX_S`, so the source turns again within a
+    pass or two."""
     held = detail.get("dependency_hold")
     if not isinstance(held, dict) or held.get("dependency") != "upstream":
         return False
@@ -918,8 +936,7 @@ async def _sync_mirrored(
     )
 
     def synced_at(src: KnowledgeSource) -> str:
-        detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
-        return str(detail.get("last_synced_at") or "")
+        return str(_detail_of(states, src).get("last_synced_at") or "")
 
     order = _in_turn(mirrored, synced_at)
     turns = InFlight(settings.knowledge_source_worker_turn_concurrency)
@@ -1014,12 +1031,13 @@ async def _states(found: list[KnowledgeSource], *, maps: bool = False) -> dict[s
 
 
 def _detail_of(states: dict[str, dict[str, str]], src: KnowledgeSource) -> dict[str, Any]:
-    """The source's sync detail in the states the pass read at its start (`_states`)."""
+    """The source's sync detail in `states`, as `_states` reads them; {} when it has none."""
     return json_object(states.get(_cursor_of(src), {}).get("detail", ""))
 
 
-def _requested(states: dict[str, dict[str, str]], src: KnowledgeSource) -> str:
-    return str(_detail_of(states, src).get("requested_at") or "")
+def _requested(detail: Mapping[str, Any]) -> str:
+    """When a sync of the source was asked for, by its sync detail; '' when none was."""
+    return str(detail.get("requested_at") or "")
 
 
 def _turn_operation(worker: str) -> str:
@@ -3596,7 +3614,7 @@ async def _extract_pending(order: list[KnowledgeSource], run: Pass, result: Pass
         states = await _states(order, maps=True)
         queues = []
         for src in order:
-            detail = json_object(states.get(_cursor_of(src), {}).get("detail", ""))
+            detail = _detail_of(states, src)
             try:
                 docs = await store.source_revisions(src.org, *home(src))
             except Exception as e:  # noqa: BLE001 — one source's failed read must not stop the others

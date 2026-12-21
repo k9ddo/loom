@@ -111,7 +111,9 @@ takes no lease for a source another pod just turned. One process alone, and
 `loom knowledge sync`, turn a source whatever its last turn. The retirements of removed
 sources and the mirrored sources run only where the pass is deployment-wide: on the pod
 that holds a fresh deployment lease, asked again before each source, and in every
-process where the sync is not sharded. A process mines only the sources it turned, and
+process where the sync is not sharded. A pod that leaves such work to the holder does not
+idle while there is any, so a pod the lease moves to, whose sync loop runs on, takes it
+within one sync interval. A process mines only the sources it turned, and
 judges its sync leg without the sources it left to another process
 ([source failures](../features/knowledge.md#source-failures-and-the-workers-health)).
 Turns of one namespace that start together queue on its sources lease at their start and

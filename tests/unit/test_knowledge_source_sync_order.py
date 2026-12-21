@@ -389,6 +389,30 @@ def test_only_the_lease_holder_retires_and_syncs_the_mirrored_sources(
     assert ran == ["decks"] and result.sources == (2 if deployment_wide else 1)
 
 
+@pytest.mark.parametrize("work", ["none", "mirrored", "delete"])
+def test_a_pod_without_the_deployment_lease_idles_only_while_its_holder_has_no_work(
+    world: _World, monkeypatch: pytest.MonkeyPatch, work: str
+) -> None:
+    """A pod with no namespace source of its own leaves the mirrored sources and the delete
+    requests to the lease's holder. While there are any its pass is not idle, so should the
+    lease move to it, its loop takes them an interval later, not an idle interval."""
+    _on_a_workers_pod(monkeypatch)
+    gone = dataclasses.replace(_source("gone"), active=False, pending_delete=True)
+    world.sources = {"none": [], "mirrored": [_source("mirror")], "delete": [gone]}[work]
+    monkeypatch.setattr(source_sync, "_mirrored", lambda s: s.name == "mirror")
+
+    async def _all(found: list[KnowledgeSource]) -> list[KnowledgeSource]:
+        return found
+
+    monkeypatch.setattr(source_sync, "_usable", _all)
+    idle: list[bool] = []
+    monkeypatch.setattr(pass_context, "mark_idle", lambda: idle.append(True))
+    ran = _turns(monkeypatch)
+    result = asyncio.run(source_sync.run_sync())
+    assert ran == [] and result.retired == 0
+    assert idle == ([True] if work == "none" else [])
+
+
 def test_a_lease_holder_whose_lease_went_stale_retires_no_further_source(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

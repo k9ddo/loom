@@ -4557,7 +4557,7 @@ def test_a_released_file_listed_with_no_address_drops_its_record(
     assert "modifiedTime >" in _listings(world)[-1]
 
 
-# ---- shared helpers a slack turn uses, and its token lanes -------------------------------
+# ---- shared helpers a slack turn uses ---------------------------------------------------
 
 
 def test_sync_item_takes_a_slack_address_only_when_its_turn_names_the_prefix() -> None:
