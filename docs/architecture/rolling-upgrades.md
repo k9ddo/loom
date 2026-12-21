@@ -12462,7 +12462,36 @@ in ClickHouse as before.
      and names them in `ignored_args`, that N then holds the copy at that revision, and
      that N stores both with the next one.
 
-581. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
+581. **A person preview's upstream ids, change history and mirror lines** (no migration,
+     no stored form; wire change): N's `erasure.speaker_preview` takes
+     `identifiers.upstream_ids` and `identifiers.left_out_slack_user_ids`, which N's SDK,
+     CLI and dashboard send only when set. N-1's identifiers refuse a key they do not
+     know, so N-1 answers a preview that sets either 422 `VALIDATION_FAILED`: preview
+     without them, or wait for the rollout. N answers `matched_ids`, `code_rows`,
+     `code_rows_more`, `mirrors`, `search_forms` and each document's `role`; N-1 answers
+     none of them, and N's dashboard, CLI and SDK builder read their absence as no
+     account matched, no change-history row and no mirror line. Every block the chat
+     member ids key lists in `resolved` each chat member id found from an email, by email,
+     with an empty `workspace` for an id only a stored map holds beside it. N-1's request
+     builders read only `resolved`, so a request they build from N's answer still names
+     every id a listed document was matched by. N-1's dashboard and CLI print the
+     `resolved` lines of every block, so each line repeats once per chat block, and a line
+     with an empty workspace reads "in the Slack workspace ." on the dashboard and ends in
+     "()" in the CLI. N answers no unchecked reason `mirrored_source` (a mirror is a
+     `mirrors` line) and answers `directory_unreadable`, `no_author_ids` and
+     `edits_unattributed`. The Rust SDK's `SpeakerUncheckedReason` is closed: N's crate
+     fails to parse an N-1 answer that carries `mirrored_source`, and N-1's crate one that
+     carries a reason N added, so upgrade Rust clients together with the server; the
+     Python, TypeScript, Go and Ruby clients read a reason as a string. N reads and writes
+     a participant's `edits_unattributed` key in `discussion_turns.participants` only when
+     set, which no map builder sets yet, and N-1 ignores it. The confirmation and the
+     preview record are unchanged, and nothing else is stored, so a rollback leaves
+     nothing behind. `tests/unit/test_speaker_preview.py`,
+     `test_speaker_preview_ids.py`, `test_speaker_preview_added_kinds.py` and
+     `test_speaker_resolution_chain.py` check N's side; the mixed-version gate does not
+     check this rule ([speaker erasure](speaker-erasure.md#rolling-upgrade)).
+
+582. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `315_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
      Postgres migration `137_absorb_copies.sql`; the transfer kind `absorb`; the op

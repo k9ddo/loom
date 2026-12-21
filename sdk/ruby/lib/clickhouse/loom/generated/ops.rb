@@ -1635,7 +1635,7 @@ module ClickHouse
         end
 
         # `erasure.speaker_preview` (writer, Idempotency-Key, no replay, experimental).
-        # Preview one person's words in the meetings and chats of one or more namespaces:
+        # Preview one person's words and items across the sources of one or more namespaces:
         # Required: org, namespaces, identifiers.
         def speaker_preview(body = nil, request_options: nil, **fields)
           call_op("erasure.speaker_preview", body, fields, request_options)
