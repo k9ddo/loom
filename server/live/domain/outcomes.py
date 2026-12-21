@@ -371,7 +371,9 @@ GUARD_SENTENCES: Final[Mapping[GuardRule, str]] = {
         "Ad hoc SQL runs SELECT, WITH … SELECT, DESCRIBE, SHOW TABLES, SHOW DATABASES, SHOW "
         "COLUMNS, SHOW CREATE and EXPLAIN ESTIMATE only. This statement starts with {subject}."
     ),
-    "show_target": "DESCRIBE, SHOW COLUMNS and SHOW CREATE take one allowed table name here.",
+    "show_target": (
+        "DESCRIBE, SHOW COLUMNS and SHOW CREATE TABLE take one allowed table name here."
+    ),
     "settings_clause": (
         "Remove the SETTINGS clause: Loom sets the statement's settings. Quote an identifier "
         "named settings."
@@ -394,8 +396,8 @@ GUARD_SENTENCES: Final[Mapping[GuardRule, str]] = {
     ),
     "subquery": (
         "A scalar or EXISTS subquery, or an EXPLAIN in brackets, runs while the source plans "
-        "the statement, before its plan is checked, so it is not sent. Put a subquery after "
-        "FROM, JOIN or IN, or name it in WITH name AS (…)."
+        "the statement, before its plan is checked, so it is not sent. Put a subquery right "
+        "after FROM, JOIN or IN, or name it in WITH name AS (…)."
     ),
     "table_not_allowed": "{subject} is not one of this live source's tables. Allowed: {allowed}.",
     "table_not_attested": (

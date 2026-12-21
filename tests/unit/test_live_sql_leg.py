@@ -419,6 +419,25 @@ async def test_a_plan_the_guard_refuses_runs_nothing_more(
     assert result.stats is not None and result.stats.upstream_calls == 1
 
 
+async def test_a_plan_is_read_no_further_than_its_first_refusal(
+    client: ScriptedClient, stored: list[SourceRow], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan is judged as it arrives: the bytes after the refused line are neither
+    read nor reserved."""
+    taken: list[int] = []
+    monkeypatch.setattr(broker, "reserve_result_bytes", lambda n: taken.append(n) or True)
+    lines = (TREES / "table_not_allowed.26.12.txt").read_text().rstrip("\n").split("\n")
+    lines += [
+        "  WHERE",
+        *[f"    CONSTANT id: {9 + i}, constant_value: UInt64_1" for i in range(500)],
+    ]
+    client.bodies = [compact([("explain", "String")], *[[line] for line in lines]), ANSWER]
+    result = await _run("SELECT count() FROM db.events")
+    assert result.detail["rule"] == "table_not_allowed"
+    refused = next(i for i, line in enumerate(lines) if "db.private_notes" in line)
+    assert sum(taken) == sum(len(line.encode()) + 1 for line in lines[: refused + 1])
+
+
 @pytest.mark.parametrize(
     ("error", "rule", "subject", "pos"),
     [
@@ -586,11 +605,11 @@ def test_plan_bytes_are_utf8_reserved_once_and_bounded(monkeypatch: pytest.Monke
     monkeypatch.setattr(broker, "reserve_result_bytes", lambda n: taken.append(n) or True)
     plan = clickhouse._PlanBytes()
     # A line still being read reserves its bytes, which the whole line then uses.
-    assert plan.room(10) and plan.keep("é" * 4)
+    assert plan.room(10) and plan.take("é" * 4)
     assert (taken, plan.size) == ([10], 9)
-    assert plan.keep("abc") and (taken, plan.size) == ([10, 3], 13)
+    assert plan.take("abc") and (taken, plan.size) == ([10, 3], 13)
     monkeypatch.setattr(clickhouse, "GUARD_TREE_MAX_BYTES", 16)
-    assert not plan.keep("abc") and plan.stopped == "too_complex"
+    assert not plan.take("abc") and plan.stopped == "too_complex"
     assert plan.size == 13
 
 

@@ -1,8 +1,9 @@
 """The second half of the ad hoc SQL guard: the target's own plan of a statement
-(`EXPLAIN QUERY TREE`) read as a tree and judged. A statement passes when every table it
-reads is one the live source allows, each read of a table with a required filter
-filters on that column in the query that reads it, and it reads no table function and
-calls no function that looks a table, dictionary or setting up by name.
+(`EXPLAIN QUERY TREE`) judged line by line as the target sends it (`PlanReader`). A
+statement passes when every table it reads is one the live source allows, each read of a
+table with a required filter filters on that column in the query that reads it, and it
+reads no table function and calls no function that looks a table, dictionary or setting
+up by name.
 
 The guard is defence in depth: the database user's grants and pinned limits stay the
 boundary. A plan text this module cannot read refuses.
@@ -13,7 +14,7 @@ No I/O.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Final, cast
 
@@ -98,18 +99,6 @@ _TABLE_SECTIONS: Final = frozenset(
 )
 
 
-@dataclass(slots=True, eq=False)
-class Node:
-    # QUERY, TABLE, TABLE_FUNCTION, FUNCTION, COLUMN, JOIN, ...
-    kind: str
-    # id, table_name, function_name, column_name, source_id, ...
-    attrs: dict[str, str]
-    # The section header it sits under in its parent; '' at the root.
-    section: str
-    children: list[Node] = field(default_factory=list)
-    parent: Node | None = field(default=None, repr=False)
-
-
 @dataclass(frozen=True, slots=True)
 class GuardPass:
     # The allowed tables the statement reads, the implicit one left out.
@@ -167,120 +156,165 @@ def _section(line: str) -> bool:
     return line in _SECTIONS or line.startswith(_NAMED_SECTION)
 
 
-def parse_tree(lines: Iterable[str]) -> Node | None:
-    """The plan, one row of it a line, as a tree. Indentation builds it: a line
-    `<KIND> id: <n>, key: value, …` is a node, a known section header (`_SECTIONS`) holds
-    the deeper lines under it, and the lines under `PROJECTION COLUMNS` are skipped as
-    data. None, so that the plan refuses, when the first line is no node, a later line is
-    no deeper than it, a line is neither a node nor a known header, a node line names one
+_UNPARSED: Final = GuardRefusal("unparsed", "")
+
+
+@dataclass(slots=True, eq=False)
+class _Query:
+    """A QUERY node of the plan while it is open."""
+
+    # The node id of each read of a table with a required filter, by table.
+    reads: dict[str, list[str]] = field(default_factory=dict)
+    # (column, source id) of each COLUMN on a required column under the query's WHERE,
+    # PREWHERE or the join condition of a join in its join tree, a subquery's included.
+    filters: set[tuple[str, str]] = field(default_factory=set)
+
+
+@dataclass(frozen=True, slots=True)
+class _Node:
+    """A node on the open path from the plan's root: what the nodes under it inherit."""
+
+    kind: str
+    # Its own when a QUERY, else the nearest one above it.
+    query: _Query | None
+    # The query whose join tree holds it: directly, or in a join's table expression.
+    joined: _Query | None
+    # The queries whose WHERE, PREWHERE or join condition holds it.
+    filtering: tuple[_Query, ...]
+
+    def child(self, kind: str, section: str) -> _Node:
+        """The node of `kind` under this one, below the header `section` ('' for none)."""
+        own = self.query if self.kind == "QUERY" else None
+        joined = scope = None
+        if own is not None:
+            joined = own if section == "JOIN TREE" else None
+            scope = own if section in _FILTER_SECTIONS else None
+        elif self.kind in _JOIN_KINDS:
+            joined = self.joined if section in _TABLE_SECTIONS else None
+            scope = self.joined if self.kind == "JOIN" and section == "JOIN EXPRESSION" else None
+        return _Node(
+            kind,
+            _Query() if kind == "QUERY" else self.query,
+            joined,
+            self.filtering if scope is None else (*self.filtering, scope),
+        )
+
+
+class PlanReader:
+    """The guard's verdict on the plan of a statement, read one line at a time as the
+    target sends it, so a plan is judged without being held: only the open path from the
+    root to the last line is kept, with each open query's reads that need a filter and
+    the filters it holds on their columns. The first refusal ends the reading.
+
+    Indentation builds the tree: a line `<KIND> id: <n>, key: value, …` is a node, a known
+    section header (`_SECTIONS`) holds the deeper lines under it, and the lines under
+    `PROJECTION COLUMNS` are skipped as data. A table function, a by-name lookup or a
+    table the live source does not allow refuses at its line; a read of a table with a
+    required filter refuses when its query ends with no filter on the column under the
+    query's WHERE, PREWHERE or the join condition of a join in its join tree, matched by
+    the read's node id, so a filter on another table or on an outer query does not count.
+    The plan refuses as `unparsed` when its first line is no node, a later line is no
+    deeper than it, a line is neither a node nor a known header, a node line names one
     key twice, or no QUERY node is found."""
-    root: Node | None = None
-    found_query = False
-    # (indent, node or section header, the nearest node at or above it), outermost first.
-    # No line under the data section is pushed, so while they last it is the top.
-    stack: list[tuple[int, Node | str, Node | None]] = []
-    for line in lines:
+
+    def __init__(self, *, allowed: frozenset[str], required: Mapping[str, str]) -> None:
+        self._allowed = allowed
+        self._required = required
+        # Each required column, to itself: a filter on it keeps one string of its name.
+        self._columns = {c: c for c in required.values()}
+        self._tables: set[str] = set()
+        # (indent, the section header, or '' for a node, and the nearest node at or above
+        # it), outermost first. No line under the data section is pushed, so while they
+        # last it is the top.
+        self._path: list[tuple[int, str, _Node]] = []
+        self._rooted = False
+        self._queried = False
+        self._refusal: GuardRefusal | None = None
+
+    def read(self, line: str) -> GuardRefusal | None:
+        """Judge the plan's next line: the refusal the lines read so far hold, after which
+        every later line is ignored."""
+        if self._refusal is None:
+            self._refusal = self._line(line)
+        return self._refusal
+
+    def verdict(self) -> GuardPass | GuardRefusal:
+        """The verdict on the plan once its last line is read."""
+        if self._refusal is None:
+            self._refusal = self._close(0) or (None if self._queried else _UNPARSED)
+        return self._refusal or GuardPass(frozenset(self._tables - IMPLICIT_TABLES))
+
+    def _line(self, line: str) -> GuardRefusal | None:
         content = line.lstrip(" ")
         stripped = content.rstrip()
         if not stripped:
-            continue
-        indent = len(line) - len(content)
-        while stack and stack[-1][0] >= indent:
-            stack.pop()
-        if root is not None and not stack:
             return None
-        top = stack[-1] if stack else None
+        indent = len(line) - len(content)
+        if (refusal := self._close(indent)) is not None:
+            return refusal
+        if self._rooted and not self._path:
+            return _UNPARSED
+        top = self._path[-1] if self._path else None
         if top is not None and top[1] == _DATA_SECTION:
-            continue
-        owner = top[2] if top is not None else None
+            return None
         match = _NODE_LINE.match(stripped)
         if match is None:
-            if root is None or not _section(stripped):
-                return None
-            stack.append((indent, stripped, owner))
-            continue
+            if top is None or not _section(stripped):
+                return _UNPARSED
+            self._path.append((indent, stripped, top[2]))
+            return None
         attrs = _attrs(match.group(2))
         if attrs is None:
-            return None
-        section = top[1] if top is not None and isinstance(top[1], str) else ""
-        node = Node(match.group(1), attrs, section, parent=owner)
-        if owner is not None:
-            owner.children.append(node)
+            return _UNPARSED
+        kind = match.group(1)
+        if top is None:
+            self._rooted = True
+            node = _Node(kind, _Query() if kind == "QUERY" else None, None, ())
         else:
-            root = node
-        found_query = found_query or node.kind == "QUERY"
-        stack.append((indent, node, node))
-    return root if found_query else None
+            node = top[2].child(kind, top[1])
+        self._queried = self._queried or kind == "QUERY"
+        self._path.append((indent, "", node))
+        return self._judge(node, attrs)
 
-
-def walk(node: Node) -> Iterator[Node]:
-    """`node` and every node under it, depth first, without recursion."""
-    pending = [node]
-    while pending:
-        n = pending.pop()
-        yield n
-        pending.extend(reversed(n.children))
-
-
-def _joins(query: Node) -> Iterator[Node]:
-    """The JOIN nodes of `query`'s own join tree, those nested in a join, a cross join or
-    an ARRAY JOIN's table expression included, never those of a subquery."""
-    pending = [n for n in query.children if n.section == "JOIN TREE"]
-    while pending:
-        n = pending.pop()
-        if n.kind == "JOIN":
-            yield n
-        if n.kind in _JOIN_KINDS:
-            pending.extend(c for c in n.children if c.section in _TABLE_SECTIONS)
-
-
-def _filters(query: Node) -> frozenset[tuple[str, str]]:
-    """The (column name, source id) of each COLUMN under `query`'s WHERE or PREWHERE, or
-    under the join condition of a join in its join tree: what a read of a table in that
-    query filters on. A filter on a subquery's output names the subquery as its source,
-    so it never counts for the table the subquery reads."""
-    scopes = [n for n in query.children if n.section in _FILTER_SECTIONS]
-    scopes += [c for j in _joins(query) for c in j.children if c.section == "JOIN EXPRESSION"]
-    return frozenset(
-        (n.attrs.get("column_name", ""), n.attrs.get("source_id", ""))
-        for scope in scopes
-        for n in walk(scope)
-        if n.kind == "COLUMN"
-    )
-
-
-def judge(
-    tree: Node | None, *, allowed: frozenset[str], required: Mapping[str, str]
-) -> GuardPass | GuardRefusal:
-    """Whether the planned statement `tree` may run on a live source whose tables are
-    `allowed` and whose `required` filters are `{table: column}`: the first table
-    function, by-name lookup, table not allowed or required filter missing, in plan
-    order, refuses; a plan that could not be read refuses as `unparsed`. Each query's
-    filters are read once, for its first table with a required filter."""
-    if tree is None:
-        return GuardRefusal("unparsed", "")
-    tables: set[str] = set()
-    filters: dict[Node, frozenset[tuple[str, str]]] = {}
-    # Depth first, each node with the query it sits in.
-    pending: list[tuple[Node, Node | None]] = [(tree, None)]
-    while pending:
-        n, query = pending.pop()
-        if n.kind == "TABLE_FUNCTION":
-            return GuardRefusal("table_function", n.attrs.get("table_function_name", ""))
-        if n.kind == "FUNCTION":
-            name = n.attrs.get("function_name", "")
+    def _judge(self, node: _Node, attrs: Mapping[str, str]) -> GuardRefusal | None:
+        """The refusal one node's line holds, noting a read that needs a filter in its
+        query and a filter on a required column in each query it filters."""
+        if node.kind == "TABLE_FUNCTION":
+            return GuardRefusal("table_function", attrs.get("table_function_name", ""))
+        if node.kind == "FUNCTION":
+            name = attrs.get("function_name", "")
             if name.lower() in BY_NAME_FUNCTIONS or name.lower().startswith(BY_NAME_PREFIXES):
                 return GuardRefusal("by_name_lookup", name)
-        if n.kind == "TABLE":
-            table = n.attrs.get("table_name", "")
-            if table not in allowed and table not in IMPLICIT_TABLES:
+        elif node.kind == "TABLE":
+            table = attrs.get("table_name", "")
+            if table not in self._allowed and table not in IMPLICIT_TABLES:
                 return GuardRefusal("table_not_allowed", table)
-            tables.add(table)
-            if column := required.get(table):
-                if query is not None and query not in filters:
-                    filters[query] = _filters(query)
-                if query is None or (column, n.attrs["id"]) not in filters[query]:
+            self._tables.add(table)
+            if self._required.get(table):
+                # A read outside every query is no plan ClickHouse prints.
+                if node.query is None:
+                    return _UNPARSED
+                node.query.reads.setdefault(table, []).append(attrs["id"])
+        elif (
+            node.kind == "COLUMN"
+            and node.filtering
+            and (column := self._columns.get(attrs.get("column_name", ""))) is not None
+        ):
+            pair = (column, attrs.get("source_id", ""))
+            for query in node.filtering:
+                query.filters.add(pair)
+        return None
+
+    def _close(self, indent: int) -> GuardRefusal | None:
+        """Leave each open line at `indent` or deeper: a query left refuses when a read of
+        a table in it has no filter on the required column."""
+        while self._path and self._path[-1][0] >= indent:
+            _, header, node = self._path.pop()
+            if header or node.kind != "QUERY" or node.query is None:
+                continue
+            filters = node.query.filters
+            for table, ids in node.query.reads.items():
+                column = self._required[table]
+                if any((column, i) not in filters for i in ids):
                     return GuardRefusal("required_filter", table, column)
-        inner = n if n.kind == "QUERY" else query
-        pending.extend((c, inner) for c in reversed(n.children))
-    return GuardPass(frozenset(tables - IMPLICIT_TABLES))
+        return None

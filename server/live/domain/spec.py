@@ -35,6 +35,7 @@ from server.live.domain import sqltext
 from server.live.domain.digests import params_digest, spec_digest
 from server.live.domain.guard import GuardRefusal
 from server.live.domain.model import (
+    ADHOC_OPERATION,
     OBJECT_PATTERN,
     OBJECTS_MAX,
     OPERATION_PATTERN,
@@ -139,6 +140,7 @@ class LiveSpecIn(ClosedModel):
 SpecRule = Literal[
     "shape",
     "duplicate_id",
+    "reserved_id",
     "placeholder_undeclared",
     "param_unused",
     "optional_not_nullable",
@@ -172,6 +174,7 @@ class SpecRefusal:
 _SENTENCES: Final[Mapping[SpecRule, str]] = {
     "shape": "{field}: the spec's shape refuses this value ({detail}).",
     "duplicate_id": "{field}: {detail} is named twice.",
+    "reserved_id": "{field}: {detail} names ad hoc statements; give the operation another id.",
     "placeholder_undeclared": "{field}: the placeholder {detail} names no declared parameter.",
     "param_unused": "{field}: the parameter {detail} is in no placeholder of the statement.",
     "optional_not_nullable": (
@@ -701,6 +704,8 @@ def parse_spec(
     for i, op_in in enumerate(shaped.operations):
         at = f"operations[{i}]"
         mine = [SpecRefusal(f"{at}.id", "duplicate_id", op_in.id)] if op_in.id in seen else []
+        if op_in.id == ADHOC_OPERATION:
+            mine.append(SpecRefusal(f"{at}.id", "reserved_id", op_in.id))
         seen.add(op_in.id)
         mine += _operation_refusals(
             _operation_of(op_in), at, limits=limits, cluster_reads=cluster_reads, now=now

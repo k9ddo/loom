@@ -4967,12 +4967,12 @@
             "org_admin"
           ],
           "type": "string",
-          "description": "Who may turn on a live source's ad hoc SQL: admin (a namespace admin) or org_admin. Raising it to org_admin turns off every switch a namespace admin turned on, without rewriting any live source."
+          "description": "Who may turn on a live source's ad hoc SQL: admin (a namespace admin) or org_admin. Raised to org_admin, it turns off every switch a namespace admin turned on."
         },
         "live_sql_enabled": {
           "default": false,
           "type": "boolean",
-          "description": "Whether any live source may run ad hoc SQL that a reader writes. A live source also needs its own switch, turned on by a holder of live_sql_approval_role. Off, every ad hoc call reads refused: sql_disabled."
+          "description": "Whether a live source may run ad hoc SQL at all; it also needs its own switch. Off, every ad hoc call reads refused: sql_disabled."
         },
         "llm_anthropic_effort": {
           "default": "",

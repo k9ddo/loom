@@ -168,6 +168,20 @@ async def test_the_guard_refuses_each_unsafe_shape(
         ),
         # A bracket in an IN's set that does not fill it holds a scalar subquery.
         (f"{filtered} AND 1 IN ((SELECT count() FROM {db}.private_notes), 0)", "subquery", []),
+        # An alias spelled FROM opens no FROM list: the bracket after its comma is a scalar.
+        (
+            f"SELECT 1 AS from, (SELECT throwIf(count() > 0) FROM {db}.private_notes"
+            " WHERE note LIKE 'a%')",
+            "subquery",
+            [],
+        ),
+        # A column named select opens no query: the bracket is substring's argument.
+        (
+            f"SELECT substring(1 + select FROM (SELECT throwIf(count() > 0)"
+            f" FROM {db}.private_notes WHERE note LIKE 'a%'))",
+            "subquery",
+            [],
+        ),
         # The target runs an EXPLAIN in brackets while it plans, as a table too.
         (
             f"{filtered} AND throwIf((EXPLAIN ESTIMATE SELECT * FROM {db}.private_notes"

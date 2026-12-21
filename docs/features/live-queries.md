@@ -168,25 +168,33 @@ with one of these forms:
 
 - `SELECT`, or `WITH` followed by a query;
 - `DESCRIBE [TABLE] <table>`, `SHOW COLUMNS FROM <table>` or
-  `SHOW CREATE [TABLE|VIEW] <table>`, naming one of the source's tables;
+  `SHOW CREATE [TABLE|VIEW] <table>`, naming one of the source's tables. ClickHouse reads
+  `SHOW CREATE user`, `quota`, `roles` and the like as an access entity's definition, so a
+  table spelled as one takes `SHOW CREATE TABLE`;
 - `SHOW TABLES [FROM <db>]` or `SHOW DATABASES`;
 - `EXPLAIN ESTIMATE` of a query.
 
 The text may hold no `SETTINGS` clause, no `FORMAT` clause at its end and no
 `{name:Type}` parameter. It may not read a table function, and it may not call a function
 that reaches a table, a dictionary, a setting or a file by name, such as `dictGet`,
-`joinGet`, `getSetting` or `getSettingOrDefault`. A subquery may stand only as a table of
-the `FROM` list or a `JOIN`, as the whole set of an `IN`, as a set operation's operand, or
-as a common table expression's body in the `WITH` list (`WITH name AS (…)`). The source
-runs any other subquery while it plans the statement, so one would read a table before
-Loom has read the plan: a scalar subquery, including one beside other values in an `IN`
-set (`IN ((SELECT …), 0)`) or in `WITH FILL` or `INTERPOLATE`, an `EXISTS`, and a
-comparison with `ANY` or `ALL`. An `EXPLAIN` in brackets (`(EXPLAIN …)`) is refused
-wherever it stands: the source runs it while it plans, as a table too. A statement that
-breaks one of these rules sends nothing.
+`joinGet`, `getSetting` or `getSettingOrDefault`. A subquery may stand only right after
+the `FROM` or a `JOIN` of a query as a table, as the whole set of an `IN`, as a set
+operation's operand, or as a common table expression's body in the `WITH` list
+(`WITH name AS (…)`); in brackets of its own there, only as a set operation's first
+operand. The source runs any other subquery while it plans the statement, so one would
+read a table before Loom has read the plan: a scalar subquery, including one beside other
+values in an `IN` set (`IN ((SELECT …), 0)`) or in `WITH FILL` or `INTERPOLATE`, an
+`EXISTS`, and a comparison with `ANY` or `ALL`. ClickHouse reads a keyword as a name after
+`AS`, in a dotted name and where a value starts, so `SELECT 1 AS from, (SELECT …)` holds a
+scalar, `in((SELECT …))` calls a function and `substring(1 + select FROM (SELECT …))`
+reads a column named `select`: a subquery after a comma of a `FROM` list (write
+`CROSS JOIN (SELECT …)` instead), one filling brackets of its own (`IN ((SELECT …))`) and
+one after a `FROM` in a call's brackets are refused too. An `EXPLAIN` in brackets (`(EXPLAIN …)`) is refused wherever it stands:
+the source runs it while it plans, as a table too. A statement that breaks one of these
+rules sends nothing.
 
 A query then goes to the source as `EXPLAIN QUERY TREE`, its `guard` statement, and Loom
-reads the plan:
+reads the plan as it arrives, stopping at the first line that breaks a rule:
 
 - every table the plan reads must be one of the source's `objects`; a query with no
   `FROM` reads `system.one`, which is allowed;

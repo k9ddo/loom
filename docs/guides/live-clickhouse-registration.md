@@ -229,8 +229,9 @@ and up to 64 `operations`. This operation counts each service's errors in a time
 
 Each operation has:
 
-- `id`, lower-case and unique in the spec, and `kind`: `query` (the default), `get`,
-  `status` or `search`.
+- `id`, lower-case and unique in the spec, and not `adhoc`, which names ad hoc
+  statements in the source's query log and in the audit; and `kind`: `query` (the
+  default), `get`, `status` or `search`.
 - `title`, `description` and `tags`: the card an agent reads. Loom lints them, and each
   parameter's `description`, as it lints a catalog card: a text that names an operation,
   tells an agent what to do or links anywhere is refused with `description_lint`.

@@ -146,7 +146,7 @@ default is `off`) are not listed here.
 | `LOOM_KNOWLEDGE_SOURCE_WORKER_COPIES_ENABLED` | Serve owner-only `snapshot` and `selected_refresh` worker sources from a private copy in the collection's mirror. |
 | `LOOM_KNOWLEDGE_SOURCE_WORKER_TEAM_READS_ENABLED` | Let a writer share a live worker source with the collection, and its members link their own accounts to it and read it; off, every team read is refused at its next check. |
 | `LOOM_KNOWLEDGE_TEXT_INDEX_MERGES` | Merges keep loom.chunks' two text indexes (true) or leave both out, so literal filters scan merged parts (false). |
-| `LOOM_LIVE_SQL_ENABLED` | Whether any live source may run ad hoc SQL that a reader writes. |
+| `LOOM_LIVE_SQL_ENABLED` | Whether a live source may run ad hoc SQL at all; it also needs its own switch. |
 | `LOOM_MCP_CODE_TOOLS` | List code.* tools on the MCP surface (core toolset union). |
 | `LOOM_MCP_CODE_UPLOAD_TOOLS` | Serve the compiler-tier upload ops (code.scip_ingest, code.scip_status) over MCP, which hides both when off. |
 | `LOOM_MEMORY_ASK_CONSISTENCY_CHECK` | After synthesis one judge call (the cheap client when the cascade is on, else the synth client) labels the answer entailed / neutral / contradicted against the memories it cites (consistency… |

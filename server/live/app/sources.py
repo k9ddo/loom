@@ -104,13 +104,14 @@ _CHANGED_UNDER_CHECK = "the source changed while it was checked; nothing was sto
 
 def audit_subject(input: Any, response: Mapping[str, Any]) -> dict[str, Any]:
     """What an audit row of a registration change records: never the credential or the
-    login. `response` is the answer as the transport dumped it."""
+    login. `response` is the answer as the transport dumped it, whose ad hoc switch, as
+    the change left it, an add or a rotate records whether the caller sent one or not."""
     out: dict[str, Any] = {"org": input.org, "namespace": input.namespace, "name": input.name}
     for f in ("source_id", "engine", "generation", "check_state"):
         if (value := response.get(f)) is not None:
             out[f] = value
-    if "ad_hoc_sql" in input.model_fields_set:
-        out["ad_hoc_sql"] = input.ad_hoc_sql
+    if (switch := response.get("ad_hoc_sql_stored")) is not None:
+        out["ad_hoc_sql"] = switch
     return out
 
 

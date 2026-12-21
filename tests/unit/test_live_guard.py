@@ -1,11 +1,13 @@
 """The target's plan of an ad hoc statement passes only when every table it reads is
 allowed, each read of a table with a required filter filters on that column in the query
 that reads it, and no table function or by-name lookup appears; a plan the guard cannot
-read refuses. The plans are `tests/fixtures/live/query_trees/`, captured from the oldest
+read refuses. The plan is judged line by line as it arrives, and the first refusal ends
+the reading. The plans are `tests/fixtures/live/query_trees/`, captured from the oldest
 and newest supported ClickHouse (`tests.fixtures.live.capture_trees`)."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import pytest
@@ -44,8 +46,16 @@ def _captures() -> list[tuple[str, str]]:
     return sorted((path.name.split(".", 1)[0], path.name) for path in TREES.glob("*.txt"))
 
 
+def _read(lines: Iterable[str], required: Mapping[str, str] = REQUIRED) -> GuardPass | GuardRefusal:
+    reader = guard.PlanReader(allowed=ALLOWED, required=required)
+    for line in lines:
+        if reader.read(line) is not None:
+            break
+    return reader.verdict()
+
+
 def _judge(text: str) -> GuardPass | GuardRefusal:
-    return guard.judge(guard.parse_tree(text.split("\n")), allowed=ALLOWED, required=REQUIRED)
+    return _read(text.split("\n"))
 
 
 def test_every_case_is_captured_on_two_versions() -> None:
@@ -63,8 +73,7 @@ def test_each_captured_plan_is_judged(case: str, name: str) -> None:
 
 def test_a_required_filter_on_a_table_without_one_is_not_asked() -> None:
     text = (TREES / "filter_only_projected.26.12.txt").read_text()
-    tree = guard.parse_tree(text.split("\n"))
-    assert guard.judge(tree, allowed=ALLOWED, required={}) == GuardPass(frozenset({"db.events"}))
+    assert _read(text.split("\n"), required={}) == GuardPass(frozenset({"db.events"}))
 
 
 @pytest.mark.parametrize(
@@ -124,9 +133,7 @@ def test_each_read_of_a_table_is_held_to_its_own_filter() -> None:
 def test_a_node_line_holding_a_line_break_is_unparsed() -> None:
     lines = _ONE.split("\n")
     lines[7] += "\n    TABLE id: 9, alias: __table2, table_name: db.events"
-    assert guard.judge(guard.parse_tree(lines), allowed=ALLOWED, required=REQUIRED) == (
-        GuardRefusal("unparsed", "")
-    )
+    assert _read(lines) == GuardRefusal("unparsed", "")
 
 
 def test_a_plan_with_no_query_line_is_unparsed() -> None:
@@ -196,3 +203,23 @@ def test_projection_column_lines_are_data_never_nodes() -> None:
 def test_an_unknown_node_kind_is_read_and_left_alone() -> None:
     text = _ONE.replace("  JOIN TREE\n", "  INTERPOLATE\n    NEWKIND id: 7, x: y\n  JOIN TREE\n")
     assert _judge(text) == GuardPass(frozenset())
+
+
+def test_the_first_refusal_ends_the_reading() -> None:
+    """A refused line is the verdict: the lines after it are not read, so a plan that
+    would close well never outweighs it."""
+    reader = guard.PlanReader(allowed=ALLOWED, required=REQUIRED)
+    refusal = GuardRefusal("table_not_allowed", "db.private_notes")
+    for line in _ONE.replace("system.one", "db.private_notes").split("\n"):
+        reader.read(line)
+    assert reader.read("  WHERE") == refusal
+    assert reader.verdict() == refusal
+
+
+def test_a_missing_filter_refuses_once_its_query_ends() -> None:
+    """A filter is printed after the table it filters, so a read waits for the end of its
+    query: the next line at the query's indent, or the plan's end."""
+    reader = guard.PlanReader(allowed=ALLOWED, required=REQUIRED)
+    for line in _TWO_READS.format(second="service").split("\n"):
+        assert reader.read(line) is None
+    assert reader.verdict() == GuardRefusal("required_filter", "db.events", "day")

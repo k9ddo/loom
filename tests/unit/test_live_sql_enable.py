@@ -121,6 +121,20 @@ async def test_a_move_keeps_the_flag_only_for_a_holder_of_the_role(
     )
 
 
+@pytest.mark.parametrize(("org_admin", "kept"), [(False, False), (True, True)])
+async def test_the_audit_records_the_switch_a_change_left(
+    store: Store, monkeypatch: pytest.MonkeyPatch, caller: list[bool], org_admin: bool, kept: bool
+) -> None:
+    """A move that leaves the switch out of the call still records what became of it."""
+    store.seed(ad_hoc_sql=ORG_ADMIN, ad_hoc_sql_by="user:olive@example.com")
+    _role(monkeypatch, "org_admin")
+    caller[0] = org_admin
+    sent = _add(host="db2.example.com", credential="s3cret")
+    answered = await handlers.handle_add(sent)
+    subject = handlers.audit_subject(sent, answered.model_dump(mode="json"))
+    assert subject["ad_hoc_sql"] is kept
+
+
 @pytest.mark.parametrize(
     ("org_admin", "login", "kept"),
     [(False, "other", False), (True, "other", True), (False, None, True)],

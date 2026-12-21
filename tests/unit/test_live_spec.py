@@ -108,6 +108,11 @@ def test_card_override_changes_the_digest() -> None:
             lambda r: r["operations"].append(copy.deepcopy(r["operations"][1])),
             ("operations[4].id", "duplicate_id", "event"),
         ),
+        # The id ad hoc statements are logged and audited under.
+        (
+            lambda r: r["operations"][1].update(id="adhoc"),
+            ("operations[1].id", "reserved_id", "adhoc"),
+        ),
         (
             lambda r: r["operations"][1].update(
                 sql=r["operations"][1]["sql"].replace("LIMIT", "AND {nope:String} = '' LIMIT")

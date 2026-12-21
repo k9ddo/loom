@@ -47,6 +47,7 @@ from server.live.app.registrations import Pinned
 from server.live.domain import checks, digests, guard, jsonrows, outcomes, schema_text, sqltext
 from server.live.domain.guard import GuardPass, GuardRefusal
 from server.live.domain.model import (
+    ADHOC_OPERATION,
     CANCEL_WAIT_S,
     EngineAnswer,
     Estimate,
@@ -81,8 +82,6 @@ _CODE: Final = re.compile(rb"Code: (\d+)")
 # is refused as too complex.
 # not a setting: a protocol bound, alike on every deployment
 GUARD_TREE_MAX_BYTES: Final = 4 * 1024 * 1024
-# The operation id an ad hoc statement is logged under on the target.
-ADHOC: Final = "adhoc"
 # The statement that reads the target's plan of an ad hoc query, and where a syntax
 # error says it stopped in the target's error text.
 _GUARD_PREFIX: Final = "EXPLAIN QUERY TREE "
@@ -142,6 +141,11 @@ def log_comment_of(request_id: str, op_address: str, principal: str) -> str:
         },
         separators=(",", ":"),
     )
+
+
+def _op_id(op: Operation | None) -> str:
+    """The operation id a statement is logged under: `op`'s, or an ad hoc statement's."""
+    return op.id if op is not None else ADHOC_OPERATION
 
 
 def statement_settings(
@@ -673,7 +677,7 @@ async def estimate(
     a view operation's view, is attested. An answer that lists no table (a source with
     no marks) is not estimable and passes."""
     await _draw()
-    sent = statement_settings(row, ctx, ctx.deadline, "estimate", op=op.id if op else ADHOC)
+    sent = statement_settings(row, ctx, ctx.deadline, "estimate", op=_op_id(op))
     window = asyncio.timeout_at(ctx.deadline)
     try:
         async with window, client_for(row, row.host) as client:
@@ -856,7 +860,7 @@ async def _run(
     stopped on the close leaves nothing to kill, and the kill would prove nothing. Cut
     by the broker past the deadline, the kill runs on after the leg answered."""
     qid = str(sent["query_id"])
-    op_id = op.id if op is not None else ADHOC
+    op_id = _op_id(op)
     read = asyncio.ensure_future(_read(row, ctx, leg, sql, op, sent))
     try:
         done, _ = await asyncio.wait((read,), timeout=max(0.0, ctx.deadline - time.monotonic()))
@@ -933,7 +937,7 @@ async def _after_estimate(
             # The statements before it or the draw spent the leg's time: the statement is
             # never sent, so there is nothing to kill.
             return _cut_at_deadline(started, before, shown)
-        sent = statement_settings(row, ctx, ctx.deadline, "run", op=op.id if op else ADHOC)
+        sent = statement_settings(row, ctx, ctx.deadline, "run", op=_op_id(op))
         as_of = utc_now()
         builder = await _run(row, ctx, leg, sql, op, sent)
     except _Cancelled as c:
@@ -1024,8 +1028,9 @@ def _syntax_pos(e: BaseException, lexed: sqltext.Lexed) -> int:
 
 class _PlanBytes:
     """The bytes of a plan read so far, at most `GUARD_TREE_MAX_BYTES`, each reserved from
-    what the process may hold of results until the request ends; `stopped` says why a
-    read ended early."""
+    what the process may hold of results until the request ends, as rows' bytes are: more
+    than the read holds at once, a line and the reader's open path (`guard.PlanReader`).
+    `stopped` says why a read ended early."""
 
     def __init__(self) -> None:
         self.size = 0
@@ -1033,7 +1038,7 @@ class _PlanBytes:
         self.stopped: Literal["too_complex", "budget"] | None = None
 
     def room(self, n: int) -> bool:
-        """Whether `n` bytes past those kept fit, reserving them; a reader asks it for a
+        """Whether `n` bytes past those read fit, reserving them; a reader asks it for a
         line it is still reading, whose reservation the line then uses."""
         need = self.size + n
         if need > GUARD_TREE_MAX_BYTES:
@@ -1046,8 +1051,8 @@ class _PlanBytes:
             self._reserved = need
         return True
 
-    def keep(self, line: str) -> bool:
-        """Count `line` and its line break; False, keeping nothing, when they do not fit."""
+    def take(self, line: str) -> bool:
+        """Count `line` and its line break; False, counting nothing, when they do not fit."""
         n = len(line.encode()) + 1
         if not self.room(n):
             return False
@@ -1055,20 +1060,22 @@ class _PlanBytes:
         return True
 
 
-async def _guard_tree(
+async def _judged_plan(
     row: SourceRow, ctx: LegContext, lexed: sqltext.Lexed
-) -> list[str] | GuardRefusal | None:
-    """The lines of the target's plan of the statement's query (`EXPLAIN QUERY TREE`), as
-    its `guard` statement, until the leg's deadline, with no setting beyond the leg's
-    own: the user's pinned result bound, with overflow `throw`, ends a plan too large to
-    send, and Loom reads at most `GUARD_TREE_MAX_BYTES` of it, one line as the whole,
-    within what the process may hold of results (`_PlanBytes`). None when the process
-    holds no more; a refusal the target's error names a rule for (`_plan_refusal`); any
-    other failure raises as a fixed class."""
+) -> GuardPass | GuardRefusal | None:
+    """The guard's verdict on the target's plan of the statement's query (`EXPLAIN QUERY
+    TREE`), its `guard` statement, judged line by line as it arrives until the leg's
+    deadline (`guard.PlanReader`), against the live source's tables and required filters.
+    The first refusal stops the read, which closes the response. The statement runs with
+    no setting beyond the leg's own: the user's pinned result bound, with overflow
+    `throw`, ends a plan too large to send, and Loom reads at most `GUARD_TREE_MAX_BYTES`
+    of it, one line as the whole, within what the process may hold of results
+    (`_PlanBytes`). None when the process holds no more; a refusal the target's error
+    names a rule for (`_plan_refusal`); any other failure raises as a fixed class."""
     await _draw()
-    sent = statement_settings(row, ctx, ctx.deadline, "guard", op=ADHOC)
-    lines: list[str] = []
+    sent = statement_settings(row, ctx, ctx.deadline, "guard", op=ADHOC_OPERATION)
     plan = _PlanBytes()
+    reader = guard.PlanReader(allowed=frozenset(row.objects), required=row.required_filters)
     window = asyncio.timeout_at(ctx.deadline)
     try:
         async with (
@@ -1086,9 +1093,8 @@ async def _guard_tree(
             stream.room = plan.room
             async for r in stream:
                 line = str(r[0]) if r else ""
-                if not plan.keep(line):
+                if not plan.take(line) or reader.read(line) is not None:
                     break
-                lines.append(line)
             if stream.overlong or plan.stopped == "too_complex":
                 return GuardRefusal("too_complex", "")
             if plan.stopped == "budget":
@@ -1097,7 +1103,7 @@ async def _guard_tree(
         if (refusal := _plan_refusal(e, row, lexed)) is not None:
             return refusal
         raise _raised(e, window, None, row) from None
-    return lines
+    return reader.verdict()
 
 
 def _plan_refusal(e: Exception, row: SourceRow, lexed: sqltext.Lexed) -> GuardRefusal | None:
@@ -1118,29 +1124,17 @@ def _plan_refusal(e: Exception, row: SourceRow, lexed: sqltext.Lexed) -> GuardRe
     return None if rule is None else GuardRefusal(rule, "")
 
 
-def _judged(tree: list[str], row: SourceRow) -> GuardPass | GuardRefusal:
-    """The guard's verdict on the plan's lines `tree` against the live source's tables and
-    required filters."""
-    return guard.judge(
-        guard.parse_tree(tree), allowed=frozenset(row.objects), required=row.required_filters
-    )
-
-
 async def _plan_verdict(
     row: SourceRow, ctx: LegContext, lexed: sqltext.Lexed
 ) -> EngineAnswer | None:
     """The answer of an ad hoc query its `guard` statement stops: refused with the rule
     the target's plan of it breaks, or skipped when the process holds no more results.
     None when it may run. An EXPLAIN ESTIMATE runs only over attested tables."""
-    tree = await _guard_tree(row, ctx, lexed)
-    if tree is None:
+    verdict = await _judged_plan(row, ctx, lexed)
+    if verdict is None:
         return EngineAnswer(
             state="skipped", reason="budget", stats=LegStats(elapsed_ms=0, upstream_calls=1)
         )
-    if isinstance(tree, GuardRefusal):
-        return guard_refused(tree)
-    # Off the event loop: a plan near its bound holds tens of thousands of lines.
-    verdict = await asyncio.to_thread(_judged, tree, row)
     if isinstance(verdict, GuardPass):
         unattested = sorted(verdict.tables - set(row.attested_objects))
         if lexed.leading != "explain_estimate" or not unattested:

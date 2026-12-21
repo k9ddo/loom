@@ -7,8 +7,8 @@ reads, with no SETTINGS or FORMAT clause, no query parameter, no table function 
 by-name lookup that the text names, and no subquery the target runs while it plans the
 statement (a scalar one, an EXISTS, an EXPLAIN in brackets), which would read a table
 before the plan is judged.
-The target's plan of the statement is judged next (`guard.judge`), and the database user
-stays the boundary. A named operation's statement is read with the same functions.
+The target's plan of the statement is judged next (`guard.PlanReader`), and the database
+user stays the boundary. A named operation's statement is read with the same functions.
 
 No I/O; each function is linear in the text.
 """
@@ -94,6 +94,26 @@ _WITH_MODIFIERS: Final = frozenset({"FILL", "TOTALS", "ROLLUP", "CUBE", "TIES"})
 _EXPRESSION_FROMS: Final = (("IS", "DISTINCT"), ("IS", "NOT", "DISTINCT"), ("WITH", "FILL"))
 # The words that sort an ORDER BY key: never a format's name.
 _ORDERINGS: Final = frozenset({"ASC", "DESC", "ASCENDING", "DESCENDING"})
+# The words ClickHouse reads after SHOW CREATE as an access entity's kind before a table's
+# name (`SHOW CREATE user` shows the current user's definition): SHOW CREATE TABLE names a
+# table spelled as one.
+_ACCESS_ENTITIES: Final = frozenset(
+    {
+        "MASKING",
+        "POLICIES",
+        "POLICY",
+        "PROFILE",
+        "PROFILES",
+        "QUOTA",
+        "QUOTAS",
+        "ROLE",
+        "ROLES",
+        "ROW",
+        "SETTINGS",
+        "USER",
+        "USERS",
+    }
+)
 # Words that are no table, column or operation name: `words` leaves them out.
 _KEYWORDS: Final = frozenset(
     {
@@ -301,18 +321,43 @@ def _dotted_name(tokens: Sequence[Token], at: int) -> tuple[list[str], int]:
     return parts, at
 
 
+def _in_dotted_name(tokens: Sequence[Token], at: int) -> bool:
+    """Whether the word at `at` is a part of a dotted name, which ClickHouse reads as a
+    name whatever it spells (`t.from`, `from.x`)."""
+    return (at > 0 and tokens[at - 1].text == ".") or (
+        at + 1 < len(tokens) and tokens[at + 1].text == "."
+    )
+
+
+def _table_keyword(tokens: Sequence[Token], at: int) -> bool:
+    """Whether the word at `at` is a FROM or a JOIN that a table follows: not an ARRAY
+    JOIN's, an expression's (`_EXPRESSION_FROMS`), a word after AS or one of a dotted
+    name, any of which ClickHouse may read as a name or an expression."""
+    t = tokens[at]
+    if t.kind != "word" or _follows(tokens, at, "AS") or _in_dotted_name(tokens, at):
+        return False
+    if t.upper == "JOIN":
+        return not _follows(tokens, at, "ARRAY")
+    return t.upper == "FROM" and not any(_follows(tokens, at, *w) for w in _EXPRESSION_FROMS)
+
+
 def _references(tokens: Sequence[Token]) -> Iterator[int]:
-    """The index of each token that starts a table reference, a name or a subquery's `(`:
-    the first after the FROM or a JOIN of a query at the same depth, and the first after
+    """The index of each token that may start a table reference, a name or a subquery's
+    `(`: the first after a FROM or JOIN of a query at the same depth, and the first after
     a comma of such a FROM list, an ON condition's included. An ARRAY JOIN, and a USING
-    list without brackets, hold expressions up to the next JOIN or clause. A query's FROM
-    list is its first FROM, whether it follows the SELECT or opens the query
-    (`FROM t SELECT …`, after a WITH list too), and never the FROM of an expression
-    (`_EXPRESSION_FROMS`) or one inside a call (`extract(day FROM ts)`)."""
+    list without brackets, hold expressions up to the next JOIN or clause. A query opens
+    with SELECT, WITH or its FROM list (`FROM t SELECT …`, after a WITH list too); the
+    FROM of an expression (`_EXPRESSION_FROMS`) or of a call (`extract(day FROM ts)`) is
+    none, nor is a word of a dotted name (`t.from`).
+
+    The table function rule reads these, so where ClickHouse may read a keyword as a name
+    they err towards more references, never fewer: a word after AS (`1 AS from`, but also
+    `SELECT DISTINCT as FROM t`, where `as` is a column) may start a FROM list and never
+    ends one, and each FROM of a query starts one, so a name spelled FROM before it never
+    hides the query's own."""
     depth = 0
-    # The depths that hold a query, and those whose query's FROM list has started.
+    # The depths that hold a query, and those in a FROM list.
     queries: set[int] = set()
-    listed: set[int] = set()
     listing: set[int] = set()
     expect = False
     for i, t in enumerate(tokens):
@@ -324,31 +369,31 @@ def _references(tokens: Sequence[Token]) -> Iterator[int]:
             # A depth opens with no query of its own and closes with none.
             queries.discard(depth)
             listing.discard(depth)
-            listed.discard(depth)
             depth -= t.text in _CLOSES
         elif t.text == ",":
             expect = depth in listing
-        elif t.kind != "word":
+        elif t.kind != "word" or _in_dotted_name(tokens, i):
             continue
         elif t.upper in _CLAUSES:
-            listing.discard(depth)
+            if not _follows(tokens, i, "AS"):
+                listing.discard(depth)
             if t.upper == "SELECT" or (t.upper == "WITH" and _at_query_start(tokens, i)):
                 queries.add(depth)
-            elif t.upper in _SET_OPERATIONS:
-                # The next operand is a query with a FROM list of its own.
-                listed.discard(depth)
         elif depth in queries or (t.upper == "FROM" and _at_query_start(tokens, i)):
-            # A query opens with SELECT, WITH, or its FROM list: `(FROM t SELECT …)`.
             queries.add(depth)
-            if (t.upper == "JOIN" and not _follows(tokens, i, "ARRAY")) or (
+            # `t AS array JOIN u` and `db.array JOIN u` join tables, as ARRAY JOIN does not.
+            array = _follows(tokens, i, "ARRAY") and not (
+                _follows(tokens, i - 1, "AS") or _in_dotted_name(tokens, i - 1)
+            )
+            if (t.upper == "JOIN" and not array) or (
                 t.upper == "FROM"
-                and depth not in listed
                 and not any(_follows(tokens, i, *words) for words in _EXPRESSION_FROMS)
             ):
                 listing.add(depth)
-                listed.add(depth)
                 expect = True
-            elif t.upper == "JOIN" or (t.upper == "USING" and not _calls(tokens, i + 1)):
+            elif t.upper == "JOIN" or (
+                t.upper == "USING" and not _calls(tokens, i + 1) and not _follows(tokens, i, "AS")
+            ):
                 listing.discard(depth)
 
 
@@ -394,18 +439,27 @@ def _at_query_start(tokens: Sequence[Token], at: int) -> bool:
     return at == 0 or tokens[at - 1].text == "(" or _after_set_operation(tokens, at)
 
 
-def _run_while_planned(tokens: Sequence[Token], references: Container[int]) -> int | None:
+def _run_while_planned(tokens: Sequence[Token]) -> int | None:
     """The index of the first `(` that opens a query, `(SELECT`, `(WITH` or `(FROM`, the
     target runs while it plans the statement: a scalar subquery, an EXISTS, a quantified
-    comparison. A query is planned without being run at the statement's start, as a
-    table reference (`references`), as the set of an IN (not POSITION's `IN`), as a
-    common table expression's body in the WITH list that opens a query, as a set
-    operation's operand, and directly inside the brackets of one of those when it fills
-    them or is a set operation's first operand: `IN ((SELECT …))` sets,
-    `IN ((SELECT …), 0)` runs its scalar. An `(EXPLAIN` runs wherever it stands."""
+    comparison. A query is planned without being run at the statement's start, as a table
+    right after the FROM or a JOIN of a query (`_table_keyword`), as the set of an IN (not
+    POSITION's `IN`), as a common table expression's body in the WITH list that opens a
+    query, as a set operation's operand, and directly inside the brackets of one of those
+    as a set operation's first operand (`FROM ((SELECT …) UNION ALL …)`). An `(EXPLAIN`
+    runs wherever it stands.
+
+    ClickHouse reads each of those words as a name after AS, in a dotted name and where an
+    operand starts, and parses no call `name (SELECT …`, so only a query right after the
+    word is planned for sure: never one after a comma, whose FROM list may open at a name
+    (`SELECT 1 AS from, (SELECT …)`), nor one filling brackets of its own
+    (`-in((SELECT …))` calls a function named in). A FROM or a JOIN counts only at the
+    statement's top or in the brackets of a query: `substring(1 + select FROM (SELECT …))`
+    reads a column named select and passes the subquery to substring."""
     closers = _closers(tokens)
-    # Each open bracket: its index, and whether a query it holds directly is planned.
-    opened: list[tuple[int, bool]] = []
+    # Each open bracket: its index, whether a query it holds directly is planned, and
+    # whether a query opens in it.
+    opened: list[tuple[int, bool, bool]] = []
     # The depths in the WITH list that opens their query, until its SELECT or FROM.
     with_lists: set[int] = set()
     for i, t in enumerate(tokens):
@@ -424,33 +478,32 @@ def _run_while_planned(tokens: Sequence[Token], references: Container[int]) -> i
         if t.text not in _OPENS:
             continue
         before = tokens[i - 1] if i else None
+        query = t.text == "(" and _starts_query(tokens, i + 1, _SUBQUERY_WORDS)
         ok = t.text == "(" and (
             before is None
-            or i in references
+            or ((not opened or opened[-1][2]) and _table_keyword(tokens, i - 1))
             or _after_set_operation(tokens, i)
-            or (before.text == "(" and opened[-1][1] and _fills(tokens, closers, i))
+            or (before.text == "(" and opened[-1][1] and _first_operand(tokens, closers, i))
             or (_follows(tokens, i, "IN") and not _in_position(tokens, opened))
             or (_follows(tokens, i, "AS") and depth in with_lists)
         )
-        if (t.text == "(" and _starts_query(tokens, i + 1, _EXPLAIN_WORDS)) or (
-            not ok and _starts_query(tokens, i + 1, _SUBQUERY_WORDS)
-        ):
+        if (t.text == "(" and _starts_query(tokens, i + 1, _EXPLAIN_WORDS)) or (not ok and query):
             return i
-        opened.append((i, ok))
+        opened.append((i, ok, query))
     return None
 
 
-def _fills(tokens: Sequence[Token], closers: Mapping[int, int], at: int) -> bool:
-    """Whether the bracket opened at `at` fills the one around it, or ends before a set
-    operation: a query in it is the whole of the outer query, or its first operand."""
+def _first_operand(tokens: Sequence[Token], closers: Mapping[int, int], at: int) -> bool:
+    """Whether the bracket opened at `at` ends right before a set operation: a query in it
+    is the first operand of the query around it."""
     end = closers.get(at)
     if end is None or end + 1 >= len(tokens):
         return False
     after = tokens[end + 1]
-    return after.text == ")" or (after.kind == "word" and after.upper in _SET_OPERATIONS)
+    return after.kind == "word" and after.upper in _SET_OPERATIONS
 
 
-def _in_position(tokens: Sequence[Token], opened: Sequence[tuple[int, bool]]) -> bool:
+def _in_position(tokens: Sequence[Token], opened: Sequence[tuple[int, bool, bool]]) -> bool:
     """Whether the innermost open bracket is a POSITION call's, whose `IN` takes a string."""
     return bool(opened) and _follows(tokens, opened[-1][0], "POSITION")
 
@@ -459,8 +512,7 @@ def _text_refusal(tokens: Sequence[Token]) -> GuardRefusal | None:
     """A table function the query reads from, a by-name lookup it calls, or a subquery
     the target would run while it plans the query: refused from the text, before the
     target plans it."""
-    references = list(_references(tokens))
-    for i in references:
+    for i in _references(tokens):
         if tokens[i].text == "(":
             continue
         parts, after = _dotted_name(tokens, i)
@@ -471,7 +523,7 @@ def _text_refusal(tokens: Sequence[Token]) -> GuardRefusal | None:
             name = name_of(t)
             if name.lower() in BY_NAME_FUNCTIONS or name.lower().startswith(BY_NAME_PREFIXES):
                 return GuardRefusal("by_name_lookup", name, pos=t.pos)
-    if (at := _run_while_planned(tokens, frozenset(references))) is not None:
+    if (at := _run_while_planned(tokens)) is not None:
         return GuardRefusal("subquery", "", pos=tokens[at].pos)
     return None
 
@@ -521,6 +573,9 @@ def _form(tokens: Sequence[Token]) -> tuple[Leading, str | None, int] | GuardRef
         return target if isinstance(target, GuardRefusal) else ("show_columns", target, 0)
     if words[:2] == ["SHOW", "CREATE"]:
         at = 3 if words[2:3] in (["TABLE"], ["VIEW"]) else 2
+        # A table spelled as an access entity's kind needs TABLE before it.
+        if words[2:3] and words[2] in _ACCESS_ENTITIES:
+            return GuardRefusal("show_target", "", pos=tokens[2].pos)
         target = _target(tokens, at)
         return target if isinstance(target, GuardRefusal) else ("show_create", target, 0)
     if words[:2] == ["EXPLAIN", "ESTIMATE"] and query_form(tokens, 2) is not None:

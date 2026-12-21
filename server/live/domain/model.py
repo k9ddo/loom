@@ -42,6 +42,9 @@ type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, J
 NAME_PATTERN: Final = r"^[a-z][a-z0-9_-]{1,63}$"
 # An operation's id in its spec.
 OPERATION_PATTERN: Final = r"^[a-z][a-z0-9_]{1,63}$"
+# The operation id an ad hoc statement is logged under on the target and audited under,
+# which a spec may not give an operation.
+ADHOC_OPERATION: Final = "adhoc"
 # An unquoted identifier: a column or a login a fix statement may name as it is.
 COLUMN_PATTERN: Final = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
 # A qualified table or view, `<db>.<table>`.
@@ -529,7 +532,7 @@ class LegResult:
     registration_id: str
     source_name: str
     engine: Engine
-    # '' for a search leg; 'adhoc' for an ad hoc statement.
+    # '' for a search leg; ADHOC_OPERATION for an ad hoc statement.
     operation_id: str
     credential_mode: CredentialMode
     state: LegState

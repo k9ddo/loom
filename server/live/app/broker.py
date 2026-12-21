@@ -89,6 +89,7 @@ from server.live.app.reach import LiveReach
 from server.live.domain import digests, outcomes
 from server.live.domain import spec as spec_domain
 from server.live.domain.model import (
+    ADHOC_OPERATION,
     CANCEL_WAIT_S,
     SYSTEM_ACTOR,
     Engine,
@@ -820,7 +821,7 @@ async def _upstream(
         name = (
             f"live {leg.operation.id}"
             if leg.operation
-            else f"live {'adhoc' if leg.kind == 'sql' else 'search'} {reg.source_name}"
+            else f"live {ADHOC_OPERATION if leg.kind == 'sql' else 'search'} {reg.source_name}"
         )
         attrs = {"loom.live.engine": reg.engine, "loom.live.registration": reg.source_id}
         with otel.traced(name, **attrs) as span:
@@ -1023,7 +1024,7 @@ def _ended(
     if op is not None:
         operation_id, digest = op.id, digests.op_digest(op.id, leg.params)
     elif leg.statement is not None:
-        operation_id, digest = "adhoc", digests.statement_digest(leg.statement)
+        operation_id, digest = ADHOC_OPERATION, digests.statement_digest(leg.statement)
     else:
         operation_id, digest = "", ""
     elapsed_ms = int((time.monotonic() - started) * 1000)

@@ -126,6 +126,8 @@ def test_every_other_leading_form_is_refused(sql: str, subject: str) -> None:
         ("SHOW CREATE TABLE db.events", "show_create", "db.events"),
         ("SHOW CREATE VIEW db.recent", "show_create", "db.recent"),
         ("SHOW CREATE db.events", "show_create", "db.events"),
+        ("SHOW CREATE TABLE user", "show_create", "user"),
+        ('SHOW CREATE "user"', "show_create", "user"),
         ("EXPLAIN ESTIMATE SELECT 1", "explain_estimate", None),
         ("EXPLAIN ESTIMATE (WITH 1 AS x SELECT x)", "explain_estimate", None),
     ],
@@ -150,6 +152,10 @@ def test_explain_estimate_plans_the_query_it_names() -> None:
         "DESCRIBE (SELECT 1)",
         "SHOW COLUMNS FROM db.events LIKE 'd%'",
         "SHOW CREATE TABLE",
+        # ClickHouse reads these as SHOW CREATE USER, QUOTAS and the like.
+        "SHOW CREATE user",
+        "SHOW CREATE quotas",
+        "SHOW CREATE user.events",
     ],
 )
 def test_a_describe_or_show_target_is_one_table_name(sql: str) -> None:
@@ -319,6 +325,22 @@ def test_a_dollar_that_opens_no_heredoc_is_refused(sql: str, pos: int) -> None:
             "table_function",
             "numbers",
         ),
+        # ClickHouse may read a keyword as a name (after AS, where an operand starts, in a
+        # dotted name): a word after AS starts a FROM list and ends none, and a name spelled
+        # FROM never hides the query's own FROM.
+        ("SELECT as FROM numbers(1)", "table_function", "numbers"),
+        ("SELECT DISTINCT as FROM numbers(1)", "table_function", "numbers"),
+        ("SELECT t.as FROM numbers(1) AS t", "table_function", "numbers"),
+        ("SELECT 1 AS from FROM numbers(1)", "table_function", "numbers"),
+        ("SELECT from, day FROM numbers(1)", "table_function", "numbers"),
+        ("SELECT 1 FROM db.events AS where, numbers(1)", "table_function", "numbers"),
+        (
+            "SELECT 1 FROM db.events AS e JOIN db.daily AS using, numbers(1)",
+            "table_function",
+            "numbers",
+        ),
+        ("SELECT 1 FROM db.events AS array JOIN numbers(1) ON 1", "table_function", "numbers"),
+        ("SELECT 1 FROM db.array JOIN numbers(1) ON 1", "table_function", "numbers"),
     ],
 )
 def test_a_table_function_or_by_name_lookup_is_refused_from_the_text(
@@ -339,7 +361,7 @@ def test_a_table_function_or_by_name_lookup_is_refused_from_the_text(
         "SELECT a, num FROM db.events ARRAY JOIN arr AS a, arrayEnumerate(arr) AS num",
         "SELECT 1 FROM db.events AS e JOIN db.daily AS d USING day, service",
         "SELECT 1 FROM db.events AS e JOIN db.daily AS d ON e.day IN [today(), yesterday()]",
-        # Only a SELECT's first FROM starts its FROM list.
+        # An expression's FROM starts no FROM list.
         "SELECT day FROM db.events ORDER BY day WITH FILL FROM toDate('2026-01-01')",
         "SELECT day FROM db.events WHERE day IS NOT DISTINCT FROM toDate('2026-01-01')",
         "SELECT fill FROM db.events",
@@ -365,12 +387,12 @@ def test_a_from_inside_a_call_or_an_expression_list_names_no_table(sql: str) -> 
         ("SELECT DISTINCT (SELECT 1)", 16),
         ("EXPLAIN ESTIMATE SELECT (SELECT 1)", 24),
         ("SELECT * FROM (SELECT (SELECT count() FROM db.private_notes))", 22),
-        # A bracket inside an IN's set is a scalar unless it fills the set.
+        # A bracket inside an IN's set holds a scalar the target runs.
         ("SELECT 1 FROM db.events WHERE 1 IN ((SELECT count() FROM db.private_notes), 0)", 36),
         ("SELECT 1 FROM db.events WHERE in((SELECT count() FROM db.private_notes), 0)", 33),
         ("SELECT 1 FROM db.events WHERE day IN ((SELECT max(day) FROM db.daily) + 1)", 38),
         ("SELECT position('a' IN (SELECT note FROM db.private_notes))", 23),
-        # A FROM after the FROM list, or of an expression, starts no table reference.
+        # The FROM of an expression or of a call starts no table reference.
         (
             "SELECT day FROM db.events ORDER BY day WITH FILL FROM"
             " (SELECT min(day) FROM db.private_notes)",
@@ -391,6 +413,32 @@ def test_a_from_inside_a_call_or_an_expression_list_names_no_table(sql: str) -> 
         ("SELECT 1 FROM db.events WHERE day IN (EXPLAIN SELECT 1)", 37),
         ("WITH x AS (explain select 1) SELECT * FROM x", 10),
         ("SELECT 1 UNION ALL (EXPLAIN SELECT 1)", 19),
+        # ClickHouse reads a keyword as a name after AS, in a dotted name and where an
+        # operand starts, so a FROM list may open at a name: a subquery after a comma is a
+        # scalar.
+        ("SELECT 1 AS from, (SELECT count() FROM db.private_notes)", 18),
+        ("SELECT 1 AS join, (SELECT 1)", 18),
+        ("SELECT t.from, (SELECT 1) FROM db.events AS t", 15),
+        ("SELECT from, (SELECT 1)", 13),
+        ("SELECT join x, (SELECT 1)", 15),
+        ("SELECT 1 GROUP BY from, (SELECT 1)", 24),
+        ("SELECT 1 FROM db.events ORDER BY join, (SELECT 1)", 39),
+        ("SELECT * EXCEPT from + 1, (SELECT 1)", 26),
+        ("SELECT 1 FROM db.events, (SELECT 1)", 25),
+        ("SELECT 1 FROM db.events AS e JOIN db.daily AS d USING (day), (SELECT 1) AS o", 61),
+        # Brackets the query fills after such a word are a call's: `in((SELECT …))`.
+        ("SELECT join((SELECT count() FROM db.private_notes))", 12),
+        ("SELECT -from((SELECT 1))", 13),
+        ("SELECT -in((SELECT 1))", 11),
+        ("SELECT -union((SELECT 1))", 14),
+        ("SELECT count() FROM db.events WHERE day GLOBAL NOT IN ((SELECT day FROM db.daily))", 55),
+        ("WITH x AS ((SELECT 1)) SELECT * FROM x", 11),
+        ("SELECT 1 UNION ALL ((SELECT 2))", 20),
+        # A FROM in a call's brackets starts no table, whatever names a query there.
+        ("SELECT substring(1 + select FROM (SELECT count() FROM db.private_notes))", 33),
+        ("SELECT substring('abc' AS select FROM (SELECT 1))", 38),
+        ("SELECT substring(union select FROM (SELECT 1))", 35),
+        ("SELECT trim(BOTH 'a' AS with FROM (SELECT 'b'))", 34),
     ],
 )
 def test_a_subquery_the_target_runs_while_planning_is_refused(sql: str, pos: int) -> None:
@@ -406,9 +454,9 @@ def test_a_subquery_the_target_runs_while_planning_is_refused(sql: str, pos: int
     [
         "SELECT count() FROM (SELECT day FROM db.events WHERE day = today())",
         "SELECT 1 FROM db.events AS e JOIN (SELECT day FROM db.daily) AS d ON e.day = d.day",
-        "SELECT 1 FROM db.events AS e JOIN db.daily AS d USING (day), (SELECT 1) AS o",
+        "SELECT 1 FROM db.events AS e CROSS JOIN (SELECT 1) AS o",
         "SELECT count() FROM db.events WHERE (service, day) IN (SELECT service, day FROM db.daily)",
-        "SELECT count() FROM db.events WHERE day GLOBAL NOT IN ((SELECT day FROM db.daily))",
+        "SELECT count() FROM db.events WHERE day GLOBAL NOT IN (SELECT day FROM db.daily)",
         "WITH recent AS (SELECT day FROM db.daily), last AS (SELECT 1) SELECT * FROM recent",
         "SELECT 1 UNION ALL (SELECT 2)",
         "(SELECT 1) UNION DISTINCT (SELECT 2) EXCEPT (SELECT 3)",
@@ -421,6 +469,8 @@ def test_a_subquery_the_target_runs_while_planning_is_refused(sql: str, pos: int
         "SELECT format, offset FROM (SELECT service AS format, 1 AS offset FROM db.events)",
         "EXPLAIN ESTIMATE (SELECT 1)",
         "SELECT * EXCEPT (service) FROM db.events",
+        # A dotted name spelled FROM or JOIN opens no FROM list.
+        "SELECT t.from, t.join, max(day) FROM db.events AS t",
     ],
 )
 def test_a_subquery_the_target_plans_without_running_passes(sql: str) -> None:
@@ -446,9 +496,14 @@ def test_tables_named_qualifies_lowercases_and_leaves_ctes_and_functions_out() -
             ("db.events", "db.daily"),
         ),
         ("WITH 1 AS one FROM db.daily SELECT one", ("db.daily",)),
+        ("SELECT min(day) AS from, max(day) AS to FROM db.events", ("db.events",)),
+        (
+            "SELECT t.from, x.join FROM db.events AS t JOIN db.daily AS x ON 1",
+            ("db.events", "db.daily"),
+        ),
     ],
 )
-def test_a_query_s_first_from_starts_its_from_list(sql: str, tables: tuple[str, ...]) -> None:
+def test_each_from_of_a_query_starts_its_from_list(sql: str, tables: tuple[str, ...]) -> None:
     assert sqltext.tables_named(sqltext.lex_or_empty(sql), "db") == tables
 
 
