@@ -24,6 +24,7 @@ import pytest
 from server.auth import alias_rows, aliases, authz, revocation, scim, scim_people
 from server.auth.alias_rows import AliasClaim
 from server.auth.reader_identity import ReaderIdentity
+from server.cli import authority_switch
 from server.core import ch, control_state, grant_cache, idempotency
 from server.core.ch_params import chunks
 from server.erasure.app import org_delete, speaker_entries, speaker_saga
@@ -459,6 +460,8 @@ FUNNELS: dict[str, Callable[[_SettingsRecorder], Awaitable[Any]]] = {
         ch=c,  # type: ignore[arg-type]
     ),
     "idempotency replay": lambda c: idempotency._stored("key-1"),
+    # What a retry replays once the switch hands the authority to Postgres.
+    "authority switch idempotency copy": lambda c: authority_switch._copy_idempotency(c, None),
     "transcription quota read": lambda c: transcribed_audio.seconds_today(
         "acme",
         "docs",

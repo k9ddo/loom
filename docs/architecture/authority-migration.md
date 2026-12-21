@@ -654,7 +654,9 @@ one. In order:
    refusals. Passes run until one leaves none for the next.
 5. **One Postgres transaction.** It fills three tables that must be empty and updates the
    rows the copy and the mover left:
-   - `idempotency`, the stored answers unexpired at the read, as `done`;
+   - `idempotency`, the stored answers unexpired at the read, as `done`, each with the
+     namespaces and roles its replay checks (`handler_checks`); the read turns the
+     query condition cache off, as a replay's does;
    - `erasure_ledger`, the ended requests (completed or abandoned) in the ledger's days;
    - `scope_generations` at each namespace's journal floor, which the copy wrote at its
      last head's seq;

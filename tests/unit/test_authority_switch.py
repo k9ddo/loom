@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import json
+import re
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -104,3 +107,104 @@ async def test_the_switch_takes_each_generation_and_the_floor_s_time_from_the_co
     )
     assert not any("INTO loom.memory_journal_floor" in s for s in conn.sent)
     assert conn.sent[-1].startswith("UPDATE loom.authority SET authority = 'postgres'")
+
+
+# A Postgres column of a stored answer the switch leaves to its default: a claim's lease
+# and a committed answer's revisions, which a done answer has none of.
+_PG_ONLY = {"lease_token", "lease_until", "revisions"}
+
+
+def _ch_idempotency_columns() -> set[str]:
+    from server.core.paths import SCHEMA_SQL
+
+    body = re.search(
+        r"CREATE TABLE IF NOT EXISTS loom\.idempotency\n\((.*?)\n\)", SCHEMA_SQL.read_text(), re.S
+    )
+    assert body is not None
+    return set(re.findall(r"^\s*`(\w+)`", body.group(1), re.M))
+
+
+def _pg_idempotency_columns() -> set[str]:
+    from tests.unit._pg_tables import migrated_sql
+
+    sql = migrated_sql()
+    body = re.search(r"CREATE TABLE IF NOT EXISTS loom\.idempotency \((.*?)\n\);", sql, re.S)
+    assert body is not None
+    created = set(re.findall(r"^\s*(\w+) (?!KEY)", body.group(1), re.M)) - {"PRIMARY"}
+    added = re.findall(r"ALTER TABLE loom\.idempotency ADD COLUMN IF NOT EXISTS (\w+)", sql)
+    return created | set(added)
+
+
+def test_the_idempotency_copy_reads_every_column_clickhouse_stores() -> None:
+    select = authority_switch._IDEMPOTENCY.split(" FROM ")[0].removeprefix("SELECT ")
+    read = {c.strip().rsplit(" AS ", 1)[-1] for c in select.split(", ")}
+    assert read == _ch_idempotency_columns()
+
+
+def test_the_idempotency_copy_writes_every_postgres_column_but_a_claim_s() -> None:
+    insert = authority_switch._IDEMPOTENCY_INSERT
+    named = insert[insert.index("(") + 1 : insert.index(")")]
+    written = {c.strip() for c in named.split(",")}
+    assert written | _PG_ONLY == _pg_idempotency_columns()
+    assert not written & _PG_ONLY
+
+
+class _Answers:
+    """A ClickHouse client holding `rows` of `loom.idempotency`, read in one page."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+
+    async def query_all(self, sql: str, params: Any = None, **_: Any) -> list[dict[str, Any]]:
+        rows, self.rows = self.rows, []
+        return rows
+
+
+class _Sent:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, tuple[Any, ...]]] = []
+
+    async def execute(self, sql: str, *args: Any) -> str:
+        self.sent.append((sql, args))
+        return "INSERT 0 0"
+
+
+def _answer(key: str, checks: dict[Any, Any]) -> dict[str, Any]:
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    return {
+        "idempotency_key": key,
+        "org": "acme",
+        "subject": "human:ana",
+        "body_hash": f"digest-{key}",
+        "operation": "memory.set",
+        "status_code": 200,
+        "response_body": '{"id": "m-1"}',
+        "response_headers": "{}",
+        "created_at": now,
+        "expires_at": now + timedelta(hours=1),
+        "row_namespace": "team",
+        "handler_checks": checks,
+    }
+
+
+async def test_the_idempotency_copy_carries_the_roles_a_replay_checks() -> None:
+    """A replay is served only while the caller holds each role its handler was admitted
+    at (`gates._handler_checks_held`): an answer copied without them would replay to a
+    caller who lost one."""
+    ch = _Answers(
+        [
+            _answer("k-checked", {b"ops": b"reader", "notes": "writer"}),
+            _answer("k-none", {}),
+            _answer("k-nul", {"bad\x00ns": "reader"}),
+        ]
+    )
+    conn = _Sent()
+    assert await authority_switch._copy_idempotency(ch, conn) == 2
+    [(sql, args)] = conn.sent
+    assert sql == authority_switch._IDEMPOTENCY_INSERT
+    assert len(args) == 12
+    assert args[1] == ["k-checked", "k-none"]
+    assert [json.loads(a) if a else a for a in args[11]] == [
+        {"ops": "reader", "notes": "writer"},
+        None,
+    ]

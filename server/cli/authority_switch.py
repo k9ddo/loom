@@ -337,10 +337,22 @@ async def _pages(
         )
 
 
+# Every column of a stored answer (`tests/unit/test_authority_switch.py` reads both lists).
 _IDEMPOTENCY = (
     "SELECT idempotency_key, org, subject, body_hash, toString(operation) AS operation, "
-    "status_code, response_body, response_headers, created_at, expires_at, row_namespace "
-    "FROM loom.idempotency FINAL WHERE expires_at > now()"
+    "status_code, response_body, response_headers, created_at, expires_at, row_namespace, "
+    "handler_checks FROM loom.idempotency FINAL WHERE expires_at > now()"
+)
+# A done answer as `idempotency._pg_store` leaves it: a claim's lease and a committed
+# answer's revisions keep their defaults.
+_IDEMPOTENCY_INSERT = (
+    "INSERT INTO loom.idempotency (org, key_hash, subject, operation, request_digest, state, "
+    "status_code, response_body, response_headers, created_at, expires_at, row_namespace, "
+    "handler_checks) SELECT o, k, s, op, d, 'done', c, b::jsonb, h::jsonb, ca, ea, rn, "
+    "hc::jsonb FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], "
+    "$6::integer[], $7::text[], $8::text[], $9::timestamptz[], $10::timestamptz[], "
+    "$11::text[], $12::text[]) AS t(o, k, s, op, d, c, b, h, ca, ea, rn, hc) "
+    "ON CONFLICT DO NOTHING"
 )
 
 
@@ -358,48 +370,50 @@ def _json_or_none(text: str) -> str | None:
 
 async def _copy_idempotency(ch: Any, conn: Any) -> int:
     """The stored answers unexpired at the read, as `idempotency._pg_store` leaves them; one
-    whose body Postgres cannot store is left out, as that write leaves it."""
+    whose body Postgres cannot store is left out, as that write leaves it. A decision read:
+    the copy is what a retry replays, behind the roles its handler checked."""
     from server.core import pg
+    from server.core.ch import decision_reads
     from server.core.datetimes import as_aware_utc
 
     n = 0
-    async for page in _pages(ch, _IDEMPOTENCY, (("idempotency_key", "String"),), {}):
-        out: list[list[Any]] = [[] for _ in range(11)]
-        for r in page:
-            body = _json_or_none(str(r["response_body"] or ""))
-            headers = _json_or_none(str(r["response_headers"] or "{}")) or "{}"
-            if (r["response_body"] and body is None) or pg.unstorable(
-                [r["org"], r["idempotency_key"], r["subject"], r["row_namespace"] or ""]
-            ):
-                continue
-            values = (
-                r["org"],
-                r["idempotency_key"],
-                r["subject"],
-                r["operation"],
-                r["body_hash"],
-                int(r["status_code"]),
-                body,
-                headers,
-                as_aware_utc(r["created_at"]),
-                as_aware_utc(r["expires_at"]),
-                r["row_namespace"] or None,
-            )
-            for col, v in zip(out, values, strict=True):
-                col.append(v)
-        if out[0]:
-            await conn.execute(
-                "INSERT INTO loom.idempotency (org, key_hash, subject, operation, "
-                "request_digest, state, status_code, response_body, response_headers, "
-                "created_at, expires_at, row_namespace) SELECT o, k, s, op, d, 'done', c, "
-                "b::jsonb, h::jsonb, ca, ea, rn FROM unnest($1::text[], $2::text[], $3::text[], "
-                "$4::text[], $5::text[], $6::integer[], $7::text[], $8::text[], "
-                "$9::timestamptz[], $10::timestamptz[], $11::text[]) "
-                "AS t(o, k, s, op, d, c, b, h, ca, ea, rn) ON CONFLICT DO NOTHING",
-                *out,
-            )
-            n += len(out[0])
+    with decision_reads():
+        async for page in _pages(ch, _IDEMPOTENCY, (("idempotency_key", "String"),), {}):
+            out: list[list[Any]] = [[] for _ in range(12)]
+            for r in page:
+                body = _json_or_none(str(r["response_body"] or ""))
+                headers = _json_or_none(str(r["response_headers"] or "{}")) or "{}"
+                checks = {_text(k): _text(v) for k, v in (r["handler_checks"] or {}).items()}
+                kept = [r["org"], r["idempotency_key"], r["subject"], r["row_namespace"] or ""]
+                if (r["response_body"] and body is None) or pg.unstorable(
+                    [*kept, *checks, *checks.values()]
+                ):
+                    continue
+                values = (
+                    r["org"],
+                    r["idempotency_key"],
+                    r["subject"],
+                    r["operation"],
+                    r["body_hash"],
+                    int(r["status_code"]),
+                    body,
+                    headers,
+                    as_aware_utc(r["created_at"]),
+                    as_aware_utc(r["expires_at"]),
+                    r["row_namespace"] or None,
+                    # Null records none, as `_pg_store` writes the empty map.
+                    json.dumps(checks) if checks else None,
+                )
+                for col, v in zip(out, values, strict=True):
+                    col.append(v)
+            if out[0]:
+                await conn.execute(_IDEMPOTENCY_INSERT, *out)
+                n += len(out[0])
     return n
+
+
+def _text(v: Any) -> str:
+    return v.decode() if isinstance(v, bytes) else str(v)
 
 
 async def _copy_ledger(ch: Any, conn: Any) -> int:
