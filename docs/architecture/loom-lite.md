@@ -258,13 +258,13 @@ can stop both when it receives Ctrl-C.
   - Before it serves, between two looks the supervisor waits on its requests: up to
     three health requests as the server starts, and behind the banner, with sign-in
     off, two settings requests, one model-setup request and one to each local model
-    server it names, two when Ask AI's and the jobs' differ. An ephemeral start with `--port` makes one
-    health request to that port before its first look. A health request waits 2
-    seconds for the connection and for each read of the answer, one to a model server
-    3, and a settings or model-setup request 5, so a peer that keeps sending holds the
-    supervisor for as long as it does. A model server named by a host name is looked
-    up first, for as long as the system's resolver takes, and each of its addresses
-    gets the 3 seconds.
+    server it names, two when Ask AI's and the jobs' differ. An ephemeral start with
+    `--port` makes one health request to that port before its first look. A health
+    request waits 2 seconds for the connection and for each read of the answer, one to a
+    model server 3, and a settings or model-setup request 5, so a peer that keeps
+    sending holds the supervisor for as long as it does. A model server named by a host
+    name is looked up first, for as long as the system's resolver takes, and each of its
+    addresses gets the 3 seconds.
   - A write of the supervisor's own output is one more wait. While its standard
     output is a pipe that is full and that nobody reads, the write does not return,
     and the stop begins when the pipe is read.
