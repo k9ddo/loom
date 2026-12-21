@@ -785,10 +785,11 @@ in ClickHouse as before.
     rollout, and the mixed-version gate does not check this rule.
 43. **A revision's delivery time** (`delivered_at` on `loom.memory_revisions`, Postgres
     migration `010_revision_delivered_at.sql`): N neither stamps nor reads it, and runs no
-    payload clearing pass; migration 137 empties the rows older builds wrote. N is the first
-    release after 1.4, whose upgrade is a full stop, so no N-1 process clears a payload or
-    completes a delivery beside it. A rollback is the full stop's restore. No gate holds the
-    rollout, and the mixed-version gate does not check this rule.
+    payload clearing pass; migration 137 empties the rows older builds wrote, and migration
+    138 drops the table. N is the first release after 1.4, whose upgrade is a full stop, so
+    no N-1 process clears a payload, completes a delivery or reads the table beside it. A
+    rollback is the full stop's restore. No gate holds the rollout, and the mixed-version
+    gate does not check this rule.
 
 44. **Document sources on any namespace** (`knowledge.source.*` without the trunk
     check): N-1 still refuses `add`, `check`, `rotate` and `sync_now` on a namespace
@@ -12863,12 +12864,12 @@ in ClickHouse as before.
 590. **Deployment moves and absorbs** (`loom.deployment_moves`, `loom.move_partitions` and
      the columns `source` and `sealed` on `loom.instance_transfers`, migration
      `318_deployment_moves.sql`; under the Postgres authority `loom.absorb_copies`,
-     Postgres migration `138_absorb_copies.sql`; the transfer kind `absorb`; the op
+     Postgres migration `139_absorb_copies.sql`; the transfer kind `absorb`; the op
      `deployment.status`): N-1 neither reads nor writes the three tables, and its ledger
      rows name their columns, so the two new columns take their empty defaults. N-1's
      `instance.transfer.get` and `instance.transfer.list` validate a row's kind against a
      `Literal` without `absorb` and would answer 500 on one (rule 3). So while any live
-     replica, in every deployment sharing the database, has a schema version below 317, or
+     replica, in every deployment sharing the database, has a schema version below 318, or
      no heartbeat has been read, `instance.absorb` answers 503 (`absorb_ready`), and no
      absorb row exists while N-1 serves. N-1 answers `deployment.status` as an op it does
      not serve. `loom deployment move` and `loom instance absorb` are N's commands: each

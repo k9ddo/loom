@@ -88,7 +88,6 @@ CARRIED: frozenset[str] = frozenset(
         "memory_journal_floor",
         "memory_redactions",
         "memory_refusals",
-        "memory_revisions",
         "memory_usage_counters",
         "namespace_calibration",
         "namespace_grants",
@@ -195,7 +194,6 @@ LEFT_JOB_KINDS = ("instance_transfer", "code_scip")
 _JOB_CHILDREN = ("job_memories", "job_part_hashes", "job_users")
 # The user triggers on carried tables, each with why it stays on during the copy.
 KNOWN_TRIGGERS: Mapping[str, str] = {
-    "memory_revisions_metadata": "derives a revision's metadata columns as the source's did",
     "task_counts_insert": "counts the copied tasks into loom.task_counts",
     "task_counts_update": "no copy updates a task",
     "task_counts_delete": "uncounts the rows an earlier run that stopped had committed",

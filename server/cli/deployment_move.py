@@ -56,7 +56,7 @@ PG_DSN_ENV = "LOOM_MOVE_PG_DSN"
 # in any is another deployment, which takes this one in by `loom instance absorb` instead.
 _CONTENT = ("namespaces", "memory", "documents", "audit_log")
 # The same for a target Postgres.
-_PG_CONTENT = ("memory_current", "memory_revisions", "knowledge_heads", "orgs")
+_PG_CONTENT = ("memory_current", "memory_journal", "knowledge_heads", "orgs")
 
 
 def add_move_parser(dsub: Any) -> None:

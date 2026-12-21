@@ -102,7 +102,5 @@ async def test_the_switch_takes_each_generation_and_the_floor_s_time_from_the_co
         "INSERT INTO loom.scope_generations (org, scope, generation) "
         "SELECT org, namespace, through_seq FROM loom.memory_journal_floor"
     )
-    assert not any(
-        "memory_revisions" in s or "INTO loom.memory_journal_floor" in s for s in conn.sent
-    )
+    assert not any("INTO loom.memory_journal_floor" in s for s in conn.sent)
     assert conn.sent[-1].startswith("UPDATE loom.authority SET authority = 'postgres'")
