@@ -133,22 +133,25 @@ def _usage(data: dict[str, Any], asked_one_hour: bool) -> Usage:
     )
 
 
+def _thought(data: dict[str, Any]) -> bool:
+    """The reply showed reasoning: it carries a thinking block."""
+    return any(b.get("type") == "thinking" for b in data.get("content") or [])
+
+
 def _thinking_starved(data: dict[str, Any]) -> bool:
     """The reply hit max_tokens with thinking blocks and no visible text."""
     blocks = data.get("content") or []
     return (
         data.get("stop_reason") == "max_tokens"
-        and any(b.get("type") == "thinking" for b in blocks)
+        and _thought(data)
         and not any(str(b.get("text") or "").strip() for b in blocks if b.get("type") == "text")
     )
 
 
 def _note(model: str, data: dict[str, Any]) -> None:
-    """What the reply teaches the model's reserve (`traits.note_reply`): it showed
-    reasoning when it carries a thinking block."""
-    reasoned = any(b.get("type") == "thinking" for b in data.get("content") or [])
+    """What the reply teaches the model's reserve (`traits.note_reply`)."""
     traits.note_reply(
-        model, _thinking_tokens(data), starved=_thinking_starved(data), reasoned=reasoned
+        model, _thinking_tokens(data), starved=_thinking_starved(data), reasoned=_thought(data)
     )
 
 

@@ -113,7 +113,7 @@ async def achat(
                 },
                 hidden=_anthropic._thinking_tokens(data),
                 starved=_anthropic._thinking_starved(data),
-                reasoned=any(b.get("type") == "thinking" for b in blocks),
+                reasoned=_anthropic._thought(data),
             )
 
         def cap_field(sent: dict[str, Any]) -> str | None:

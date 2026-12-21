@@ -109,6 +109,7 @@ _MESSAGES_WIRE: Final = (
     "server.llm.anthropic:_refusal",
     "server.llm.anthropic:_schema_rejected",
     "server.llm.anthropic:_asked_one_hour",
+    "server.llm.anthropic:_thought",
     "server.llm.anthropic:_thinking_starved",
     "server.llm.anthropic:_thinking_tokens",
 )
