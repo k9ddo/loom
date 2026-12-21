@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -63,6 +64,7 @@ async def test_lost_provider_proof_rebuilds_the_whole_ordinary_search_reply(
         unread=False,
         current=lambda _item: True,
         check=AsyncMock(side_effect=check),
+        counting=nullcontext,
     )
 
     class Embedder:

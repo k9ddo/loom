@@ -64,10 +64,11 @@ def known_fields(
 
 
 class PerItemInput(BaseModel):
-    # Per-item content, read through each item's own access list (a mirrored document, a
-    # row derived from one): false serves none, "own" only the rows you wrote, true all
-    # your access admits. Unset takes the read's default, and an answer that leaves some
-    # out counts them in `applied`.
+    # Per-item content (a mirrored document, a row derived from one): false serves none,
+    # "own" the rows you wrote, true all your access admits; unset, your own rows on a
+    # bulk read, none on a recall read, all your access admits on any other. The document
+    # searches of `knowledge.search`, `search.query` and `context.pack` count what they
+    # leave out in `applied`.
     include_per_item: bool | Literal["own"] | None = Field(
         default=None, json_schema_extra=MCP_HIDDEN
     )

@@ -71,7 +71,7 @@ async def collect(
     """Keep semantic widths distinct; marked readers collect each width once. Under a
     plan whose sources the request's per-item scope leaves out, the first width counts
     the copies of theirs it would have ranked (`source_search.count_left_out`); the
-    caller wraps the whole read in `per_item_scope.counting`."""
+    caller wraps the whole read in `ReadPlan.counting`."""
     if plan.org != org:
         raise ValueError("document read scope changed")
     embedder = embedding.get_embedder()

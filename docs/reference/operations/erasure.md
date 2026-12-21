@@ -16,7 +16,7 @@ Export the rows about a user, a namespace or a list of namespaces, each section 
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content (a mirrored document, a row derived from one): false serves none, "own" the rows you wrote, true all your access admits; unset, your own rows on a bulk read, none on a recall read, all your access admits on any other. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `scope_type` | `Literal['user_id', 'namespace', 'namespace_list']` | required | `user_id` exports one user's rows across the org (org admin only); `namespace` exports one namespace (admin on it); `namespace_list` exports several (org admin only). |
 | `scope_value` | `str` | required | The user id, the namespace, or (for `namespace_list`) a JSON array of 1–500 names or {"namespaces": [...]}; never a mirror's or code store's name (`acl-` or `crs-` and 24 hex digits). |
@@ -108,7 +108,7 @@ Preview one person's words and items across the sources of one or more namespace
 
 | Input field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content, read through each item's own access list (a mirrored document, a row derived from one): false serves none, "own" only the rows you wrote, true all your access admits. |
+| `include_per_item` | `bool \| Literal['own'] \| None` | `None` | Per-item content (a mirrored document, a row derived from one): false serves none, "own" the rows you wrote, true all your access admits; unset, your own rows on a bulk read, none on a recall read, all your access admits on any other. |
 | `reply_chars` | `int \| None` | `None` | At most this many characters in the reply. |
 | `org` | `str` | required | The tenant (first element of the identity tuple). |
 | `namespaces` | `list[str]` | required | Namespaces to search; ["*"] searches the first 500 namespaces, by name, that hold meetings, chats or the person's change history (org admin) and lists the rest in unchecked_namespaces. |

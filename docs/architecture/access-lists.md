@@ -203,8 +203,9 @@ person's dashboard session or on a person's export (`erasure.export` of a `user_
 scope), which no collection limit bounds. An export of a namespace or a namespace list
 is an operator's and takes the limits. Other reads count nothing and answer no entry.
 Under a scope that serves no item, only a read that counts binds the sources it leaves
-out (`counts_left_out` of `source_access.prepare`); any other document read reads no
-mirror.
+out (`counts_left_out` of `source_access.prepare`), and only its plan marks the call
+counted (`ReadPlan.counting`). Any other document read reads no mirror and counts
+nothing, so a call whose other reads counted answers `left_out: null`.
 
 The count reads the mirror but does not mark the request ([the
 mark](document-sources.md#the-mirror)): it serves no copy, counts only copies the

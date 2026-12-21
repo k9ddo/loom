@@ -811,10 +811,10 @@ async def test_a_left_out_copy_the_reader_cannot_read_is_not_counted(world):
 async def test_a_failed_count_fails_the_plan_names_no_count_and_leaves_no_mirror_unread(world):
     with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=True)):
         plan = await app.prepare("acme", ["docs"], counts_left_out=True)
-        per_item_scope.note_left_out()  # the search counts, as `_run_search` says
-        await plan.count_left_out([candidate(chunk_idx=0)], chunks=True)
-        world["metadata"].side_effect = RuntimeError("private row")
-        await plan.count_left_out([candidate(chunk_idx=1)], chunks=True)
+        with plan.counting():
+            await plan.count_left_out([candidate(chunk_idx=0)], chunks=True)
+            world["metadata"].side_effect = RuntimeError("private row")
+            await plan.count_left_out([candidate(chunk_idx=1)], chunks=True)
         entry = per_item_scope.applied_entry()
     assert plan.failed and not plan.unread and not world["bag"].mirror_marked
     # The first batch counted one copy: a partial count would read as exact.
@@ -826,11 +826,39 @@ async def test_a_failed_prepare_under_no_item_binds_nothing_and_names_no_count(w
     world["mirrors"].side_effect = RuntimeError("private row")
     with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=True)):
         plan = await app.prepare("acme", ["docs"], counts_left_out=True)
-        per_item_scope.note_left_out()
+        with plan.counting():
+            pass
         entry = per_item_scope.applied_entry()
     assert (plan.sources, plan.left_out_sources) == ({}, {})
     assert not (plan.failed or plan.unread or plan.marked or world["bag"].mirror_marked)
     assert entry is not None and entry.left_out is None
+
+
+async def test_only_a_plan_prepared_to_count_marks_the_request_counted(world):
+    """Fails when a read whose plan bound none of what the scope left out answers 0."""
+    scope = _scope(per_item_scope.Items.NONE, counts=True)
+    with per_item_scope.bound(scope):
+        plan = await app.prepare("acme", ["docs"], counts_left_out=True)
+        with plan.counting():
+            pass
+        entry = per_item_scope.applied_entry()
+    assert entry is not None and entry.left_out == 0
+    with per_item_scope.bound(scope):
+        plan = await app.prepare("acme", ["docs"])
+        with plan.counting():
+            pass
+        assert per_item_scope.applied_entry() is None
+        per_item_scope.note_left_out()  # another read of the request counts
+        entry = per_item_scope.applied_entry()
+    assert entry is not None and entry.left_out is None
+    # A plan that serves the items leaves none out: it neither counts nor spoils a count.
+    with per_item_scope.bound(_scope(per_item_scope.Items.ADMITTED, counts=True)):
+        plan = await app.prepare("acme", ["docs"])
+        per_item_scope.note_left_out()
+        with plan.counting():
+            pass
+        entry = per_item_scope.applied_entry()
+    assert entry is not None and entry.left_out == 0
 
 
 async def test_a_scope_that_admits_items_serves_the_copy(world):

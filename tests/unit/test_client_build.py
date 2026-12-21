@@ -43,6 +43,13 @@ def _version(version: str) -> tuple[int, int, int]:
         ("loom-go/0.2.0-rc.1", ClientBuild("loom-go", (0, 2, 0))),
         ("loom-java/0.1.0-SNAPSHOT", ClientBuild("loom-java", (0, 1, 0))),
         ("loom-py/1.5.0+local.3", ClientBuild("loom-py", (1, 5, 0))),
+        ("loom-py/1.5.0.dev1", ClientBuild("loom-py", (1, 5, 0))),
+        ("loom-py/123456789.0.0", ClientBuild("loom-py", (123456789, 0, 0))),
+        ("loom-py/1234567890.0.0", None),
+        # Past the digits `int` converts: no build, never a failed request.
+        (f"loom-py/{'1' * 5000}.0.0", None),
+        (f"loom-py/1.5.{'3' * 5000}", None),
+        ("loom-py/1.5.0.1", None),
         ("loom-py/1.5.0 extra", None),
         ("Loom-Py/1.5.0", None),
         ("loom-py/v1.5.0", None),

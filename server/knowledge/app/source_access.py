@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from server.auth.aliases import canonical_subject
 from server.auth.answer_tokens import is_answer_token
@@ -102,6 +103,9 @@ class ReadPlan:
     # `count_left_out` counts those the reader's access admits from one bounded read
     # beside each discovery statement.
     left_out_sources: dict[tuple[str, str], str] = field(default_factory=dict)
+    # Prepared for a read that counts what the request's per-item scope leaves out
+    # (`prepare`'s `counts_left_out`): only its reads mark the request counted (`counting`).
+    counts_left_out: bool = False
     # The (mirror, source id) of each bound source that sets `discover_org_wide`, whose
     # admitted copies search and listing show whatever their class (`discoverable`).
     opted_in: frozenset[tuple[str, str]] = frozenset()
@@ -277,12 +281,24 @@ class ReadPlan:
                 out.add((ns, sid, raw))
         return frozenset(out)
 
+    def counting(self) -> AbstractContextManager[None]:
+        """Around a read under the plan. A plan prepared to count what the request's
+        per-item scope leaves out counts from the read's start (`per_item_scope.counting`).
+        Any other plan marks nothing counted, and under a scope that serves no item, whose
+        left-out copies it does not count, the answer names no count
+        (`per_item_scope.note_uncounted`)."""
+        if self.counts_left_out:
+            return per_item_scope.counting()
+        if per_item_scope.current().items is per_item_scope.Items.NONE:
+            per_item_scope.note_uncounted()
+        return nullcontext()
+
     async def count_stale(self, candidates: list[dict[str, Any]], *, chunks: bool = False) -> None:
         """Count as `acl_stale` the copies among a bounded batch, read from the mirrors of
         `stale_sources`, that `stale_counted` counts. None is served. A failed read
         invalidates the whole plan, as one of `check` does."""
         items = await self._counted(
-            candidates, lambda: self.stale_sources, "knowledge.mirror.count_stale", chunks=chunks
+            candidates, "stale_sources", "knowledge.mirror.count_stale", chunks=chunks
         )
         coverage_tally.add_withheld(
             "acl_stale", [_address(i) for i in items if self.stale_counted(i)]
@@ -298,10 +314,7 @@ class ReadPlan:
         plan, as one of `check` does, and the answer names no count
         (`per_item_scope.note_uncounted`)."""
         items = await self._counted(
-            candidates,
-            lambda: self.left_out_sources,
-            "knowledge.mirror.count_left_out",
-            chunks=chunks,
+            candidates, "left_out_sources", "knowledge.mirror.count_left_out", chunks=chunks
         )
         if self.failed:
             per_item_scope.note_uncounted()
@@ -313,24 +326,25 @@ class ReadPlan:
     async def _counted(
         self,
         candidates: list[dict[str, Any]],
-        held: Callable[[], dict[tuple[str, str], str]],
+        held: Literal["stale_sources", "left_out_sources"],
         tag: str,
         *,
         chunks: bool,
     ) -> list[Admitted]:
-        """The items among a bounded batch of candidates of the sources `held()` names
-        once the scope is refreshed, for a count that serves none of them; none when the
-        plan failed or holds no such source. A failed read fails the whole plan and
-        counts nothing."""
+        """The items among a bounded batch of candidates of the sources the plan's `held`
+        mapping names once the scope is refreshed, for a count that serves none of them;
+        none when the plan failed or holds no such source. A failed read fails the whole
+        plan and counts nothing."""
         async with self._checking:
-            if self.failed or self.unread or not held() or not candidates:
+            if self.failed or self.unread or not getattr(self, held) or not candidates:
                 return []
             set_query_tag(tag)
             try:
                 # Decision statements: a wrong read discloses a copy in a count.
                 with sequential_reads(), private_work(), decision_reads():
                     await self._refresh_scope()
-                    return await self._items(candidates, held(), chunks=chunks)
+                    # Read by name: the refresh replaces the mapping.
+                    return await self._items(candidates, getattr(self, held), chunks=chunks)
             except Exception:  # noqa: BLE001 — a failed candidate read must disclose no partial count
                 self.failed = True
                 return []
@@ -607,7 +621,7 @@ async def prepare(
     """Read public registrations first, then bind one marked, fail-closed mirror plan.
     `keeps_stale` for a read that counts what it holds back (`ReadPlan.keeps_stale`),
     `counts_left_out` for one that counts what the request's per-item scope leaves out (a
-    search, a pack's knowledge).
+    search, a pack's knowledge), which the plan's reads then mark (`ReadPlan.counting`).
 
     The plan follows the items of the request's per-item scope (`per_item_scope.current`).
     Under `Items.NONE` it serves no mirrored copy: it reads nothing, or, for a read that
@@ -616,7 +630,7 @@ async def prepare(
     none, and the answer names no count."""
     scope = per_item_scope.current()
     serves = scope.items is per_item_scope.Items.ADMITTED
-    plan = ReadPlan(org, keeps_stale=keeps_stale and serves)
+    plan = ReadPlan(org, keeps_stale=keeps_stale and serves, counts_left_out=counts_left_out)
     auth = current_auth()
     plan._auth = auth
     if (
@@ -658,7 +672,7 @@ async def prepare(
             # Nothing was to be served, so the plan binds no source and no mirror goes
             # unread; the answer names no count of what the scope left out.
             per_item_scope.note_uncounted()
-            return ReadPlan(org)
+            return ReadPlan(org, counts_left_out=counts_left_out)
         degradations.partial("knowledge", "mirror_unread")
         plan.marked = plan.unread = True
         request_work.mark_mirrored()

@@ -25,11 +25,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
-# `<client>/<version>`: a lowercase name, then X.Y or X.Y.Z with an optional suffix,
-# which compares as the release it precedes or follows.
+# `<client>/<version>`: a lowercase name, then X.Y or X.Y.Z with an optional suffix
+# (`-rc.1`, `+local`, `.dev1`), which compares as the release it precedes or follows.
+# Each number has at most 9 digits, so a header never reaches the limit `int` puts on the
+# digits it converts, and a suffix starts with no digit, so a longer number is no version.
 _HEADER: Final = re.compile(
-    r"(?P<client>[a-z0-9-]{1,32})/(?P<major>\d+)\.(?P<minor>\d+)(?:\.(?P<patch>\d+))?"
-    r"(?:[-+.][0-9A-Za-z.-]*)?"
+    r"(?P<client>[a-z0-9-]{1,32})/(?P<major>\d{1,9})\.(?P<minor>\d{1,9})"
+    r"(?:\.(?P<patch>\d{1,9}))?(?:[-+][0-9A-Za-z.-]*|\.[A-Za-z][0-9A-Za-z.-]*)?"
 )
 
 # The first version of each first-party client that serves the per-item read defaults,

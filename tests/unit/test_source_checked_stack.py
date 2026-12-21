@@ -190,8 +190,9 @@ async def test_marked_stack_uses_exact_separate_widths_and_one_seed_embedding(wo
 
 async def test_a_stack_whose_scope_leaves_its_sources_out_counts_their_copies(world, monkeypatch):
     """A pack that serves no item gives the stack a plan that leaves its sources out: the
-    stack serves its ordinary passages and counts the copies its first width ranks, and
-    a plan that leaves nothing out still answers the entry."""
+    stack serves its ordinary passages and counts the copies its first width ranks, a
+    plan that leaves nothing out still answers the entry, and a plan prepared without the
+    count (`memory.stack`'s own) counts nothing, so another read's count names no number."""
     counted = []
 
     async def count_left_out(plan, query, *, legs, limit):
@@ -199,7 +200,9 @@ async def test_a_stack_whose_scope_leaves_its_sources_out_counts_their_copies(wo
         per_item_scope.note_left_out([(NS, URI)])
 
     monkeypatch.setattr(source_search, "count_left_out", count_left_out)
-    left_out = source_access.ReadPlan("acme", left_out_sources={(NS, SID): "docs"})
+    left_out = source_access.ReadPlan(
+        "acme", left_out_sources={(NS, SID): "docs"}, counts_left_out=True
+    )
     scope = per_item_scope.PerItemScope(
         per_item_scope.Items.NONE, per_item_scope.Rows.NONE, counts=True
     )
@@ -210,9 +213,17 @@ async def test_a_stack_whose_scope_leaves_its_sources_out_counts_their_copies(wo
     assert counted == [(left_out, ("docs",), 2, ("semantic",), 2)]
     assert entry is not None and entry.left_out == 1
     with per_item_scope.bound(scope):
-        await stack.run_checked_stack(request(), source_access.ReadPlan("acme"))
+        await stack.run_checked_stack(
+            request(), source_access.ReadPlan("acme", counts_left_out=True)
+        )
         entry = per_item_scope.applied_entry()
     assert len(counted) == 1 and entry is not None and entry.left_out == 0
+    with per_item_scope.bound(scope):
+        await stack.run_checked_stack(request(), source_access.ReadPlan("acme"))
+        assert per_item_scope.applied_entry() is None
+        per_item_scope.note_left_out()  # another read of the request counts
+        entry = per_item_scope.applied_entry()
+    assert len(counted) == 1 and entry is not None and entry.left_out is None
 
 
 @pytest.mark.parametrize("loss", ["revoked", "chunk_gone", "failed", "unread"])

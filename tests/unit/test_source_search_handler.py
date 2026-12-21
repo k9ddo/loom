@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -36,7 +37,12 @@ def world(monkeypatch):
     pending = {"strong": False}
     final = [[hit("private")], [hit("public")]]
     plan = SimpleNamespace(
-        org="acme", marked=True, discovery_sources={}, searched_sources={}, left_out_sources={}
+        org="acme",
+        marked=True,
+        discovery_sources={},
+        searched_sources={},
+        left_out_sources={},
+        counting=nullcontext,
     )
 
     class Embedder:

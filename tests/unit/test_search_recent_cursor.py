@@ -11,7 +11,7 @@ import asyncio
 import base64
 import json
 import re
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -804,6 +804,7 @@ def _mirrored(
         check=check,
         current=lambda _item: True,
         discoverable=lambda _item: True,
+        counting=nullcontext,
     )
 
     async def prepare(
