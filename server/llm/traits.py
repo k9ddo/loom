@@ -58,9 +58,9 @@ from typing import Any
 # Reasoning efforts from least to most; the lowest a model accepts is used
 # unless a deployment pins one.
 EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh")
-# Re-sends one attempt may spend learning what its model takes. The clients and the
-# bench judge re-send at most once more per attempt, for a refusal, a starved 400 or a
-# cut reply alike.
+# Re-sends one attempt may spend learning what its model takes. The OpenAI, local and
+# Anthropic clients and the bench judge allow MAX_NEGOTIATION + 1 re-sends per attempt,
+# of any kind: a refusal, a starved 400 or a cut reply.
 MAX_NEGOTIATION = 4
 
 _PARTIAL_STOPS = frozenset(
