@@ -13005,11 +13005,12 @@ in ClickHouse as before.
      after enrolling, and the row such a boot leaves blocks the next model change until
      it is retired
      ([where a stopped participant can be retired](provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
-     A call that reaches such an embedder at runtime answers 503 `PROVIDER_REFUSED`
-     (`EmbedderKeyMissing`). N-1 serves the fake n-gram embedder for the missing key
-     and writes its rows under `fake-ngram-<LOOM_EMBEDDING_DIM>`, while its code-index
-     reads ask for the configured model's label (`served_model_label`) and find none of
-     them. A rolling upgrade of such a deployment stalls at N's first pod while N-1
+     A call that reaches an embedder without its key at runtime answers 503
+     `PROVIDER_REFUSED` (`EmbedderKeyMissing`); one that reaches a `local` model without
+     `fastembed` answers 500 `INTERNAL_ERROR`. N-1 serves the fake n-gram embedder for
+     the missing key and writes its rows under `fake-ngram-<LOOM_EMBEDDING_DIM>`, while
+     its code-index reads ask for the configured model's label (`served_model_label`) and
+     find none of them. A rolling upgrade of such a deployment stalls at N's first pod while N-1
      keeps serving and writing fake rows; under the `Recreate` strategy, on a single
      Compose server or with one workers replica nothing serves until the key is set
      ([upgrades](../operations/upgrades.md#embedding-key-at-boot)). The key changes no
