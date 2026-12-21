@@ -1806,32 +1806,37 @@ def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
     assert lite._local_models(live, hosted, LITE_URL) == []
     # A local server saved in Models & keys, with no Ollama: the jobs call that server,
     # and Ask AI keeps the live base URL. Each is probed once.
-    saved = "http://127.0.0.1:8080/v1"
-    listed[saved] = {"gemma3"}
+    other_root = "http://127.0.0.1:8080/v1"
+    listed[other_root] = {"gemma3"}
     _reports(
-        monkeypatch, {"llm_provider": "local", "llm_source": "dashboard", "llm_base_url": saved}
+        monkeypatch,
+        {"llm_provider": "local", "llm_source": "dashboard", "llm_base_url": other_root},
     )
     jobs = {"llm_provider": "local", "llm_model": "gemma3"}
     assert lite._local_models(live, jobs, LITE_URL) == [
         "",
-        f"  The model jobs run gemma3 at {saved}",
+        f"  The model jobs run gemma3 at {other_root}",
     ]
     ask = {"assistant_enabled": True, "assistant_provider": "local", "assistant_model": MODEL}
     probed.clear()
     lines = lite._local_models(live.model_copy(update=ask), jobs, LITE_URL)
     assert lines[1].startswith(f"! Ask AI runs {MODEL} on a local model server, and none")
-    assert lines[2:] == [f"  The model jobs run gemma3 at {saved}"] and probed == [root, saved]
+    assert lines[2:] == [f"  The model jobs run gemma3 at {other_root}"] and probed == [
+        root,
+        other_root,
+    ]
     # An environment root the server reports, which these settings do not hold: the jobs
     # call the server's.
     _reports(
-        monkeypatch, {"llm_provider": "local", "llm_source": "environment", "llm_base_url": saved}
+        monkeypatch,
+        {"llm_provider": "local", "llm_source": "environment", "llm_base_url": other_root},
     )
     probed.clear()
     assert lite._local_models(live, jobs, LITE_URL) == [
         "",
-        f"  The model jobs run gemma3 at {saved}",
+        f"  The model jobs run gemma3 at {other_root}",
     ]
-    assert probed == [saved]
+    assert probed == [other_root]
     # The server does not say, or says the jobs run no local provider.
     asked = _reports(monkeypatch, None)
     assert lite._local_models(live, jobs, LITE_URL) == [] and len(asked) == 1

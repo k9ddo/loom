@@ -253,8 +253,9 @@ def _add_serve_and_migrate_parsers(sub: Any) -> None:
         "--local-llm",
         choices=CHOICES,
         help="Run Loom's model jobs on the Ollama of this machine: ollama writes the "
-        "local-LLM preset into the data directory's loom.env; off never offers it "
-        "(default: LOOM_LOCAL_MODELS)",
+        "local-LLM preset into the data directory's loom.env over any LLM it chooses; off "
+        "never offers it (without the option: LOOM_LOCAL_MODELS, whose ollama writes only "
+        "on a new directory's first start with no LLM chosen)",
     )
     p_lite.set_defaults(func=_cmd_lite)
     _add_lite_service(p_lite)
