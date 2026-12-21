@@ -14,6 +14,7 @@ from server.memory.domain.memory_types import NON_SEARCHABLE_TYPES
 from server.memory.domain.repair_walk import Key, KeySlice, key_of
 from server.memory.store.key_slices import slice_where
 from server.memory.store.rows import (
+    EMBEDDING_KEY_COLUMNS,
     IDENTITY_COLUMNS,
     MemoryRow,
     _hydrate,
@@ -47,19 +48,9 @@ _NOT_LOCKED_AGAINST_EXPIRY = (
 # so the primary index prunes it.
 _MEMORY_KEY = ", ".join(IDENTITY_COLUMNS)
 
-# loom.memory_embeddings' sort key: one embedding row slot. The FINAL read pairs the
-# statement's column list with each key's values, so both come from this tuple.
-_STUB_KEY_COLUMNS = (
-    "org",
-    "namespace",
-    "agent",
-    "user_id",
-    "session_id",
-    "scope",
-    "embedding_model",
-    "memory_key",
-)
-_STUB_KEY = ", ".join(_STUB_KEY_COLUMNS)
+# The FINAL read pairs the statement's column list with each key's values, so both come
+# from loom.memory_embeddings' sort key.
+_STUB_KEY = ", ".join(EMBEDDING_KEY_COLUMNS)
 
 
 async def find_expired_candidates(
@@ -264,7 +255,7 @@ def _oldest_first(rows: list[dict[str, Any]]) -> None:
 
 
 def _stub_key(r: dict[str, Any]) -> tuple[str, ...]:
-    return tuple(str(r[c]) for c in _STUB_KEY_COLUMNS)
+    return tuple(str(r[c]) for c in EMBEDDING_KEY_COLUMNS)
 
 
 async def _stub_rows(

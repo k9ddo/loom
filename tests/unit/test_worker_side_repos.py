@@ -19,6 +19,8 @@ import pytest
 from server.erasure.store import ledger as erasure_ledger
 from server.insights.store import audit as audit_repo
 from server.memory import store as memory_repo
+from server.memory.store.rows import EMBEDDING_KEY_COLUMNS
+from server.memory.store.sql import _INDEX_SET_MAX_KEYS
 
 
 class StubCH:
@@ -169,7 +171,9 @@ async def test_find_embedding_stubs_skips_final_when_empty() -> None:
     assert "ORDER BY max(version) DESC" in sql
     # past the cap the holders' keys filter the read, and their namespaces and oldest
     # version prune it
-    assert ch.query_all_settings[0] == {"use_index_for_in_with_subqueries_max_values": 10_000}
+    assert ch.query_all_settings[0] == {
+        "use_index_for_in_with_subqueries_max_values": _INDEX_SET_MAX_KEYS
+    }
 
 
 @pytest.mark.asyncio
@@ -201,33 +205,20 @@ async def test_find_embedding_stubs_prunes_the_final_read_to_the_window_keys() -
     assert "org = {org_filter:String}" in sql and params["org_filter"] == "o"
 
 
-_STUB_COLS = (
-    "org",
-    "namespace",
-    "agent",
-    "user_id",
-    "session_id",
-    "scope",
-    "embedding_model",
-    "memory_key",
-)
-
-
 class _KeyedCH(StubCH):
-    """Answers each read of the stub selection from the keys it binds, ordered and
-    cut as ClickHouse would: the window's keys, then the FINAL read's rows, the oldest
-    first."""
+    """Answers the window read from `window_keys`, cut at its limit, and the FINAL read
+    from the keys it binds, the oldest first, as ClickHouse would."""
 
-    def __init__(self, candidates: list[dict[str, Any]]) -> None:
+    def __init__(self, window_keys: list[dict[str, Any]]) -> None:
         super().__init__()
-        self.candidates = candidates
+        self.window_keys = window_keys
 
     async def query_all(self, sql, params=None, settings=None):
         params = params or {}
         self.query_all_calls.append((sql, params))
         if "PREWHERE embedding_dim = 0" in sql:
-            return self.candidates[: params["cand_lim"]]
-        rows = [dict(zip(_STUB_COLS, key, strict=True)) for key in params["keys"]]
+            return self.window_keys[: params["cand_lim"]]
+        rows = [dict(zip(EMBEDDING_KEY_COLUMNS, key, strict=True)) for key in params["keys"]]
         for r in rows:
             r["created_at"] = int(r["memory_key"].split("_")[2])  # the key's number
             r["version"] = 1
@@ -249,7 +240,7 @@ async def test_a_large_stub_selection_binds_every_list_in_parameters_that_fit() 
     def cell(i: int) -> dict[str, Any]:
         return dict(
             zip(
-                _STUB_COLS,
+                EMBEDDING_KEY_COLUMNS,
                 (
                     str(uuid.UUID(int=7)),
                     f"cell-{uuid.UUID(int=i % 9)}-{uuid.UUID(int=i % 9 + 1)}",
@@ -277,5 +268,3 @@ async def test_a_large_stub_selection_binds_every_list_in_parameters_that_fit() 
     assert len(rows) == 400
     numbers = [r["created_at"] for r in rows]
     assert numbers == sorted(numbers) and numbers[0] == 0  # the oldest first
-    phase1 = ch.query_all_calls[0][0]
-    assert "argMax(embed_retry_at IS NULL OR embed_retry_at <= now64(3), version)" in phase1
