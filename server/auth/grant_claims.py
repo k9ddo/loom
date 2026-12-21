@@ -22,7 +22,8 @@ The retention clauses' claim (`retention_clauses_change`) comes after an account
 or an org's default retention claim, and nothing is claimed inside it.
 Taken the other way round, two changes wait each other out and both answer
 503. An invitation's claim (`invite_change`) is held alone: accepting spends the
-link under it and grants after leaving it.
+link under it and grants after leaving it. So is a person's consent to a bot
+(`consent_change`).
 """
 
 from __future__ import annotations
@@ -166,6 +167,15 @@ def bot_change(name: str) -> AbstractAsyncContextManager[None]:
     creates at once must not both find it free, the second key replacing the
     first one's."""
     return _claimed("bot:" + json.dumps(name), f"the bot {name}")
+
+
+def consent_change(org: str, bot: str, person: str) -> AbstractAsyncContextManager[None]:
+    """Hold the person's consents to the bot from the read that finds the live one to the
+    version written: two approvals at once must not each start a consent, nor a renewal
+    write a live version over a revoke."""
+    return _claimed(
+        "consent:" + json.dumps([org, bot, person]), f"the consent of {person!r} to bot {bot!r}"
+    )
 
 
 def model_calls_change(org: str) -> AbstractAsyncContextManager[None]:

@@ -285,7 +285,8 @@ class MatchedConsent:
 
     consent_id: str
     version: int  # the newest
-    live: bool  # the newest is neither revoked nor expired
+    # The newest is not revoked, and a token minted under it may still be live.
+    unended: bool
     named: bool  # the newest is in the scope too
 
 
@@ -299,27 +300,36 @@ def _consent_scope(where: str, params: dict[str, Any]) -> tuple[str, dict[str, A
 
 
 async def matched_consents(
-    org: str, where: str, params: dict[str, Any], *, ch: _CHClient | None = None
+    org: str,
+    where: str,
+    params: dict[str, Any],
+    *,
+    token_ttl_s: int,
+    ch: _CHClient | None = None,
 ) -> list[MatchedConsent]:
     """Every consent of `org` with a version `where` matches, as its newest version reads:
     a step ends the consent when that version is in the scope, and otherwise deletes only
-    the older versions that are. Read with sequential consistency: a consent approved a
-    moment ago must not be deleted unrevoked."""
+    the older versions that are. A consent is unended until `token_ttl_s` past its expiry,
+    the longest a token minted under it may outlive it. Read with sequential consistency:
+    a consent approved a moment ago must not be deleted unrevoked."""
     from server.core.ch import decision_settings, sequential_reads
 
     ch = ch or _default_client()
     where, params = _consent_scope(where, params)
     with query_tag(CONSENTS_TAG), sequential_reads():
         rows = await ch.query_all(
-            "SELECT consent_id, version, revoked = 0 AND expires_at > now64(3) AS live, "
+            "SELECT consent_id, version, revoked = 0 AND expires_at + "
+            "toIntervalSecond({ttl:UInt32}) > now64(3) AS unended, "
             f"({where}) AS named FROM {CONSENTS} FINAL WHERE org = {{org:String}} AND "
             f"consent_id IN (SELECT consent_id FROM {CONSENTS} WHERE org = {{org:String}} "
             f"AND {where})",
-            {"org": org, **params},
+            {"org": org, "ttl": token_ttl_s, **params},
             settings=decision_settings(),
         )
     return [
-        MatchedConsent(str(r["consent_id"]), int(r["version"]), bool(r["live"]), bool(r["named"]))
+        MatchedConsent(
+            str(r["consent_id"]), int(r["version"]), bool(r["unended"]), bool(r["named"])
+        )
         for r in rows
     ]
 

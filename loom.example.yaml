@@ -1277,8 +1277,9 @@ settings:
   # policy_namespace_rows_ttl_seconds: 300
 
   # Lets bots registered with delegation consented ask people for consent to read as
-  # them. Off: no consent link is issued and no approval is recorded. Turn it on once
-  # every replica runs a build that serves the authorization page. [live]
+  # them, and records each approval. No endpoint exchanges an approval's code for a
+  # token yet, so a bot still reads with its own roles. Off: no consent link is issued
+  # and no approval is recorded. [live]
   # auth_delegation_enabled: false
 
   # Days a consent lasts from its approval. [live]

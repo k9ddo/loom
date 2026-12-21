@@ -201,7 +201,7 @@ Authentication, tokens and identity providers.
 | `LOOM_POLICY_MAX_WINDOW_SECONDS` | `int` | `86400` |  | Cap on any rule's look-back window, in seconds. |
 | `LOOM_POLICY_CACHE_TTL_SECONDS` | `int` | `30` |  | Per-(org, namespace) rule cache TTL, seconds; other replicas see a rule change within it. |
 | `LOOM_POLICY_NAMESPACE_ROWS_TTL_SECONDS` | `int` | `300` | live | Seconds before a process recounts a namespace's live rows (a breadth fraction's denominator); the old count is served up to twice this while the recount runs. |
-| `LOOM_AUTH_DELEGATION_ENABLED` | `bool` | `False` | live | Lets bots registered with delegation consented ask people for consent to read as them. Off: no consent link is issued and no approval is recorded. Turn it on once every replica runs a build that serves the authorization page. |
+| `LOOM_AUTH_DELEGATION_ENABLED` | `bool` | `False` | live | Lets bots registered with delegation consented ask people for consent to read as them, and records each approval. No endpoint exchanges an approval's code for a token yet, so a bot still reads with its own roles. Off: no consent link is issued and no approval is recorded. |
 | `LOOM_AUTH_DELEGATION_MAX_DAYS` | `int` | `90` | live | Days a consent lasts from its approval. |
 | `LOOM_AUTH_DELEGATION_LINK_TTL_S` | `int` | `600` | live | Seconds a consent link can be opened; a stale link records nothing. |
 

@@ -19,7 +19,10 @@ The link and the code are artifacts signed by the keyring for audiences of their
 `loom.delegation_consents`, one per version, written through `governed_write`: a new
 consent, or a renewal of a live one under the same `consent_id`, widens; a revoke writes the
 revocation of every token whose parents name the consent first, then a tombstone version,
-which restricts. Every read is a decision statement with sequential consistency.
+which restricts. A grant and a revoke hold the claim of the bot and the person
+(`grant_claims.consent_change`) from their read to their write, and a disable of the bot
+revokes every consent people gave it (`revoke_bot`). Every read is a decision statement
+with sequential consistency.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -43,8 +46,10 @@ from server.auth import (
     reader_identity,
     revocation,
 )
+from server.auth.grant_claims import consent_change
 from server.auth.jwt import AuthInfo, AuthUnavailable, TokenError, open_artifact, sign_artifact
 from server.core import ch, governance_journal
+from server.core.background import bounded_gather
 from server.core.datetimes import as_aware_utc, iso_utc_ms, naive_utc_now_ms, to_naive_utc
 from server.core.errors import BackendUnavailableError, LoomServerError
 from server.core.versions import next_version
@@ -66,6 +71,10 @@ CODE_TTL_S: Final = 60  # not a setting: a code is redeemed the moment the bot r
 # the revocation list lasts this long past the consent's own expiry.
 # not a setting: the entry must outlast every delegation token, whatever lifetime one has
 TOKEN_TTL_MAX_S: Final = 900
+# A consent not yet ended: not revoked, and a token minted under it may still be live.
+_UNENDED: Final = "revoked = 0 AND expires_at + toIntervalSecond({ttl:UInt32}) > now64(3)"
+# not a setting: bounds the revocation list's concurrent writes, not a workload size
+_REVOKE_CONCURRENCY: Final = 8
 # Past a link's own expiry, how long its spent nonce is kept: a clock a little behind
 # still finds it spent.
 _SPENT_GRACE_S: Final = 60  # not a setting: a margin for clock skew, not a policy
@@ -285,25 +294,27 @@ async def grant(
 ) -> Consent:
     """Record the person's consent for the bot on `namespaces`, lasting `days`: a new
     version of their live consent, which keeps its id, or else a new consent. The row, its
-    widening record, then the audit row."""
-    current = await live(org, bot, person)
-    now = as_aware_utc(naive_utc_now_ms())  # what the DateTime64(3) column keeps
-    consent = Consent(
-        org=org,
-        bot=bot,
-        person=person,
-        consent_id=current.consent_id if current else secrets.token_hex(16),
-        kind=PERSON,
-        group="",
-        namespaces=tuple(namespaces),
-        audiences=tuple(audiences),
-        client_kind="confidential",
-        granted_at=now,
-        expires_at=now + timedelta(days=days),
-        revoked=False,
-        granted_by=by,
-    )
-    await _write(_row(consent), current)
+    widening record, then the audit row. The read and the write hold the pair's claim, so
+    two approvals at once write versions of one consent."""
+    async with consent_change(org, bot, person):
+        current = await live(org, bot, person)
+        now = as_aware_utc(naive_utc_now_ms())  # what the DateTime64(3) column keeps
+        consent = Consent(
+            org=org,
+            bot=bot,
+            person=person,
+            consent_id=current.consent_id if current else secrets.token_hex(16),
+            kind=PERSON,
+            group="",
+            namespaces=tuple(namespaces),
+            audiences=tuple(audiences),
+            client_kind="confidential",
+            granted_at=now,
+            expires_at=now + timedelta(days=days),
+            revoked=False,
+            granted_by=by,
+        )
+        await _write(_row(consent), current)
     await audit.emit(
         "auth.delegation_granted",
         org=org,
@@ -318,22 +329,27 @@ async def revoke(org: str, consent_id: str, *, by: str, reason: str) -> None:
     """End the consent `consent_id` of `org`, as a sequential read finds it: every token
     whose parents name it is revoked first, until the longest a delegation token can
     outlive the consent, then the tombstone version (with its restrictive record before
-    it). A consent revoked already, or none, writes nothing."""
-    current = await by_id(org, consent_id)
-    if current is None or current.revoked:
+    it). A consent revoked already, or none, writes nothing. Read again under the pair's
+    claim, which a renewal holds too, so no renewal writes a live version over it."""
+    found = await by_id(org, consent_id)
+    if found is None or found.revoked:
         return
-    expires_at = current.expires_at + timedelta(seconds=TOKEN_TTL_MAX_S)
-    with _unavailable("revoke the consent's tokens"):
-        await revocation.revoke(
-            current.consent_id, expires_at=expires_at, reason=reason, revoked_by=by
-        )
-    tombstone = {
-        **_row(current),
-        "revoked": 1,
-        "revoked_by": by,
-        "revoked_at": naive_utc_now_ms(),
-    }
-    await _write(tombstone, current)
+    async with consent_change(org, found.bot, found.person):
+        current = await by_id(org, consent_id)
+        if current is None or current.revoked:
+            return
+        expires_at = current.expires_at + timedelta(seconds=TOKEN_TTL_MAX_S)
+        with _unavailable("revoke the consent's tokens"):
+            await revocation.revoke(
+                current.consent_id, expires_at=expires_at, reason=reason, revoked_by=by
+            )
+        tombstone = {
+            **_row(current),
+            "revoked": 1,
+            "revoked_by": by,
+            "revoked_at": naive_utc_now_ms(),
+        }
+        await _write(tombstone, current)
     await audit.emit(
         "auth.delegation_revoked",
         org=org,
@@ -341,6 +357,42 @@ async def revoke(org: str, consent_id: str, *, by: str, reason: str) -> None:
         actor=by,
         subject=_audited(current, renewed=False),
     )
+
+
+async def revoke_each(org: str, consent_ids: Iterable[str], *, by: str, reason: str) -> None:
+    """`revoke` each of the consents `consent_ids` of `org`, a few at a time."""
+    await bounded_gather(
+        _REVOKE_CONCURRENCY,
+        [revoke(org, cid, by=by, reason=reason) for cid in consent_ids],
+    )
+
+
+async def unended(org: str, bot: str) -> list[str]:
+    """The ids of the consents people gave `bot` in `org` that are not ended: not revoked,
+    and short of their expiry by less than the longest a delegation token outlives one.
+    ConsentUnavailable when they cannot be read."""
+    with (
+        _unavailable("read the bot's consents"),
+        ch.query_tag("delegation.consents_of_bot"),
+        ch.sequential_reads(),
+    ):
+        rows = await ch.get_client().query_all(
+            f"""
+            SELECT consent_id
+            FROM {TABLE} FINAL
+            WHERE org = {{org:String}} AND bot_id = {{bot:String}} AND kind = '{PERSON}'
+              AND {_UNENDED}
+            """,
+            {"org": org, "bot": bot, "ttl": TOKEN_TTL_MAX_S},
+            settings=ch.decision_settings(),
+        )
+    return [str(r["consent_id"]) for r in rows]
+
+
+async def revoke_bot(org: str, bot: str, *, by: str, reason: str) -> None:
+    """End every consent people gave `bot` in `org` (`revoke`), so a bot created again
+    under its name reads as nobody until people approve it afresh."""
+    await revoke_each(org, await unended(org, bot), by=by, reason=reason)
 
 
 # ---- the link and the code -----------------------------------------------------------------

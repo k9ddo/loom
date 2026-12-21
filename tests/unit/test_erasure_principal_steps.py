@@ -3,19 +3,22 @@ holds the claims an online writer of the same rows holds, in the documented
 order. The group step moves the groups watermark when it changed something
 or a write failed (one whose reply was lost may have landed); the owner
 rewrite moves none, since no cached value holds an owner. The consent steps end
-a consent whose newest version is in the scope, and bind the ids they delete in
-pages that each fit one parameter."""
+a consent whose newest version is in the scope, revoking it while a token minted
+under it may live, and bind the ids they delete in pages that each fit one
+parameter."""
 
 from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from server.core.principals import personal_name
 from server.erasure.app import saga_steps
+from tests.unit.clickhouse_local import CLICKHOUSE, KeptCH, ddl
 
 ORG = "acme"
 
@@ -214,12 +217,14 @@ def test_a_namespace_erasure_ends_the_consents_naming_it_and_trims_a_narrowed_on
 
     calls: list[Any] = []
 
-    async def matched(org: str, where: str, params: dict[str, Any]) -> list[MatchedConsent]:
-        calls.append(("read", params))
+    async def matched(
+        org: str, where: str, params: dict[str, Any], *, token_ttl_s: int
+    ) -> list[MatchedConsent]:
+        calls.append(("read", params, token_ttl_s))
         return [
-            MatchedConsent("named", 7, live=True, named=True),
-            MatchedConsent("revoked", 5, live=False, named=True),
-            MatchedConsent("narrowed", 9, live=True, named=False),
+            MatchedConsent("named", 7, unended=True, named=True),
+            MatchedConsent("revoked", 5, unended=False, named=True),
+            MatchedConsent("narrowed", 9, unended=True, named=False),
         ]
 
     async def revoke(org: str, consent_id: str, *, by: str, reason: str) -> None:
@@ -239,7 +244,7 @@ def test_a_namespace_erasure_ends_the_consents_naming_it_and_trims_a_narrowed_on
     monkeypatch.setattr(consent, "revoke", revoke)
     assert asyncio.run(saga_steps._step_delete_consents_by_ns(ORG, "support")) == 4
     assert calls == [
-        ("read", {"ns": "support"}),
+        ("read", {"ns": "support"}, consent.TOKEN_TTL_MAX_S),
         ("revoke", "named", "erasure"),
         ("delete", ["named", "revoked"]),
         ("trim", {"ns": "support"}, {"narrowed": 9}),
@@ -278,3 +283,45 @@ def test_thousands_of_consents_are_deleted_in_pages_that_each_fit_one_parameter(
     assert [cid for p in wholes for cid in p["ids"]] == ids
     assert [cid for p in sent for cid in p["ids"]] == ids
     assert all(p["newest"] == [newest[cid] for cid in p["ids"]] for p in sent)
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+def test_an_erasure_revokes_a_consent_that_expired_a_moment_ago(tmp_path: Path) -> None:
+    """Fails when an erasure reads a consent that expired a minute ago as ended: a token
+    minted under it may outlive it by `consent.TOKEN_TTL_MAX_S`, and once its rows are
+    deleted no later revoke can add the revocation entry that refuses that token."""
+    from server.auth import consent
+    from server.erasure.store.predicates import CONSENT_PERSON
+    from server.erasure.store.steps_principals import matched_consents
+
+    def version(cid: str, expires_at: str, revoked: int = 0) -> str:
+        return (
+            f"('acme', 'helpdesk', 'ada', '{cid}', ['support'], 'ada', now64(3) - INTERVAL 90 "
+            f"DAY, {expires_at}, {revoked}, 1)"
+        )
+
+    ch = KeptCH(
+        tmp_path,
+        ddl("delegation_consents"),
+        "INSERT INTO loom.delegation_consents (org, bot_id, person_id, consent_id, namespaces,"
+        " granted_by, granted_at, expires_at, revoked, version) VALUES "
+        + ", ".join(
+            [
+                version("a-minute-ago", "now64(3) - INTERVAL 1 MINUTE"),
+                version("an-hour-ago", "now64(3) - INTERVAL 1 HOUR"),
+                version("live", "now64(3) + INTERVAL 1 DAY"),
+                version("revoked", "now64(3) + INTERVAL 1 DAY", revoked=1),
+            ]
+        ),
+    )
+    matched = asyncio.run(
+        matched_consents(
+            ORG, CONSENT_PERSON, {"uid": "ada"}, token_ttl_s=consent.TOKEN_TTL_MAX_S, ch=ch
+        )
+    )
+    assert {c.consent_id: (c.unended, c.named) for c in matched} == {
+        "a-minute-ago": (True, True),
+        "an-hour-ago": (False, True),
+        "live": (True, True),
+        "revoked": (False, True),
+    }

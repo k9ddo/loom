@@ -760,13 +760,16 @@ characters, so keep the three short: a link that would be longer answers 422 wit
 short address and state beside it. The
 answer is a link to the authorization page (`/oauth/delegate`) that lasts
 `LOOM_AUTH_DELEGATION_LINK_TTL_S` (600 s by default). The person opens it and signs in
-through the org's identity provider, or with a password where the org has none. The page
-names the bot and its org, the namespaces and roles it would read as the person, the
-audiences and the expiry (`LOOM_AUTH_DELEGATION_MAX_DAYS`, 90 days by default), and says
-who is signed in. Approve records the consent in `loom.delegation_consents` and sends the
-browser back to the redirect URI with a single-use code, which lasts 60 s, and the bot's
-state; Deny records nothing and sends `error=access_denied`. A link whose redirect URI the
-bot no longer registers sends nothing there: the page refuses it, Approve and Deny alike.
+through the org's identity provider (or the deployment's, under `oauth_login_provider:
+oidc`), or with a password otherwise. The page names the bot and its org, the namespaces
+and roles it would read as the person, the audiences and the expiry
+(`LOOM_AUTH_DELEGATION_MAX_DAYS`, 90 days by default), and says who is signed in. Approve
+records the consent in `loom.delegation_consents` and sends the browser back to the
+redirect URI with a single-use code, which lasts 60 s, and the bot's state; Deny records
+nothing and sends `error=access_denied`. A link whose redirect URI the bot no longer
+registers sends nothing there: the page refuses it, Approve and Deny alike. No endpoint
+exchanges the code for a token yet: Loom records the consent, and the bot still reads with
+its own roles.
 
 The page shows only what the person may read: a namespace of the bot's that is restricted
 and holds no grant of the person's, or a collection the person cannot read, is left out with
@@ -781,12 +784,17 @@ as people here. The link and the page also wait until every replica runs migrati
 (503 `rollout_incomplete` until then). A replace of an active consented bot sends
 `--delegation consented` and its `--redirect-uri` values again, or it is refused, so a key
 rotation never turns delegation off by omission. To stop one bot reading as people, disable
-it (`loom bot disable`) and create it again without them. `loom bot list` labels such a bot
-"reads as consenting people". A user erasure revokes and deletes the consents the person gave, and
-a namespace erasure every consent whose newest version names the namespace, each whole, so
-no earlier version is served as the consent again. A consent narrowed since, whose newest
-version no longer names the namespace, stays as that version, and only its older versions
-that name it are deleted.
+it (`loom bot disable`) and create it again without them. A disable revokes every consent
+people gave the bot, so a bot created again under its name, with delegation or without,
+holds none until people approve it afresh. A create over a bot that still holds one (a
+disable that stopped part way, or an approval that raced it), or one that moves a
+delegating bot to another org while it does, is refused until a disable revokes them.
+`loom bot list` labels such a bot "reads as consenting people". A user erasure revokes and
+deletes the consents the person gave, and a namespace erasure every consent whose newest
+version names the namespace, each whole, so no earlier version is served as the consent
+again. A consent narrowed since, whose newest version no longer names the namespace, stays
+as that version, and only its older versions that name it are deleted. An expired consent
+is revoked too while a token minted under it may still live.
 
 ## Sessions and logout
 

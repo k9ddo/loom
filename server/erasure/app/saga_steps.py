@@ -20,7 +20,6 @@ from server.auth.grant_claims import account_change, collections_change, group_c
 from server.code.app.index import erasing
 from server.code.app.index.retire import code_tables_keyed_by_namespace, refresh_code_views
 from server.core import grant_cache, leases, pg, pg_groups
-from server.core.background import bounded_gather
 from server.core.ch import own_write_reads, sequential_reads
 from server.core.ch_params import chunks
 from server.core.datetimes import naive_utc_now_seconds
@@ -82,7 +81,6 @@ from server.workers.registry import DEADLINE_CAP_SECONDS
 log = logging.getLogger(__name__)
 
 _NS = str | Sequence[str]
-CONSENT_REVOKE_CONCURRENCY = 8  # not a setting: a scope's consents revoked at once
 
 
 class ErasureResidueError(RuntimeError):
@@ -506,7 +504,7 @@ async def _step_revoke_grants_by_user(org: str, user_id: str) -> int:
 
 
 async def _step_delete_consents_by_user(org: str, user_id: str) -> int:
-    """The consents the user gave a bot or approved: each live one revoked, then every
+    """The consents the user gave a bot or approved: each unended one revoked, then every
     version deleted. Returns the rows deleted."""
     from server.erasure.store.predicates import CONSENT_PERSON
 
@@ -515,7 +513,7 @@ async def _step_delete_consents_by_user(org: str, user_id: str) -> int:
 
 async def _step_delete_consents_by_ns(org: str, namespace: _NS) -> int:
     """The consents that name the namespace: one whose newest version names it revoked if
-    live, then every version deleted; one narrowed since, whose newest version no longer
+    unended, then every version deleted; one narrowed since, whose newest version no longer
     names it, keeps that version, and only its older versions that name it are deleted."""
     from server.erasure.store.predicates import CONSENT_NS
 
@@ -525,25 +523,20 @@ async def _step_delete_consents_by_ns(org: str, namespace: _NS) -> int:
 
 async def _delete_consents(org: str, where: str, params: dict[str, Any]) -> int:
     """The consents with a version `where` matches. One whose newest version matches too
-    is ended: revoked first when live (`consent.revoke`: its tokens refused, then its
-    tombstone with the restrictive record), then every version deleted, so no older
-    version is served as the consent again. One whose newest version does not match stays
-    as that version, and only its older versions that match are deleted. A consent revoked
-    already is left as it is, so a resumed saga writes nothing twice. Returns the rows
-    deleted."""
+    is ended: revoked first while unended, an expired one too while a token minted under
+    it may live (`consent.revoke`: its tokens refused, then its tombstone with the
+    restrictive record), then every version deleted, so no older version is served as the
+    consent again. One whose newest version does not match stays as that version, and
+    only its older versions that match are deleted. A consent revoked already is left as
+    it is, so a resumed saga writes nothing twice. Returns the rows deleted."""
     from server.auth import consent
     from server.memory.app.provenance import writer_actor
 
-    matched = await principal_steps.matched_consents(org, where, params)
-    by = writer_actor("-")
-    await bounded_gather(
-        CONSENT_REVOKE_CONCURRENCY,
-        [
-            consent.revoke(org, c.consent_id, by=by, reason="erasure")
-            for c in matched
-            if c.named and c.live
-        ],
+    matched = await principal_steps.matched_consents(
+        org, where, params, token_ttl_s=consent.TOKEN_TTL_MAX_S
     )
+    revoked = [c.consent_id for c in matched if c.named and c.unended]
+    await consent.revoke_each(org, revoked, by=writer_actor("-"), reason="erasure")
     ended = [c.consent_id for c in matched if c.named]
     narrowed = {c.consent_id: c.version for c in matched if not c.named}
     deleted = await principal_steps.delete_consents(org, ended)

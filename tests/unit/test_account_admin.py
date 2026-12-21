@@ -995,6 +995,86 @@ def test_a_disable_that_stopped_part_way_is_finished_by_another(world) -> None:
     assert world["revoked"] == [("sa:triage", "bot disabled")]
 
 
+def _consented_bot(roles: list[str], *, org: str = "acme") -> machines.Machine:
+    return account_admin.bot_from(
+        name="triage",
+        org=org,
+        namespace_roles=roles,
+        public_key_pem=_KEY,
+        delegation="consented",
+        redirect_uris=["https://helpdesk.example.com/loom/callback"],
+    )
+
+
+@pytest.fixture
+def consents(world, monkeypatch) -> dict[str, list[str]]:
+    """The consents people gave each bot, as `consent.unended` reads them; a bot's
+    revocation (`consent.revoke_bot`) logged in the world's revocations, after its
+    cutoff, and ending them."""
+    from server.auth import consent
+
+    given: dict[str, list[str]] = {}
+
+    async def unended(org: str, bot: str) -> list[str]:
+        return list(given.get(f"{org}/{bot}", []))
+
+    async def revoke_bot(org: str, bot: str, *, by: str, reason: str) -> None:
+        world["revoked"].append((f"consents of {org}/{bot}", reason))
+        given.pop(f"{org}/{bot}", None)
+
+    monkeypatch.setattr(consent, "unended", unended)
+    monkeypatch.setattr(consent, "revoke_bot", revoke_bot)
+    return given
+
+
+def _create(bot: machines.Machine, *, replace: bool = False) -> None:
+    asyncio.run(account_admin.create_bot(bot, by="ops", replace=replace))
+
+
+def test_a_disable_revokes_the_consents_people_gave_the_bot(world, consents) -> None:
+    """Fails when a disabled bot keeps its consents: created again under its name, with
+    delegation, it would read as people who never approved that registration."""
+    _create(_consented_bot(["triage=writer"]))
+    consents["acme/triage"] = ["c1", "c2"]
+    assert asyncio.run(account_admin.disable_bot("triage", by="ops"))
+    assert world["revoked"] == [
+        ("sa:triage", "bot disabled"),
+        ("consents of acme/triage", "bot disabled"),
+    ]
+    _create(_consented_bot(["triage=writer"]))  # approved afresh: it holds none
+    assert consents == {}
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_bot_whose_consents_a_disable_left_is_not_created_again(
+    world, consents, moved: bool
+) -> None:
+    """Fails when a save over a bot that read as people, disabled or in another org,
+    leaves a consent a disable stopped short of or an approval raced: the bot the save
+    makes would read as a person who approved another registration."""
+    _create(_consented_bot(["triage=writer"]))
+    if not moved:
+        world["bots"]["triage"]["active"] = False  # its consents never revoked
+    consents["acme/triage"] = ["c1"]
+    world["namespaces"].add("support")
+    again = _consented_bot(["support=writer"], org="globex") if moved else _bot(["triage=writer"])
+    held = dict(world["bots"]["triage"])
+    with pytest.raises(ValueError, match="not all revoked: disable it"):
+        _create(again, replace=True)
+    assert world["bots"]["triage"] == held
+    consents.clear()
+    _create(again, replace=True)
+    assert world["bots"]["triage"]["org"] == again["org"]
+
+
+def test_a_replace_of_the_active_bot_keeps_its_consents(world, consents) -> None:
+    _create(_consented_bot(["triage=writer"]))
+    consents["acme/triage"] = ["c1"]
+    _create(_consented_bot(["triage=viewer"]), replace=True)
+    assert consents == {"acme/triage": ["c1"]}
+    assert world["revoked"] == [("sa:triage", "bot replaced")]
+
+
 def test_adopting_waits_for_sso_to_be_on(world, monkeypatch) -> None:
     # Before, the password still signs in and mints a token past the cutoff.
     monkeypatch.setattr(account_admin.settings, "oauth_login_provider", "password")

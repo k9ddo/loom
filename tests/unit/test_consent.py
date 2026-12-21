@@ -4,6 +4,7 @@ consent store's rows, journal records and audit rows, in their order."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
@@ -69,6 +70,9 @@ class Store:
         self.log: list[tuple[str, Any]] = []
         self.sent: list[tuple[str, dict[str, Any] | None, str]] = []
         self.fail_reads = False
+        # Each read answers what the table held when it was sent, after letting another
+        # task run, as a read races a write on another replica.
+        self.slow_reads = False
 
     def _final(self) -> list[dict[str, Any]]:
         newest: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -84,19 +88,30 @@ class Store:
         self.sent.append((sql, settings, ch.current_query_tag()))
         if self.fail_reads:
             raise RuntimeError("ClickHouse away")
-        p = params or {}
+        answer = self._answer(params or {})
+        if self.slow_reads:
+            await asyncio.sleep(0)
+        return answer
+
+    def _answer(self, p: dict[str, Any]) -> list[dict[str, Any]]:
         rows = [r for r in self._final() if r["org"] == p["org"] and r["kind"] == "person"]
         if "cid" in p:
-            rows = [r for r in rows if r["consent_id"] == p["cid"]]
-        else:
-            now = datetime.now(UTC).replace(tzinfo=None)
-            rows = [
+            return [r for r in rows if r["consent_id"] == p["cid"]][:1]
+        now = datetime.now(UTC).replace(tzinfo=None)
+        if "ttl" in p:  # a bot's unended consents
+            until = now - timedelta(seconds=p["ttl"])
+            return [
                 r
                 for r in rows
-                if (r["bot_id"], r["person_id"]) == (p["bot"], p["person"])
-                and not r["revoked"]
-                and r["expires_at"] > now
+                if r["bot_id"] == p["bot"] and not r["revoked"] and r["expires_at"] > until
             ]
+        rows = [
+            r
+            for r in rows
+            if (r["bot_id"], r["person_id"]) == (p["bot"], p["person"])
+            and not r["revoked"]
+            and r["expires_at"] > now
+        ]
         return sorted(rows, key=lambda r: r["granted_at"], reverse=True)[:1]
 
     async def query_one(self, sql: str, params: Any = None, **_: Any) -> dict[str, Any]:
@@ -449,6 +464,80 @@ async def test_a_revoke_whose_record_fails_leaves_the_revocation_and_no_tombston
     assert len(store.rows) == 1
 
 
+async def test_two_approvals_at_once_write_versions_of_one_consent(store: Store) -> None:
+    """Fails when two approvals of one person for one bot each read no live consent and
+    each start one: `live` answers only the newer, so the other stays live, unrenewed and
+    unrevoked, until it expires."""
+    store.slow_reads = True
+    first, second = await asyncio.gather(
+        *(
+            consent.grant(
+                "acme", "helpdesk", "ada", namespaces=[ns], audiences=[], days=90, by="ada"
+            )
+            for ns in ("support", "faq")
+        )
+    )
+    assert first.consent_id == second.consent_id
+    assert {r["consent_id"] for r in store.rows} == {first.consent_id}
+
+
+async def test_a_renewal_beside_a_revoke_never_writes_the_consent_live_again(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when a renewal that read the live consent writes its version after a revoke's
+    tombstone: the consent would be live again under an id whose revocation lapses."""
+    c = await consent.grant(
+        "acme", "helpdesk", "ada", namespaces=["support"], audiences=[], days=90, by="ada"
+    )
+    read = store.query_all
+    revoking: list[asyncio.Task[None]] = []
+
+    async def query_all(sql: str, params: Any = None, **kw: Any) -> list[dict[str, Any]]:
+        answer = await read(sql, params, **kw)
+        if not revoking and "person" in (params or {}):  # the renewal's read
+            revoke = consent.revoke("acme", c.consent_id, by="admin", reason="test")
+            revoking.append(asyncio.create_task(revoke))
+            await asyncio.wait(revoking, timeout=0.1)  # it lands here unless it waits its turn
+        return answer
+
+    monkeypatch.setattr(store, "query_all", query_all)
+    await consent.grant(
+        "acme", "helpdesk", "ada", namespaces=["faq"], audiences=[], days=90, by="ada"
+    )
+    await revoking[0]
+    newest = await consent.by_id("acme", c.consent_id)
+    assert newest is not None and newest.revoked and newest.namespaces == ("faq",)
+
+
+async def test_a_bot_s_consents_are_revoked_while_a_token_minted_under_one_may_live(
+    store: Store,
+) -> None:
+    """Fails when ending a bot's consents skips one that expired a moment ago, whose tokens
+    may outlive it by `TOKEN_TTL_MAX_S`, or touches another bot's."""
+    people = ("ada", "bob", "cy", "dee")
+    given = {
+        p: await consent.grant(
+            "acme", "helpdesk", p, namespaces=["support"], audiences=[], days=90, by=p
+        )
+        for p in people
+    }
+    other = await consent.grant(
+        "acme", "triage", "ada", namespaces=["support"], audiences=[], days=90, by="ada"
+    )
+    now = datetime.now(UTC).replace(tzinfo=None)
+    for person, ago in (("cy", timedelta(minutes=1)), ("dee", timedelta(hours=1))):
+        next(r for r in store.rows if r["person_id"] == person)["expires_at"] = now - ago
+    assert sorted(await consent.unended("acme", "helpdesk")) == sorted(
+        given[p].consent_id for p in ("ada", "bob", "cy")
+    )
+    del store.log[:]
+    await consent.revoke_bot("acme", "helpdesk", by="ops", reason="bot disabled")
+    revoked = {kw[0] for step, kw in store.log if step == "revocation"}
+    assert revoked == {given[p].consent_id for p in ("ada", "bob", "cy")}
+    assert await consent.unended("acme", "helpdesk") == []
+    assert await consent.unended("acme", "triage") == [other.consent_id]
+
+
 async def test_by_id_answers_revoked_and_expired_consents_whatever_their_bot(
     store: Store,
 ) -> None:
@@ -471,8 +560,13 @@ async def test_every_read_is_a_tagged_decision_statement_of_person_consents(
 ) -> None:
     await consent.live("acme", "helpdesk", "ada")
     await consent.by_id("acme", "c" * 32)
+    await consent.unended("acme", "helpdesk")
     tags = [tag for _, _, tag in store.sent]
-    assert tags == ["delegation.consent_live", "delegation.consent_by_id"]
+    assert tags == [
+        "delegation.consent_live",
+        "delegation.consent_by_id",
+        "delegation.consents_of_bot",
+    ]
     for sql, sent, _ in store.sent:
         assert sent == ch.decision_settings() and "FINAL" in sql and "kind = 'person'" in sql
 

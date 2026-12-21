@@ -718,6 +718,25 @@ def _refuse_dropping_flags(
         )
 
 
+async def _refuse_unended_consents(
+    existing: machines.Machine, bot: machines.Machine, *, active: bool
+) -> None:
+    """Refuse a save over a bot that read as consenting people, disabled or in another
+    org, while a consent people gave it there is not ended. Its disable revokes them; one
+    that stopped part way, or an approval that raced it, would leave a consent that no
+    person gave the bot this save makes. A replace of the active bot in its org keeps
+    them."""
+    from server.auth import bot_flags, consent
+
+    if not bot_flags.from_row(existing).delegation or (active and existing["org"] == bot["org"]):
+        return
+    if await consent.unended(existing["org"], existing["name"]):
+        raise ValueError(
+            f"people's consents to bot {existing['name']!r} are not all revoked: disable it, "
+            "which revokes them, then create it"
+        )
+
+
 def _wanted_claims(claims: list[str]) -> dict[str, str]:
     """A trust's `NAME=VALUE` claims; ValueError for one that is not."""
     wanted: dict[str, str] = {}
@@ -869,6 +888,7 @@ async def _save_checked(
                 raise machines.moved(name)
             if existing is not None:
                 _refuse_dropping_flags(existing, bot, active=live is not None)
+                await _refuse_unended_consents(existing, bot, active=live is not None)
             if bot["agent_claim"]:
                 await _refuse_overlap(name, may_name)
             if bot["issuer"]:
@@ -1015,11 +1035,14 @@ def _could_both_take(a: dict[str, str], b: dict[str, str]) -> bool:
 
 
 async def disable_bot(name: str, *, by: str, admit: Admit | None = None) -> bool:
-    """Refuse the bot's proofs and revoke the tokens it holds; False if there
-    is no such bot. Run again, it finishes a disable that stopped part way.
+    """Refuse the bot's proofs and revoke the tokens it holds, and the consents people
+    gave it to read as them; False if there is no such bot. Run again, it finishes a
+    disable that stopped part way.
     `admit` is awaited for the bot's org before the bot's lock is taken, and a bot of an
     org it refuses is no such bot; raises GrantBusyError (retry) when a replace moved the
     bot to another org meanwhile."""
+    from server.auth import bot_flags, consent
+
     admitted = None
     if admit:
         found = await machines.get(name, active_only=False)
@@ -1027,6 +1050,7 @@ async def disable_bot(name: str, *, by: str, admit: Admit | None = None) -> bool
             return False
         admitted = found["org"]
     disabled_in = None  # the org of the bot once its save answered
+    consents_in = None  # the org of a bot that read as consenting people
 
     async def save(bot: machines.Machine) -> None:
         nonlocal disabled_in
@@ -1042,6 +1066,8 @@ async def disable_bot(name: str, *, by: str, admit: Admit | None = None) -> bool
                         return False
                     if admitted is not None and bot["org"] != admitted:
                         raise machines.moved(name)
+                    if bot_flags.from_row(bot).delegation:
+                        consents_in = bot["org"]
                     # To its end, so a cancellation cannot hide that it landed.
                     await to_its_end_within_claims(save(bot), name=f"bot-disable-save {name}")
             except Exception:
@@ -1049,6 +1075,8 @@ async def disable_bot(name: str, *, by: str, admit: Admit | None = None) -> bool
                     raise
                 # Only the bound ran out once the save answered: the disable goes on.
             cutoff = await end_tokens(machines.subject(name), by=by, reason="bot disabled")
+            if consents_in is not None:  # once disabled, so no approval follows
+                await consent.revoke_bot(consents_in, name, by=by, reason="bot disabled")
         finally:  # a saved disable is audited whatever its cutoff did; a stop may cut the wait
             if disabled_in is not None:
                 subject = {"name": name}

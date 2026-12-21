@@ -276,8 +276,8 @@ def test_a_delegating_bot_is_saved_with_its_redirect_uris(monkeypatch, tmp_path,
 
 def _stored_bots(monkeypatch, saved: dict[str, Any]) -> list[Any]:
     """`machines.get` and `.save` over `saved`, with every namespace active and no
-    revocation or cutoff in the way; the saves made."""
-    from server.auth import machines, revocation
+    revocation, cutoff or consent left in the way; the saves made."""
+    from server.auth import consent, machines, revocation
     from server.identity.store import namespaces
 
     writes: list[Any] = []
@@ -296,6 +296,7 @@ def _stored_bots(monkeypatch, saved: dict[str, Any]) -> list[Any]:
     monkeypatch.setattr(revocation, "revoked_outright", AsyncMock(return_value=False))
     monkeypatch.setattr(revocation, "cut_off", AsyncMock(return_value=None))
     monkeypatch.setattr(revocation, "wait_out", AsyncMock(return_value=None))
+    monkeypatch.setattr(consent, "unended", AsyncMock(return_value=[]))
     monkeypatch.setattr(account_admin.audit, "emit", AsyncMock(return_value=""))
     return writes
 

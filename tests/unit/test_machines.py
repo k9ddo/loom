@@ -473,7 +473,7 @@ def test_a_release_and_a_disable_keep_the_flags_of_the_row(monkeypatch) -> None:
     release of one of its namespaces, and a disable."""
     from contextlib import asynccontextmanager
 
-    from server.auth import grant_claims
+    from server.auth import consent, grant_claims
     from server.identity.app import account_admin
 
     saved: list[dict[str, Any]] = []
@@ -501,6 +501,7 @@ def test_a_release_and_a_disable_keep_the_flags_of_the_row(monkeypatch) -> None:
     monkeypatch.setattr(grant_claims, "bot_change", held)
     monkeypatch.setattr(account_admin, "bot_change", held)
     monkeypatch.setattr(account_admin, "end_tokens", ended)
+    monkeypatch.setattr(consent, "revoke_bot", ended)  # it reads as consenting people
     monkeypatch.setattr(revocation, "wait_out", ended)
     assert asyncio.run(machines.forget_namespace("acme", "docs", ch=_CH())) == ["triage"]
     assert asyncio.run(account_admin.disable_bot("triage", by="ops"))
