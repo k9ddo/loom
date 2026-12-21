@@ -336,10 +336,8 @@ async def _distill_session(
         if va is not None:
             observation_date = va.date().isoformat()
 
-    # Under LOOM_LLM_PROVIDER=none the replay does not run, and `_extract_replay` raises when
-    # its extract step asked no model: nothing is marked DONE. A replay that asked its
-    # model, or that the defer list (LOOM_EXTRACTION_DEFER_AGENTS) queued, is marked DONE
-    # whatever is then in force: run again, its facts would be worded anew.
+    # Under LOOM_LLM_PROVIDER=none nothing is marked DONE: no replay runs, and a replay whose
+    # extract step asked no model raises. One that asked its model, or was deferred, is done.
     if settings.llm_disabled():
         raise LLMDisabledError("LOOM_LLM_PROVIDER=none: the session waits for an LLM")
     written = await _extract_replay(session, msgs, observation_date)

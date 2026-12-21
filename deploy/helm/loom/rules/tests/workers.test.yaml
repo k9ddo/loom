@@ -79,7 +79,7 @@ tests:
               worker: code_ingest
             exp_annotations:
               summary: The code_ingest worker failed more than half its passes in 30 minutes
-              description: At least 5 failed passes in 30 minutes, without three in a row. /v1/admin/workers.status and the worker's log lines name the errors.
+              description: At least 5 failed passes in 30 minutes, over half of its passes, while its failure streak reads under 3. /v1/admin/workers.status and the worker's log lines name the errors.
               runbook_url: https://loom.clickhouse.com/docs/operations/alerts#loomworkerfailingoften
       - eval_time: 40m
         alertname: LoomWorkerFailing
@@ -169,7 +169,7 @@ tests:
               worker: structured_profile
             exp_annotations:
               summary: The structured_profile worker failed more than half its passes in 30 minutes
-              description: At least 5 failed passes in 30 minutes, without three in a row. /v1/admin/workers.status and the worker's log lines name the errors.
+              description: At least 5 failed passes in 30 minutes, over half of its passes, while its failure streak reads under 3. /v1/admin/workers.status and the worker's log lines name the errors.
               runbook_url: https://loom.clickhouse.com/docs/operations/alerts#loomworkerfailingoften
       - eval_time: 30m
         alertname: LoomWorkerFailingOften
@@ -180,7 +180,7 @@ tests:
               worker: structured_profile
             exp_annotations:
               summary: The structured_profile worker failed more than half its passes in 30 minutes
-              description: At least 5 failed passes in 30 minutes, without three in a row. /v1/admin/workers.status and the worker's log lines name the errors.
+              description: At least 5 failed passes in 30 minutes, over half of its passes, while its failure streak reads under 3. /v1/admin/workers.status and the worker's log lines name the errors.
               runbook_url: https://loom.clickhouse.com/docs/operations/alerts#loomworkerfailingoften
       - eval_time: 30m
         alertname: LoomWorkerFailing

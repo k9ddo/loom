@@ -244,15 +244,15 @@ including the grants to check when a remote replica answers code 497.
 
 ## LoomWorkerFailingOften
 
-A worker failed at least 5 passes in 30 minutes, over half of its passes, without three
-in a row: a frequent worker failing on and off, whose streak keeps resetting.
+A worker failed at least 5 passes in 30 minutes, over half of its passes, while its
+failure streak reads under 3: a frequent worker failing on and off, whose streak keeps
+resetting.
 
 A worker held for an LLM under `LOOM_LLM_PROVIDER=none` runs no further pass, but its
 failures stay in the 30-minute window, including that of a pass running when `none` took
 effect. The alert fires while they meet its condition and clears at most 30 minutes after
 the last of them. A held worker's streak reads 0, so when failures that meet the condition
-end in 3 or more in a row, this alert fires in place of `LoomWorkerFailing`, though its
-description says "without three in a row".
+end in 3 or more in a row, this alert fires in place of `LoomWorkerFailing`.
 
 First step: the worker's passes in `/v1/admin/workers.status` and its log lines, which
 name the errors; an intermittent failure is often a timeout against ClickHouse or

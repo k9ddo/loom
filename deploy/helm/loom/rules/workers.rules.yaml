@@ -29,7 +29,7 @@ groups:
           job: __JOB__
         annotations:
           summary: "The {{ $labels.worker }} worker failed more than half its passes in 30 minutes"
-          description: "At least 5 failed passes in 30 minutes, without three in a row. /v1/admin/workers.status and the worker's log lines name the errors."
+          description: "At least 5 failed passes in 30 minutes, over half of its passes, while its failure streak reads under 3. /v1/admin/workers.status and the worker's log lines name the errors."
           runbook_url: __RUNBOOK_URL__#loomworkerfailingoften
       # Every process reports the lag from the verifier's durable progress row, so the
       # series grows when the process running the verifier wedges or none runs it.
