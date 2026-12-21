@@ -554,11 +554,12 @@ class LocalEmbedder:
         when its turn comes (a search that failed at its last try, a leg its request's
         deadline cut) does not run, so a failed search leaves the lane no work once a bound
         has passed, and a caller that comes after that starts another. One that ends with
-        all its callers gone keeps its vector, which no query cache holds, while the last
-        of them still counts: a retry that reaches the lane meanwhile, or another caller with
-        its key that sends the same text, takes it, and the first query a request sends to
-        the lane after that drops it (`_drop_kept`). A failure raises in every caller waiting
-        on it, is not kept, and the next call sends the text again.
+        all its callers gone, or whose last caller leaves before the event loop hands it the
+        vector, keeps its vector, which no query cache holds, while the last of them still
+        counts: a retry that reaches the lane meanwhile, or another caller with its key that
+        sends the same text, takes it, and the first query a request sends to the lane after
+        that drops it (`_drop_kept`). A failure raises in every caller waiting on it, is not
+        kept, and the next call sends the text again.
 
         Keyed by org as the query cache and its flights are (`genai.cache_org`), so a
         search's time never tells one org of another's query. Private work, whose vectors
@@ -615,13 +616,23 @@ class LocalEmbedder:
             flight.future.add_done_callback(landed)
         waiting = asyncio.wrap_future(flight.future)
         waiting.add_done_callback(consume_exception)  # read once its caller is cancelled
+        received = False
         try:
-            return await asyncio.shield(waiting)
+            vector = await asyncio.shield(waiting)
+            received = True
+            return vector
         finally:
             with guard:
                 flight.waiters -= 1
                 if not kept:  # a kept vector stays only as long as its own callers count
                     flight.left = _monotonic()
+                # The last caller leaving without the vector the inference ended with (a
+                # bound cancelled it before the loop delivered it) keeps it, as callers gone
+                # before the end do: `landed` may have removed it while that caller still
+                # waited. A new flight under the key stays.
+                done = flight.future.done() and not _failed(flight.future)
+                if done and not (received or flight.waiters):
+                    flights.setdefault(key, flight)
 
     def _drop_kept(self, rejoin: float) -> None:
         """Drops the query-lane vectors kept for callers that left once the last of them has

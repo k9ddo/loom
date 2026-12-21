@@ -1868,6 +1868,36 @@ async def test_a_search_retry_takes_the_vector_of_its_tries_inference_that_ended
 
 
 @pytest.mark.asyncio
+async def test_a_search_retry_takes_the_vector_its_try_was_cancelled_before_receiving(
+    _held_query, _lane_clock: ManualClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound can cancel a try after its inference ended on the lane's thread and before
+    the event loop hands the try the vector. No query cache holds that vector, so the lane
+    keeps it as for a caller that left before the end: the retry takes it instead of
+    running the text a second time."""
+    e, queries = _held_query
+    monkeypatch.setattr(settings, "memory_search_embed_bound_s", 2.0)
+    key = ("acme", "q: where is the config")
+    _as_org("acme")
+    first = asyncio.create_task(e.embed("where is the config"))
+    assert await asyncio.to_thread(_HeldQuery.entered.wait, 30)
+    flight = e._lane_flights[key]
+    assert flight.waiters == 1
+    ended = threading.Event()
+    flight.future.add_done_callback(lambda _: ended.set())  # after the lane's own callbacks
+    _HeldQuery.release.set()
+    # Waited for on the loop's thread, so the loop delivers nothing before the cancel.
+    assert ended.wait(timeout=30)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    assert e._lane_flights.get(key) is flight, "the vector the try never received is kept"
+    assert await e.embed("where is the config") == [1.0, 0.0]
+    assert len(queries) == 1, "the retry took the vector of the inference its try left"
+    assert _HeldQuery.calls[1:] == [["q: where is the config"]]
+
+
+@pytest.mark.asyncio
 async def test_a_failed_inference_whose_callers_all_left_is_not_kept(
     _held_query, monkeypatch: pytest.MonkeyPatch
 ) -> None:
