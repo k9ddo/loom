@@ -206,7 +206,7 @@ def test_the_doctor_fails_a_local_embedder_without_fastembed_where_it_serves(
     the same way, with the install step the boot refusal prints for the environment's."""
     from server import boot
     from server.cli import doctor
-    from server.embedding.embedder import LocalExtraMissing
+    from server.embedding.embedder import EmbedderExtraMissing, LocalExtraMissing
     from server.settings import settings
 
     monkeypatch.setattr(settings, "embedding_model", "local")
@@ -227,7 +227,7 @@ def test_the_doctor_fails_a_local_embedder_without_fastembed_where_it_serves(
         )
     else:
         refused = boot.embedder_refusal()
-        assert isinstance(refused, boot.LocalEmbedderRefused)
+        assert isinstance(refused, EmbedderExtraMissing)
         install = str(refused).split("which this environment lacks. ", 1)[1]
         assert detail.endswith(f"Fix: {install}")
 

@@ -92,9 +92,11 @@ class LocalEmbedder:
         try:
             from fastembed import TextEmbedding  # noqa: F401
         except ImportError as e:
+            from server.embedding.embedder import LOCAL_EXTRA_FIX
+
             raise ImportError(
-                "LOOM_EMBEDDING_MODEL=local* requires the `fastembed` "
-                "package. Install with: pip install fastembed"
+                f"The local embedder ({spec}) runs on the fastembed package, which does not "
+                f"import here ({e}). {LOCAL_EXTRA_FIX}"
             ) from e
 
         self.alias = _alias(spec)

@@ -24,12 +24,7 @@ if TYPE_CHECKING:
     from server.core.cell_probe import Listener
     from server.core.leases import Lease
     from server.core.mode_steps import Split, Step
-    from server.embedding.embedder import (
-        EmbedderKeyMissing,
-        KeysMissing,
-        LocalExtraMissing,
-        SavedEmbedder,
-    )
+    from server.embedding.embedder import EmbedderExtraMissing, EmbedderKeyMissing
     from server.erasure.domain.scopes import Unfinished
     from server.insights.api.models_provider_setup import ProviderSetupInput
 
@@ -100,11 +95,6 @@ def run_boot_migrations_if_enabled(
 
 class InsecureBindRefused(RuntimeError):
     """A server others can reach would start without its safeguards."""
-
-
-class LocalEmbedderRefused(RuntimeError):
-    """The served embedder is the local one and this process lacks the `fastembed` package
-    of the local-embedder extra, so the process does not start."""
 
 
 def require_safe_bind(
@@ -1978,16 +1968,18 @@ def install_drain_on_sigterm() -> bool:
     return True
 
 
-def embedder_refusal() -> EmbedderKeyMissing | LocalEmbedderRefused | None:
-    """Why the configured embedder cannot embed in this process: a provider that needs a
-    key this process lacks (`EmbedderKeyMissing`; an OpenAI model behind a keyless
-    inference gateway needs none), or the local embedder without the `fastembed` package
-    of the local-embedder extra (`LocalEmbedderRefused`). Where a saved configuration is
-    applied (`applied_saved_embedder`), either names it. None when it can, and for a model
-    name no provider serves, which is left to its build, raising on each use."""
+def embedder_refusal() -> EmbedderKeyMissing | EmbedderExtraMissing | None:
+    """What building the configured embedder raises where it cannot embed in this process
+    (`embedder_refused`): a provider that needs a key this process lacks
+    (`EmbedderKeyMissing`; an OpenAI model behind a keyless inference gateway needs none),
+    or the local embedder without the `fastembed` package of the local-embedder extra
+    (`EmbedderExtraMissing`). Where a saved configuration is applied
+    (`applied_saved_embedder`), either names it. None when it can, and for a model name no
+    provider serves, which is left to its build, raising on each use."""
     from server.embedding.embedder import (
         applied_saved_embedder,
         cannot_embed,
+        embedder_refused,
         provider_for,
         served_model_label,
     )
@@ -1997,42 +1989,12 @@ def embedder_refusal() -> EmbedderKeyMissing | LocalEmbedderRefused | None:
         provider = provider_for(served_model_label(model))
     except ValueError:
         return None
-    return _refusal(model, provider, cannot_embed(provider), applied_saved_embedder())
+    if (reason := cannot_embed(provider)) is None:
+        return None
+    return embedder_refused(model, provider, reason, applied_saved_embedder())
 
 
-def _refusal(
-    model: str,
-    provider: str,
-    reason: KeysMissing | LocalExtraMissing | None,
-    saved: SavedEmbedder | None,
-) -> EmbedderKeyMissing | LocalEmbedderRefused | None:
-    """The refusal of `model` from `provider`, which cannot embed for `reason`: worded for
-    `saved`, the embedder of the saved configuration that serves, where it cannot embed
-    (`saved_embedder_refusal`), and for the environment's settings otherwise. A model whose
-    key is missing is its stored label too: `served_model_label` changes only a fake or
-    local model's name."""
-    from server.embedding.embedder import (
-        LOCAL_EXTRA_FIX,
-        EmbedderKeyMissing,
-        KeysMissing,
-        LocalExtraMissing,
-        key_missing_message,
-        local_extra_missing_reason,
-        saved_embedder_refusal,
-    )
-
-    if isinstance(reason, KeysMissing):
-        # What building the served model raises.
-        return EmbedderKeyMissing(model, provider, key_missing_message(model, reason.keys, saved))
-    if isinstance(reason, LocalExtraMissing):
-        return LocalEmbedderRefused(
-            saved_embedder_refusal(saved)
-            or f"{local_extra_missing_reason(model)}. {LOCAL_EXTRA_FIX}"
-        )
-    return None
-
-
-def _refuse_embedder(refused: EmbedderKeyMissing | LocalEmbedderRefused) -> NoReturn:
+def _refuse_embedder(refused: EmbedderKeyMissing | EmbedderExtraMissing) -> NoReturn:
     """Logged first, so the reason heads the startup failure's traceback."""
     logging.getLogger(__name__).error("Embedder: %s", refused)
     raise refused
@@ -2056,6 +2018,7 @@ async def require_embedder_before_enrolling(ch: Any) -> None:
     Neither writes. Why it runs before enrolling:
     docs/architecture/llm-architecture.md#selection."""
     from server.core import pg_profile
+    from server.core.ch_errors import error_line
     from server.insights.app.provider_runtime import committed_setup
     from server.insights.domain.provider_setup import committed_configuration
 
@@ -2064,7 +2027,12 @@ async def require_embedder_before_enrolling(ch: Any) -> None:
     await pg_profile.check_recorded_deployment(ch)
     try:
         rows = await held_configuration_rows(ch)
-    except Exception:  # noqa: BLE001 — rows that cannot be read leave the refusal to require_embedder
+    except Exception as e:  # noqa: BLE001 — rows that cannot be read leave the refusal to require_embedder
+        logging.getLogger(__name__).warning(
+            "embedder check before enrolling: saved configurations unread (%s); "
+            "the check after enrolling decides",
+            error_line(e),
+        )
         return
     active = committed_configuration(rows)
     # As the load: `committed_setup` raises where it refuses to start, and answers None for
@@ -2075,19 +2043,22 @@ async def require_embedder_before_enrolling(ch: Any) -> None:
         _refuse_embedder(refused)
 
 
-def _saved_refusal(setup: ProviderSetupInput) -> EmbedderKeyMissing | LocalEmbedderRefused | None:
+def _saved_refusal(setup: ProviderSetupInput) -> EmbedderKeyMissing | EmbedderExtraMissing | None:
     """What `require_embedder` raises once the committed saved configuration `setup`, opened
     from its envelope, loads, read as `loom doctor` reads it: its embedder graded over the
     keys it holds and then the environment's (`provider_runtime.setup_embedder`). None
     where that embedder embeds, and where the gateway check refuses the configuration: its
     keys are not installed then, model work is held and `require_embedder` lets the
     process start."""
+    from server.embedding.embedder import embedder_refused
     from server.insights.app.provider_runtime import gateway_refusal, setup_embedder
 
     if gateway_refusal(setup):
         return None
     served = setup_embedder(setup)
-    return _refusal(served.model, setup.embedding.provider, served.reason, served)
+    if served.reason is None:
+        return None
+    return embedder_refused(served.model, setup.embedding.provider, served.reason, served)
 
 
 def require_embedder() -> None:

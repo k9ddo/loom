@@ -370,10 +370,12 @@ def test_the_local_embedder_without_fastembed_is_an_error_with_the_boot_refusals
     assert "refuses to start" in p.message and "embeds nothing" in p.message
     assert "local-embedder extra" in p.fix and "LOOM_EMBEDDING_MODEL=" in p.fix
     assert derive_status(True, problems) == "degraded"
+    from server.embedding.embedder import EmbedderExtraMissing
+
     monkeypatch.setattr(boot.settings, "embedding_model", model)
     monkeypatch.setattr(boot.settings, "embedding_provider", "")
     refused = boot.embedder_refusal()
-    assert isinstance(refused, boot.LocalEmbedderRefused) and str(refused).endswith(p.fix)
+    assert isinstance(refused, EmbedderExtraMissing) and str(refused).endswith(p.fix)
     fastembed_installed(True)
     assert "local_embedder_extra_missing" not in _codes(collect_problems(s, HealthState(env={})))
 

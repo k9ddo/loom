@@ -147,9 +147,29 @@ def test_the_local_embedder_without_fastembed_refuses_naming_the_extra(
     monkeypatch.setattr(settings, "embedding_model", model)
     fastembed_installed(False)
     with caplog.at_level(logging.ERROR, logger="server.boot"):
-        with pytest.raises(boot.LocalEmbedderRefused, match="local-embedder extra"):
+        with pytest.raises(embedder.EmbedderExtraMissing, match="local-embedder extra"):
             boot.require_embedder()
     assert any("fastembed" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
+
+
+@pytest.mark.parametrize("model", ["local", "local:bge-base"])
+def test_an_embedding_call_without_fastembed_refuses_as_the_boot_does(
+    monkeypatch: pytest.MonkeyPatch, fastembed_installed: Callable[[bool], None], model: str
+) -> None:
+    """Building the local embedder without its package raises the boot's refusal, answered
+    PROVIDER_REFUSED and printed by a `loom` command as one line with exit 2, as a missing
+    key is. Fails with the build checking the keys alone (an ImportError from the
+    embedder's constructor)."""
+    from server.cli.dispatch import one_line_exit
+
+    monkeypatch.setattr(settings, "embedding_model", model)
+    fastembed_installed(False)
+    embedder.reset()
+    with pytest.raises(embedder.EmbedderExtraMissing) as refused:
+        embedder.get_embedder()
+    assert str(refused.value) == str(boot.embedder_refusal())
+    assert "local-embedder extra" in str(refused.value)
+    assert one_line_exit(refused.value) == (2, str(refused.value))
 
 
 _OPENAI = {"provider": "openai", "model": "text-embedding-3-large", "dimensions": 3072}
@@ -185,7 +205,7 @@ _WITH_OR_WITHOUT_LLM = pytest.mark.parametrize(
             {"provider": "local", "model": "local"},
             {},
             "",
-            boot.LocalEmbedderRefused,
+            embedder.EmbedderExtraMissing,
             "serves local, which runs on the local embedder's fastembed package, which this "
             "environment lacks",
         ),
@@ -193,7 +213,7 @@ _WITH_OR_WITHOUT_LLM = pytest.mark.parametrize(
             {"provider": "local", "model": "local:bge-base", "dimensions": 768},
             {},
             "",
-            boot.LocalEmbedderRefused,
+            embedder.EmbedderExtraMissing,
             "serves local:bge-base, which runs on the local embedder's fastembed package, "
             "which this environment lacks",
         ),
@@ -217,7 +237,7 @@ def test_a_saved_configurations_embedder_refuses_naming_that_configuration(
     (`saved_embedder_gap`). Where it saves the key empty, the environment's key does not
     replace it, so "set it in the server's environment" leaves the process refusing. A
     missing key raises `EmbedderKeyMissing`, as every embedding call does, and the local
-    embedder without its package `LocalEmbedderRefused`, as without a saved configuration.
+    embedder without its package `EmbedderExtraMissing`, as without a saved configuration.
     Fails with the refusal built from the served settings as if the environment had set
     them, or raised as another type, and in its embedding-only cases with a saved
     configuration told apart by the LLM's source."""
@@ -337,7 +357,7 @@ async def test_the_workers_child_checks_the_embedder_once_the_saved_keys_are_loa
 
     def refuse() -> None:
         calls.append("require_embedder")
-        raise boot.LocalEmbedderRefused("no fastembed")
+        raise embedder.EmbedderExtraMissing("local", "no fastembed")
 
     async def start() -> None:
         calls.append("emitter.start")
@@ -345,7 +365,7 @@ async def test_the_workers_child_checks_the_embedder_once_the_saved_keys_are_loa
     monkeypatch.setattr(provider_runtime, "load_active_configuration", load)
     monkeypatch.setattr(boot, "require_embedder", refuse)
     monkeypatch.setattr("server.observability.get_emitter", lambda: SimpleNamespace(start=start))
-    with pytest.raises(boot.LocalEmbedderRefused):
+    with pytest.raises(embedder.EmbedderExtraMissing):
         await worker_main._start_services(object())
     assert calls == ["load_active_configuration", "require_embedder"]
 
@@ -475,7 +495,7 @@ async def test_the_environment_local_embedder_without_fastembed_refuses_before_i
     monkeypatch.setattr(settings, "embedding_model", "local")
     fastembed_installed(False)
     _saved(monkeypatch, [])
-    with pytest.raises(boot.LocalEmbedderRefused, match="local-embedder extra"):
+    with pytest.raises(embedder.EmbedderExtraMissing, match="local-embedder extra"):
         await boot.require_embedder_before_enrolling(object())
 
 
@@ -504,7 +524,7 @@ async def test_a_saved_configuration_that_holds_the_key_lets_the_boot_go_on(
         (_OPENAI, {}, embedder.EmbedderKeyMissing),
         (_OPENAI, {"openai": ""}, embedder.EmbedderKeyMissing),
         (_GEMINI, _SAVED_KEY, embedder.EmbedderKeyMissing),
-        ({"provider": "local", "model": "local:bge-base"}, {}, boot.LocalEmbedderRefused),
+        ({"provider": "local", "model": "local:bge-base"}, {}, embedder.EmbedderExtraMissing),
     ],
     ids=["held-by-neither", "saved-empty", "another-providers-key", "local-without-fastembed"],
 )
@@ -846,12 +866,12 @@ async def test_under_postgres_another_deployments_postgres_refuses_before_its_ro
 
 @pytest.mark.asyncio
 async def test_under_postgres_an_unreachable_postgres_leaves_the_check_to_its_load(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Without the step record, which store holds the rows is unknown: as for ClickHouse
     rows that cannot be read, `require_embedder` decides once the configuration loads, and
-    `start_postgres` refuses a Postgres that does not answer. Here the deployment check
-    passes, as where ClickHouse records none."""
+    `start_postgres` refuses a Postgres that does not answer. The unread rows are logged
+    with their error. Here the deployment check passes, as where ClickHouse records none."""
     from server.core import mode_steps, pg
 
     monkeypatch.setattr(settings, "embedding_model", "text-embedding-3-large")
@@ -861,8 +881,13 @@ async def test_under_postgres_an_unreachable_postgres_leaves_the_check_to_its_lo
         raise pg.PostgresUnavailableError("Postgres did not answer")
 
     monkeypatch.setattr(mode_steps, "open_steps", open_steps)
-    await boot.require_embedder_before_enrolling(object())
+    with caplog.at_level(logging.WARNING, logger=boot.__name__):
+        await boot.require_embedder_before_enrolling(object())
     assert reads == ["deployment"]
+    assert [r.getMessage() for r in caplog.records if r.name == boot.__name__] == [
+        "embedder check before enrolling: saved configurations unread "
+        "(Postgres did not answer); the check after enrolling decides"
+    ]
 
 
 @pytest.fixture

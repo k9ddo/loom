@@ -92,17 +92,17 @@ def one_line_exit(error: BaseException) -> tuple[int, str] | None:
     an error whose message says what to do; None for any other, which re-raises. 2 for a
     store the command cannot use yet (`AuthorityMismatch`: a shell configured for another
     deployment; `StepOpen`: a table the upgrade's one-time step has not yet copied) or an
-    embedder without its key (`EmbedderKeyMissing`, as the server refuses to start: the
-    message names the key, and the saved configuration that serves where the command loaded
-    one); 1 for a returned command's failed shutdown (`unfinished_line`). A `loom code`
-    command's runner (`code_run._run`) reads it too, to log no traceback and record that
-    code."""
+    embedder without its key or package (`EmbedderKeyMissing`, `EmbedderExtraMissing`, as
+    the server refuses to start: the message names the fix, and the saved configuration
+    that serves where the command loaded one); 1 for a returned command's failed shutdown
+    (`unfinished_line`). A `loom code` command's runner (`code_run._run`) reads it too, to
+    log no traceback and record that code."""
     from server.core.mode_steps import StepOpen
     from server.core.pg import AuthorityMismatch
-    from server.embedding.embedder import EmbedderKeyMissing
+    from server.embedding.embedder import EmbedderExtraMissing, EmbedderKeyMissing
     from server.insights.app.provider_command import unfinished_line
 
-    if isinstance(error, AuthorityMismatch | StepOpen | EmbedderKeyMissing):
+    if isinstance(error, AuthorityMismatch | StepOpen | EmbedderKeyMissing | EmbedderExtraMissing):
         return 2, str(error)
     line = unfinished_line(error)
     return None if line is None else (1, line)

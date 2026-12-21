@@ -534,14 +534,9 @@ def _no_meaning() -> tuple[str, str, str] | None:
     provider serves, whose build fails with its own error."""
     from server.embedding.embedder import (
         FAKE_EMBEDDER_FIX,
-        LOCAL_EXTRA_FIX,
-        KeysMissing,
-        LocalExtraMissing,
         cannot_embed,
+        embedder_gap,
         embedder_is_fake,
-        local_extra_missing_reason,
-        missing_key_fix,
-        missing_key_reason,
         provider_for,
     )
     from server.settings import settings
@@ -554,12 +549,7 @@ def _no_meaning() -> tuple[str, str, str] | None:
         reason = cannot_embed(provider_for(model))
     except ValueError:
         return None
-    if isinstance(reason, KeysMissing):
-        cause = f"{missing_key_reason(model, reason.keys)}, which is not set"
-        return "embedder_key_missing", cause, missing_key_fix(reason.keys)
-    if isinstance(reason, LocalExtraMissing):
-        return "local_embedder_extra_missing", local_extra_missing_reason(model), LOCAL_EXTRA_FIX
-    return None
+    return None if reason is None else embedder_gap(model, reason)
 
 
 async def session_search_checks(

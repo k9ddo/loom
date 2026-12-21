@@ -65,14 +65,17 @@ def test_the_served_label_is_the_built_embedder_s_model_name(
     where the others read `get_embedder().model_name`, and both name the same rows. Fails
     when an embedder normalises its spec (its case, a prefix, the fake's width): the two
     reads would then name different rows."""
+    import importlib.machinery
     import sys
     import types
 
     from server.core import provider_keys
 
     # The local embedder imports `fastembed` when it is built and loads its model on the
-    # first embed: a stand-in module builds it on a host without the extra.
+    # first embed: a stand-in module, found as an installed package is
+    # (`catalog.fastembed_installed`), builds it on a host without the extra.
     fastembed = types.ModuleType("fastembed")
+    fastembed.__spec__ = importlib.machinery.ModuleSpec("fastembed", None)
     fastembed.TextEmbedding = object  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "fastembed", fastembed)
     for name in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):

@@ -254,9 +254,13 @@ def _stub_fastembed(monkeypatch: pytest.MonkeyPatch, tmp_path):
     _StubTokenizer.switched_off = []
     monkeypatch.setattr(local_models, "model_dir", lambda alias: tmp_path / alias)
     monkeypatch.setattr(local_models, "tokenizer_dir", lambda alias: tmp_path / alias)
+    import importlib.machinery
     import types
 
     stub = types.ModuleType("fastembed")
+    # Found as an installed package is (`catalog.fastembed_installed`): building the
+    # embedder checks it first.
+    stub.__spec__ = importlib.machinery.ModuleSpec("fastembed", None)
     stub.TextEmbedding = _StubTextEmbedding  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "fastembed", stub)
     tokenizers = types.ModuleType("tokenizers")
@@ -437,7 +441,7 @@ def test_local_provider_missing_package_raises_clear_error(
     random call site)."""
     # Ensure no stub is present and the import fails.
     monkeypatch.setitem(sys.modules, "fastembed", None)
-    with pytest.raises(ImportError, match="requires the `fastembed` package"):
+    with pytest.raises(ImportError, match="fastembed package, which does not import here"):
         local_mod.LocalEmbedder(spec="local:bge-small")
 
 

@@ -99,12 +99,22 @@ OPTIONAL_KEY_ENVS: dict[str, tuple[str, ...]] = {"compatible": KEY_NAMES["compat
 class EmbedderKeyMissing(ProviderRefusedError):
     """The served embedding model's provider needs a key this process does not have, so
     nothing is sent and nothing embeds until the key is set. Answered as PROVIDER_REFUSED:
-    only an operator's fix ends it. `message` is the raise site's (`key_missing_message`),
-    which names the configuration saved in Settings → Models & keys that serves, where one
-    does. The boot refuses with it too (`boot.embedder_refusal`)."""
+    only an operator's fix ends it. `message` is `embedder_refused`'s, which names the
+    configuration saved in Settings → Models & keys that serves, where one does. The boot
+    refuses with it too (`boot.embedder_refusal`)."""
 
     def __init__(self, model: str, provider: str, message: str) -> None:
         super().__init__(message, provider=provider, model=model)
+
+
+class EmbedderExtraMissing(ProviderRefusedError):
+    """The served embedding model is the local embedder, and this environment lacks the
+    `fastembed` package of the local-embedder extra it runs on, so nothing embeds until it
+    is installed. Answered as PROVIDER_REFUSED, as `EmbedderKeyMissing`, with
+    `embedder_refused`'s message; the boot refuses with it too."""
+
+    def __init__(self, model: str, message: str) -> None:
+        super().__init__(message, provider="local", model=model)
 
 
 def embedder_is_fake() -> bool:
@@ -158,12 +168,13 @@ def cannot_embed(
     provider: str, key: Callable[[str], object] | None = None
 ) -> KeysMissing | LocalExtraMissing | None:
     """Why an embedder from `provider` cannot embed in this process: a key it needs is
-    missing, as building it (`_served`) would raise `EmbedderKeyMissing`, or the local
-    embedder's `fastembed` package is not installed. None otherwise. The package is found,
-    not imported (`catalog.fastembed_installed`, the check the `builtin:local` reranker's
-    boot refusal makes too): the import is heavy and `no_semantic_embedder` runs on every
-    `/v1/health`, so a package whose own dependencies are broken passes here and fails
-    when the local embedder is built. `key` as for `missing_keys`. The boot refusal, the
+    missing, or the local embedder's `fastembed` package is not installed, for each of
+    which building it (`_served`) raises its refusal (`embedder_refused`). None otherwise.
+    The package is found, not imported (`catalog.fastembed_installed`, the check the
+    `builtin:local` reranker's boot refusal makes too): the import is heavy and
+    `no_semantic_embedder` runs on every `/v1/health`, so a package whose own dependencies
+    are broken passes here and fails when the local embedder is built (an ImportError
+    with `LOCAL_EXTRA_FIX`). `key` as for `missing_keys`. The boot refusal, the
     health problems, the session-search gap and the reset refusal format their messages
     from it, and `no_semantic_embedder` reads it as a predicate."""
     if keys := missing_keys(provider, key):
@@ -203,7 +214,7 @@ def applied_saved_embedder() -> SavedEmbedder | None:
     settings as the saved configuration's: `settings.dashboard_embedding()`, with an LLM in
     it or without one), graded over the keys it installed and then the environment's; None
     where the environment's settings serve, and for a model name no provider serves. The
-    boot refusal, the per-call refusal (`EmbedderKeyMissing`), the health problem and the
+    boot refusal, the per-call refusal (`embedder_refused`), the health problem and the
     session line name that configuration from it (`saved_embedder_gap`), as the
     environment's key does not replace one it saves empty."""
     if not settings.dashboard_embedding():
@@ -262,24 +273,43 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
 def saved_embedder_refusal(saved: SavedEmbedder | None) -> str | None:
     """What a process refuses with where `saved`, the embedder of the saved configuration
     that serves, cannot embed: `saved_embedder_gap`'s cause and fix, as one message.
-    `EmbedderKeyMissing` (`key_missing_message`) and the boot's refusal of the local
-    embedder without its package (`boot.embedder_refusal`) print it; None where `saved` is
-    None or embeds."""
+    `embedder_refused` words both refusals with it; None where `saved` is None or
+    embeds."""
     if saved is None or (gap := saved_embedder_gap(saved)) is None:
         return None
     _, cause, fix = gap
     return f"{cause[:1].upper()}{cause[1:]}. {fix}"
 
 
-def key_missing_message(model: str, keys: tuple[str, ...], saved: SavedEmbedder | None) -> str:
-    """What `EmbedderKeyMissing` says for `model`, whose provider reads one of `keys` and
-    finds none: where `saved`, the embedder of the saved configuration that serves, cannot
-    embed, its cause and fix (`saved_embedder_refusal`), as the environment's key does not
-    replace one it saves empty; otherwise the environment's variable and the embedders that
-    need no key. Each raise site passes the saved embedder it grades."""
-    return saved_embedder_refusal(saved) or (
-        f"{missing_key_reason(model, keys)}, which is not set. {missing_key_fix(keys)}"
-    )
+def embedder_gap(model: str, reason: KeysMissing | LocalExtraMissing) -> tuple[str, str, str]:
+    """Why `model` cannot embed for `reason` under the environment's settings, as the code
+    of the problem that names it, the cause and that problem's fix: `saved_embedder_gap`'s
+    counterpart. The session-search gap (`ops.session_search_checks`) prints it, and
+    `embedder_refused` joins it into a refusal."""
+    if isinstance(reason, KeysMissing):
+        cause = f"{missing_key_reason(model, reason.keys)}, which is not set"
+        return "embedder_key_missing", cause, missing_key_fix(reason.keys)
+    return "local_embedder_extra_missing", local_extra_missing_reason(model), LOCAL_EXTRA_FIX
+
+
+def embedder_refused(
+    model: str,
+    provider: str,
+    reason: KeysMissing | LocalExtraMissing,
+    saved: SavedEmbedder | None,
+) -> EmbedderKeyMissing | EmbedderExtraMissing:
+    """The refusal of `model` from `provider`, which cannot embed for `reason`: worded for
+    `saved`, the embedder of the saved configuration that serves, where it cannot embed
+    (`saved_embedder_refusal`), as the environment's key does not replace one it saves
+    empty, and from `embedder_gap` otherwise. Building the served model raises it
+    (`_served`), and the boot refuses with it (`boot.embedder_refusal`), each passing the
+    saved embedder it grades. A model whose key is missing is its stored label too:
+    `served_model_label` changes only a fake or local model's name."""
+    _, cause, fix = embedder_gap(model, reason)
+    message = saved_embedder_refusal(saved) or f"{cause}. {fix}"
+    if isinstance(reason, KeysMissing):
+        return EmbedderKeyMissing(model, provider, message)
+    return EmbedderExtraMissing(model, message)
 
 
 # How to replace the fake embedder: the `fake_embedder` problem and the session-search
@@ -319,7 +349,7 @@ LOCAL_EXTRA_FIX = (
 # after a dash, as it is.
 def missing_key_reason(model: str, keys: tuple[str, ...]) -> str:
     """The `KeysMissing` reason for `model`, without what sets the key or not: the
-    refusal (`EmbedderKeyMissing`), the problem, the session-search gap and the reset
+    refusal (`embedder_refused`), the problem, the session-search gap and the reset
     refusal each say that in their own words."""
     return f"LOOM_EMBEDDING_MODEL={model} needs {' or '.join(keys)}"
 
@@ -336,9 +366,9 @@ def local_extra_missing_reason(model: str) -> str:
 def get_embedder() -> Embedder:
     """The configured text embedder, cached per process.
 
-    A provider that needs a key this process lacks raises `EmbedderKeyMissing`, and
-    nothing is cached, so the first call after the key is installed builds it. No
-    other embedder stands in for it.
+    A provider that needs a key this process lacks raises `EmbedderKeyMissing`, and the
+    local embedder without its package `EmbedderExtraMissing`. Nothing is cached then, so
+    the first call after the fix builds it. No other embedder stands in for it.
     """
     global _cached
     if _cached is None:
@@ -364,10 +394,8 @@ def served_model_label(name: str) -> str:
 def _served(name: str) -> Embedder:
     name = served_model_label(name)
     provider = provider_for(name)
-    if keys := missing_keys(provider):
-        raise EmbedderKeyMissing(
-            name, provider, key_missing_message(name, keys, applied_saved_embedder())
-        )
+    if (reason := cannot_embed(provider)) is not None:
+        raise embedder_refused(name, provider, reason, applied_saved_embedder())
     if provider == "fake":
         from server.embedding.fake import FakeNGramEmbedder
 
