@@ -469,8 +469,9 @@ async def _similar_vector_leg(
     when the namespace's upstream `embedding` column is populated and the item carries one,
     QA's own column through the upstream-embedding reader (the pass is a no-op then). Two
     things run side by side: the scan (the query vector — the item's stored row, a point
-    read, else the text embedded once through loom's embedder and the shared cache — then
-    the cosine scan under the wall) and the query-time catch-up (`embed_index.catch_up`: the
+    read, else the item embedded once as a document (`_ItemVector`), or the pasted text
+    embedded once as a query through the shared cache — then the cosine scan under the
+    wall) and the query-time catch-up (`embed_index.catch_up`: the
     items changed upstream since the pass's cursor, embedded in one batched call, written
     so the next call pays nothing); the fresh candidates are ranked in process and merged.
     The rows carry keys and a distance only — the table holds no text — and

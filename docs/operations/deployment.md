@@ -1147,25 +1147,28 @@ the square of the input.
   To keep that pod's searches within the bound, set `workers.enabled` to move the
   workers to pods of their own, give the web pods more CPUs, or, where searches arrive
   one at a time, raise `LOOM_MEMORY_SEARCH_EMBED_BOUND_S`.
-- **Legs that cut a search's query.** Every leg that embeds a search's query cuts it the
-  same way, inside that bound or not: `memory.search` and `knowledge.search`, the memory,
-  knowledge, conversations and profile sections of `loom_search`, `context.pack` and
-  `memory.stack`, `conversation.search`, `memory.ask`, `procedure.match`'s goal and
-  `namespace.search_categories`. They share one vector where `memory.search` embeds the
-  bare query: across the org's requests, or, under private work on a model with a query
-  lane (`local:qwen3-0.6b`), within the request while its inference is queued or running,
-  or, if a caller left without the vector, until one search bound after the inference's
-  last caller left (a caller that takes the kept vector does not extend that).
+- **Legs that cut a search's query.** With `local:qwen3-0.6b`, every leg that embeds a
+  search's query cuts it to the query lane, inside that bound or not: `memory.search` and
+  `knowledge.search`, the memory, knowledge, conversations and profile sections of
+  `loom_search`, `context.pack` and `memory.stack`, `conversation.search`, `memory.ask`,
+  `procedure.match`'s goal and `namespace.search_categories`; `local:arctic-m-v2` has no
+  lane, so they send its query whole, up to the input limit. They share one vector where
+  `memory.search` embeds the bare query: across the org's requests, or, under private work
+  on a model with a query lane (`local:qwen3-0.6b`), within the request while its
+  inference is queued or running, or, if a caller left without the vector, until one
+  search bound after the inference's last caller left (a caller that takes the kept vector
+  does not extend that).
 - **Queries up to the input limit.** Other callers embed a query up to the input limit:
   `code.ask`'s question, `code.search`'s query (an issue body it searches by its first
   512 words) and hypothetical passage, `tracker.similar`'s pasted text, the duplicate
   check's draft (which `loom_search`'s tracker section builds from a query shaped like a
   defect report), a bisect's report and extraction's context, and the queries no
   request waits on: the curator's question searched against the shared documents,
-  calibration's query side and `loom code backfill`'s credential check. Within 96 tokens
-  a query runs on the second thread; a longer one takes its turn with the documents and
-  may wait behind them, so a tracker section can reach its deadline while the process
-  ingests.
+  calibration's query side and `loom code backfill`'s credential check. With
+  `local:qwen3-0.6b`, a query within 96 tokens runs on the second thread; a longer one
+  takes its turn with the documents and may wait behind them, so a tracker section can
+  reach its deadline while the process ingests. `local:arctic-m-v2` runs every query
+  beside its document batches.
 - **Memory under the chart.** The chart's default `resources.limits.memory` is 4Gi with
   2 CPUs, so the image starts 2 server processes, and the pod that leads the workers runs
   them in a third, a child process that loads its own copy of the model. Any web pod can
