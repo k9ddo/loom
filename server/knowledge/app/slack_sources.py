@@ -1042,9 +1042,8 @@ async def _write(
         asked = change.found is not None or bool(optout) or change.deepens or change.follow_changed
         if asked:
             # A full pass when a floor moved down: each channel's walk lists down to it. A
-            # full request that waits stays full.
-            full = change.deepens or source_ops._full_request_waiting(state)
-            keys |= source_ops._asked(full=full)
+            # request that waits is never narrowed (`_request_over`).
+            keys |= source_ops._request_over(detail, full=change.deepens) or {}
         if keys:
             await source_ops._update_state(updated, state, keys)
         if asked:
@@ -1132,7 +1131,7 @@ async def _confirm(
             "follow_confirmed": kept,
             "follow_pending_count": waiting,
             "follow_pending_oldest": oldest,
-            **source_ops._asked(full=source_ops._full_request_waiting(state)),
+            **(source_ops._request_over(detail, full=False) or {}),
         }
         await source_ops._update_state(fresh, state, keys)
         await source_ops.start_soon(fresh, state)

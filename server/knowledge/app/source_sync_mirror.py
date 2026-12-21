@@ -117,9 +117,9 @@ async def turn(src: KnowledgeSource, state: dict[str, str], run: sync.Pass) -> s
 
 async def _own_state(src: KnowledgeSource, mirror: str, asked: dict[str, Any]) -> dict[str, Any]:
     """The turn's state from under `mirror` ({} without one), with the namespace row's
-    sync request."""
+    sync request, a retry request's classes included."""
     own = json_object((await sync.mirror_state(src, mirror)).get("detail", "")) if mirror else {}
-    return own | {k: asked[k] for k in ("requested_at", "full") if k in asked}
+    return own | {k: asked[k] for k in sync.REQUEST_KEYS if k in asked}
 
 
 async def _in_mirror(

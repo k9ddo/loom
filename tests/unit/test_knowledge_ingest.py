@@ -1068,6 +1068,28 @@ def test_a_transient_failure_retries_with_a_growing_delay_then_fails(
     assert world.documents == []
 
 
+def test_a_store_failure_whose_store_answers_its_check_is_charged_to_the_job(
+    world: World, settings_override: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store failure past which the store answers `SELECT 1` is the job's own (a
+    statement only it sends fails): each attempt is spent, the last fails the job, and
+    nothing holds the process."""
+    from server.knowledge.store import liveness
+
+    async def answers(**_: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(liveness, "answers", answers)
+    settings_override(knowledge_ingest_max_attempts=2)
+    world.fail_document = PostgresUnavailableError("lock timeout")
+    job_id = _ingest(world, _upload(world))
+    assert _run(world, job_id) == "pending"
+    assert world.job(job_id)["error_code"] == "retrying"  # type: ignore[index]
+    assert _run(world, job_id) == "failed"
+    assert world.job(job_id)["error_code"] == "retries_exhausted"  # type: ignore[index]
+    assert dependency_holds.held_shared() is None
+
+
 def test_a_defect_fails_the_job_instead_of_stalling_the_queue(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

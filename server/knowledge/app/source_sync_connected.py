@@ -70,7 +70,7 @@ async def turn(src: KnowledgeSource, state: dict[str, str], run: sync.Pass) -> s
     own = await sync.mirror_state(src, mirror)
     detail = json_object(own.get("detail", ""))
     asked = json_object(state.get("detail", ""))
-    detail.update({key: asked[key] for key in ("requested_at", "full") if key in asked})
+    detail.update({key: asked[key] for key in sync.REQUEST_KEYS if key in asked})
     src = dataclasses.replace(src, mirror=mirror)
     started = datetime.now(UTC)
     async with private_sync.mirror_costs(src.org, mirror, sync.WORKER):

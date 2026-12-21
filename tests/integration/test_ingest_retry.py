@@ -1,9 +1,12 @@
-"""knowledge.ingest_retry against a running server and its ClickHouse: a caller who
-cannot reach a failed job gets the answer an id nobody holds gets, and the job stays
-failed."""
+"""knowledge.ingest_retry against a running server and its ClickHouse: a job that failed
+for good is fixed and retried by its id, without its content sent again, and ends ready;
+a caller who cannot reach a failed job gets the answer an id nobody holds gets, and the
+job stays failed. A job runs in this process, as a knowledge_ingest worker pass runs one
+(the server under test runs no workers), with the reference extractor served in process."""
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -14,6 +17,81 @@ import pytest
 from tests.integration._resources import unique_org
 
 pytestmark = pytest.mark.usefixtures("ch_target_required")
+
+SQL = b"-- Raw events are kept for 30 days.\nCREATE TABLE marmot_events (id UInt64) ENGINE = MergeTree ORDER BY id;\n"
+
+
+async def _op(c: httpx.AsyncClient, op: str, **body: Any) -> dict[str, Any]:
+    r = await c.post(f"/v1/{op}", json=body)
+    assert r.status_code == 200, r.text
+    return dict(r.json())
+
+
+async def _work(org: str, ns: str, ingestion_id: str) -> str | None:
+    """Run the job once in this process, as a worker pass that took it does."""
+    from server.core.ch import get_client
+    from server.knowledge.app import ingest_run
+    from server.knowledge.store import ingestions
+
+    ch = get_client()
+    await ch.connect()
+    try:
+        job = await ingestions.get_ingestion(org, ns, ingestion_id)
+        assert job is not None, ingestion_id
+        return await ingest_run.take_and_run(job)
+    finally:
+        await ch.disconnect()
+
+
+@pytest.mark.usefixtures("reference_extractor")
+@pytest.mark.asyncio
+async def test_a_failed_job_fixed_and_retried_by_id_ends_ready(
+    control_plane_url: str, mint_test_token: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job runs where no extractor is configured and fails for good
+    (`format_unavailable`). Once one is, a namespace admin retries it by its id: it runs
+    from the stored upload, ends ready, and its attempts started over."""
+    from server.settings import settings
+
+    org, ns = unique_org("ingest-retry-run"), "docs"
+    headers = {"Authorization": f"Bearer {mint_test_token(org=org, roles=['admin'])}"}
+    async with httpx.AsyncClient(base_url=control_plane_url, headers=headers, timeout=60) as c:
+        up = await c.post(
+            "/v1/knowledge.upload",
+            params={
+                "org": org,
+                "namespace": ns,
+                "filename": "retention.sql",
+                "sha256": hashlib.sha256(SQL).hexdigest(),
+            },
+            content=SQL,
+        )
+        assert up.status_code == 201, up.text
+        job = await _op(
+            c,
+            "knowledge.ingest",
+            org=org,
+            namespace=ns,
+            upload_id=up.json()["upload_id"],
+            source_uri="repo://retention.sql",
+        )
+        job_id = str(job["ingestion_id"])
+        with monkeypatch.context() as m:
+            m.setattr(settings, "document_extractor_url", "")
+            m.setattr(settings, "document_extractors_json", "{}")
+            assert await _work(org, ns, job_id) == "failed"
+        failed = await _op(c, "knowledge.ingest_status", org=org, namespace=ns, ingestion_id=job_id)
+        assert (failed["state"], failed["error_code"]) == ("failed", "format_unavailable")
+
+        retried = await _op(c, "knowledge.ingest_retry", org=org, namespace=ns, ingestion_id=job_id)
+        assert (retried["found"], retried["retried"], retried["state"]) == (True, True, "pending")
+        assert await _work(org, ns, job_id) == "ready"
+        status = await _op(c, "knowledge.ingest_status", org=org, namespace=ns, ingestion_id=job_id)
+        assert (status["state"], status["attempts"], status["error_code"]) == ("ready", 1, "")
+        doc = await _op(
+            c, "knowledge.get", org=org, namespace=ns, source_uri="repo://retention.sql"
+        )
+        assert "marmot_events" in doc["content"]
 
 
 @pytest.mark.asyncio

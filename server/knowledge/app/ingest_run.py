@@ -67,6 +67,7 @@ from typing import TYPE_CHECKING, Any
 
 from server.core import governance_journal, leases, org_quota, pg
 from server.core.ch import sequential_reads
+from server.core.datetimes import to_naive_utc
 from server.core.document_formats import MEDIA_FORMATS, SERVER_FORMATS, read_format
 from server.core.error_summary import error_summary
 from server.core.errors import (
@@ -1567,19 +1568,22 @@ async def _retry_or_fail(job: dict[str, Any], e: Exception) -> str:
     return "pending"
 
 
-async def _hold(job: dict[str, Any], hold: dependency_holds.Hold, *, refund: bool) -> str:
+async def _hold(
+    job: dict[str, Any], e: Exception, hold: dependency_holds.Hold, *, refund: bool
+) -> str:
     """Back to pending until the hold ends, the attempt not counted (`refund`): the
     dependency failed, not the job, so a hold never fails a job and the row's TTL bounds
-    it. A transcription run that already sent its paid call keeps its attempt: each call
-    is booked under its attempt's token."""
+    it. The job keeps the failure's message, which tells inspect its class. A
+    transcription run that already sent its paid call keeps its attempt: each call is
+    booked under its attempt's token."""
     await _retire_unpublished(job)
-    until = hold.until.astimezone(UTC).replace(tzinfo=None)
+    until = to_naive_utc(hold.until)
     await _save(
         job,
         state="pending",
         attempts=int(job["attempts"]) - (1 if refund else 0),
         error_code="dependency_hold",
-        error_message=f"{hold.dependency} unavailable",
+        error_message=str(e)[:2000],
         failure_class="dependency",
         next_attempt_at=until,
     )
@@ -1631,10 +1635,12 @@ async def _after_failure(job: dict[str, Any], e: Exception, *, refund: bool = Tr
         return await _run_again(job)
     if isinstance(e, _TRANSIENT):
         # A dependency confirmed down holds the job uncharged; one that answers (this
-        # job's own input draws the failure) charges it.
+        # job's own input draws the failure) charges it. An extractor is asked through
+        # the service that failed.
         dep = failures.dependency_of(e)
-        if dep is not None and await dependency_holds.down(dep):
-            return await _hold(job, dependency_holds.hold(dep), refund=refund)
+        services = (e.url,) if isinstance(e, ExtractorUnavailable) else ()
+        if dep is not None and await dependency_holds.down(dep, services=services):
+            return await _hold(job, e, dependency_holds.hold(dep), refund=refund)
         if dep is not None:
             dependency_holds.answered(dep)
         return await _retry_or_fail(job, e)
@@ -1692,7 +1698,7 @@ async def run(job: dict[str, Any], lease: Any) -> str:
     except Exception as e:  # noqa: BLE001 — every failure ends in a job state (`_after_failure`)
         return await _after_failure(job, e)
     state = "ready" if parsed.artifact.coverage.complete else "partial"
-    dependency_holds.answered("embedder")  # its vectors came back
+    dependency_holds.answered("embedder", "store")  # its vectors came back and were written
     await _save(
         job,
         state=state,

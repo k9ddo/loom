@@ -1992,6 +1992,14 @@ export function outsideBound(sync: Pick<KnowledgeSourceSync, "outside_bound" | "
   return `${turns} than the bound: its copies will be ${then} between turns.`;
 }
 
+/** The dependencies a held sync waits for, as the badge names them. */
+export const DEPENDENCY_WORDS: Record<string, string> = {
+  embedder: "the embedding model",
+  extractor: "file reading",
+  store: "Loom's database",
+  upstream: "the upstream service",
+};
+
 /** The last sync as one badge. A turn that ended `ok` with a `cut_reason` reads
  *  "Incomplete", with what stopped it and when it goes on (`cutLine`); one with an
  *  `error` and no reason left a note and reads "Synced with a note", whatever the text
@@ -2003,14 +2011,6 @@ export function outsideBound(sync: Pick<KnowledgeSourceSync, "outside_bound" | "
  *  assigned source's `copiesWithheld` line: over a status that waits for nobody (`ok`,
  *  `importing`, never run) the badge says the copies are withheld; a status that names
  *  its own remedy keeps its badge. */
-/** The dependencies a held sync waits for, as the badge names them. */
-export const DEPENDENCY_WORDS: Record<string, string> = {
-  embedder: "the embedding model",
-  extractor: "file reading",
-  store: "Loom's database",
-  upstream: "the upstream service",
-};
-
 export function syncBadge(
   sync: KnowledgeSourceSync,
   credentialMode?: string,

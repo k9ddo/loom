@@ -8,10 +8,10 @@ no workers), so each job reaches its state the way production reaches it:
 - extractor unavailable: a Parquet file whose job runs with no extractor configured (failed
   `format_unavailable`; another such file that a text write then replaced is in no finding),
   and a SQL file whose extractor is stopped (an unreachable URL: the job is back to pending,
-  retrying);
+  held until the extractor answers);
 - missing access: an original no longer stored (`original_gone`);
 - with the reference extractor at LOOM_DOCUMENT_EXTRACTOR_URL, also missing access (the
-  extractor refuses the server's token), bad content (a TOML file it cannot parse) and a
+  extractor refuses the server's token, which holds the job like an outage), bad content (a TOML file it cannot parse) and a
   partial SQL extraction published with allow_partial that lost its structure.
 
 The report keeps each apart with its `kind`, names each job's id, and writes nothing.
@@ -156,13 +156,13 @@ async def test_backlog_a_missing_extractor_and_missing_access_are_kept_apart(
         )
         assert (await _work(gone_job, c, org, ns))["error_code"] == "original_gone"
 
-        # The extractor is stopped: the job goes back to pending and retries.
+        # The extractor is stopped: the job goes back to pending, held until it answers.
         with monkeypatch.context() as m:
             m.setattr(settings, "document_extractor_url", "http://127.0.0.1:9")
             m.setattr(settings, "document_extractors_json", "{}")
             down, down_job = await _ingest(c, org, ns, SQL, "down.sql")
             status = await _work(down_job, c, org, ns)
-        assert (status["state"], status["error_code"]) == ("pending", "retrying")
+        assert (status["state"], status["error_code"]) == ("pending", "dependency_hold")
 
         # Never run: the backlog.
         queued, queued_job = await _ingest(c, org, ns, SQL, "queued.sql")
@@ -271,16 +271,18 @@ async def test_with_the_extractor_bad_content_lost_structure_and_a_refused_token
         )
         assert (await _work(partial_job, c, org, ns))["state"] == "partial"
 
-        # The extractor refuses the server's token; one attempt, so it fails for good.
+        # The extractor refuses the server's token: a configuration, which holds the job as
+        # an outage does, spending none of its one attempt.
         with monkeypatch.context() as m:
             m.setattr(settings, "document_extractor_token", "not-the-extractors-token")
             m.setattr(settings, "document_extractor_tokens_json", "{}")
             m.setattr(settings, "knowledge_ingest_max_attempts", 1)
             token, token_job = await _ingest(c, org, ns, SQL, "token.sql")
             status = await _work(token_job, c, org, ns)
-        assert (status["state"], status["error_code"]) == ("failed", "retries_exhausted")
+        assert (status["state"], status["error_code"]) == ("pending", "dependency_hold")
 
         out = await _op(c, "knowledge.inspect", org=org, namespace=ns, sample_limit=10)
+        await _end(c, org, ns, [token_job])
     assert out["skipped"] == [], out["skipped"]
     assert out["ingestions"]["extractor_configured"] is True, (
         "the server has no document extractor configured: give it the test's settings"

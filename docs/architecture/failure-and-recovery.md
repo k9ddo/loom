@@ -281,13 +281,17 @@ fault, and `dependency`, when the embedder, an extractor, a store or the source'
 did not answer. The class comes from the failure itself (`server/knowledge/domain/failures.py`):
 a provider, store or extractor outage, or an upstream answer of `5xx` or none, is a
 dependency's. A dependency failure is confirmed before it is charged: the process asks
-the dependency once (the embedder with a probe, the extractors for their capabilities,
-the upstream with the source's own probe and credential; a store failure needs no
-check). A dependency that answers makes the failure the item's after all, and it is
-charged as before; one that does not starts a hold, and no item is charged for it.
+the dependency once (the embedder with a probe, the extractor service the failure came
+from for its capabilities, the stores with `SELECT 1` and a short deadline, the upstream
+with the source's own probe and credential). A dependency that answers makes the failure
+the item's after all, as for a write that runs past its deadline on one large document,
+and it is charged as before; one that does not starts a hold, and no item is charged for
+it.
 
-- **The hold.** It lasts 30 seconds, doubles while the dependency stays down, and stops
-  at 5 minutes. The embedder, extractor and store holds belong to the process
+- **The hold.** It lasts 30 seconds, doubles each time the dependency is found down after
+  the last hold ended, and stops at 5 minutes; a failure confirmed while a hold runs
+  keeps that hold, and a hold that ended more than 5 minutes before starts the backoff
+  over. The embedder, extractor and store holds belong to the process
   (`server/knowledge/app/dependency_holds.py`), like the embedding worker's provider
   hold: each process learns of an outage itself, so nothing replica-wide is kept. An
   upstream hold belongs to the source and is stored in its sync state
@@ -306,11 +310,13 @@ charged as before; one that does not starts a hold, and no item is charged for i
   so the next pass runs after `knowledge_source_sync_held_interval_seconds` (60 s), not
   the sync interval or its idle interval; a source with an upstream hold is skipped until
   the hold ends or a person asks for a sync.
-- **Recovery.** A clean turn after a dependency recovered, on a source with items given
-  up for a dependency, records the request `knowledge.source.sync_now` with
-  `retry: ["dependency"]` records, so the next turns list the source in full and give
-  exactly those items one more try. A namespace admin re-queues either class the same way,
-  and a failed ingest job with `knowledge.ingest_retry`
+- **Recovery.** A clean turn after a dependency recovered (the one the source's last turn
+  was held on, or a shared one whose hold ended since that turn), on a source holding
+  items given up because that dependency failed, records the request
+  `knowledge.source.sync_now` with `retry: ["dependency"]` records, so the next turns list
+  the source in full and give the items given up for a dependency one more try. A
+  namespace admin re-queues either class the same way, and a failed ingest job with
+  `knowledge.ingest_retry`
   ([document ingest](../features/knowledge.md#retrying-a-failed-job)).
 
 ## Blue/green rollback

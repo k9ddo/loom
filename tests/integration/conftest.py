@@ -379,6 +379,16 @@ async def _store_state_on_the_shared_loop(
 
 
 @pytest.fixture(autouse=True)
+def _no_dependency_held() -> Iterator[None]:
+    """A dependency outage an in-process job or turn confirmed (`dependency_holds`) would
+    hold every later pass this process runs: each test ends with none held."""
+    from server.knowledge.app import dependency_holds
+
+    yield
+    dependency_holds._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _code_registry_read() -> Iterator[None]:
     """In-process code ops answer only once the self-service registry has been read
     (`repos.configured_repos`); the server under test reads it at boot, these tests

@@ -53,7 +53,6 @@ ADMITTED: Final[dict[str, str]] = {
     "knowledge.delete": _REMOVES,
     "knowledge.gaps.list": _READS,
     "knowledge.ingest_cancel": _REMOVES,
-    "knowledge.ingest_retry": _SETTLES,
     "knowledge.legal_hold.get": _READS,
     "knowledge.legal_hold.list": _READS,
     "knowledge.legal_hold.place": _HOLDS,

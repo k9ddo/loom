@@ -2716,11 +2716,11 @@ them per class. A class asked for while a retry request for another waits joins 
 a plain full request already waiting tries them too; `full` or `loom knowledge sync
 --full` over a waiting retry request resets every wait. On a large source the full
 listing can take several turns, and an item counts as `queued`, never as 0, until a turn
-fetches it. `retry` is a namespace administrator's, refused (`VALIDATION_ERROR`, `field`
+fetches it. `retry` is a namespace administrator's, refused (`VALIDATION_FAILED`, `field`
 `retry`) with `full` or `accept_absent` and for a source a worker syncs, whose failed
 items the server does not keep. When a dependency recovers, the next clean turn of a
-source holding items given up for a dependency records the same request with
-`["dependency"]` itself. From the command line,
+source holding items given up because that dependency failed records the same request
+with `["dependency"]` itself. From the command line,
 `loom call knowledge.source.sync_now --namespace <ns> name=<source> retry:='["dependency"]'`
 sends it; on the dashboard, Health → Sources shows **Retry failed** on a source with
 failed items to a namespace admin, one entry per class.
@@ -6774,13 +6774,14 @@ print(status["state"], status["revision"], status["coverage"])
 A failed job records whose fault the failure was in its `failure_class`: `item` for the
 file's own (a refusal, a broken artifact, a text no extractor reads), `dependency` when
 the embedder, an extractor or a store did not answer. A dependency failure is checked
-before it is charged: the worker asks the dependency once (the embedder with a probe, an
-extractor for its capabilities), and while it does not answer, the job goes back to
-`pending` with its attempt refunded, `error_code` `dependency_hold`, and its next try at
-the hold's end. The hold starts at 30 seconds and doubles to at most 5 minutes while the
-dependency stays down; the worker takes no job until it ends. A dependency that answers
-the check charges the attempt as any failure does, so a job that only fails on a working
-dependency still reaches `retries_exhausted`.
+before it is charged: the worker asks the dependency once (the embedder with a probe, the
+extractor service that failed for its capabilities, the stores with `SELECT 1`), and
+while it does not answer, the job goes back to `pending` with its attempt refunded,
+`error_code` `dependency_hold`, and its next try at the hold's end. The hold starts at 30
+seconds and doubles to at most 5 minutes while the dependency stays down; the worker
+takes no job until it ends. A dependency that answers the check charges the attempt as
+any failure does, so a job that only fails on a working dependency still reaches
+`retries_exhausted`.
 
 `knowledge.ingest_retry ingestion_id=<id>` runs a failed job again from its stored
 upload: nothing is uploaded again, the job keeps its id and its writer, and its attempts

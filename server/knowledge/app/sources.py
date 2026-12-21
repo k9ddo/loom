@@ -3521,8 +3521,8 @@ async def handle_knowledge_source_sync_now(
         # Only an assigned source holds a retirement, so here `accept_absent` asks for a
         # full pass.
         full = bool(input.full or input.accept_absent)
-        starts_after, state = await _ask(fresh, full=full, retry=input.retry or ())
-        requeued = _requeued(state, input.retry) if input.retry else None
+        starts_after, detail = await _ask(fresh, full=full, retry=input.retry or ())
+        requeued = await _requeued(fresh, detail, input.retry) if input.retry else None
     return KnowledgeSourceSyncNowOutput(
         name=src.name,
         enabled=bool(settings.knowledge_source_sync_enabled),
@@ -3550,10 +3550,24 @@ async def _require_retry(src: KnowledgeSource, input: KnowledgeSourceSyncNowInpu
         )
 
 
-def _requeued(state: dict[str, str], retry: Sequence[str]) -> dict[str, int]:
+async def _requeued(
+    src: KnowledgeSource, detail: dict[str, Any], retry: Sequence[str]
+) -> dict[str, int]:
     """The source's items given up with each class of `retry`, which its next full
-    listing tries again: counted from the waits the sync state holds now."""
-    waits = domain.json_object(state.get("detail", "")).get("file_waits")
+    listing tries again: counted from the waits its sync state holds now, `detail` for a
+    namespace source, the state under the mirror for a mirrored one (`detail` holding
+    only its request)."""
+    if domain.mirror_synced(src):
+        from server.knowledge.app.mirrors import live_mirror  # it imports this module
+
+        mirror = await live_mirror(src.org, src.namespace)
+        own = (
+            await store.read_states(src.org, mirror, {src.source_id: src.source_id}, maps=True)
+            if mirror
+            else {}
+        )
+        detail = domain.json_object(own.get(src.source_id, {}).get("detail", ""))
+    waits = detail.get("file_waits")
     counts = failures.failed_counts(waits if isinstance(waits, dict) else {})
     return {c: counts[c] for c in retry}
 
@@ -3568,17 +3582,17 @@ async def ask_turn(src: KnowledgeSource, *, full: bool = False) -> str:
 
 async def _ask(
     src: KnowledgeSource, *, full: bool, retry: Sequence[str] = ()
-) -> tuple[str, dict[str, str]]:
-    """`ask_turn` with a retry request's classes, answering the sync state it read too. A
-    full request starts over, as an update's does; any other goes through the merge rule
-    (`_request_over`), so a request waiting that asks for more is neither narrowed nor
-    started over."""
+) -> tuple[str, dict[str, Any]]:
+    """`ask_turn` with a retry request's classes, answering the sync state's detail it read
+    too. A full request starts over, as an update's does; any other goes through the
+    merge rule (`_request_over`), so a request waiting that asks for more is neither
+    narrowed nor started over."""
     state = await _read_state(src)
     detail = domain.json_object(state.get("detail", ""))
     change = _asked(full=True) if full else _request_over(detail, full=False, retry=retry)
     if change is not None:
         await _update_state(src, state, change)
-    return await start_soon(src, state), state
+    return await start_soon(src, state), detail
 
 
 async def start_soon(src: KnowledgeSource, state: dict[str, str]) -> str:
@@ -3783,12 +3797,6 @@ async def request_full_turn(src: KnowledgeSource) -> None:
         state_value=state.get("state_value", ""),
         detail=detail,
     )
-
-
-def _full_request_waiting(state: dict[str, str]) -> bool:
-    """Whether a full sync request waits in `state` that no turn has finished yet."""
-    detail = domain.json_object(state.get("detail", ""))
-    return bool(detail.get("full") and detail.get("requested_at"))
 
 
 async def _read_state(src: KnowledgeSource) -> dict[str, str]:

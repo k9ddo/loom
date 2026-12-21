@@ -126,8 +126,11 @@ def _inject(fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(fault)
 
 
+# A fault whose dependency does not answer its check holds the job (`dependency_hold`,
+# still pending, its attempt refunded) instead of failing it; the stores answer theirs here,
+# so a fault that names a store is the job's.
 FAULTS = [
-    ("extractor down", "retries_exhausted"),
+    ("extractor down", "dependency_hold"),
     ("block under a missing parent", "invalid_artifact"),
     ("bucket fails the original's read", "retries_exhausted"),
     ("embedder down", "retries_exhausted"),
@@ -149,13 +152,14 @@ async def test_a_fault_on_the_next_revision_leaves_the_earlier_one_serving(
         assert await _work(org, ns, await _ingest(c, org, ns, uri, FIRST)) == "ready"
 
         second = await _ingest(c, org, ns, uri, SECOND)
+        state = "pending" if code == "dependency_hold" else "failed"
         with monkeypatch.context() as m:
             m.setattr(settings, "knowledge_ingest_max_attempts", 1)
             _inject(fault, m)
-            assert await _work(org, ns, second) == "failed"
+            assert await _work(org, ns, second) == state
 
         status = await _op(c, "knowledge.ingest_status", org=org, namespace=ns, ingestion_id=second)
-        assert (status["state"], status["error_code"]) == ("failed", code), status
+        assert (status["state"], status["error_code"]) == (state, code), status
         assert status["error_message"]
 
         doc = await _op(c, "knowledge.get", org=org, namespace=ns, source_uri=uri)

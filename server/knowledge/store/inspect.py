@@ -427,11 +427,15 @@ async def longer_document_uris(
 _OPEN = "job_state IN {open:Array(String)}"
 # A job's order among its source's: by when it was queued, then by id.
 _JOB_KEY = "(created_at, toString(ingestion_id))"  # the queue's order (`ingestions.due`)
-# An outage a job is waiting to retry (pending, error_code `retrying`), or one that used up
-# knowledge_ingest_max_attempts (failed, `retries_exhausted`): its message tells its class.
-# A retried job a worker took again is processing and still carries `retrying` and its
-# message until the run ends; that run is the backlog's, whatever stopped the last one.
-_OUTAGE = "((job_code = 'retrying' AND job_state = 'pending') OR job_code = 'retries_exhausted')"
+# An outage a job is waiting to retry (pending, error_code `retrying`, or `dependency_hold`
+# while the dependency is held), or one that used up knowledge_ingest_max_attempts (failed,
+# `retries_exhausted`): its message tells its class. A retried job a worker took again is
+# processing and still carries its code and message until the run ends; that run is the
+# backlog's, whatever stopped the last one.
+_OUTAGE = (
+    "((job_code IN ('retrying', 'dependency_hold') AND job_state = 'pending') "
+    "OR job_code = 'retries_exhausted')"
+)
 # The messages the extractor client raises when its service cannot take the source
 # (server/knowledge/app/extractors.py: ExtractorUnavailable), and among them the ones that
 # say the service refused the server's credential.
@@ -453,15 +457,16 @@ def _listed(codes: Sequence[str]) -> str:
 
 # Why a job's last attempt failed (FailureClass in the wire model), read from its
 # error_code and, for an outage, the class of its message. An outage that is neither the
-# extractor's nor a refused credential is `retrying` while it waits and `retries_exhausted`
-# once it failed (a store or embedder outage, or runs cut off before they finished), and so
-# are a published transcript's job waiting out a store outage to write its turn map and an
-# audio or video job's other waits (`_WAITS`). An artifact that breaks the contract
-# (`invalid_artifact`, the server's own check) is the extractor's, not the file's, as an
-# audio or video job's `_TRANSCRIBER_CODES` are. Every code not named is the source's: the
-# extractor's own refusals (format_mismatch, encoding, corrupt, resource_limit when it
-# passes its own memory or output limit, ...) and the server's of what it made
-# (incomplete_extraction, no_text, too_large, resource_limit for an artifact over
+# extractor's nor a refused credential is `retrying` while it waits, a hold of its
+# dependency included, and `retries_exhausted` once it failed (a store or embedder outage,
+# or runs cut off before they finished), and so are a published transcript's job waiting
+# out a store outage to write its turn map and an audio or video job's other waits
+# (`_WAITS`). An artifact that breaks the contract (`invalid_artifact`, the server's own
+# check) is the extractor's, not the file's, as an audio or video job's
+# `_TRANSCRIBER_CODES` are. Every code not named is the source's: the extractor's own
+# refusals (format_mismatch, encoding, corrupt, resource_limit when it passes its own
+# memory or output limit, ...) and the server's of what it made (incomplete_extraction,
+# no_text, too_large, resource_limit for an artifact over
 # document_extractor_max_artifact_bytes).
 FAILURE_CLASS_SQL = (
     "multiIf(job_code = '', '', "
@@ -471,7 +476,8 @@ FAILURE_CLASS_SQL = (
     f"({_OUTAGE} AND match(error_message, "
     f"'{EXTRACTOR_MESSAGE_RE}')), 'extractor_unavailable', "
     "job_code IN ('retrying', 'retries_exhausted', 'revision_conflict', 'cancelled', "
-    f"'internal'), job_code, job_code IN ('{TURN_MAP_RETRYING}', {_listed(_WAITS)}), 'retrying', "
+    f"'internal'), job_code, "
+    f"job_code IN ('{TURN_MAP_RETRYING}', 'dependency_hold', {_listed(_WAITS)}), 'retrying', "
     "'bad_content')"
 )
 # A job's fields as the report returns them, each read off the newest job of a source

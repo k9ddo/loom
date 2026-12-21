@@ -140,6 +140,7 @@ from server.code.app.index.pass_budget import PassBudget, rotate_to
 from server.code.domain.index.repos import require_registry_read
 from server.core import leases, org_quota, org_registry, source_context, upstream_budget
 from server.core.ch import query_tag, sequential_reads
+from server.core.datetimes import parse_iso_aware
 from server.core.errors import (
     ChecksRequiredError,
     HoldsUnreadableError,
@@ -200,7 +201,6 @@ from server.knowledge.domain.source_controls import (
 from server.knowledge.domain.source_exclusions import UNREADABLE as EXCLUSIONS_UNREADABLE
 from server.knowledge.domain.source_exclusions import ExclusionsUnreadable
 from server.knowledge.domain.source_rules import Fetched, RulesUnreadable, recorded_fields
-from server.knowledge.domain.source_worker_schedule import parsed_time
 from server.knowledge.domain.sources import (
     BUDGET_UNAVAILABLE,
     CHECKS_HELD_RECORDED,
@@ -258,6 +258,10 @@ _BUDGET_FRACTION = 0.75  # not a setting: the shape every cursor-resumed worker 
 _MIRROR_SHARE = 1 / 3  # not a setting: the design's split of a pass
 # How a file whose write a required regression suite holds is counted.
 CHECKS_HELD_REASON = "write_refused:CHECKS_REQUIRED"
+# The sync-state keys of a waiting sync request (`source_ops._asked`): a mirrored source's
+# namespace row keeps them and its turn reads them beside the mirror's own state, and the
+# complete turn that served the request clears them.
+REQUEST_KEYS = ("requested_at", "full", "retry_classes", "retry_for")
 # The sync-state key of the files the picture check flagged but found unchanged.
 _PICTURES_CHECKED = "pictures_checked"
 # Folder and drive checks a full turn has in flight at once.
@@ -396,6 +400,7 @@ class _Uncharged:
     reason: str
     error: str
     dependency: failures.Dependency
+    service: str = ""  # the extractor service an extractor failure came from
 
 
 # What an item fetched and written proves answered. Not the extractor: a written item
@@ -525,7 +530,7 @@ class TurnResult:
         answered, so their uncharged failures were their items' own, charged with class
         `dependency`, and the streak ends."""
         self.streak = 0
-        dependency_holds.answered("store")  # the write committed
+        dependency_holds.answered("embedder", "store")  # the write embedded and committed
         keep = []
         for u in self.uncharged:
             if u.dependency in _EXERCISED:
@@ -534,7 +539,7 @@ class TurnResult:
                 keep.append(u)
         self.uncharged = keep
 
-    def hold(self, record: dict[str, Any]) -> None:
+    def set_dependency_hold(self, record: dict[str, Any]) -> None:
         """A dependency confirmed down ended the turn, with nothing charged to its items:
         the status names the hold, unless a turn-wide status (a refused credential, a
         rate limit) already ended it. The first hold set stays."""
@@ -742,7 +747,9 @@ async def run_sync(
         # rest of the pass's own budget, and their document bound is their own.
         await _sync_mirrored(mirrored, states, run.budget, result)
     now = datetime.now(UTC)
-    usable = [s for s in usable if not _mirrored(s) and not _upstream_held(states, s, now)]
+    usable = [s for s in usable if not _mirrored(s)]
+    held_back = {_cursor_of(s) for s in usable if _upstream_held(states, s, now)}
+    usable = [s for s in usable if _cursor_of(s) not in held_back]
     asked = sorted(
         (s for s in usable if _requested(states, s)),
         key=lambda s: _requested(states, s),
@@ -760,7 +767,8 @@ async def run_sync(
         return _held(result, hold)
     await _extract_pending(order, run, result)
     result.mining.note("mining", orgs, unit="documents", least=_LEAST_TRIES)
-    if not order and not mirrored and not result.retired:
+    # A source an upstream hold kept out turns again at the next pass, not the idle one.
+    if not order and not mirrored and not result.retired and not held_back:
         pass_context.mark_idle()
     return result
 
@@ -783,10 +791,10 @@ def _upstream_held(states: dict[str, dict[str, str]], src: KnowledgeSource, now:
     held = detail.get("dependency_hold")
     if not isinstance(held, dict) or held.get("dependency") != "upstream":
         return False
-    until = parsed_time(held.get("until"))
+    until = parse_iso_aware(held.get("until"))
     if until is None or until <= now:
         return False
-    since, asked = parsed_time(held.get("since")), parsed_time(detail.get("requested_at"))
+    since, asked = parse_iso_aware(held.get("since")), parse_iso_aware(detail.get("requested_at"))
     return not (since is not None and asked is not None and asked > since)
 
 
@@ -961,19 +969,28 @@ def _round_robin(lists: Iterable[list[KnowledgeSource]]) -> list[KnowledgeSource
 async def _start_mirrored(
     order: list[KnowledgeSource], run: Pass, result: PassResult, turns: InFlight
 ) -> None:
-    """Start each mirrored turn in order. Once the phase is out of time, stopped, or a turn
-    raised, none starts; those in flight finish before the phase ends."""
+    """Start each mirrored turn in order. Once the phase is out of time, stopped, a turn
+    raised or a shared dependency is held, none starts; those in flight finish before the
+    phase ends."""
+
+    def stopped() -> bool:
+        return (
+            turns.error is not None
+            or run.budget.exhausted()  # which checks for a stop
+            or dependency_holds.held_shared() is not None
+        )
+
     for src in order:
         # A native turn reads the document bound and spends it later, across awaits, so it
         # runs with no other turn in flight; a worker copy reserves its place as it asks.
         await turns.room()
-        if turns.error is not None or run.budget.exhausted():  # which checks for a stop
+        if stopped():
             return
         if not worker_copied(src):
             if run.left <= 0:
                 continue  # past the document bound: skipped without waiting for the others
             await turns.settle(0)
-            if turns.error is not None or run.budget.exhausted():
+            if stopped():
                 return
             if run.left > 0:
                 await _sync_one(src, run, result)
@@ -1320,14 +1337,15 @@ async def resolve_uncharged(src: KnowledgeSource, detail: dict[str, Any], turn: 
     if not uncharged or (draws is not None and draws.unavailable):
         return
     for dep in sorted({u.dependency for u in uncharged}):
-        if not await dependency_holds.down(dep, src=src):
+        services = {u.service for u in uncharged if u.dependency == dep}
+        if not await dependency_holds.down(dep, src=src, services=services):
             dependency_holds.answered(dep)
             for u in uncharged:
                 if u.dependency == dep:
                     _charge(u.f, turn, u.reason, u.error)
             continue
         hold = dependency_holds.hold(dep, _stored_hold(detail))
-        turn.hold(hold.record())
+        turn.set_dependency_hold(hold.record())
         log.log(
             logging.WARNING if hold.backoff_s == failures.HOLD_FIRST_S else logging.INFO,
             "knowledge_source_sync: %s unavailable; pass held until %s",
@@ -1341,7 +1359,7 @@ def _stored_hold(detail: dict[str, Any]) -> dependency_holds.Hold | None:
     held = detail.get("dependency_hold")
     if not isinstance(held, dict) or held.get("dependency") != "upstream":
         return None
-    since, until = parsed_time(held.get("since")), parsed_time(held.get("until"))
+    since, until = parse_iso_aware(held.get("since")), parse_iso_aware(held.get("until"))
     backoff = held.get("backoff_s")
     if since is None or until is None or not isinstance(backoff, int | float):
         return None
@@ -2426,7 +2444,7 @@ async def _fetch_and_write(
         return give_up(f, turn, f"extraction_failed:{e.code}")
     except extractors.ExtractorUnavailable as e:
         # This one file's extraction: the format's other files may still go through.
-        return wait(f, turn, "extractor_unavailable", f"extractor_unavailable: {e}")
+        return wait(f, turn, "extractor_unavailable", f"extractor_unavailable: {e}", service=e.url)
     except Exception as e:  # noqa: BLE001 — one file's conversion must not stop the others
         if not mirror_synced(src):
             log.warning("knowledge_source_sync: reading %s failed: %s", f["id"], e)
@@ -2581,7 +2599,7 @@ def _over_size(f: dict[str, Any]) -> bool:
     return size > int(settings.knowledge_source_sync_max_file_bytes)
 
 
-def wait(f: dict[str, Any], turn: TurnResult, reason: str, error: str) -> str:
+def wait(f: dict[str, Any], turn: TurnResult, reason: str, error: str, *, service: str = "") -> str:
     """A failure of this file that may pass. `stop` once the turn's upstream budget store
     stopped answering, whatever failed: every later request of the turn would fail on the
     store, so the turn ends `upstream_budget_unavailable` and no file is charged a pass.
@@ -2589,13 +2607,14 @@ def wait(f: dict[str, Any], turn: TurnResult, reason: str, error: str) -> str:
     not answering) is not charged yet: an item written later charges it
     (`TurnResult.answered`), else the turn's end asks the dependency
     (`resolve_uncharged`), and `failures.STREAK` of them in a row stop the turn for that
-    check (`stop`). Any other is charged now (`_charge`)."""
+    check (`stop`); `service` names the extractor service an extractor failure came from,
+    the one that check asks. Any other is charged now (`_charge`)."""
     if (draws := upstream_draw.current()) is not None and draws.unavailable:
         turn.fail(BUDGET_UNAVAILABLE, BUDGET_UNAVAILABLE)
         return "stop"
     if (dep := failures.dependency_of_reason(reason)) is None:
         return _charge(f, turn, reason, error)
-    turn.uncharged.append(_Uncharged(f, reason, error, dep))
+    turn.uncharged.append(_Uncharged(f, reason, error, dep, service))
     # The stamp waits as a charge would make it wait: a file the charge would give up
     # leaves the turn whole, unless the turn's end holds the dependency.
     entry = _waiting(turn, f)
@@ -3110,10 +3129,8 @@ async def _write_state(
             if turn.full:
                 detail["full_listed_at"] = now
             if detail.get("requested_at") == asked:
-                detail.pop("requested_at", None)
-                detail.pop("full", None)
-                detail.pop("retry_classes", None)
-                detail.pop("retry_for", None)
+                for key in REQUEST_KEYS:
+                    detail.pop(key, None)
                 if asked:
                     _settle_request(detail, turn, now, again=again)
         if retry := _recovery_request(json_object(read.get("detail", "")), detail, turn):
@@ -3131,22 +3148,28 @@ async def _write_state(
 def _recovery_request(
     read: dict[str, Any], detail: dict[str, Any], turn: TurnResult
 ) -> dict[str, Any] | None:
-    """The request a clean turn records once a dependency recovered (the source's last turn
-    was held, or a shared hold ended since it ran) while the source holds items given up
-    with class `dependency`: the one `sync_now(retry=["dependency"])` records, a full
-    listing that gives exactly those items one more try, kept until a turn completes it.
-    An incremental listing names no item that did not change, so a bare grant would try
-    nothing. None after a held or failing turn, whose stamp must not read as a person's
-    request, or when a request waiting already asks for as much (`_request_over`)."""
-    counts = detail.get("failed_counts")
-    if not (isinstance(counts, dict) and counts.get("dependency")):
-        return None
+    """The request a clean turn records once a dependency recovered (the one the source's
+    last turn was held on, or a shared one whose hold ended since that turn ran) while the
+    source holds items given up because that dependency failed: the one
+    `sync_now(retry=["dependency"])` records, a full listing that gives the items given up
+    with class `dependency` one more try, kept until a turn completes it. An incremental
+    listing names no item that did not change, so a bare grant would try nothing. None
+    after a held or failing turn, whose stamp must not read as a person's request, when no
+    item given up names a dependency that recovered, or when a request waiting already
+    asks for as much (`_request_over`)."""
     if turn.dependency_hold is not None or turn.status in FAILING:
         return None
-    recovered = "dependency_hold" in read or dependency_holds.recovered_since(
-        parsed_time(read.get("last_synced_at"))
-    )
-    return source_ops._request_over(detail, full=False, retry=["dependency"]) if recovered else None
+    recovered = set(dependency_holds.recovered_since(parse_iso_aware(read.get("last_synced_at"))))
+    if isinstance(held := read.get("dependency_hold"), dict):
+        recovered.add(str(held.get("dependency")))
+    waits = detail.get("file_waits")
+    if not recovered or not isinstance(waits, dict):
+        return None
+    if not any(
+        _spent(w) and failures.dependency_of_reason(str(w[2])) in recovered for w in waits.values()
+    ):
+        return None
+    return source_ops._request_over(detail, full=False, retry=["dependency"])
 
 
 def _settle_request(detail: dict[str, Any], turn: TurnResult, now: str, *, again: bool) -> None:
@@ -3246,17 +3269,15 @@ async def _write_mirrored_state(
     until a turn records a later one."""
     now = _now_iso()
     stored = json_object(current.get("detail", ""))
-    kept = ("requested_at", "full", "retry_classes", "retry_for", HINTED_AT)
+    kept = (*REQUEST_KEYS, HINTED_AT)
     shown: dict[str, Any] = {k: stored[k] for k in kept if k in stored}
     asked = json_object(read.get("detail", "")).get("requested_at")
     shown.update(last_synced_at=now, status=turn.status)
     if HINTED_AT in turn.kind_state:
         shown[HINTED_AT] = turn.kind_state[HINTED_AT]
     if turn.complete and shown.get("requested_at") == asked:
-        shown.pop("requested_at", None)
-        shown.pop("full", None)
-        shown.pop("retry_classes", None)
-        shown.pop("retry_for", None)
+        for key in REQUEST_KEYS:
+            shown.pop(key, None)
     if turn.mirror:
         detail = json_object(mirror_row.get("detail", ""))
         _record_turn(detail, turn, now)

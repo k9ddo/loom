@@ -24,7 +24,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterable, AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -71,17 +71,21 @@ class ExtractorUnavailable(Exception):
     """No extractor can take this source now: none is configured for its format,
     none declares it, or the service is unreachable, slow past the timeout,
     refuses the server's token, answers out of contract or fails. Retrying
-    later may succeed."""
+    later may succeed. `url`: the service that did not take it, '' when none was asked."""
 
     failure_dependency: str | None = "extractor"  # a background pass holds on it
+
+    def __init__(self, message: str = "", *, url: str = "") -> None:
+        super().__init__(message)
+        self.url = url
 
 
 class ExtractorBusy(ExtractorUnavailable):
     """The service answered 429: every slot it has is taken (a transcriber runs one long
     job a slot). `retry_after_s` is the wait it asked for."""
 
-    def __init__(self, message: str, retry_after_s: float) -> None:
-        super().__init__(message)
+    def __init__(self, message: str, retry_after_s: float, *, url: str = "") -> None:
+        super().__init__(message, url=url)
         self.retry_after_s = retry_after_s
 
 
@@ -176,13 +180,15 @@ def _client(url: str, timeout_s: float) -> httpx.AsyncClient:
     )
 
 
-def _uncompressed(response: httpx.Response) -> None:
-    """A compressed answer (a compressing proxy in front of the service, say) is
-    out of contract whatever its status: the service is unavailable, and no
-    source is refused for it."""
+def _uncompressed(response: httpx.Response, url: str) -> None:
+    """A compressed answer (a compressing proxy in front of the service at `url`, say)
+    is out of contract whatever its status: the service is unavailable, and no source
+    is refused for it."""
     encoding = response.headers.get("content-encoding", "identity").strip().lower()
     if encoding not in ("", "identity"):
-        raise ExtractorUnavailable(f"the extractor answered with {encoding[:20]!r} encoding")
+        raise ExtractorUnavailable(
+            f"the extractor answered with {encoding[:20]!r} encoding", url=url
+        )
 
 
 class _TooLarge(Exception):
@@ -240,18 +246,24 @@ async def capabilities(url: str) -> Capabilities:
             _client(url, settings.document_extractor_timeout_s) as client,
             client.stream("GET", f"{url}/v1/capabilities") as r,
         ):
-            _uncompressed(r)
+            _uncompressed(r, url)
             if r.status_code != 200:
-                raise ExtractorUnavailable(f"the extractor's capabilities answered {r.status_code}")
+                raise ExtractorUnavailable(
+                    f"the extractor's capabilities answered {r.status_code}", url=url
+                )
             caps = _capabilities(await _read(r, _CAPABILITIES_MAX_BYTES))
     except TimeoutError as e:
-        raise ExtractorUnavailable("the extractor's capabilities took past the timeout") from e
+        raise ExtractorUnavailable(
+            "the extractor's capabilities took past the timeout", url=url
+        ) from e
     except httpx.HTTPError as e:
-        raise ExtractorUnavailable(f"the extractor is unreachable: {type(e).__name__}") from e
+        raise ExtractorUnavailable(
+            f"the extractor is unreachable: {type(e).__name__}", url=url
+        ) from e
     # ValueError: also a body that is not JSON; RecursionError: one nested too deep.
     except (ValueError, RecursionError, _TooLarge) as e:
         raise ExtractorUnavailable(
-            f"the extractor's capabilities are not the contract's: {type(e).__name__}"
+            f"the extractor's capabilities are not the contract's: {type(e).__name__}", url=url
         ) from e
     _declared[url] = (time.monotonic() + _CAPABILITIES_TTL_S, caps)
     _unreadable.pop(url, None)  # read again (by an ingest, say): the listing counts it
@@ -373,11 +385,12 @@ async def configured_services(*, timeout_s: float) -> list[Service]:
     return list(await asyncio.gather(*(read(u, s) for u, s in _setting_names().items())))
 
 
-async def reachable() -> bool:
-    """Whether every configured service answers its capabilities now, each read past the
-    minute's cache: the check that confirms an extractor outage before a background pass
-    holds on it."""
-    urls = list(_setting_names())
+async def reachable(services: Collection[str] = ()) -> bool:
+    """Whether each of `services` (every configured service when none is named) answers
+    its capabilities now, each read past the minute's cache: the check that confirms an
+    extractor outage before a background pass holds on it, asked of the services the
+    failures came from, so one route down never makes another's failures an outage."""
+    urls = sorted({u for u in services if u}) or list(_setting_names())
     for url in urls:
         _declared.pop(url, None)
     try:
@@ -572,10 +585,10 @@ async def extract(
                 },
             ) as r,
         ):
-            _uncompressed(r)
+            _uncompressed(r, url)
             if r.status_code == 429:  # before the unavailable 4xx: the wait is the answer
                 wait = _retry_after(r.headers.get("retry-after"))
-                raise ExtractorBusy(f"the extractor is busy; it asks for {wait:g} s", wait)
+                raise ExtractorBusy(f"the extractor is busy; it asks for {wait:g} s", wait, url=url)
             # The status first: only an artifact is read up to the artifact bound, and a
             # proxy's long error page is not mistaken for one.
             if 400 <= r.status_code < 500 and r.status_code not in _UNAVAILABLE_4XX:
@@ -585,12 +598,14 @@ async def extract(
                     refusal = b""
                 raise _refusal(r.status_code, refusal)
             if r.status_code != 200:  # a redirect, another 2xx, a refused token, a 5xx
-                raise ExtractorUnavailable(f"the extractor answered {r.status_code}")
+                raise ExtractorUnavailable(f"the extractor answered {r.status_code}", url=url)
             body = await _read(r, cap)
     except TimeoutError as e:
-        raise ExtractorUnavailable("the extraction took past the timeout") from e
+        raise ExtractorUnavailable("the extraction took past the timeout", url=url) from e
     except httpx.HTTPError as e:
-        raise ExtractorUnavailable(f"the extractor is unreachable: {type(e).__name__}") from e
+        raise ExtractorUnavailable(
+            f"the extractor is unreachable: {type(e).__name__}", url=url
+        ) from e
     except _TooLarge as e:  # the artifact, not the original: the service's own code for it
         raise ExtractionFailed("resource_limit", str(e), answered=True) from e
     try:

@@ -210,6 +210,7 @@ def test_a_write_op_is_refused_on_star_unless_admitted_for_a_reason() -> None:
         "run.begin",
         "knowledge.source.add",
         "knowledge.source.worker_register",
+        "knowledge.ingest_retry",
         "inbox.register",
         "task.create",
         "memory.apply",

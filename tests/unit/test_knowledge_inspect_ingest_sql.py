@@ -221,12 +221,32 @@ SETUP = [
 ]
 
 
+# Jobs held while their dependency is down, each with the message of the failure that
+# held it.
+HELD = [
+    ddl("documents"),
+    ddl("knowledge_ingestions"),
+    ddl("knowledge_ingest_cancels"),
+    *(
+        _job(uri, n, "pending", age_s=60, error_code="dependency_hold", error_message=message)
+        for uri, n, message in (
+            ("files/held.toml", 31, "the extractor is unreachable: ConnectError"),
+            ("files/held.md", 32, "the extractor answered 403"),
+            ("files/held.sql", 33, "BackendUnavailableError"),
+        )
+    ),
+]
+
+
 class _Local:
+    def __init__(self, setup: list[str] = SETUP) -> None:
+        self.setup = setup
+
     async def query_all(self, sql: str, params: dict[str, Any] | None = None, **_: Any) -> Any:
-        return run(SETUP, sql, params)
+        return run(self.setup, sql, params)
 
     async def query_one(self, sql: str, params: dict[str, Any] | None = None, **_: Any) -> Any:
-        rows = run(SETUP, sql, params)
+        rows = run(self.setup, sql, params)
         return rows[0] if rows else None
 
 
@@ -358,6 +378,18 @@ def test_the_failure_classes_read_the_code_and_the_message_class() -> None:
         "files/defect.md": "internal",
         "files/rerun.toml": "retrying",
         "files/invalid.sql": "extractor_unavailable",
+    }
+
+
+def test_a_held_job_reads_the_class_of_the_failure_that_held_it() -> None:
+    """A job held uncharged while its dependency is down is an outage's, as a retried one
+    is: the extractor's, a refused credential, or the backlog's."""
+    uris = ["files/held.toml", "files/held.md", "files/held.sql"]
+    rows = _go(store.source_jobs("o", "ns", uris, lease_s=LEASE_S, cancels=None, ch=_Local(HELD)))
+    assert {r["source_uri"]: r["latest_failure_class"] for r in rows} == {
+        "files/held.toml": "extractor_unavailable",
+        "files/held.md": "missing_access",
+        "files/held.sql": "retrying",
     }
 
 

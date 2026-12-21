@@ -1225,6 +1225,23 @@ def test_an_added_channel_keeps_the_full_pass_a_wider_window_asked(world: _World
     assert _asked(world)[1] is True
 
 
+def test_an_added_channel_keeps_a_waiting_retry_request(world: _World) -> None:
+    """Fails when an update's own sync request over a waiting retry request writes one
+    with no classes: its turn would reset every wait, not only those of the class asked."""
+    _added(world)
+    stamp = "2026-01-01T00:00:00+00:00"
+    waiting = {"requested_at": stamp, "full": True, "retry_classes": ["dependency"]}
+    waiting["retry_for"] = stamp
+    state = world.store.states["eng-slack"]
+    world.store.states["eng-slack"] = {**state, "detail": json.dumps(_detail(world) | waiting)}
+    link = f"https://acme.slack.com/archives/{LEADERSHIP}"
+    body = _update(add_links=[link], members_notified=True)
+    asyncio.run(app.handle_knowledge_source_update(body))
+    detail = _detail(world)
+    assert set(detail["slack_channels"]) == {DESIGN, LEADERSHIP}
+    assert {k: detail[k] for k in waiting} == waiting
+
+
 def test_the_update_audit_row_records_the_window(world: _World) -> None:
     _added(world)
     body = _update(backfill_days=60, members_notified=True)

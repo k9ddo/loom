@@ -14,7 +14,8 @@ did not end ok, starts no turn, so a failing source gets no more provider reques
 polling gives it. A marker waits while the gap since the source's last turn has not
 passed, and for a sync interval after a turn that served a request and found nothing to
 write; a waiting marker is read again after one gap at most, since a person's request
-ends that hold.
+ends that hold. While an embedder, extractor or store outage holds this process's
+passes (`dependency_holds`), a pass starts no turn.
 
 All prompt turns together handle `knowledge_source_sync_documents_per_pass` documents
 per sync interval, counted in this process, so the turns of a deployment handle at most
@@ -35,7 +36,7 @@ from dataclasses import dataclass, field
 from server.code.app.index import repo_registry
 from server.code.domain.index.repos import require_registry_read
 from server.core import leases, org_registry
-from server.knowledge.app import source_sync
+from server.knowledge.app import dependency_holds, source_sync
 from server.knowledge.domain.sources import CUT_TIME, KnowledgeSource, turn_lease_name
 from server.knowledge.store import source_requests as markers
 from server.settings import settings
@@ -102,6 +103,8 @@ async def run_once() -> source_sync.PassResult:
             if run.budget.exhausted():
                 result.cut_on(CUT_TIME)
                 break
+            if dependency_holds.held_shared() is not None:
+                break  # an outage holds every turn: the next pass starts at this marker
             # The next pass scans past the last marker walked, served or not.
             pass_context.set_cursor(json.dumps(list(marker)))
             if org_registry.takes_work(marker[0], refused):

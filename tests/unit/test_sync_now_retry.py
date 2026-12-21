@@ -16,6 +16,8 @@ from server.knowledge.api.models_sources import KnowledgeSourceSyncNowInput
 from server.knowledge.app import source_sync
 from server.knowledge.app import sources as app
 from server.knowledge.domain import failures
+from server.knowledge.domain.sources import KnowledgeSource
+from tests.unit.test_knowledge_source_sync import _source
 from tests.unit.test_knowledge_sources import NS, ORG, _add, _Store
 from tests.unit.test_knowledge_sources import fake as fake  # the fixture
 
@@ -145,9 +147,58 @@ def test_a_new_request_never_narrows_the_one_waiting(
 
 
 def test_requeued_counts_the_given_up_items_of_each_class_asked() -> None:
-    state = {"detail": json.dumps({"file_waits": WAITS})}
-    assert app._requeued(state, ["item", "dependency"]) == {"item": 1, "dependency": 2}
-    assert app._requeued({}, ["item"]) == {"item": 0}
+    src = _source()
+    counted = asyncio.run(app._requeued(src, {"file_waits": WAITS}, ["item", "dependency"]))
+    assert counted == {"item": 1, "dependency": 2}
+    assert asyncio.run(app._requeued(src, {}, ["item"])) == {"item": 0}
+
+
+def _mirrored(fake: _Store, monkeypatch: pytest.MonkeyPatch) -> KnowledgeSource:
+    """A mirrored source: its namespace row holds only its request, its waits are under
+    the mirror."""
+    from server.knowledge.app import mirrors
+
+    asyncio.run(app.handle_knowledge_source_add(_add()))
+    src = fake.rows[(ORG, NS, "design-decks")]
+    fake.states["design-decks"] = {"state_value": "", "detail": "{}"}
+    fake.states[src.source_id] = {
+        "state_value": "2026-01-01T00:00:00.000Z",
+        "detail": json.dumps({"file_waits": WAITS}),
+    }
+
+    async def live_mirror(org: str, ns: str) -> str:
+        return "acme-mirror"
+
+    monkeypatch.setattr(app.domain, "mirror_synced", lambda s: True)
+    monkeypatch.setattr(mirrors, "live_mirror", live_mirror)
+    return src
+
+
+def test_a_retry_request_for_a_mirrored_source_counts_the_waits_under_its_mirror(
+    fake: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mirrored(fake, monkeypatch)
+    out = asyncio.run(app.handle_knowledge_source_sync_now(_body(retry=["dependency"])))
+    assert out.requeued == {"dependency": 2}
+    assert _detail(fake)["retry_classes"] == ["dependency"]
+
+
+def test_a_mirrored_turn_retries_the_classes_its_namespace_row_asks_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from server.knowledge.app import source_sync_mirror
+
+    async def mirror_state(src: KnowledgeSource, mirror: str) -> dict[str, str]:
+        return {"detail": json.dumps({"file_waits": WAITS})}
+
+    monkeypatch.setattr(source_sync, "mirror_state", mirror_state)
+    own = asyncio.run(
+        source_sync_mirror._own_state(_source(), "acme-mirror", _retrying("dependency"))
+    )
+    assert (own["retry_classes"], own["retry_for"]) == (["dependency"], "t0")
+    turn = source_sync.TurnResult()
+    source_sync.start_waits(turn, own)
+    assert turn.requeued == 2 and turn.waits["c"] == WAITS["c"]
 
 
 def test_a_retry_request_s_turn_retries_only_its_classes_and_keeps_the_rest() -> None:

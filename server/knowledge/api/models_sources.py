@@ -807,12 +807,11 @@ class KnowledgeSourceSync(BaseModel):
     # `revoked_purge_at`), upstream_budget_unavailable (the budget store did not answer,
     # so nothing was sent; the next pass retries), dependency_hold (a dependency did not
     # answer, so the pass stopped and charged no item: see `dependency_hold`), or blocked
-    # while Loom cannot read what
-    # governs the source's documents (nothing is fetched, written or deleted until it
-    # can); for a source assigned to a worker subject ok, importing (the listing goes on
-    # in the next sync pass), failed (retried by itself), needs_reconnect or blocked (a
-    # person must act, then ask for a sync) or revoked (access was withdrawn at the
-    # provider: assign the source again); '' = never run.
+    # while Loom cannot read what governs the source's documents (nothing is fetched,
+    # written or deleted until it can); for a source assigned to a worker subject ok,
+    # importing (the listing goes on in the next sync pass), failed (retried by itself),
+    # needs_reconnect or blocked (a person must act, then ask for a sync) or revoked
+    # (access was withdrawn at the provider: assign the source again); '' = never run.
     status: str = ""
     # Why the source is `blocked`: retention_unreadable, exclusion_rules_unreadable,
     # holds_unreadable or suppression_unreadable for a source whose copies live in the

@@ -21,7 +21,7 @@ from server.knowledge.api.models_sources import (
     KnowledgeSourceSyncNowInput,
     KnowledgeSourceUpdateInput,
 )
-from server.knowledge.app import source_push, source_sync
+from server.knowledge.app import dependency_holds, source_push, source_sync
 from server.knowledge.app import source_requests as requests
 from server.knowledge.app import sources as source_ops
 from server.knowledge.domain.sources import CUT_DOCUMENTS, KnowledgeSource, turn_lease_name
@@ -241,6 +241,17 @@ def test_a_held_lease_is_checked_before_any_state_read(setup: _Setup) -> None:
     assert setup.events[:2] == ["lease", "lease"] and "state" in setup.events[2:]
     # The turn reads its marker at its start and, having served a request, at its end.
     assert setup.markers.reads == [(ORG, NS, "decks")] * 2
+
+
+def test_a_shared_hold_starts_no_prompt_turn_and_leaves_the_marker(setup: _Setup) -> None:
+    # A turn during an embedder outage would only stop at its first write.
+    setup.ask()
+    dependency_holds.hold("embedder")
+    _, cursor = _pass()
+    assert setup.turns.ran == [] and setup.pending() and cursor == ""
+    dependency_holds.answered("embedder")
+    _pass(cursor)
+    assert setup.turns.ran == ["decks"] and not setup.pending()
 
 
 def test_a_marker_with_no_request_is_cleared_without_a_turn(setup: _Setup) -> None:
