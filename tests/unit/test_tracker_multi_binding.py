@@ -159,9 +159,11 @@ async def test_similar_by_number_searches_the_others_by_that_items_text(wired, m
     from server.tracker.api.models import TrackerSimilarInput, TrackerSimilarOutput
 
     calls: list[tuple[str, int, str]] = []
+    vectors: list[str | None] = []
 
-    async def _one(inp):
+    async def _one(inp, item_vector=None):
         calls.append((inp.namespace, int(inp.issue_number), inp.text))
+        vectors.append(item_vector.text if item_vector is not None else None)
         score = 0.9 if inp.namespace == QA else 0.95
         return TrackerSimilarOutput(
             items=[{"number": 7, "score": score}], query={"number": inp.issue_number}
@@ -181,6 +183,7 @@ async def test_similar_by_number_searches_the_others_by_that_items_text(wired, m
     assert calls[1] == (DESK, 0, "Too many parts\nmerge wedged"), (
         "#101 is the repository's, not the desk's"
     )
+    assert vectors == ["Too many parts\nmerge wedged"] * 2, "one vector for both legs"
     assert out.namespaces == [QA, DESK]
     assert [(it["namespace"], it["score"]) for it in out.items] == [(DESK, 0.95), (QA, 0.9)]
     assert out.query == {"number": 101}
@@ -191,7 +194,7 @@ async def test_similar_names_a_linked_tracker_it_could_not_read(wired, monkeypat
     from server.observability import degradations
     from server.tracker.api.models import TrackerSimilarInput, TrackerSimilarOutput
 
-    async def _one(inp):
+    async def _one(inp, item_vector=None):
         if inp.namespace == DESK:
             raise RuntimeError("desk down")
         return TrackerSimilarOutput(items=[{"number": 7, "score": 0.9}])

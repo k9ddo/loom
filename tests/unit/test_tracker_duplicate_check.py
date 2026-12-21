@@ -1442,7 +1442,7 @@ async def test_a_vector_only_candidate_is_scored_past_a_full_lexical_leg(monkeyp
     monkeypatch.setattr(settings, "tracker_dupcheck_judge_enabled", False, raising=False)
     monkeypatch.setattr(hd, "_vector_query_for_tests", None, raising=False)
 
-    async def fake_vector_query(repo, input, q, item):
+    async def fake_vector_query(repo, input, q, item, item_vector=None):
         return [0.1] * 4, 4
 
     monkeypatch.setattr(tsim, "_vector_query", fake_vector_query)

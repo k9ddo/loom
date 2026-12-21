@@ -945,7 +945,7 @@ async def test_a_held_linked_tracker_answers_the_refusal_not_the_primarys_alone(
     async def linked(org, ns):
         return [NS, "tracker-helpdesk"]
 
-    async def one(input):
+    async def one(input, item_vector=None):
         if input.namespace == "tracker-helpdesk":
             raise error
         return TrackerSimilarOutput(items=[{"number": 1, "score": 0.5}])

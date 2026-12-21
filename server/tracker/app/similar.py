@@ -36,7 +36,6 @@ async def handle_tracker_similar(input: TrackerSimilarInput) -> TrackerSimilarOu
     linked = await common.linked_trackers(str(input.org), str(input.namespace))
     if len(linked) <= 1:
         return await _similar_one(input)
-    first = await _similar_one(input.model_copy(update={"namespace": linked[0]}))
     text = str(input.text or "")
     item: dict[str, Any] | None = None
     if int(input.issue_number or 0) > 0:
@@ -49,11 +48,20 @@ async def handle_tracker_similar(input: TrackerSimilarInput) -> TrackerSimilarOu
         if item is not None:
             head = f"{item.get('title') or ''}\n{item.get('body') or ''}"
             text = head + (f"\n{text}" if text.strip() else "")
+    # Every tracker's vector leg compares the item as its row is stored, a document embedded
+    # at most once, without the caller's text, which the others' other legs read.
+    shared = _ItemVector.of(item) if item is not None else None
+    first = await _similar_one(
+        input.model_copy(update={"namespace": linked[0]}), item_vector=shared
+    )
     rest = input.model_copy(update={"issue_number": 0, "text": text})
     # The others' query holds the first tracker's item, judged by that tracker too.
     with endpoint_posture.carrying([(input.org, linked[0])] if item is not None else []):
         others = await asyncio.gather(
-            *[_similar_one(rest.model_copy(update={"namespace": ns})) for ns in linked[1:]]
+            *[
+                _similar_one(rest.model_copy(update={"namespace": ns}), item_vector=shared)
+                for ns in linked[1:]
+            ]
             if text.strip() or rest.frames
             else [],
             return_exceptions=True,
@@ -88,12 +96,18 @@ def _merge_similar(namespaces: list[str], outs: list[Any], top_k: int) -> Tracke
     )
 
 
-async def _similar_one(input: TrackerSimilarInput) -> TrackerSimilarOutput:
-    return await similar_in_namespace(await common._bound_input(input))
+async def _similar_one(
+    input: TrackerSimilarInput, *, item_vector: _ItemVector | None = None
+) -> TrackerSimilarOutput:
+    return await similar_in_namespace(await common._bound_input(input), item_vector=item_vector)
 
 
-async def similar_in_namespace(input: TrackerSimilarInput) -> TrackerSimilarOutput:
-    """Read one resolved tracker namespace without following repository bindings."""
+async def similar_in_namespace(
+    input: TrackerSimilarInput, *, item_vector: _ItemVector | None = None
+) -> TrackerSimilarOutput:
+    """Read one resolved tracker namespace without following repository bindings.
+    `item_vector`: the item's vector shared by the trackers of one search, for a leg with
+    no stored row of it."""
     if (
         not input.text.strip()
         and input.issue_number <= 0
@@ -120,7 +134,19 @@ async def similar_in_namespace(input: TrackerSimilarInput) -> TrackerSimilarOutp
     errors: dict[str, BaseException] = {}
     record: dict[str, Any] = {"status": "skipped", "relations": {}}
     ranked, record = await asyncio.gather(
-        _similar_legs(src, input, q, stats, item, kinds, legs_on, status, meta, errors=errors),
+        _similar_legs(
+            src,
+            input,
+            q,
+            stats,
+            item,
+            kinds,
+            legs_on,
+            status,
+            meta,
+            errors=errors,
+            item_vector=item_vector,
+        ),
         _similar_record(src, input, q, item),
     )
     # The vector leg adds its own candidates after the ranked ones and never re-ranks.
@@ -223,11 +249,12 @@ async def _similar_legs(
     meta: dict[str, Any] | None = None,
     before: Any = None,
     errors: dict[str, BaseException] | None = None,
+    item_vector: _ItemVector | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Run the legs side by side; each records its status and returns its
     ranked list (empty when it did not run); `meta` collects what the
     query block reports beside the legs (the vector leg's catch-up);
-    `errors` receives a failed leg's exception.
+    `errors` receives a failed leg's exception; `item_vector` is the item's shared vector.
     `before` overrides the wall (a draft replayed at its filing time); by default it is the
     query item's creation time."""
     from server.tracker.domain import similar as sim
@@ -295,7 +322,15 @@ async def _similar_legs(
             return []
         try:
             return await _similar_vector_leg(
-                src, input, q, item, kinds, before, status, meta if meta is not None else {}
+                src,
+                input,
+                q,
+                item,
+                kinds,
+                before,
+                status,
+                meta if meta is not None else {},
+                item_vector=item_vector,
             )
         except TrackerUnavailable:
             raise
@@ -425,6 +460,8 @@ async def _similar_vector_leg(
     before: Any,
     status: dict[str, str],
     meta: dict[str, Any],
+    *,
+    item_vector: _ItemVector | None = None,
 ) -> list[dict[str, Any]]:
     """The nearest items by cosine over the vectors loom computed itself
     (`loom.qa_item_embeddings`, the `tracker_embed` pass) for the addressed namespace — or,
@@ -459,7 +496,7 @@ async def _similar_vector_leg(
 
     async def scan() -> tuple[list[float] | None, list[dict[str, Any]]]:
         t0 = time.monotonic()
-        vector, dim = await _vector_query(repo, input, q, item)
+        vector, dim = await _vector_query(repo, input, q, item, item_vector=item_vector)
         timings["vector_query"] = int((time.monotonic() - t0) * 1000)
         if vector is None:
             return None, []
@@ -521,13 +558,16 @@ async def _vector_query(
     input: Any,
     q: Any,
     item: dict[str, Any] | None,
+    *,
+    item_vector: _ItemVector | None = None,
 ) -> tuple[list[float] | None, int]:
     """The query vector: the item's own stored row when the table has one
     (a point read, no embedding call); else, for an item, its text embedded as
     the pass would store it (`embed_text`, a document), so it compares with the
-    stored rows as the row itself would; else the free text embedded once as a
-    query, through loom's embedder and the shared query-embedding cache;
-    (None, 0) when there is no text."""
+    stored rows as the row itself would, once for every tracker of the search
+    (`item_vector`: the trackers linked beside the item's hold no row of it); else the
+    free text embedded once as a query, through loom's embedder and the shared
+    query-embedding cache; (None, 0) when there is no text."""
     from server.embedding.documents import document_vector
     from server.embedding.embedder import get_embedder
     from server.tracker.app.embed_index import embed_text
@@ -538,6 +578,11 @@ async def _vector_query(
         )
         if stored is not None:
             return stored["embedding"], int(stored["embedding_dim"])
+    if item_vector is not None:
+        # Judged by the item's tracker: here or, for the others, by `handle_tracker_similar`.
+        with endpoint_posture.carrying([(input.org, input.namespace)] if item is not None else []):
+            vector = await item_vector.get()
+        return vector, len(vector)
     body = str(item.get("body") or "") if item is not None else str(input.text or "")
     title = q.title if item is not None else ""
     text = embed_text(title, body, body_chars=int(settings.tracker_embed_body_chars))
@@ -551,6 +596,46 @@ async def _vector_query(
         else:
             vector = await get_embedder().embed(text)
     return vector, len(vector)
+
+
+class _ItemVector:
+    """The first tracker's item as the pass stores its row (`embed_text`), embedded once as
+    a document for the vector legs of that tracker, where it has no stored row, and of the
+    trackers linked beside it (`handle_tracker_similar`). The first leg to need it embeds
+    it; a failure, the embedder's own retries spent, is raised in every leg, and a leg
+    cancelled while it embeds leaves the next one to embed it."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self._lock = asyncio.Lock()
+        self._vector: list[float] | None = None
+        self._failed: Exception | None = None
+
+    @classmethod
+    def of(cls, item: dict[str, Any]) -> _ItemVector | None:
+        """None for an item with no text to embed."""
+        from server.tracker.app.embed_index import embed_text
+
+        body_chars = int(settings.tracker_embed_body_chars)
+        text = embed_text(
+            str(item.get("title") or ""), str(item.get("body") or ""), body_chars=body_chars
+        )
+        return cls(text) if text.strip() else None
+
+    async def get(self) -> list[float]:
+        from server.embedding.documents import document_vector
+        from server.embedding.embedder import get_embedder
+
+        async with self._lock:
+            if self._failed is not None:
+                raise self._failed
+            if self._vector is None:
+                try:
+                    self._vector = await document_vector(get_embedder(), self.text, path="tracker")
+                except Exception as e:
+                    self._failed = e
+                    raise
+            return self._vector
 
 
 async def _vector_catch_up(src: Any, repo: Any, org: str, ns: str, *, kinds: list[str]) -> Any:

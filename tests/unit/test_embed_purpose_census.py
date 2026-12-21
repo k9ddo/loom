@@ -53,7 +53,8 @@ QUERY_CALLS: dict[tuple[str, str], str] = {
     ),
     ("server/memory/app/stack_knowledge.py", "collect"): "the seed a document read searches by",
     ("server/tracker/app/similar.py", "_vector_query"): (
-        "tracker.similar's free text; an item is embedded as a document"
+        "tracker.similar's free text; an item is embedded as a document, also for the "
+        "trackers linked beside the one that holds it"
     ),
 }
 

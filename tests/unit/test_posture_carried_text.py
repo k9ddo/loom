@@ -244,9 +244,10 @@ async def test_linked_trackers_are_searched_judged_by_the_first_trackers_item(
         async def similar_item(self, org: str, ns: str, number: int) -> dict[str, Any]:
             return {"title": f"crash in {ns}", "body": "the trace"}
 
-    async def one(input: Any) -> TrackerSimilarOutput:  # each tracker's vector leg
+    async def one(input: Any, item_vector: Any = None) -> TrackerSimilarOutput:  # its vector leg
         if input.namespace != trackers[0]:
-            await similar._vector_query(_Index(), input, SimpleNamespace(number=0, title=""), None)
+            pasted = SimpleNamespace(number=0, title="")
+            await similar._vector_query(_Index(), input, pasted, None, item_vector=item_vector)
         return TrackerSimilarOutput()
 
     monkeypatch.setattr(common, "linked_trackers", linked)
@@ -260,7 +261,7 @@ async def test_linked_trackers_are_searched_judged_by_the_first_trackers_item(
         assert sent == []
         trackers[:] = ["qa-first", "qa-open"]
         await similar.handle_tracker_similar(asked)
-    assert _texts(sent) == ["\ncrash in qa-first\nthe trace"]
+    assert _texts(sent) == ["crash in qa-first\nthe trace"]
 
 
 async def test_a_bisect_embeds_the_trackers_issue_text_judged_by_the_tracker(
@@ -1439,9 +1440,10 @@ def test_a_held_call_answers_503_over_http(embedder, sent, monkeypatch) -> None:
         async def similar_item(self, org: str, ns: str, number: int) -> dict[str, Any]:
             return {"title": f"crash in {ns}", "body": "the trace"}
 
-    async def one(input: Any) -> TrackerSimilarOutput:  # each tracker's vector leg
+    async def one(input: Any, item_vector: Any = None) -> TrackerSimilarOutput:  # its vector leg
         if input.namespace != trackers[0]:
-            await similar._vector_query(_Index(), input, SimpleNamespace(number=0, title=""), None)
+            pasted = SimpleNamespace(number=0, title="")
+            await similar._vector_query(_Index(), input, pasted, None, item_vector=item_vector)
         return TrackerSimilarOutput()
 
     monkeypatch.setattr(common, "linked_trackers", linked)
@@ -1466,7 +1468,7 @@ def test_a_held_call_answers_503_over_http(embedder, sent, monkeypatch) -> None:
     assert sent == []
     trackers[:] = ["qa-first", "qa-open"]
     assert similar_to_7().status_code == 200
-    assert _texts(sent) == ["\ncrash in qa-first\nthe trace"]
+    assert _texts(sent) == ["crash in qa-first\nthe trace"]
 
 
 def test_a_single_trackers_vector_leg_held_answers_503_over_http(

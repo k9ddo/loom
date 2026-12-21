@@ -142,8 +142,9 @@ queries, one text each, run beside them.
 On either kind of model, a batch embedded while serving a request takes its turn with
 the documents, one turn per batch of its own: a knowledge search's `narrow_spans`, the
 profile section's vectors for values with none yet, `memory.instructions_plan`'s
-close-match check, `tracker.similar` given an item with no stored vector, and the
-description `namespace.register_category` embeds. The lanes are per process, and each
+close-match check, `tracker.similar` given an item with no stored vector or of a
+repository linked to more than one tracker, and the description
+`namespace.register_category` embeds. The lanes are per process, and each
 document embed in flight keeps one batch queued at a time, so before each batch of its
 own the request waits for the batches already queued in its process, one for each
 document embed in flight there: other requests' writes and request-time batches, and

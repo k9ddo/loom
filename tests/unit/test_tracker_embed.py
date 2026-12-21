@@ -1457,6 +1457,69 @@ async def test_a_vector_leg_whose_own_store_fails_degrades_the_answer(leg, monke
     assert [i["number"] for i in out.items] == [116490]
 
 
+@pytest.mark.asyncio
+async def test_linked_trackers_compare_the_first_trackers_item_as_one_document(
+    leg, monkeypatch
+) -> None:
+    """Searched by an issue number, the trackers linked beside the first compare its item
+    as the pass stores the item's row, without the caller's text, as the first tracker's
+    leg does: a document embedded at most once, whether the first tracker holds the row
+    or not."""
+    from server.tracker.app import common
+
+    calls: list[tuple[str, str]] = []
+
+    class _Purposes:
+        model_name, dim = "fake-ngram-8", 8
+
+        async def embed_many(self, texts):
+            calls.extend(("document", t) for t in texts)
+            return [[0.5] * 8 for _ in texts]
+
+        async def embed(self, text):
+            calls.append(("query", text))
+            return [0.25] * 8
+
+    async def linked(org, ns):
+        return [NS, "tracker-desk", "tracker-help"]
+
+    async def bound(input):  # each linked tracker answers itself
+        return input
+
+    s = _Src(item=ITEM, lexical=[], vector=[])
+    row = {"embedding": [0.9] * 8, "embedding_dim": 8, "embedding_model": "fake-ngram-8"}
+    leg["emb"] = _Purposes()
+    monkeypatch.setattr(common, "linked_trackers", linked)
+    monkeypatch.setattr(common, "_bound_input", bound)
+    monkeypatch.setattr(tsrc, "tracker_source", lambda org, ns: s)
+    for stored, text in [(None, ""), (row, ""), (row, "seen again after a restart")]:
+        leg["repo"] = _LegRepo(live=100, stored_vec=stored)
+        calls.clear()
+        s.calls.clear()
+        await tsim.handle_tracker_similar(
+            TrackerSimilarInput(
+                org=ORG, namespace="code", issue_number=119601, text=text, legs=["vector"]
+            )
+        )
+        assert calls == [("document", f"{ITEM['title']}\n{ITEM['body']}")]
+        first = [0.9] * 8 if stored else [0.5] * 8  # the first tracker's row, if it holds one
+        scans = [c[1]["vector"] for c in s.calls if c[0] == "vector_local"]
+        assert scans == [first, [0.5] * 8, [0.5] * 8]
+
+    class _Down(_Purposes):
+        async def embed_many(self, texts):
+            calls.extend(("document", t) for t in texts)
+            raise RuntimeError("the provider's retries ran out")
+
+    leg["emb"] = _Down()
+    calls.clear()
+    out = await tsim.handle_tracker_similar(
+        TrackerSimilarInput(org=ORG, namespace="code", issue_number=119601, legs=["vector"])
+    )
+    assert len(calls) == 1, "a failed embed is not sent again for the next tracker"
+    assert out.namespaces == [NS, "tracker-desk", "tracker-help"]
+
+
 def test_the_embedding_window_is_per_kind(monkeypatch) -> None:
     """Issues stay in the window for tracker_embed_issue_closed_days
     (every closed issue the record holds — a duplicate's target is an older,
