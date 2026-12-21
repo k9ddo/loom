@@ -584,7 +584,8 @@ them. `LOOM_LLM_ANTHROPIC_EFFORT` sends a thinking effort to Claude models.
   it the call fails `RETRY_BUDGET_EXHAUSTED` with no retry sent. Each retry decision
   counts `loom.provider.retries{upstream, outcome}`.
 - **Timeouts.** The request timeout, `LOOM_LLM_REQUEST_TIMEOUT_S`, defaults to 300 s and
-  bounds each attempt; the retry budget never cuts an attempt in flight. OpenAI and
+  bounds each request, so an attempt that re-sends (a refusal, a cut reply) waits up to it
+  for each; the retry budget never cuts an attempt in flight. OpenAI and
   Anthropic clients apply HTTP request timeouts; Bedrock and Vertex AI also bound request
   and retry work with an elapsed deadline. Slow inference or long outputs can hit these
   limits. Callers that need less wrap the call (HyDE on `memory.search` waits

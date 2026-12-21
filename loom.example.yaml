@@ -704,7 +704,8 @@ settings:
 
   # Seconds an LLM call waits for its reply. Generous for hosted models, where only a
   # hung connection reaches it; a model server on a CPU can need longer (the local
-  # preset sets 1800). It bounds each attempt, which llm_retry_total_s never cuts. Calls
+  # preset sets 1800). It bounds each request, so an attempt that re-sends (a refusal, a
+  # cut reply) waits up to it for each; llm_retry_total_s never cuts an attempt. Calls
   # that must be fast set their own, shorter deadline (HyDE, search budgets). [restart]
   # llm_request_timeout_s: 300.0
 
