@@ -1,0 +1,1037 @@
+"""`server.knowledge.app.item_links_write`: explicit declarations, the document write's
+derive, the alias-only route, retraction on deletion and on a source's removal, the
+sync's catch-up and a move, over an in-memory store that keeps every version as the
+tables do and answers the newest version of each key, as the store's reads do."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any
+
+import pytest
+
+from server.auth.machines import ROLLOUT_INCOMPLETE
+from server.core.errors import OverloadedError
+from server.core.paths import MIGRATIONS_DIR
+from server.knowledge.app import anchoring, item_links_write
+from server.knowledge.app.document_effects import WriteContext
+from server.knowledge.app.item_links_write import (
+    SOURCE_ASSERTERS,
+    assert_aliases,
+    assert_links,
+    carry_on_move,
+    catch_up,
+    on_wave,
+    retract_source,
+    unsourced,
+)
+from server.knowledge.app.item_links_write import links_open as gate_of_the_build
+from server.knowledge.domain.addresses import key
+from server.knowledge.domain.item_links import (
+    LINK_STORE_MIGRATION,
+    LINK_WRITE_MIGRATION,
+    AliasAssertion,
+    AliasReason,
+    Authority,
+    Basis,
+    Contribution,
+    Contributor,
+    DeriveInput,
+    ItemRef,
+    LinkAssertion,
+    LiveAlias,
+    LiveRow,
+    Writer,
+)
+from server.knowledge.domain.sources import SYNC_WORKER_ACTOR, KnowledgeSource
+from server.knowledge.store import item_links as store
+from server.knowledge.store.documents import DocumentRow
+from server.knowledge.store.item_links import DerivationRecord
+from server.settings import settings
+from tests.fixtures.links.relation_seed_world import world
+
+ORG, NS = "acme", "pub"
+NOW = datetime(2026, 12, 1, 12, 0)
+PERSON = Writer(actor="ada@example.com", source_class="user", user_id="ada@example.com")
+SID = "0b6f3a52-9c1e-4d7a-8e21-5f4c3b2a1d09"
+
+
+class Store:
+    """Every version every insert wrote, by table, and each insert in order; an insert
+    into a table named in `fail` raises at the call `fail` counts down to."""
+
+    def __init__(self) -> None:
+        self.links: list[dict[str, Any]] = []
+        self.aliases: list[dict[str, Any]] = []
+        self.records: list[dict[str, Any]] = []
+        self.calls: list[tuple[str, list[dict[str, Any]]]] = []
+        self.fail: dict[str, int] = {}
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> Store:
+        for name in (
+            "live_owned",
+            "live_aliases",
+            "derivation_records",
+            "source_records",
+            "insert_links",
+            "insert_aliases",
+            "insert_derivations",
+        ):
+            monkeypatch.setattr(store, name, getattr(self, name))
+        return self
+
+    def _insert(self, table: str, into: list[dict[str, Any]], rows: list[dict[str, Any]]) -> None:
+        if table in self.fail:
+            self.fail[table] -= 1
+            if self.fail[table] == 0:
+                raise ConnectionError("store unavailable")
+        self.calls.append((table, rows))
+        into.extend(dict(r) for r in rows)
+
+    async def insert_links(self, rows: list[dict[str, Any]], **_: Any) -> None:
+        self._insert("links", self.links, rows)
+
+    async def insert_aliases(self, rows: list[dict[str, Any]], **_: Any) -> None:
+        self._insert("aliases", self.aliases, rows)
+
+    async def insert_derivations(self, rows: list[dict[str, Any]], **_: Any) -> None:
+        self._insert("records", self.records, rows)
+
+    @staticmethod
+    def _newest(rows: list[dict[str, Any]], key_of: Any) -> dict[Any, dict[str, Any]]:
+        out: dict[Any, dict[str, Any]] = {}
+        for r in rows:
+            k = key_of(r)
+            if k not in out or r["version"] >= out[k]["version"]:
+                out[k] = r
+        return out
+
+    def newest_links(self) -> dict[Any, dict[str, Any]]:
+        return self._newest(
+            self.links,
+            lambda r: (
+                r["org"],
+                r["namespace"],
+                r["owner_uri"],
+                r["asserter"],
+                r["relation"],
+                r["to_key"],
+                r["from_key"],
+            ),
+        )
+
+    def newest_aliases(self) -> dict[Any, dict[str, Any]]:
+        return self._newest(
+            self.aliases,
+            lambda r: (
+                r["org"],
+                r["namespace"],
+                r["owner_uri"],
+                r["alias_key"],
+                r["canonical_address"],
+            ),
+        )
+
+    def newest_records(self) -> dict[Any, dict[str, Any]]:
+        return self._newest(self.records, lambda r: (r["org"], r["namespace"], r["source_uri"]))
+
+    async def live_owned(self, org: str, namespace: str, owners: Sequence[str], **_: Any):
+        out: dict[str, dict[Any, LiveRow]] = {}
+        for r in self.newest_links().values():
+            if (r["org"], r["namespace"]) == (org, namespace) and r["owner_uri"] in owners:
+                row = LiveRow(**{f: r[f] for f in LiveRow._fields})
+                out.setdefault(r["owner_uri"], {})[row.key] = row
+        return out
+
+    async def live_aliases(self, org: str, namespace: str, owners: Sequence[str], **_: Any):
+        out: dict[str, dict[Any, LiveAlias]] = {}
+        for r in self.newest_aliases().values():
+            if (r["org"], r["namespace"]) == (org, namespace) and r["owner_uri"] in owners:
+                row = LiveAlias(**{f: r[f] for f in LiveAlias._fields})
+                out.setdefault(r["owner_uri"], {})[row.key] = row
+        return out
+
+    async def derivation_records(self, org: str, namespace: str, uris: Sequence[str], **_: Any):
+        return {
+            r["source_uri"]: DerivationRecord(**{f: r[f] for f in DerivationRecord._fields})
+            for r in self.newest_records().values()
+            if (r["org"], r["namespace"]) == (org, namespace) and r["source_uri"] in uris
+        }
+
+    async def source_records(
+        self, org: str, namespace: str, source_name: str, *, after: str, limit: int, **_: Any
+    ) -> list[DerivationRecord]:
+        found = sorted(
+            (
+                r
+                for r in self.newest_records().values()
+                if (r["org"], r["namespace"], r["source_name"]) == (org, namespace, source_name)
+                and r["state"] in ("pending", "current")
+                and r["source_uri"] > after
+            ),
+            key=lambda r: r["source_uri"],
+        )
+        return [
+            DerivationRecord(**{f: r[f] for f in DerivationRecord._fields}) for r in found[:limit]
+        ]
+
+    # What a reader sees.
+
+    def live(self, owner: str, namespace: str = NS) -> dict[tuple[str, str, str], dict[str, Any]]:
+        """The owner's live links by (asserter, relation, to_address)."""
+        return {
+            (r["asserter"], r["relation"], r["to_address"]): r
+            for r in self.newest_links().values()
+            if (r["namespace"], r["owner_uri"]) == (namespace, owner) and not r["removed"]
+        }
+
+    def live_alias_reasons(self, owner: str, namespace: str = NS) -> dict[str, str]:
+        """The owner's live aliases: alias address -> reason."""
+        return {
+            r["alias_address"]: r["reason"]
+            for r in self.newest_aliases().values()
+            if (r["namespace"], r["owner_uri"]) == (namespace, owner) and not r["removed"]
+        }
+
+    def record(self, uri: str, namespace: str = NS) -> dict[str, Any] | None:
+        return self.newest_records().get((ORG, namespace, uri))
+
+    def tables(self) -> list[str]:
+        return [table for table, _ in self.calls]
+
+    def mark(self) -> int:
+        return len(self.calls)
+
+    def since(self, mark: int) -> list[str]:
+        return [table for table, _ in self.calls[mark:]]
+
+
+@pytest.fixture
+def links(monkeypatch: pytest.MonkeyPatch) -> Store:
+    """An open gate, the fixture registry, an active source, and the in-memory store."""
+
+    async def opened() -> bool:
+        return True
+
+    async def registry(org: str, namespace: str) -> Any:
+        return world()
+
+    async def active(org: str, namespace: str, name: str, **_: Any) -> Any:
+        return object()
+
+    monkeypatch.setattr(item_links_write, "links_open", opened)
+    monkeypatch.setattr(item_links_write, "load_relations", registry)
+    monkeypatch.setattr(item_links_write.sources_store, "get_source", active)
+    monkeypatch.setattr(item_links_write, "writer_actor", lambda: "ops@example.com")
+    return Store().install(monkeypatch)
+
+
+def doc(
+    uri: str,
+    *,
+    namespace: str = NS,
+    actor: str = SYNC_WORKER_ACTOR,
+    tags: Sequence[str] = ("source:docs",),
+    refs: Sequence[str] = (),
+    revision: int = 1,
+    content: str = "text",
+    deleted: bool = False,
+) -> DocumentRow:
+    return DocumentRow(
+        org=ORG,
+        namespace=namespace,
+        source_uri=uri,
+        doc_id=f"id:{uri}",
+        title="Title",
+        content=content,
+        tags=list(tags),
+        metadata=json.dumps({"refs": list(refs)}),
+        version=revision,
+        ingested_at=NOW,
+        superseded_at=NOW if deleted else None,
+        actor=actor,
+        source_class="derived",
+        revision=revision,
+        content_sha256=f"sha-{revision}",
+        agent="sync",
+        user_id="ada@example.com",
+        session_id="s1",
+    )
+
+
+def stored(row: DocumentRow, prior: DocumentRow | None = None) -> WriteContext:
+    return WriteContext(row.org, row.namespace, row.source_uri, "test", row.actor, prior, row)
+
+
+def deleted(prior: DocumentRow, actor: str = "ops@example.com") -> WriteContext:
+    return WriteContext.deleted(prior, route="test", actor=actor)
+
+
+def refs_of(i: DeriveInput) -> Contribution:
+    return Contribution(
+        links=tuple(
+            LinkAssertion(
+                "references", i.owner_address, to, Basis.DECLARED, Authority.LEAD, "field:refs"
+            )
+            for to in i.metadata.get("refs", [])
+        )
+    )
+
+
+REFS = Contributor("links", ("field:",), refs_of)
+
+
+@pytest.fixture
+def contributing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(item_links_write, "_CONTRIBUTORS", (REFS,))
+
+
+def assertion(
+    to: str, *, relation: str = "references", asserter: str = "person:ada", **kw: Any
+) -> LinkAssertion:
+    fields = {
+        "relation": relation,
+        "from_address": "kb://docs/a.md",
+        "to_address": to,
+        "basis": Basis.DECLARED,
+        "authority": Authority.LEAD,
+        "asserter": asserter,
+    } | kw
+    return LinkAssertion(**fields)
+
+
+A = ItemRef(ORG, NS, "kb://docs/a.md", revision=1)
+
+
+async def declare(item: ItemRef, *assertions: LinkAssertion, asserters: Any = "person:ada"):
+    return await assert_links(item, assertions, asserters=asserters, writer=PERSON)
+
+
+# ---- the registry, the attributes and the settle ----
+
+
+async def test_unregistered_relation_is_refused_and_counted(links: Store) -> None:
+    counts = await declare(A, assertion("kb://docs/b.md", relation="frobs"))
+    assert (counts.refused, counts.written) == ({"relation_unknown": 1}, 0)
+    assert links.links == []
+
+
+async def test_upstream_spelling_is_stored_under_its_name(links: Store) -> None:
+    await declare(A, assertion("kb://docs/b.md", relation="Blocked by"))
+    [row] = links.live(A.owner_uri).values()
+    assert (row["relation"], row["from_address"], row["to_address"]) == (
+        "blocks",
+        "kb://docs/b.md",
+        "kb://docs/a.md",
+    )
+
+
+async def test_retired_relation_stops_new_links(
+    links: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await declare(A, assertion("kb://docs/bug.md", relation="fixes"))
+
+    async def retired(org: str, namespace: str) -> Any:
+        return world(retired=("fixes",))
+
+    monkeypatch.setattr(item_links_write, "load_relations", retired)
+    counts = await declare(A, assertion("kb://docs/bug-2.md", relation="fixes"))
+    assert counts.refused == {"relation_retired": 1}
+    # a stored link of a retired relation stays until its owner retracts
+    assert list(links.live(A.owner_uri)) == [("person:ada", "fixes", "kb://docs/bug.md")]
+
+
+async def test_entity_end_refused_by_endpoint_types(links: Store) -> None:
+    counts = await declare(A, assertion("entity:error_code/62"))
+    assert counts.refused == {"endpoint_type": 1}
+
+
+async def test_attribute_outside_its_type_is_refused_not_stored(links: Store) -> None:
+    counts = await declare(
+        A, assertion("kb://docs/b.md", relation="tracks", attributes={"weight": "soon"})
+    )
+    assert (counts.invalid, counts.reasons) == (1, {"attribute_type": 1})
+    assert links.links == []
+    ok = await declare(
+        A, assertion("kb://docs/b.md", relation="tracks", attributes={"weight": "2.50"})
+    )
+    assert ok.written == 1
+    assert [r["attributes"] for r in links.live(A.owner_uri).values()] == [{"weight": "2.5"}]
+
+
+async def test_a_self_link_and_an_asserter_outside_the_class_are_counted(links: Store) -> None:
+    counts = await declare(
+        A,
+        assertion("kb://docs/a.md"),
+        assertion("kb://docs/b.md", asserter="person:bo"),
+        assertion("   "),
+    )
+    assert counts.refused == {"self_link": 1}
+    assert (counts.invalid, dict(counts.reasons)) == (
+        2,
+        {"self_link": 1, "asserter_invalid": 1, "address_invalid": 1},
+    )
+
+
+async def test_settle_runs_once_for_every_assertion(links: Store) -> None:
+    await declare(
+        A,
+        assertion("kb://docs/1.md", relation="tracks"),
+        assertion(
+            "kb://docs/2.md", relation="mentions", authority=Authority.STRONG, authority_rule="t1"
+        ),
+        assertion("kb://docs/3.md", authority=Authority.STRONG, authority_rule="t1"),
+        assertion("kb://docs/4.md", relation="tracks", basis=Basis.STATED),
+        assertion("kb://docs/5.md", relation="tracks", ceiling="lead"),
+    )
+    settled = {
+        to: (r["authority"], r["authority_rule"])
+        for (_, _, to), r in links.live(A.owner_uri).items()
+    }
+    assert settled == {
+        "kb://docs/1.md": ("strong", "relation:tracks"),
+        "kb://docs/2.md": ("lead", ""),
+        "kb://docs/3.md": ("strong", "t1"),
+        "kb://docs/4.md": ("lead", ""),
+        "kb://docs/5.md": ("lead", ""),
+    }
+
+
+# ---- an explicit declaration ----
+
+
+async def test_a_declaration_replaces_only_its_class(links: Store) -> None:
+    await declare(A, assertion("kb://docs/b.md"), assertion("kb://docs/c.md"))
+    await assert_links(
+        A, [assertion("kb://docs/x.md", asserter="person:bo")], asserters="person:bo", writer=PERSON
+    )
+    counts = await declare(A, assertion("kb://docs/b.md"))
+    assert (counts.written, counts.retracted) == (0, 1)
+    assert sorted(to for _, _, to in links.live(A.owner_uri)) == [
+        "kb://docs/b.md",
+        "kb://docs/x.md",
+    ]
+    mark = links.mark()
+    assert (await declare(A, assertion("kb://docs/b.md"))).written == 0
+    assert links.since(mark) == []  # an unchanged set writes nothing
+
+
+async def test_declared_link_loses_signature_parameters(
+    links: Store, monkeypatch: pytest.MonkeyPatch, contributing: None
+) -> None:
+    signed = "https://files.example/a/report.pdf?v=2&X-Store-Signature=abc&X-Store-Credential=k1&token=t9"
+    counts = await declare(A, assertion(signed))
+    [row] = links.live(A.owner_uri).values()
+    plain = "https://files.example/a/report.pdf?v=2"
+    assert (row["to_address"], row["to_key"]) == (plain, key(ORG, plain))
+    assert not any(
+        secret in json.dumps(r, default=str) for r in links.links for secret in ("abc", "k1", "t9")
+    )
+    assert counts.reasons == {"signature_stripped": 1}
+    await on_wave([stored(doc("kb://docs/d.md", refs=[signed]))])
+    assert links.record("kb://docs/d.md")["counts"] == {"signature_stripped": 1}
+
+
+async def test_signed_and_unsigned_forms_are_one_link(links: Store) -> None:
+    counts = await declare(
+        A,
+        assertion("https://files.example/a.pdf?sig=abc"),
+        assertion("https://files.example/a.pdf"),
+    )
+    assert counts.written == 1
+
+
+async def test_alias_address_loses_signature_parameters(links: Store) -> None:
+    owner = "kb://docs/a.md"
+    counts = await assert_aliases(
+        ORG,
+        NS,
+        {
+            owner: [
+                AliasAssertion(
+                    "https://files.example/old?access_token=s3cr3t&p=1", owner, AliasReason.MOVED
+                )
+            ]
+        },
+        writer=PERSON,
+        reasons=frozenset({AliasReason.MOVED}),
+    )
+    [row] = links.aliases
+    assert (row["alias_address"], row["alias_key"], row["canonical_address"]) == (
+        "https://files.example/old?p=1",
+        key(ORG, "https://files.example/old?p=1"),
+        owner,
+    )
+    assert counts[owner].reasons == {"signature_stripped": 1}
+
+
+async def test_cap_keeps_room_for_the_other_classes(
+    links: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "knowledge_links_per_item_max", 100)
+    await assert_links(
+        A,
+        [assertion(f"kb://docs/p{n}.md", asserter="person:bo") for n in range(40)],
+        asserters="person:bo",
+        writer=PERSON,
+    )
+    counts = await declare(A, *(assertion(f"kb://docs/{n}.md") for n in range(70)))
+    assert (counts.written, counts.capped) == (60, 10)
+
+
+# ---- the gate ----
+
+
+async def test_before_the_gate_derive_writes_nothing_and_assert_refuses(
+    links: Store, monkeypatch: pytest.MonkeyPatch, contributing: None
+) -> None:
+    async def closed() -> bool:
+        return False
+
+    monkeypatch.setattr(item_links_write, "links_open", closed)
+    await on_wave([stored(doc("kb://docs/d.md", refs=["kb://docs/b.md"]))])
+    with pytest.raises(OverloadedError) as refused:
+        await declare(A, assertion("kb://docs/b.md"))
+    assert refused.value.extra == {"retry_after_s": 30, "reason": "rollout_incomplete"}
+    assert str(refused.value) == ROLLOUT_INCOMPLETE
+    assert links.calls == []
+    assert (
+        await retract_source(
+            KnowledgeSource(org=ORG, namespace=NS, name="docs", kind="web", source_id=SID)
+        )
+        == 0
+    )
+
+
+async def test_gate_is_the_writer_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[int] = []
+
+    async def fleet(migration: int) -> bool:
+        asked.append(migration)
+        return False
+
+    monkeypatch.setattr(item_links_write, "fleet_at_cached", fleet)
+    assert await gate_of_the_build() is False
+    assert asked == [LINK_WRITE_MIGRATION]
+    assert LINK_WRITE_MIGRATION > LINK_STORE_MIGRATION
+    [marker] = MIGRATIONS_DIR.glob("*_item_link_writers.sql")
+    assert marker.name == f"{LINK_WRITE_MIGRATION:03d}_item_link_writers.sql"
+    statements = [
+        line
+        for line in marker.read_text().splitlines()
+        if line.strip() and not line.startswith("--")
+    ]
+    assert statements == []
+
+
+async def test_gate_read_error_counts_as_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from server.auth import machines
+
+    async def unread(ch: Any, migration: int) -> None:
+        return None  # what `fleet_state` answers when the heartbeats cannot be read
+
+    machines._fleet.clear()
+    monkeypatch.setattr(machines, "fleet_state", unread)
+    assert await gate_of_the_build() is False
+
+
+# ---- the derive ----
+
+
+async def test_write_order_is_pending_links_aliases_current(
+    links: Store, contributing: None
+) -> None:
+    await on_wave([stored(doc("kb://docs/d.md", refs=["kb://docs/b.md"]))])
+    assert links.tables() == ["records", "links", "aliases", "records"]
+    assert [r["state"] for _, rows in links.calls if _ == "records" for r in rows] == [
+        "pending",
+        "current",
+    ]
+
+
+async def test_derived_item_owns_its_lookup_alias_once(links: Store) -> None:
+    row = doc("HTTPS://Docs.Example/A?x=1#top")
+    await on_wave([stored(row)])
+    [alias] = links.aliases
+    assert (alias["alias_address"], alias["canonical_address"], alias["reason"]) == (
+        "https://docs.example/A?x=1",
+        row.source_uri,
+        "lookup_form",
+    )
+    assert alias["alias_key"] == key(ORG, row.source_uri)
+    mark = links.mark()
+    await on_wave([stored(row)])
+    assert links.since(mark) == []
+
+
+async def test_unchanged_item_writes_no_record(links: Store, contributing: None) -> None:
+    row = doc("kb://docs/d.md", refs=["kb://docs/b.md", "kb://docs/c.md"])
+    await on_wave([stored(row)])
+    assert links.record(row.source_uri)["state"] == "current"
+    mark = links.mark()
+    await on_wave([stored(row)])
+    assert links.since(mark) == []
+    # a new revision with the same links writes only its record
+    await on_wave(
+        [stored(doc("kb://docs/d.md", refs=["kb://docs/b.md", "kb://docs/c.md"], revision=2))]
+    )
+    assert links.since(mark) == ["records"]
+    assert links.record(row.source_uri)["revision"] == 2
+
+
+async def test_one_removed_upstream_is_tombstoned(links: Store, contributing: None) -> None:
+    await on_wave(
+        [stored(doc("kb://docs/d.md", refs=["kb://docs/a.md", "kb://docs/b.md", "kb://docs/c.md"]))]
+    )
+    await on_wave(
+        [stored(doc("kb://docs/d.md", refs=["kb://docs/a.md", "kb://docs/b.md"], revision=2))]
+    )
+    assert sorted(to for _, _, to in links.live("kb://docs/d.md")) == [
+        "kb://docs/a.md",
+        "kb://docs/b.md",
+    ]
+    record = links.record("kb://docs/d.md")
+    assert (record["links_written"], record["links_retracted"], record["state"]) == (
+        0,
+        1,
+        "current",
+    )
+
+
+async def test_derive_owns_only_registered_classes(links: Store, contributing: None) -> None:
+    owner = ItemRef(ORG, NS, "kb://docs/d.md", revision=1)
+    await assert_links(
+        owner,
+        [assertion("kb://docs/x.md", from_address=owner.owner_uri, asserter="extractor:docs/r@1")],
+        asserters="extractor:",
+        writer=PERSON,
+    )
+    await on_wave([stored(doc("kb://docs/d.md"))])
+    assert list(links.live(owner.owner_uri)) == [
+        ("extractor:docs/r@1", "references", "kb://docs/x.md")
+    ]
+
+
+async def test_failed_statement_leaves_more_links_and_pending(
+    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = [doc(f"kb://docs/{n}.md", refs=["kb://docs/x.md", "kb://docs/y.md"]) for n in "de"]
+    await on_wave([stored(r) for r in first])
+    monkeypatch.setattr(item_links_write, "STATEMENT_ROWS_MAX", 2)
+    links.fail["links"] = 2  # the second link statement
+    deferred: list[int] = []
+    monkeypatch.setattr(item_links_write, "record_links_deferred", deferred.append)
+    await on_wave(
+        [
+            stored(doc(f"kb://docs/{n}.md", refs=["kb://docs/x.md", "kb://docs/z.md"], revision=2))
+            for n in "de"
+        ]
+    )
+    assert sorted(to for _, _, to in links.live("kb://docs/d.md")) == [
+        "kb://docs/x.md",
+        "kb://docs/z.md",
+    ]
+    # the second item keeps its old set: no tombstone of it was written
+    assert sorted(to for _, _, to in links.live("kb://docs/e.md")) == [
+        "kb://docs/x.md",
+        "kb://docs/y.md",
+    ]
+    assert [links.record(f"kb://docs/{n}.md")["state"] for n in "de"] == ["pending", "pending"]
+    assert deferred == [2]
+    await on_wave(
+        [stored(doc("kb://docs/e.md", refs=["kb://docs/x.md", "kb://docs/z.md"], revision=2))]
+    )
+    assert sorted(to for _, _, to in links.live("kb://docs/e.md")) == [
+        "kb://docs/x.md",
+        "kb://docs/z.md",
+    ]
+    assert links.record("kb://docs/e.md")["state"] == "current"
+    # the pending record rewrote the unchanged row too, past its live version
+    rewritten = [
+        r
+        for r in links.links
+        if r["owner_uri"] == "kb://docs/e.md" and r["to_address"] == "kb://docs/x.md"
+    ]
+    assert len(rewritten) == 2 and rewritten[1]["version"] > rewritten[0]["version"]
+
+
+async def test_derive_failure_never_fails_the_write(
+    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    links.fail["links"] = 1
+    deferred: list[int] = []
+    monkeypatch.setattr(item_links_write, "record_links_deferred", deferred.append)
+    await on_wave([stored(doc("kb://docs/d.md", refs=["kb://docs/b.md"]))])
+    assert deferred == [1]
+    assert links.record("kb://docs/d.md")["state"] == "pending"
+
+
+async def test_writer_identity_lands_on_every_row(links: Store, contributing: None) -> None:
+    await on_wave([stored(doc("kb://docs/d.md", refs=["kb://docs/b.md"]))])
+    await on_wave([deleted(doc("kb://docs/d.md"))])
+    for row in [*links.links, *links.aliases]:
+        assert (row["user_id"], row["agent"], row["session_id"], row["source_class"]) == (
+            "ada@example.com",
+            "sync",
+            "s1",
+            "derived",
+        )
+    actors = {(r["removed"], r["actor"]) for r in [*links.links, *links.aliases]}
+    assert actors == {(0, SYNC_WORKER_ACTOR), (1, "ops@example.com")}
+    assert {(r["state"], r["user_id"]) for r in links.records} >= {("retracted", "ada@example.com")}
+
+
+async def test_contributors_run_off_the_loop_past_the_threshold(
+    links: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran_on: list[int] = []
+
+    def slow(i: DeriveInput) -> Contribution:
+        ran_on.append(threading.get_ident())
+        time.sleep(0.2)
+        return Contribution()
+
+    monkeypatch.setattr(
+        item_links_write, "_CONTRIBUTORS", (Contributor("links", ("field:",), slow),)
+    )
+    ticks = 0
+
+    async def heartbeat() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    beat = asyncio.create_task(heartbeat())
+    await on_wave([stored(doc("kb://docs/big.md", content="x" * 20_000))])
+    beat.cancel()
+    loop_thread = threading.get_ident()
+    assert ran_on[0] != loop_thread and ticks >= 5
+    await on_wave([stored(doc("kb://docs/small.md", content="x" * 1_000))])
+    assert ran_on[1] == loop_thread
+
+
+async def test_off_loop_moves_a_long_text_step_to_a_thread() -> None:
+    here = threading.get_ident()
+    assert await anchoring.off_loop(20_000, threading.get_ident) != here
+    assert await anchoring.off_loop(1_000, threading.get_ident) == here
+
+
+async def test_pushed_documents_are_not_derived(
+    links: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called: list[str] = []
+
+    def spy(i: DeriveInput) -> Contribution:
+        called.append(i.item.owner_uri)
+        return Contribution()
+
+    monkeypatch.setattr(
+        item_links_write, "_CONTRIBUTORS", (Contributor("links", ("field:",), spy),)
+    )
+    await on_wave([stored(doc("kb://docs/p.md", actor="agent:bot"))])
+    await on_wave([stored(doc("kb://docs/q.md", tags=()))])
+    assert called == []
+
+
+async def test_mirrored_copy_derives_under_its_registration(
+    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, ...]] = []
+
+    async def owners(org: str, namespaces: Sequence[str], **_: Any) -> dict[str, str]:
+        return {"acl-1": "team"}
+
+    async def registered(org: str, namespaces: list[str], **_: Any) -> list[dict[str, Any]]:
+        asked.append(tuple(namespaces))
+        return [{"namespace": "team", "name": "drive", "source_id": SID}]
+
+    async def registry(org: str, namespace: str) -> Any:
+        asked.append((namespace,))
+        return world()
+
+    monkeypatch.setattr(item_links_write.legal_holds, "mirror_owners", owners)
+    monkeypatch.setattr(item_links_write.source_access, "active_sources", registered)
+    monkeypatch.setattr(item_links_write, "load_relations", registry)
+    uri = f"kb://docs/m.md#{SID}"
+    other = f"kb://docs/n.md#{'1' * 8}-1111-4111-8111-{'1' * 12}"
+    rows = [
+        doc(uri, namespace="acl-1", tags=[f"source-id:{SID}"], refs=["kb://docs/b.md"]),
+        doc(other, namespace="acl-1", tags=[f"source-id:{'1' * 8}-1111-4111-8111-{'1' * 12}"]),
+    ]
+    await on_wave([stored(r) for r in rows])
+    assert asked == [("team",), ("team",)]
+    assert links.record(uri, "acl-1")["source_name"] == SID
+    assert list(links.live(uri, "acl-1")) == [("field:refs", "references", "kb://docs/b.md")]
+    # the lookup alias keeps the stored address, suffix and all
+    assert links.live_alias_reasons(uri, "acl-1") == {"kb://docs/m.md": "lookup_form"}
+    # a copy no active registration holds is left out
+    assert links.record(other, "acl-1") is None
+
+
+# ---- the alias-only route ----
+
+
+async def _synced_and_declared(links: Store, contributing: None) -> str:
+    """An item a source wrote with links of every source class and an `external_key`
+    alias, plus a person's link and a `moved` alias of its own."""
+    owner = "kb://docs/d.md"
+    item = ItemRef(ORG, NS, owner, 1, "docs")
+    for asserter in (
+        "field:refs",
+        "stated:text",
+        "extractor:docs/r@1",
+        "block:docs/b@1",
+        "person:ada",
+    ):
+        cls = asserter if asserter.startswith("person") else asserter.split(":")[0] + ":"
+        await assert_links(
+            item,
+            [assertion(f"kb://docs/{asserter}.md", from_address=owner, asserter=asserter)],
+            asserters=cls,
+            writer=PERSON,
+        )
+    await assert_aliases(
+        ORG,
+        NS,
+        {owner: [AliasAssertion("ext:42", owner, AliasReason.EXTERNAL_KEY)]},
+        writer=PERSON,
+        reasons=frozenset({AliasReason.EXTERNAL_KEY}),
+        source_name="docs",
+    )
+    await assert_aliases(
+        ORG,
+        NS,
+        {owner: [AliasAssertion("kb://old/d.md", owner, AliasReason.MOVED)]},
+        writer=PERSON,
+        reasons=frozenset({AliasReason.MOVED}),
+    )
+    return owner
+
+
+async def test_unsourced_row_retracts_every_source_class(links: Store, contributing: None) -> None:
+    owner = await _synced_and_declared(links, contributing)
+    before = len(links.records)
+    await on_wave([stored(doc(owner, actor="agent:bot"))])
+    assert list(links.live(owner)) == [("person:ada", "references", "kb://docs/person:ada.md")]
+    assert links.live_alias_reasons(owner) == {"kb://old/d.md": "moved", owner: "lookup_form"}
+    assert len(links.records) == before  # the wave writes no record
+
+
+async def test_unsourced_repair_retracts_source_links(links: Store, contributing: None) -> None:
+    owner = await _synced_and_declared(links, contributing)
+    await unsourced(ORG, NS, [doc(owner, actor="agent:bot")], records=True)
+    assert [asserter for asserter, _, _ in links.live(owner)] == ["person:ada"]
+    record = links.record(owner)
+    assert (record["state"], record["source_name"]) == ("current", "")
+
+
+async def test_pushed_document_owns_its_lookup_alias_once(links: Store) -> None:
+    owner = "kb://docs/p.md"
+    item = ItemRef(ORG, NS, owner, 1)
+    await assert_links(
+        item,
+        [assertion("kb://docs/x.md", from_address=owner)],
+        asserters="person:ada",
+        writer=PERSON,
+    )
+    await assert_aliases(
+        ORG,
+        NS,
+        {owner: [AliasAssertion("kb://old/p.md", owner, AliasReason.MOVED)]},
+        writer=PERSON,
+        reasons=frozenset({AliasReason.MOVED}),
+    )
+    mark = links.mark()
+    row = doc(owner, actor="agent:bot", tags=())
+    await on_wave([stored(row)])
+    assert links.since(mark) == ["aliases"]
+    assert links.live_alias_reasons(owner) == {"kb://old/p.md": "moved", owner: "lookup_form"}
+    assert list(links.live(owner)) == [("person:ada", "references", "kb://docs/x.md")]
+    mark = links.mark()
+    await on_wave([stored(row)])
+    assert links.since(mark) == []
+
+
+async def test_failed_unsourced_wave_marks_pending(
+    links: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    links.fail["aliases"] = 1
+    monkeypatch.setattr(item_links_write, "record_links_deferred", lambda n: None)
+    await on_wave([stored(doc("kb://docs/p.md", actor="agent:bot", tags=()))])
+    record = links.record("kb://docs/p.md")
+    assert (record["state"], record["source_name"]) == ("pending", "")
+
+
+# ---- retraction ----
+
+
+async def test_delete_retracts_every_class_and_alias(links: Store, contributing: None) -> None:
+    owner = await _synced_and_declared(links, contributing)
+    await on_wave([stored(doc(owner, refs=["kb://docs/b.md"]))])
+    await on_wave([deleted(doc(owner))])
+    assert (links.live(owner), links.live_alias_reasons(owner)) == ({}, {})
+    assert links.record(owner)["state"] == "retracted"
+    mark = links.mark()
+    await on_wave([deleted(doc(owner))])
+    assert links.since(mark) == []
+
+
+def _source() -> KnowledgeSource:
+    return KnowledgeSource(org=ORG, namespace=NS, name="docs", kind="web", source_id=SID)
+
+
+async def test_retract_source_runs_the_record_statement_last(
+    links: Store, contributing: None
+) -> None:
+    rows = [doc(f"kb://docs/{n}.md", refs=["kb://docs/x.md"]) for n in "de"]
+    await on_wave([stored(r) for r in rows])
+    links.fail["aliases"] = 1
+    with pytest.raises(ConnectionError):
+        await retract_source(_source())
+    # the records still read unfinished, so the retry selects the same owners
+    assert {links.record(r.source_uri)["state"] for r in rows} == {"pending"}
+    mark = links.mark()
+    assert await retract_source(_source()) == 2
+    assert links.since(mark) == ["records", "links", "aliases", "records"]
+    assert all(
+        links.live(r.source_uri) == {} == links.live_alias_reasons(r.source_uri) for r in rows
+    )
+    assert {links.record(r.source_uri)["state"] for r in rows} == {"retracted"}
+    mark = links.mark()
+    assert await retract_source(_source()) == 0
+    assert links.since(mark) == []
+
+
+async def test_retract_source_keeps_explicit_links(links: Store, contributing: None) -> None:
+    owner = await _synced_and_declared(links, contributing)
+    await on_wave([stored(doc(owner, refs=["kb://docs/b.md"]))])
+    await retract_source(_source())
+    assert [asserter for asserter, _, _ in links.live(owner)] == ["person:ada"]
+    assert links.live_alias_reasons(owner) == {}
+
+
+async def test_a_wave_racing_a_source_removal_leaves_no_live_row(
+    links: Store, contributing: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    active = {"docs": True}
+
+    async def registry_row(org: str, namespace: str, name: str, **_: Any) -> Any:
+        return object() if active[name] else None
+
+    async def latest(org: str, namespace: str, name: str, **_: Any) -> KnowledgeSource:
+        return _source()
+
+    monkeypatch.setattr(item_links_write.sources_store, "get_source", registry_row)
+    monkeypatch.setattr(item_links_write.sources_store, "latest_source", latest)
+    await on_wave([stored(doc("kb://docs/d.md", refs=["kb://docs/x.md"]))])
+    await retract_source(_source())  # the removal's first call
+    # (a) a wave of a turn still running writes between the two calls
+    await on_wave([stored(doc("kb://docs/e.md", refs=["kb://docs/x.md"]))])
+    active["docs"] = False  # the registry row is retired
+    await retract_source(_source())  # the removal's second call
+    # (b) a wave writes after the second call: its own check retracts what it wrote
+    await on_wave([stored(doc("kb://docs/f.md", refs=["kb://docs/x.md"]))])
+    for n in "def":
+        uri = f"kb://docs/{n}.md"
+        assert (links.live(uri), links.live_alias_reasons(uri)) == ({}, {})
+        assert links.record(uri)["state"] == "retracted"
+
+
+# ---- the sync's catch-up ----
+
+
+@pytest.fixture
+def heads(monkeypatch: pytest.MonkeyPatch) -> dict[str, DocumentRow]:
+    """The documents' newest rows the catch-up reads under claims that are always free."""
+    found: dict[str, DocumentRow] = {}
+
+    async def newest(org: str, namespace: str, uris: list[str], **_: Any) -> list[DocumentRow]:
+        return [found[u] for u in uris if u in found]
+
+    @asynccontextmanager
+    async def free(*_: Any, **__: Any) -> AsyncIterator[bool]:
+        yield True
+
+    monkeypatch.setattr(item_links_write.documents_store, "get_many_by_uris", newest)
+    monkeypatch.setattr(item_links_write, "claim_sources", free)
+    return found
+
+
+async def test_catch_up_derives_live_copies_and_retracts_a_gone_head(
+    links: Store, contributing: None, heads: dict[str, DocumentRow]
+) -> None:
+    live, gone = (
+        doc("kb://docs/d.md", refs=["kb://docs/x.md"]),
+        doc("kb://docs/e.md", refs=["kb://docs/y.md"]),
+    )
+    await on_wave([stored(gone)])
+    links.records.append(
+        {**links.records[-1], "state": "pending", "version": links.records[-1]["version"] + 1}
+    )
+    heads.update({live.source_uri: live, gone.source_uri: doc(gone.source_uri, deleted=True)})
+    src = _source()
+    assert await catch_up(src, [live.source_uri, gone.source_uri], lambda: False) == 1
+    assert links.record(live.source_uri)["state"] == "current"
+    assert (links.live(gone.source_uri), links.record(gone.source_uri)["state"]) == (
+        {},
+        "retracted",
+    )
+    mark = links.mark()
+    await catch_up(src, [live.source_uri, gone.source_uri], lambda: False)
+    assert links.since(mark) == []
+
+
+async def test_catch_up_stops_once_the_pass_is_spent(
+    links: Store, heads: dict[str, DocumentRow]
+) -> None:
+    heads.update({f"kb://docs/{n}.md": doc(f"kb://docs/{n}.md") for n in range(150)})
+    spent = iter([False, True])
+    assert await catch_up(_source(), list(heads), lambda: next(spent)) == 100
+
+
+async def test_behind_marks_copies_whose_record_is_not_current(
+    links: Store, contributing: None
+) -> None:
+    await on_wave([stored(doc("kb://docs/d.md")), stored(doc("kb://docs/e.md"))])
+    copies = [
+        {"source_uri": "kb://docs/d.md", "revision": "1"},
+        {"source_uri": "kb://docs/e.md", "revision": "2"},
+        {"source_uri": "kb://docs/f.md", "revision": "1"},
+    ]
+    await item_links_write.behind(_source(), copies)
+    assert [c.get("links_behind", "") for c in copies] == ["", "1", "1"]
+
+
+# ---- a move ----
+
+
+async def test_a_move_carries_the_owned_rows(links: Store) -> None:
+    owner = "kb://docs/a.md"
+    await declare(A, assertion("kb://docs/b.md"))
+    src_row, dst_row = (
+        doc(owner, actor="agent:bot", tags=()),
+        doc(owner, namespace="team", actor="agent:bot", tags=()),
+    )
+    await on_wave([stored(src_row)])
+    await carry_on_move(src_row, dst_row, actor="ops@example.com")
+    await on_wave([stored(dst_row), deleted(src_row)])
+    [moved] = links.live(owner, "team").values()
+    [first] = [r for r in links.links if r["namespace"] == NS and not r["removed"]]
+    assert (moved["asserted_at"], moved["asserter"], moved["actor"]) == (
+        first["asserted_at"],
+        "person:ada",
+        "ops@example.com",
+    )
+    assert links.live_alias_reasons(owner, "team") == {owner: "lookup_form"}
+    assert (links.live(owner), links.live_alias_reasons(owner)) == ({}, {})
+
+
+def test_source_asserters_are_the_derive_owned_prefixes() -> None:
+    assert SOURCE_ASSERTERS == ("field:", "stated:", "extractor:", "block:")

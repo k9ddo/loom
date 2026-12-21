@@ -1509,6 +1509,38 @@ def _paused_lines(out: dict[str, Any]) -> list[str]:
     return _source_lines(out, lines_of)
 
 
+def _link_lines(out: dict[str, Any]) -> list[str]:
+    """For each listed source whose last sync pass counted any link: what it wrote,
+    tombstoned, refused by reason, found invalid and cut at the per-item cap. An answer
+    without the fields, an older server's, names none."""
+
+    def count(sync: dict[str, Any], name: str) -> int:
+        value = sync.get(name)
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    def lines_of(source: dict[str, Any], sync: dict[str, Any]) -> list[str]:
+        found = sync.get("links_refused")
+        refused = {
+            str(k): v
+            for k, v in (found if isinstance(found, dict) else {}).items()
+            if isinstance(v, int) and not isinstance(v, bool) and v > 0
+        }
+        counts = [count(sync, f"links_{n}") for n in ("written", "retracted", "invalid", "capped")]
+        if not any(counts) and not refused:
+            return []
+        written, retracted, invalid, capped = counts
+        reasons = ", ".join(f"{_one_line(r)} {n}" for r, n in sorted(refused.items()))
+        name = _one_line(str(source.get("name") or ""))
+        when = _one_line(str(sync.get("last_synced_at") or ""))
+        return [
+            f"{name}: links last pass ({when}): {written} written, {retracted} retracted, "
+            f"{sum(refused.values())} refused{f' ({reasons})' if reasons else ''}, "
+            f"{invalid} invalid, {capped} capped"
+        ]
+
+    return _source_lines(out, lines_of)
+
+
 def _reader_option_lines(out: dict[str, Any]) -> list[str]:
     """For each listed source whose worker reported its reader's options: each option
     that is set, a nested one as its first value with the rest in parentheses. An
@@ -1669,6 +1701,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
             + _tags_pending_lines(out)
             + _governance_lines(args, out)
             + _access_lines(out.get("sources") or [])
+            + _link_lines(out)
         )
 
     return _call(args, "knowledge.source.list", {}, notes=notes)

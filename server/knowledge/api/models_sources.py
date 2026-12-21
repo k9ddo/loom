@@ -974,6 +974,32 @@ class KnowledgeSourceSync(BaseModel):
         "credential-shaped value and the source's secret policy is `refuse`; each is given "
         "up on its revision and tried again when it changes.",
     )
+    links_written: int = Field(
+        default=0,
+        description="The link rows the last sync pass's writes stored: new links and links "
+        "whose relation, attributes, validity or authority changed.",
+    )
+    links_retracted: int = Field(
+        default=0,
+        description="The links the last sync pass tombstoned: no longer stated by their "
+        "item, or their item went.",
+    )
+    links_invalid: int = Field(
+        default=0,
+        description="The links the last sync pass did not store because an attribute, an "
+        "address or the validity was not of its type.",
+    )
+    links_capped: int = Field(
+        default=0,
+        description="The links the last sync pass did not store because their item already "
+        "states LOOM_KNOWLEDGE_LINKS_PER_ITEM_MAX links; strong links are kept first.",
+    )
+    links_refused: dict[str, int] = Field(
+        default_factory=dict,
+        description="The links the last sync pass did not store because the namespace's "
+        "relation registry refused them, by reason: relation_unknown, relation_retired, "
+        "endpoint_type or self_link. Empty when none was.",
+    )
     # Files not written because a live document at their address is another writer's
     # or another source's.
     skipped: int = 0

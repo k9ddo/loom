@@ -4138,6 +4138,13 @@
           "type": "integer",
           "description": "Seconds one pass, which runs one job, may take before it is cancelled: the extractor's timeout plus embedding the largest source. A job cut off runs again from its start and counts toward its attempts."
         },
+        "knowledge_links_per_item_max": {
+          "default": 2000,
+          "maximum": 20000,
+          "minimum": 100,
+          "type": "integer",
+          "description": "The link rows one item may own over all its asserters, 100 to 20,000. Past it a write keeps its strong links first; the rest are counted in the source's `links_capped`, not stored."
+        },
         "knowledge_live_search_max_ancestors": {
           "default": 3,
           "minimum": 0,

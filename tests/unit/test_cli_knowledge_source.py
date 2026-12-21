@@ -1617,6 +1617,30 @@ def test_list_says_until_when_a_source_is_rate_limited(
     assert _list_lines(monkeypatch, capsys, _slack_source(older, [])) == [""]
 
 
+def test_list_says_what_a_source_s_last_pass_did_to_its_links(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    at = "2026-01-02T00:00:00+00:00"
+    sync = {
+        "last_synced_at": at,
+        "links_written": 3,
+        "links_retracted": 0,
+        "links_invalid": 0,
+        "links_capped": 0,
+        "links_refused": {"self_link": 1, "relation_unknown": 0},
+    }
+    lines = _list_lines(monkeypatch, capsys, {"name": "tickets", "kind": "gdrive", "sync": sync})
+    assert lines == [
+        f"tickets: links last pass ({at}): 3 written, 0 retracted, 1 refused (self_link 1), "
+        "0 invalid, 0 capped"
+    ]
+    # Nothing counted, or an older server's answer without the fields: no line.
+    quiet = {**sync, "links_written": 0, "links_refused": {}}
+    for counts in (quiet, {"last_synced_at": at}):
+        source = {"name": "tickets", "kind": "gdrive", "sync": counts}
+        assert _list_lines(monkeypatch, capsys, source) == [""]
+
+
 def test_list_says_when_a_revoked_token_s_copies_are_deleted_and_how_to_stop_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

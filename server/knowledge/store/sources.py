@@ -2360,6 +2360,9 @@ async def _with_liveness(
             continue
         doc = {
             "source_uri": uri,
+            # the copy's revision, which its derivation record names when its links are
+            # current (`item_links_write.behind`)
+            "revision": str(revision),
             "file_id": str(r.get("file_id") or ""),
             "source_revision": str(r.get("source_revision") or ""),
             "read_at": str(r.get("read_at") or ""),

@@ -4,6 +4,7 @@ import {
   channelLabel,
   channelName,
   channelStatusWords,
+  linkCounts,
   okChannelNames,
   slackChannelsOf,
   slackFollowLine,
@@ -119,11 +120,43 @@ function SlackChannelsSection({ detail, controls }: { detail: KnowledgeSourceDet
   );
 }
 
+/** What a source's last turn did to the links its items state: the counts, and each
+ *  reason the relation registry refused links for, with how many. The title names the
+ *  turn, so a refusal that stops once its item stops changing reads as the last turn's.
+ *  Nothing for an answer without the counts. */
+export function LinksLastPass({ detail }: { detail: KnowledgeSourceDetail }) {
+  const links = linkCounts(detail.sync);
+  if (!links) return null;
+  const when = listTimeTitle(detail.sync.last_synced_at);
+  return (
+    <section className="space-y-2">
+      <SectionHeading label={when ? `Links, last pass (${when})` : "Links, last pass"} level={4} />
+      <MetaList>
+        {links.counts.map(([label, n]) => (
+          <MetaRow key={label} label={label}>
+            {fmtInt(n)}
+          </MetaRow>
+        ))}
+        <MetaRow label="Refused">{fmtInt(links.refused.reduce((sum, [, n]) => sum + n, 0))}</MetaRow>
+      </MetaList>
+      {links.refused.length > 0 && (
+        <ul aria-label="Links refused, by reason" className="space-y-0.5 text-xs">
+          {links.refused.map(([reason, n]) => (
+            <li key={reason}>
+              <span className="font-mono">{reason}</span> {fmtInt(n)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /**
  * How much of a source Loom has read: its progress line for every reader, and for the
  * place's administrator the controls over what it reads (a Slack source's channels, and
- * those its follow item found that wait for their notice). Another reader is told how
- * many channels wait, never which.
+ * those its follow item found that wait for their notice) and what its last turn did to
+ * its items' links. Another reader is told how many channels wait, never which.
  */
 export function Coverage({
   org,
@@ -144,12 +177,14 @@ export function Coverage({
   /** Channels waiting for their notice were confirmed: the details are read again. */
   onWaitingChanged: () => void;
 }) {
-  const controls = coverageControlsShown(caller) && detail.kind === "slack" && !hidden;
+  const admin = coverageControlsShown(caller) && !hidden;
+  const controls = admin && detail.kind === "slack";
   return (
     <div className="space-y-4">
       <MetaList>
         <MetaRow label="Progress">{progressText(detail)}</MetaRow>
       </MetaList>
+      {admin && <LinksLastPass detail={detail} />}
       {controls ? (
         <>
           <WaitingChannels

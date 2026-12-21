@@ -343,8 +343,9 @@ its name must send all seven fields (`relation_unreadable`).
 
 ### Links under the registry
 
-These are pure functions over the namespace's index (`load_relations`); as with
-reference rules, no sync or op stores a link through them.
+These are pure functions over the namespace's index (`load_relations`). The link writer
+runs every stated link through them before it stores one
+([writing links](#writing-links)).
 
 `normalise` turns a stated link into its stored form. A spelling the index does not hold,
 or a pending relation, is refused `relation_unknown`; a retired one, `relation_retired`.
@@ -394,23 +395,23 @@ the earlier build writes the entry's relation fields back to their defaults
 ## Tables and keys
 
 Every row of these tables is derived from one item, its owner, and carries the identity
-tuple of its writer. Migration 317 creates them; no build writes them yet
-([rolling upgrade](#rolling-upgrade)).
+tuple of its writer. Migration 317 creates them; the link writer stores rows once every
+live replica runs migration 318 ([rolling upgrade](#rolling-upgrade)).
 
 | Table                  | One row per                                                                           | Written by                |
 | ---------------------- | ------------------------------------------------------------------------------------- | ------------------------- |
-| `item_links`           | link an owner asserts: `(namespace, owner_uri, asserter, relation, to_key, from_key)` | no writer yet             |
+| `item_links`           | link an owner asserts: `(namespace, owner_uri, asserter, relation, to_key, from_key)` | the link writer           |
 | `item_link_ends`       | end of a link: an `out` row at its from-key, an `in` row at its to-key                | `item_link_ends_mv`       |
-| `address_aliases`      | alias an owner asserts, keyed by the alias's address key                              | no writer yet             |
+| `address_aliases`      | alias an owner asserts, keyed by the alias's address key                              | the link writer           |
 | `address_alias_owners` | the same alias, keyed by its owner                                                    | `address_alias_owners_mv` |
 | `document_facets`      | typed field value of an item, keyed by field and value                                | no writer yet             |
 | `document_facet_items` | the same value, keyed by item                                                         | `document_facet_items_mv` |
-| `item_derivations`     | item: the revision, digests and counts of its last derivation                         | no writer yet             |
+| `item_derivations`     | item: the revision, digests and counts of its last derivation                         | the link writer           |
 | `link_audit_labels`    | audit sample of a source's reference extractor, and its label                         | no writer yet             |
 
 `server/knowledge/store/item_links.py` builds the rows of `item_links` (`link_row`),
-`address_aliases` (`alias_row`) and `item_derivations` (`derivation_row`); no op or worker
-calls them yet.
+`address_aliases` (`alias_row`) and `item_derivations` (`derivation_row`), and holds the
+link writer's statements.
 
 A link is `(relation, from, to, basis, authority, asserter)`. The asserter names who
 states it: a declared field (`field:<name>`), the item's text (`stated:text`), a source's
@@ -430,7 +431,8 @@ owner-keyed one (`item_links`, `address_alias_owners`, `document_facet_items`) l
 from one key list read from both. A link's `owner_uri` is the stored address of the
 owner, a mirrored copy's `#<source id>` suffix kept, so a copy's links are its own; its
 two addresses are canonical, with no suffix. `link_row` refuses an end address that is
-not canonical (`address_not_canonical`).
+not canonical (`address_not_canonical`), and so does `alias_row` for an alias's target,
+except an item's own `lookup_form` alias, whose target is the item's stored address.
 
 ## Addresses
 
@@ -462,6 +464,76 @@ The key of an address is the first 8 bytes of `sha256(org \0 canonical address)`
 big-endian, and never 0 (a 0 becomes 1). It carries no namespace, since an address names
 none: a link resolves to whichever namespace holds the item. `strip_mirror` gives the
 item a stored address names, by the ownership tag of its copy.
+
+## Writing links
+
+`server/knowledge/app/item_links_write.py` writes the rows. An item owns its links and
+aliases, and a write states the whole set that one writer's asserter classes hold for
+the item (`plan`, then `diff` and `alias_diff`):
+
+- a row the set holds unchanged is not written;
+- a new row, or one whose relation fields, attributes, validity or authority changed, is
+  written at a new version;
+- a live row of the writer's classes that the set no longer holds is tombstoned, with a
+  copy of its columns.
+
+A row of another class is never touched, so a link a person declared outlives a sync of
+the item's text. A new version is `max(now, previous version + 1)` in nanoseconds, so a
+write lands above the row it replaces whatever the replicas' clocks say.
+
+Each stated link passes the namespace's registry before it is stored: its addresses lose
+their signature parameters (`strip_link_signature`), then `normalise`,
+`check_attributes`, the validity and `settle_authority` run, and a refused link is
+counted, never stored. An item holds at most `LOOM_KNOWLEDGE_LINKS_PER_ITEM_MAX` live
+links over all its asserters: a write gets the room the other classes leave, keeps its
+strong links first, and counts the rest as capped.
+
+| Writer     | Owns                                                                   | Runs                                                                |
+| ---------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| derive     | the source classes its contributors write, and the item's lookup alias | after each wave of document writes, inside the claim the wave holds |
+| unsourced  | every source class (`field:`, `stated:`, `extractor:`, `block:`)       | for a written document no source sync wrote: it loses them all      |
+| retraction | every class and every alias                                            | when a document is deleted or retired                               |
+| a declarer | its own class (`board:`, `person:`, `agent:`)                          | `assert_links` and `assert_aliases`; no op calls them yet           |
+
+A derive reads each written source item's stored row, never a fetch: its contributors
+(`Contributor`) read the stored text, tags and fields, and a text step over 16,384
+characters runs off the event loop (`anchoring.off_loop`). No contributor is registered
+yet, so a derive writes the item's lookup alias and its derivation record. The lookup
+alias maps the canonical form of the item's address to its stored address, so a link that
+names the canonical form finds a mirrored copy. A derive never fails the document write
+it follows: a failed wave is logged and counted (`loom.links.derive_deferred`), its
+items' records read `pending`, and the source's next sync derives them again.
+
+Each write takes its statements in this order: a `pending` derivation record for every
+item whose rows change, the link rows, the alias rows, then the items' final records
+(`current`, or `retracted` after a retraction). A statement holds whole items, new
+versions before tombstones, and at most 100,000 rows and 64 MiB. A write cut between two
+statements leaves its records `pending`, so the next write states the item's whole set
+again; a reader in between sees more links than the item states, never fewer.
+
+A source's removal tombstones the source classes of every item the source wrote, 100
+items at a time (`retract_source`), before the removal is recorded; when that fails, the
+removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) and nothing is removed. A
+second pass after the removal tombstones what a write racing it stored. A declarer's
+links survive the removal; only their item's deletion removes them. A moved item's live
+links and aliases are written again under its new address at new versions with their
+`asserted_at` kept, before the old address's tombstone retracts them (`carry_on_move`).
+
+A sync turn reads the derivation records of the stored copies it compares. A copy whose
+record is missing, not `current`, or at another revision is behind: when it is unchanged
+upstream, the turn derives it again from its stored text once its listing ends
+(`catch_up`), 100 copies at a time under their claims, with no fetch. A wave whose claims
+are busy, and every copy past the pass's bound, waits for the next pass.
+
+Every write counts the rows it stored and tombstoned, the links refused as invalid
+(an attribute, an address or the validity), refused by the registry by reason, and cut
+at the cap. The metrics are `loom.links.written` by relation and authority (a relation
+outside the seed vocabulary counts as `other`) and `loom.links.refused` by reason. A
+sync turn sums its writes into the source's sync state (`links_written`,
+`links_retracted`, `links_invalid`, `links_capped`, `links_refused`), which
+`knowledge.source.list`, `knowledge.source.inspect` and `loom knowledge source list`
+show, and the dashboard's source page shows to the namespace's administrators; a
+mirrored source shows none.
 
 ## Erasure
 
@@ -511,11 +583,13 @@ of the item they sample.
 ## Rolling upgrade
 
 A build that writes links must know that every live process can retract and alias what
-it stores, so link writes wait for a later migration of their own, which every live
-replica runs before the first link is written (`LINK_STORE_MIGRATION` names the tables'
-migration). A build that has only migration 317 reads no row and writes none; the census,
-the erasure steps and the purge already cover the tables, so a row a later build writes
-is erased by this one.
+it stores, so link writes wait for migration 318 (`LINK_WRITE_MIGRATION`), which holds no
+statement: every live replica reports it before the first row is written
+(`item_links_write.links_open`). Until then a derive, a retraction and a move write
+nothing, and `assert_links` and `assert_aliases` refuse `rollout_incomplete` (503,
+retryable). A build that
+has only migration 317 reads no row and writes none; the census, the erasure steps and the
+purge already cover the tables, so a row a later build writes is erased by this one.
 
 ## Source entry points
 
@@ -540,10 +614,16 @@ is erased by this one.
   `parse_entity`, `person_address`, `strip_mirror`.
 - `server/knowledge/domain/item_links.py`: `LinkAssertion`, `ItemRef`, `Writer`,
   `DerivationCounts`, the asserter builders, `owns`, `asserter_kind`, the table names and
-  keys.
-- `server/knowledge/store/item_links.py`: `link_row`, `alias_row`, `derivation_row`.
+  keys; `diff`, `alias_diff`, `cap`, `statements`, `WriteCounts`, `LinkTally`,
+  `Contributor`.
+- `server/knowledge/store/item_links.py`: `link_row`, `alias_row`, `derivation_row`,
+  `tombstone_row`, `live_owned`, `live_aliases`, `derivation_records`, `source_records`
+  and the inserts.
+- `server/knowledge/app/item_links_write.py`: `plan`, `assert_links`, `assert_aliases`,
+  `on_wave`, `unsourced`, `retract_source`, `behind`, `catch_up`, `carry_on_move`.
 - `server/erasure/store/steps_item_links.py`: the namespace and user erasure steps.
 - `schemas/migrations/317_item_links.sql`: the tables and their views.
+- `schemas/migrations/318_item_link_writers.sql`: the link writers' marker.
 
 ## Invariants
 
@@ -559,6 +639,9 @@ is erased by this one.
   holds a contact in clear.
 - Each pair's owner-keyed table is deleted after its other table, by whole key.
 - A held owner keeps its links, aliases and facet values.
+- A write replaces only the rows its own asserter classes hold; a source's removal never
+  tombstones a declarer's link.
+- A link is stored only after the namespace's registry accepts it.
 
 ## Related
 
