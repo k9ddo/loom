@@ -441,8 +441,11 @@ def test_local_provider_missing_package_raises_clear_error(
     random call site)."""
     # Ensure no stub is present and the import fails.
     monkeypatch.setitem(sys.modules, "fastembed", None)
-    with pytest.raises(ImportError, match="fastembed package, which does not import here"):
+    with pytest.raises(ImportError) as raised:
         local_mod.LocalEmbedder(spec="local:bge-small")
+    said = str(raised.value)
+    assert "fastembed package, which does not import here (ModuleNotFoundError)." in said
+    assert "import of fastembed halted" not in said, "the import error's own text is logged"
 
 
 def test_calibration_does_not_treat_local_as_fake() -> None:

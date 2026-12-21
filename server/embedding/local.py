@@ -92,11 +92,14 @@ class LocalEmbedder:
         try:
             from fastembed import TextEmbedding  # noqa: F401
         except ImportError as e:
+            from server.core.errors import caller_text
             from server.embedding.embedder import LOCAL_EXTRA_FIX
 
+            # Its text names what failed to import; the log keeps it, a caller gets its kind.
+            log.warning("fastembed does not import: %s", e)
             raise ImportError(
                 f"The local embedder ({spec}) runs on the fastembed package, which does not "
-                f"import here ({e}). {LOCAL_EXTRA_FIX}"
+                f"import here ({caller_text(e)}). {LOCAL_EXTRA_FIX}"
             ) from e
 
         self.alias = _alias(spec)
