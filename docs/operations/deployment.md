@@ -1044,15 +1044,17 @@ keep the fake LLM.
 - **Missing key.** An embedder without its key (`text-embedding-3-*` without
   `OPENAI_API_KEY` and no keyless inference gateway, `gemini-embedding-001` without
   `GEMINI_API_KEY` or `GOOGLE_API_KEY`) refuses to start: the server and workers log the
-  key and stop. A server stops right after connecting to ClickHouse, before it enrolls
-  as a provider participant, where neither the environment's embedder nor a
-  configuration saved in Settings → Models & keys can embed and the server could read
-  the saved configurations; otherwise, including a read that failed or a configuration
-  committed after that read, and in the workers, the refusal comes once the saved
-  configuration loads. `loom doctor` reports `embedder_key_missing`: an error when the
-  embedder that serves lacks its key, the environment's or the saved configuration's,
-  which the doctor opens with its `LOOM_JWT_SECRET`; a warn when only the environment's
-  embedder lacks one while a saved configuration serves, when the doctor cannot open that
+  key and stop, unless the gateway check refuses the configuration saved in Settings →
+  Models & keys, when they start with model work held (`model_configuration_refused`).
+  A server stops right after connecting to ClickHouse, before it enrolls as a provider
+  participant, where neither the environment's embedder nor a configuration saved in
+  Settings → Models & keys can embed and the server could read the saved configurations;
+  otherwise, including a read that failed or a configuration committed after that read,
+  and in the workers, the refusal comes once the saved configuration loads.
+  `loom doctor` reports `embedder_key_missing`: an error when the embedder that serves
+  lacks its key, the environment's or the saved configuration's, which the doctor opens
+  with its `LOOM_JWT_SECRET`; a warn when only the environment's embedder lacks one
+  while a saved configuration serves, when the doctor cannot open that
   configuration or read which serves, or while the gateway check refuses the saved
   configuration. An LLM without its key falls back to the fake client and reports
   `llm_key_missing`, a warn that `LOOM_REQUIRE_REAL_PROVIDERS=true` makes an error
