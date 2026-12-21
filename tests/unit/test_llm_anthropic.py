@@ -698,14 +698,20 @@ def _spanned(monkeypatch: pytest.MonkeyPatch, model: str) -> _Span:
 async def test_a_reply_starved_by_thinking_and_its_re_send_are_both_booked(
     monkeypatch: pytest.MonkeyPatch, keyed
 ) -> None:
-    """Each request is one ledger entry at its own prompt's rates: two 60,000-token
-    prompts stay under claude-haiku-5-5's 100,000-token tier their sum would pass. The
-    result and the span count both, and the span costs what the two entries do."""
+    """Each request is one ledger entry at its own prompt's rates: a 60,000-token and a
+    65,000-token prompt stay under claude-haiku-5-5's 100,000-token tier their sum would
+    pass. The result and the span count both, 5-minute and 1-hour cache writes included,
+    and the span costs what the two entries do."""
     model = "claude-haiku-5-5"
     starved = _thought("", 10, stop="max_tokens")
     starved["usage"].update(input_tokens=10_000, cache_creation_input_tokens=50_000)
     answer = _thought("yes", 60)
-    answer["usage"].update(input_tokens=10_000, cache_read_input_tokens=50_000)
+    answer["usage"].update(
+        input_tokens=10_000,
+        cache_read_input_tokens=50_000,
+        cache_creation_input_tokens=5_000,
+        cache_creation={"ephemeral_1h_input_tokens": 5_000, "ephemeral_5m_input_tokens": 0},
+    )
     monkeypatch.setattr(anthropic_mod, "_http_client", lambda: _SeqHTTP([starved, answer]))
     span = _spanned(monkeypatch, model)
 
@@ -713,18 +719,22 @@ async def test_a_reply_starved_by_thinking_and_its_re_send_are_both_booked(
         result = await AnthropicLLMClient(model=model).complete("", "judge", max_tokens=10)
 
     assert (result.text, result.stop_reason) == ("yes", "end_turn")
-    assert (result.tokens_in, result.tokens_out) == (120_000, 10 + 63)
-    assert (result.cached_input_tokens, result.cache_write_input_tokens) == (50_000, 50_000)
-    assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 120_000, 73)
-    assert (acc.llm_cache_read_tokens, acc.llm_cache_write_tokens) == (50_000, 50_000)
+    assert (result.tokens_in, result.tokens_out) == (125_000, 10 + 63)
+    assert (result.cached_input_tokens, result.cache_write_input_tokens) == (50_000, 55_000)
+    assert (acc.llm_calls, acc.llm_input_tokens, acc.llm_output_tokens) == (2, 125_000, 73)
+    assert (acc.llm_cache_read_tokens, acc.llm_cache_write_tokens) == (50_000, 55_000)
     each = cost_accumulator.turn_cost_usd(
         model, input_tokens=10_000, output_tokens=10, cache_creation_5m_tokens=50_000
     ) + cost_accumulator.turn_cost_usd(
-        model, input_tokens=10_000, output_tokens=63, cache_read_tokens=50_000
+        model,
+        input_tokens=10_000,
+        output_tokens=63,
+        cache_read_tokens=50_000,
+        cache_creation_1h_tokens=5_000,
     )
     assert acc.cost_usd == pytest.approx(each)
     assert span.attrs["gen_ai.usage.cost"] == pytest.approx(each)
-    assert span.attrs["gen_ai.usage.input_tokens"] == 120_000
+    assert span.attrs["gen_ai.usage.input_tokens"] == 125_000
 
 
 _MESSAGES = httpx.Request("POST", "https://api.anthropic.com/v1/messages")

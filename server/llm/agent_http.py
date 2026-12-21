@@ -20,11 +20,11 @@ from server.llm.agent import (
     SearchResult,
     ToolCall,
     Turn,
-    Usage,
     count,
     model_stream,
     sse,
 )
+from server.llm.billing import Usage
 from server.observability.provider_health import recording
 from server.settings import settings
 

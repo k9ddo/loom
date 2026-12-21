@@ -12,8 +12,9 @@ from server.clients._http import get_model_client, refuse_off_gateway
 from server.core import request_tail, shielded
 from server.core.errors import AssistantUpstreamError, GatewayRequiredError
 from server.llm import customer
-from server.llm.agent import ToolCall, Turn, Usage, count, model_stream
+from server.llm.agent import ToolCall, Turn, count, model_stream
 from server.llm.agent_http import anthropic_messages
+from server.llm.billing import Usage
 from server.observability.provider_health import recording
 from server.settings import settings
 

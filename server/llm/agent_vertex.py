@@ -11,7 +11,8 @@ from server.clients._http import get_model_client
 from server.core.errors import AssistantUpstreamError, GatewayRequiredError
 from server.core.llm_provider import vertex_route
 from server.llm import customer, gateway, vertex_auth
-from server.llm.agent import ToolCall, Turn, Usage, count, model_stream, sse
+from server.llm.agent import ToolCall, Turn, count, model_stream, sse
+from server.llm.billing import Usage
 from server.observability.provider_health import recording
 from server.settings import settings
 

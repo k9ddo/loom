@@ -6862,8 +6862,9 @@ class ProviderSettings(ModelSettings):
     # Most output tokens a call adds over the caller's cap for a model's hidden
     # reasoning, and what a cut reply's re-send adds over that cap. A model's reserve is
     # learned in each process: twice the most reasoning its replies report, or 2,048 after
-    # a cut reply that showed reasoning and reported no count, at most this. 0 adds no
-    # reserve and re-sends no cut reply.
+    # a cut reply that showed reasoning and reported no count (not on Vertex AI, which
+    # learns only a reported count), at most this. 0 adds no reserve and re-sends no cut
+    # reply.
     llm_hidden_reasoning_reserve_max: int = Field(16384, ge=0)
     # Seconds an LLM call waits for its reply. Generous for hosted models, where only a
     # hung connection reaches it; a model server on a CPU can need longer (the local

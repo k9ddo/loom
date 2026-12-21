@@ -2,15 +2,34 @@
 reply is read, and their sum on the call's span. The OpenAI client (and so
 `LocalLLMClient`) and the Anthropic client may send a call more than once, a starved reply
 re-sent with room or a retried failure. The Vertex client books each request through a
-`Billed` of its own, on that request's span. Each client maps its replies into a `Usage`,
-the split the assistant's turns report too."""
+`Billed` of its own, on that request's span. Each client maps its replies into a `Usage`."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
 
-from server.llm.agent import Usage
+
+@dataclass
+class Usage:
+    """One request's tokens, split as the ledger prices them: the prompt's uncached share,
+    the output, the prompt's share read from the provider's prompt cache, and the shares
+    written to it (Anthropic's 5-minute and 1-hour writes). The assistant's streamed turns
+    report theirs in it too (`server.llm.agent.Turn`), with `reasoning`, the output's
+    reasoning share where the provider reports it; a one-shot call's leaves it None."""
+
+    input: int
+    output: int
+    cache_read: int = 0
+    cache_write_5m: int = 0
+    cache_write_1h: int = 0
+    reasoning: int | None = None
+
+    @property
+    def total_input(self) -> int:
+        """The whole prompt with its cache reads and writes inside, as the OpenAI wire
+        reports it; the dollars are priced from the split."""
+        return self.input + self.cache_read + self.cache_write_5m + self.cache_write_1h
 
 
 @dataclass
@@ -43,7 +62,8 @@ class Billed:
             pass
 
     def total(self) -> Usage:
-        """The tokens of every request the call sent; at least one was."""
+        """The tokens of every request the call sent; at least one was. No reasoning share:
+        the ledger does not price it apart."""
         return Usage(
             input=sum(u.input for u in self.sent),
             output=sum(u.output for u in self.sent),
