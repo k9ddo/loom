@@ -1185,9 +1185,9 @@ async def _kind_turn(
         ):
             turn = await _turn_of(src)(src, await _read_held(src, state), run)
             await revalidation.run_phase(src, state, run, turn)
-            # The unchanged copies whose links are behind, from their stored text, on what
-            # the pass bound leaves and in a turn's waves at most: neither this source's
-            # freshness nor the sources after it in the pass wait on derived records.
+            # The unchanged copies whose links are behind, from their stored text: after
+            # the revalidation pass, so this source's freshness never waits on derived
+            # records, and at most a turn's waves on what the pass bound leaves.
             await item_links_write.catch_up(src, turn.links_behind, run.budget.exhausted)
         turn.secrets_masked, turn.secrets_held = screened.masked, screened.held
         turn.documents_refused = screened.refused

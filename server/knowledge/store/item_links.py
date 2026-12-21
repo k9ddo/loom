@@ -27,6 +27,8 @@ from server.knowledge.domain.item_links import (
     DERIVATION_TABLE,
     EPOCH,
     LINK_TABLE,
+    STATEMENT_BYTES_MAX,
+    STATEMENT_ROWS_MAX,
     AliasKey,
     AliasReason,
     DerivationCounts,
@@ -447,6 +449,12 @@ FROM (
     ORDER BY owner_uri, alias_key, canonical_address, version DESC
     LIMIT 1 BY owner_uri, alias_key, canonical_address)
 WHERE removed = 0"""
+# A retraction forms its parts and view blocks at about one link insert's size, not the
+# server's million rows, which keeps a large source's statements small in memory.
+_RETRACT_BLOCKS: Final = {
+    "min_insert_block_size_rows": STATEMENT_ROWS_MAX,
+    "min_insert_block_size_bytes": STATEMENT_BYTES_MAX,
+}
 _RETRACT_RECORDS: Final = f"""INSERT INTO {DERIVATION_TABLE}
 SELECT * REPLACE ('retracted' AS state, {{actor:String}} AS actor,
                   greatest(version + 1, {{now_ns:UInt64}}) AS version)
@@ -484,5 +492,5 @@ async def retract_source_rows(
     written = 0
     with decision_reads():
         for sql in (_PENDING_RECORDS, _RETRACT_LINKS, _RETRACT_ALIASES, _RETRACT_RECORDS):
-            written += await client.execute(sql, params)
+            written += await client.execute(sql, params, settings=_RETRACT_BLOCKS)
     return written

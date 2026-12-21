@@ -1017,6 +1017,37 @@ def test_remove_fails_closed_when_its_links_are_not_retracted(
     assert fake.rows[(ORG, NS, "design-decks")].active is True
 
 
+def test_remove_retracts_the_links_before_it_takes_the_lease(
+    fake: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A large source's retraction outlasts the lease's bound on one write, so it runs
+    before the lease. A source added again before the lease's read has its own links
+    retracted under it before its removal, and once more after it."""
+    asyncio.run(app.handle_knowledge_source_add(_add()))
+    key = (ORG, NS, "design-decks")
+    first = fake.rows[key]
+    steps: list[str] = []
+
+    async def retract(src: KnowledgeSource) -> int:
+        steps.append(f"retract {src.source_id}")
+        return 0
+
+    @contextlib.asynccontextmanager
+    async def _readded(org: str, namespace: str) -> AsyncIterator[None]:
+        steps.append("lease")
+        fake.rows[key] = dataclasses.replace(first, source_id="another")
+        yield
+
+    monkeypatch.setattr(app.item_links_write, "retract_source", retract)
+    monkeypatch.setattr(app, "sources_lease", _readded)
+    body = KnowledgeSourceRemoveInput(
+        org=ORG, namespace=NS, name="design-decks", confirm="design-decks"
+    )
+    asyncio.run(app.handle_knowledge_source_remove(body))
+    assert steps == [f"retract {first.source_id}", "lease", "retract another", "retract another"]
+    assert fake.rows[key].active is False
+
+
 def test_remove_with_documents_marks_them_for_the_worker(fake: _Store) -> None:
     asyncio.run(app.handle_knowledge_source_add(_add()))
     fake.states["design-decks"] = {"state_value": "stamp", "detail": json.dumps({"status": "ok"})}

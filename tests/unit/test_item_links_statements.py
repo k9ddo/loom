@@ -1,12 +1,15 @@
 """`item_links.statements`: whole owners packed in order into the inserts of one link or
 alias write, each owner's new versions before its tombstones, so one owner's swap lands
-in one part and one view block."""
+in one part and one view block. A source's retraction forms its parts at the same
+bounds, not the server's million rows."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from server.knowledge.domain.item_links import STATEMENT_BYTES_MAX, statements
+from server.knowledge.app.item_links_write import SOURCE_ASSERTERS
+from server.knowledge.domain.item_links import STATEMENT_BYTES_MAX, STATEMENT_ROWS_MAX, statements
+from server.knowledge.store.item_links import retract_source_rows
 
 
 def rows(owner: str, n: int, *, kind: str, text: int = 0) -> list[dict[str, Any]]:
@@ -64,3 +67,21 @@ def test_an_item_over_the_bound_is_one_statement() -> None:
 
 def test_items_with_nothing_to_write_send_nothing() -> None:
     assert statements([item("a", 0, 0)], rows_max=5, bytes_max=1 << 30) == []
+
+
+async def test_a_source_retraction_forms_parts_at_the_statement_bounds() -> None:
+    sent: list[Any] = []
+
+    class Client:
+        async def execute(self, sql: str, params: Any = None, *, settings: Any = None) -> int:
+            sent.append(settings)
+            return 0
+
+    await retract_source_rows(
+        "acme", "pub", "docs", SOURCE_ASSERTERS, actor="ops@example.com", now_ns=1, ch=Client()
+    )
+    bounds = {
+        "min_insert_block_size_rows": STATEMENT_ROWS_MAX,
+        "min_insert_block_size_bytes": STATEMENT_BYTES_MAX,
+    }
+    assert sent == [bounds] * 4

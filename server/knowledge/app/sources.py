@@ -3078,30 +3078,27 @@ async def handle_knowledge_source_remove(
         from server.knowledge.app import source_rules  # it imports this module
 
         await source_rules.require_privacy_fleet()
+    # The links go first, outside the lease: a large source's retraction outlasts the
+    # lease's bound on one write. It is idempotent, and a removal refused after it leaves
+    # the items to the source's next syncs, as a failed retraction does.
+    with sequential_reads():
+        retracted = await _source_to_remove(input, name)
+    await _retract_links(retracted)
     async with sources_lease(input.org, input.namespace):
         with sequential_reads():
-            src = await store.get_source(input.org, input.namespace, name)
-            if src is None and input.delete_documents:
-                # A retired source (removed keeping its documents, or retired with its
-                # namespace) can still have its documents removed for good.
-                src = await store.latest_source(input.org, input.namespace, name)
-            if src is None:
-                raise NotFoundError(
-                    f"no document source {domain.shown(name)} in {input.namespace!r}",
-                    code="SOURCE_NOT_FOUND",
-                )
+            src = await _source_to_remove(input, name)
             worker = domain.is_worker_source(src)
             # Copies kept in the namespace itself: a mirrored assignment's live in the
             # mirror and go as every mirrored source's do.
             assigned = domain.is_assigned(src) and src.access == domain.NAMESPACE_ACCESS
-            await require_manager(src)
             pending = 0
             on_hold = (
                 await legal_holds.held_count_of_source(src.org, src.namespace, src.name)
                 if input.delete_documents
                 else 0
             )
-        await _retract_links(src)
+        if src.source_id != retracted.source_id:
+            await _retract_links(src)  # removed and added again since the first read
         async with governance_journal.removal(
             "knowledge.source.remove",
             org=src.org,
@@ -3164,6 +3161,23 @@ async def handle_knowledge_source_remove(
         documents_withheld=withheld and change is not None,
         change_id=change.change_id if change is not None else "",
     )
+
+
+async def _source_to_remove(input: KnowledgeSourceRemoveInput, name: str) -> KnowledgeSource:
+    """The source a removal names, once the caller may remove it: the active one, or
+    with `delete_documents` the latest retired one, whose documents can still be removed
+    for good. SOURCE_NOT_FOUND when there is none."""
+    src = await store.get_source(input.org, input.namespace, name)
+    if src is None and input.delete_documents:
+        # A retired source (removed keeping its documents, or retired with its namespace).
+        src = await store.latest_source(input.org, input.namespace, name)
+    if src is None:
+        raise NotFoundError(
+            f"no document source {domain.shown(name)} in {input.namespace!r}",
+            code="SOURCE_NOT_FOUND",
+        )
+    await require_manager(src)
+    return src
 
 
 async def _retract_links(src: KnowledgeSource) -> None:

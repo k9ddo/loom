@@ -63,6 +63,7 @@ from server.knowledge.domain.item_links import (
     WriteCounts,
     Writer,
     alias_diff,
+    asserter_kind,
     cap,
     diff,
     owned_key,
@@ -103,7 +104,7 @@ log = logging.getLogger("loom.knowledge.item_links_write")
 # what an item no source wrote loses. Explicit declarers write `board:`, `person:` and
 # `agent:` rows, which only they and the owner's deletion remove.
 SOURCE_ASSERTERS: Final = ("field:", "stated:", "extractor:", "block:")
-# Every asserter class: what an owner's deletion retracts.
+# The prefix of every asserter `asserter_kind` accepts: what an owner's deletion retracts.
 EVERY_ASSERTER: Final = (*SOURCE_ASSERTERS, "board:", "person:", "agent:")
 # The digest classes only the document write path brings current (it rewrites the
 # stored chunks); a derive from stored text copies their stamp.
@@ -113,7 +114,7 @@ _CONTRIBUTORS: tuple[Contributor, ...] = ()
 # not a setting: the copies one catch-up wave derives
 WAVE_MAX: Final = 100
 # not a setting: the waves one turn's catch-up runs, so a turn derives 2,000 copies at most
-# and leaves the rest of the pass to the sources after it
+# and one source's backlog is bounded per turn
 CATCH_UP_WAVES: Final = 20
 # Every metric label of a namespace's own relation, so the labels stay bounded.
 _OTHER_RELATION: Final = "other"
@@ -250,10 +251,15 @@ def _checked(
     key: addresses without signature parameters and canonical, the relation under its
     registered name (ends swapped for an inverse spelling), attributes in their typed
     text, and the authority settled against the relation's class. A refused or invalid
-    one is counted, never stored."""
+    one is counted, never stored; so is one whose asserter has no known kind, which no
+    owner's deletion would retract."""
     kept: dict[OwnedKey, LinkAssertion] = {}
     for a in links:
-        if not owns(a.asserter, asserters):
+        try:
+            if not owns(a.asserter, asserters):
+                raise ValueError("asserter_invalid")
+            asserter_kind(a.asserter)
+        except ValueError:
             counts["asserter_invalid"] += 1
             continue
         try:

@@ -20,6 +20,7 @@ from server.core.paths import MIGRATIONS_DIR
 from server.knowledge.app import anchoring, item_links_write
 from server.knowledge.app.document_effects import WriteContext
 from server.knowledge.app.item_links_write import (
+    EVERY_ASSERTER,
     SOURCE_ASSERTERS,
     assert_aliases,
     assert_links,
@@ -33,6 +34,7 @@ from server.knowledge.app.item_links_write import links_open as gate_of_the_buil
 from server.knowledge.app.item_links_write import may_hold_rows as rows_of_the_build
 from server.knowledge.domain.addresses import key
 from server.knowledge.domain.item_links import (
+    _SOURCE_KINDS,
     LINK_STORE_MIGRATION,
     LINK_WRITE_MIGRATION,
     AliasAssertion,
@@ -47,6 +49,7 @@ from server.knowledge.domain.item_links import (
     LiveAlias,
     LiveRow,
     Writer,
+    asserter_kind,
     owns,
 )
 from server.knowledge.domain.sources import MIRRORED_ACCESS, SYNC_WORKER_ACTOR, KnowledgeSource
@@ -425,6 +428,18 @@ async def test_a_self_link_and_an_asserter_outside_the_class_are_counted(links: 
         2,
         {"self_link": 1, "asserter_invalid": 1, "address_invalid": 1},
     )
+
+
+async def test_an_asserter_of_no_known_kind_is_refused_though_the_class_owns_it(
+    links: Store,
+) -> None:
+    counts = await declare(A, assertion("kb://docs/b.md", asserter="rule:x"), asserters="rule:")
+    assert (counts.written, counts.invalid, dict(counts.reasons)) == (
+        0,
+        1,
+        {"asserter_invalid": 1},
+    )
+    assert links.links == []
 
 
 async def test_settle_runs_once_for_every_assertion(links: Store) -> None:
@@ -1283,3 +1298,11 @@ async def test_a_failed_carry_is_logged_and_never_raises(
 
 def test_source_asserters_are_the_derive_owned_prefixes() -> None:
     assert SOURCE_ASSERTERS == ("field:", "stated:", "extractor:", "block:")
+
+
+def test_an_owners_deletion_retracts_every_asserter_kind() -> None:
+    # the prefixes asserter_kind accepts, each once, so no stored row outlives its owner
+    prefixes = {p.removesuffix(":") for p in EVERY_ASSERTER if p.endswith(":")}
+    assert prefixes == {*_SOURCE_KINDS, "person", "agent"}
+    assert len(prefixes) == len(EVERY_ASSERTER)
+    assert all(asserter_kind(f"{p}x") for p in EVERY_ASSERTER)

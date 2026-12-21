@@ -47,11 +47,11 @@ LINK_STORE_MIGRATION: Final = 317
 # write waits until every live replica runs it, so no replica that cannot alias or
 # retract what it stores still serves.
 LINK_WRITE_MIGRATION: Final = 318
-# Not settings: the rows and estimated bytes of one link or alias insert, far under the
-# server's min_insert_block_size_rows and _bytes, so one statement is one part and one
-# block of its view: an item's new versions and tombstones land together or not at all.
-STATEMENT_ROWS_MAX: Final = 100_000
-STATEMENT_BYTES_MAX: Final = 64 * 1024 * 1024
+# The rows and estimated bytes of one link or alias insert, far under the server's
+# min_insert_block_size_rows and _bytes, so one statement is one part and one block of
+# its view: an item's new versions and tombstones land together or not at all.
+STATEMENT_ROWS_MAX: Final = 100_000  # not a setting: one statement must stay one part
+STATEMENT_BYTES_MAX: Final = 64 * 1024 * 1024  # not a setting: as STATEMENT_ROWS_MAX
 # What a row adds to the estimate beside its strings: its numbers, times and enums.
 _ROW_FIXED_BYTES: Final = 96
 ASSERTER_CHARS_MAX: Final = 256  # not a setting: the stored asserter bound

@@ -504,7 +504,8 @@ names the canonical form finds a mirrored copy. A derive never fails the documen
 it follows: a failed wave is logged and counted (`loom.links.derive_deferred`), and its
 items' records read `pending`. A sync that marks copies behind derives them again at its
 next turn (`catch_up`, below), any other sync derives such an item again when it changes
-upstream, and a document no source wrote is written again by its next write.
+upstream, and a document no source wrote gets its lookup alias and record at its next
+write.
 
 A written document that no source sync wrote takes the unsourced route: it owns its
 lookup alias and loses every link and alias a derive wrote. When it has a derivation
@@ -528,13 +529,17 @@ alias, then the records, marked `retracted` last. A failed statement leaves the 
 `pending`, so the retry selects the same items, and a removal that already ran writes no
 row; while the source stays, its syncs derive those items again as they do a failed
 wave's. These statements and a deletion's reads of the rows it tombstones are decision
-statements: they run with the query condition cache off. When a statement fails, the
-removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) and the source stays. A
-second pass after the removal tombstones what a write racing it stored. A declarer's
-links survive the removal; only their item's deletion removes them. A moved item's live
-links and aliases are written again under its new address at new versions with their
-`asserted_at` kept, before the old address's tombstone retracts them (`carry_on_move`);
-a failed carry is logged and the move stands.
+statements: they run with the query condition cache off, and each forms its parts at
+about 100,000 rows rather than the server's million, which bounds its memory. When a
+statement fails, the removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) and the
+source stays. The retraction runs before the removal takes the namespace's sources
+lease, whose bound on one write a large source's retraction outlasts, so a removal
+refused after it, for a busy lease among others, also leaves the items to the source's
+next syncs. A second pass under the lease, after the removal, tombstones what a write
+racing it stored. A declarer's links survive the removal; only their item's deletion
+removes them. A moved item's live links and aliases are written again under its new
+address at new versions with their `asserted_at` kept, before the old address's
+tombstone retracts them (`carry_on_move`); a failed carry is logged and the move stands.
 
 A sync turn of a `gdrive`, `notion` or `recording` source, unless the source is mirrored
 or a worker source, reads the derivation records of the stored copies it compares
@@ -543,9 +548,9 @@ behind: when it is unchanged upstream, the turn derives it again from its stored
 once its listing ends (`catch_up`), 100 copies at a time under their claims, with no
 fetch. The catch-up runs after the turn's revalidation pass, on what the pass's bound
 leaves, so it never takes the bound from the source's own freshness, and it derives at
-most 2,000 copies a turn, so it leaves the rest of the pass to the sources after it. A
-wave whose claims are busy, and every copy past the turn's 2,000 or the pass's bound,
-waits for a later pass. A `slack` or `linear` source, a mirrored source and a worker
+most 2,000 copies a turn, so one source's backlog is bounded per turn. A wave whose
+claims are busy, and every copy past the turn's 2,000 or the pass's bound, waits for a
+later pass. A `slack` or `linear` source, a mirrored source and a worker
 source mark no copy behind: an item of theirs left `pending` is derived again when it
 changes upstream.
 
