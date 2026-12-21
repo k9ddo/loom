@@ -213,8 +213,9 @@ DEFAULT_LIMITS: dict[str, Limit] = {
     "code": Limit(capacity=60, rate=10),  # ~600/min
     # One SQL statement per call, each up to the analysis time cap.
     "insights.query": Limit(capacity=20, rate=3),  # ~180/min
-    # Up to live_query_max_calls upstream statements per call, each bounded by its live
-    # source's limits and the target's own quota.
+    # Up to twice live_query_max_calls upstream statements per call (an ad hoc statement
+    # sends its guard's plan statement first), each bounded by its live source's limits
+    # and the target's own quota.
     "live.query": Limit(capacity=20, rate=3),  # ~180/min
     # One answer per call, each held to the assistant's budget share and its
     # per-process limit; the bucket bounds a burst of asks before those apply.

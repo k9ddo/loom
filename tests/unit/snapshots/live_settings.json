@@ -226,6 +226,8 @@
  "live_registration_recheck_s",
  "live_result_max_bytes",
  "live_sources_max_per_namespace",
+ "live_sql_approval_role",
+ "live_sql_enabled",
  "llm_max_tokens_overrides",
  "llm_retry_total_s",
  "local_llm_base_url",

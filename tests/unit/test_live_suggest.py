@@ -1,0 +1,185 @@
+"""A refused ad hoc statement offers the live source's operations, those reading the
+tables it names first, and an excerpt of the schema of the tables it most likely meant,
+within fixed bounds; an operation the caller's audience excludes is never offered."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from server.live.app import query, registrations
+from server.live.domain import outcomes, schema_text, sqltext, suggest
+from server.live.domain.guard import GuardRefusal
+from server.live.domain.model import Operation, Spec
+from tests.fixtures.live.clickhouse import ch_operation, clickhouse_registration, source_row
+from tests.fixtures.live.registrations import reach
+
+
+def _op(op_id: str, sql: str = "", **kw: Any) -> Operation:
+    return replace(ch_operation(op_id), body={"sql": sql} if sql else {}, **kw)
+
+
+def _asked(sql: str) -> suggest.Asked:
+    """What `sql` names, read once as a call reads it."""
+    return suggest.asked(sql, sqltext.lex_or_empty(sql), "db")
+
+
+def test_a_statement_is_read_for_its_tables_and_words() -> None:
+    named = _asked("SELECT service FROM daily JOIN db.events USING day -- error_rate")
+    assert named.tables == ("db.daily", "db.events")
+    assert {"service", "error_rate", "error", "rate", "daily"} <= named.words
+    # Text the lexer refuses still has words, and names no table.
+    assert _asked("SELECT 'open FROM db.daily").tables == ()
+
+
+def test_table_overlap_ranks_before_words_and_the_id_breaks_ties() -> None:
+    ops = [
+        _op("z_errors", "SELECT 1 FROM db.daily", title="Errors by service"),
+        _op("b_daily", "SELECT 1 FROM db.daily"),
+        _op("a_daily", "SELECT 1 FROM db.daily"),
+        _op("events", "SELECT 1 FROM db.events", title="Event rows"),
+    ]
+    sql = "SELECT service, count() AS errors FROM daily GROUP BY service"
+    ranked = [op.id for op in suggest.rank_operations(_asked(sql), ops, "db")]
+    assert ranked == ["z_errors", "a_daily", "b_daily", "events"]
+
+
+def test_a_view_operation_reads_its_view() -> None:
+    ops = [
+        _op("a_other", "SELECT 1 FROM db.daily"),
+        replace(_op("b_view"), body={"view": "recent"}),
+    ]
+    assert suggest.rank_operations(_asked("SELECT * FROM db.recent"), ops, "db")[0].id == "b_view"
+
+
+def test_excerpt_tables_take_the_named_then_the_first_operations_then_the_rest() -> None:
+    objects = ["db.events", "db.daily", "db.Accounts"]
+    first = _op("a", "SELECT 1 FROM db.daily")
+    assert suggest.excerpt_tables(_asked("SELECT 1 FROM db.accounts"), first, objects, "db") == [
+        "db.Accounts",
+        "db.daily",
+    ]
+    assert suggest.excerpt_tables(_asked("SELECT 1"), None, objects, "db") == [
+        "db.Accounts",
+        "db.daily",
+    ]
+    assert suggest.excerpt_tables(_asked("SELECT 1 FROM db.private"), None, [], "db") == []
+
+
+def _object(name: str, columns: int, comment: str = "") -> schema_text.ObjectSchema:
+    return schema_text.ObjectSchema(
+        object=name,
+        comment="One row per request. Kept for a week.",
+        columns=tuple(
+            schema_text.ColumnSchema(f"c{i}", "String", comment or f"column {i}")
+            for i in range(columns)
+        ),
+    )
+
+
+def test_an_excerpt_shows_the_first_sentence_and_bounded_columns() -> None:
+    obj = _object("db.events", 45, comment="x | " + "y" * 200)
+    text = schema_text.excerpt(
+        obj, max_columns=suggest.EXCERPT_COLUMNS_MAX, comment_chars=suggest.EXCERPT_COMMENT_CHARS
+    )
+    lines = text.split("\n")
+    assert lines[0] == "Table db.events: One row per request."
+    assert lines[1:3] == ["| column | type | comment |", "| --- | --- | --- |"]
+    assert len(lines) == 3 + suggest.EXCERPT_COLUMNS_MAX + 1
+    assert lines[-1] == "… and 5 more columns"
+    comment = lines[3].split(" | ")[2].removesuffix(" |")
+    assert comment.startswith("x \\| y") and comment.endswith("…")
+    assert len(comment.replace("\\|", "|")) == suggest.EXCERPT_COMMENT_CHARS
+
+
+def test_a_rewrite_stays_within_its_bound_cutting_columns_then_a_table_then_operations() -> None:
+    small = [_object("db.events", 3), _object("db.daily", 3)]
+    ops = [{"op": f"team/events/op{i}", "title": "t"} for i in range(3)]
+    whole = suggest.bounded_rewrite({"text": "x", "rule": "syntax"}, ops, small)
+    assert len(whole["operations"]) == 3 and len(whole["excerpt"]) == 2
+    assert "… and" not in "".join(whole["excerpt"])
+
+    wide = [_object("db.events", 200, "c" * 80), _object("db.daily", 200, "c" * 80)]
+    cut = suggest.bounded_rewrite({"text": "x", "rule": "syntax"}, ops, wide)
+    assert len(json.dumps(cut, ensure_ascii=False, separators=(",", ":"))) <= 4000
+    assert len(cut["operations"]) == 3
+    assert cut["excerpt"][0].startswith("Table db.events: ")
+    assert "more columns" in cut["excerpt"][0]
+
+    long = [{"op": "x" * 1500, "title": "t"} for _ in range(3)]
+    fewer = suggest.bounded_rewrite({"text": "x", "rule": None}, long, wide)
+    assert len(fewer["operations"]) == 2
+    assert fewer["excerpt"] == [
+        "Table db.events: One row per request.\n… and 200 more columns",
+        "Table db.daily: One row per request.\n… and 200 more columns",
+    ]
+
+    longest = [{"op": "x" * 1940, "title": "t"} for _ in range(3)]
+    least = suggest.bounded_rewrite({"text": "x", "rule": None}, longest, wide)
+    assert (len(least["operations"]), least["excerpt"]) == (2, [])
+
+
+@pytest.fixture
+def spec(monkeypatch: pytest.MonkeyPatch) -> list[Operation]:
+    """The operations of the active spec `suggestion_rewrite` reads."""
+    ops: list[Operation] = []
+
+    async def active_spec(_: Any) -> Spec:
+        return Spec("spec-1", "team", "events", {op.id: op for op in ops})
+
+    monkeypatch.setattr(registrations, "active_spec", active_spec)
+    return ops
+
+
+async def test_an_operation_the_audience_excludes_is_never_offered(
+    spec: list[Operation],
+) -> None:
+    spec += [
+        _op("a_hidden", "SELECT 1 FROM db.events", audience=("subject:bob@example.com",)),
+        _op("b_open", "SELECT 1 FROM db.events"),
+    ]
+    row = source_row(clickhouse_registration())
+    rewrite = await query.suggestion_rewrite(
+        row,
+        _asked("SELECT * FROM db.events"),
+        reach(),
+        GuardRefusal("required_filter", "db.events", "day"),
+    )
+    assert [o["op"] for o in rewrite["operations"]] == ["team/events/b_open"]
+    assert rewrite["operations"][0]["example"] == {
+        "op": "team/events/b_open",
+        "params": {"service": "api"},
+    }
+    assert rewrite["rule"] == "required_filter"
+    assert rewrite["text"].startswith("Reads of db.events must filter on day")
+    assert rewrite["excerpt"][0].startswith("Table db.events")
+
+
+async def test_no_open_operation_says_so_and_still_shows_the_schema(
+    spec: list[Operation],
+) -> None:
+    spec.append(_op("a_hidden", audience=("subject:bob@example.com",)))
+    row = source_row(clickhouse_registration())
+    rewrite = await query.suggestion_rewrite(row, _asked("SELECT 1"), reach(), None)
+    assert rewrite["operations"] == []
+    assert rewrite["rule"] is None
+    assert rewrite["text"].endswith("No named operation of this live source is open to you.")
+    assert len(rewrite["excerpt"]) == 1
+
+
+async def test_a_spec_that_cannot_be_read_leaves_the_sentence_and_the_excerpt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def active_spec(_: Any) -> Spec:
+        raise ConnectionError("store down")
+
+    monkeypatch.setattr(registrations, "active_spec", active_spec)
+    row = source_row(clickhouse_registration())
+    rewrite = await query.suggestion_rewrite(row, _asked("SELECT 1"), reach(), None)
+    assert rewrite["operations"] == []
+    # Nothing is known of the operations, so the sentence claims none.
+    assert rewrite["text"] == outcomes.SQL_DISABLED
+    assert rewrite["excerpt"][0].startswith("Table db.events")

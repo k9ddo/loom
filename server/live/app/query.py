@@ -1,12 +1,16 @@
 """`live.query`: calls to approved operations of a namespace's live sources, resolved
 without a read upstream, run through the broker in parallel, and answered in request order.
 
-Each call names `<namespace>/<live source>/<operation>`. An address in a namespace the
-caller cannot read answers exactly as one that names nothing (`not_found`), and the close
-matches a `not_found` call lists come only from namespaces the caller reads. A refused
-call says why in `reason` and how to fix it in `rewrite`, in fixed words that never hold
-upstream text. The address `<namespace>/composite/<name>` in a namespace the caller reads
-goes to the router registered for it, beside the legs.
+Each call names `<namespace>/<live source>/<operation>`, or, where an admin turned ad hoc
+SQL on, `source` `<namespace>/<live source>` with one `sql` statement, which passes the
+guard (the statement's text, read once here off the event loop, then the target's plan
+of it in the leg) before it runs. An address in a namespace the caller cannot read
+answers exactly as one that names nothing (`not_found`), and the close matches a
+`not_found` call lists come only from namespaces the caller reads. A refused call says
+why in `reason` and how to fix it in `rewrite`, in fixed words that never hold upstream
+text; a refused statement's lists the operations to use instead and an excerpt of the
+tables' schema. The address `<namespace>/composite/<name>` in a namespace the caller
+reads goes to the router registered for it, beside the legs.
 """
 
 from __future__ import annotations
@@ -42,8 +46,10 @@ from server.live.api.models import (
 )
 from server.live.api.models_sources import RESERVED_NAMES
 from server.live.app import broker, engines, registrations
+from server.live.app import sources as source_handlers
 from server.live.app.reach import LiveReach
-from server.live.domain import outcomes
+from server.live.domain import digests, outcomes, schema_text, sqltext, suggest
+from server.live.domain.guard import GuardRefusal
 from server.live.domain.model import (
     NAME_PATTERN,
     OPERATION_PATTERN,
@@ -51,6 +57,7 @@ from server.live.domain.model import (
     LegResult,
     Operation,
     Registration,
+    SourceRow,
 )
 from server.live.domain.spec import (
     Bound,
@@ -131,11 +138,13 @@ class _Routed:
 
 @dataclass(frozen=True, slots=True)
 class _Planned:
-    """A call that runs: its leg, the source the caller reads and the address it sent."""
+    """A call that runs: its leg, the source the caller reads and the address it sent,
+    and for an ad hoc statement the source's row its refusal's rewrite reads."""
 
     leg: Leg
     source: LiveCallSource
     op: str
+    row: SourceRow | None = None
 
 
 _Plan = _Planned | _Routed | LiveCallResult
@@ -184,10 +193,39 @@ def _source(reg: Registration) -> LiveCallSource:
 
 
 def _refused(
-    call_id: str, op: str, source: LiveCallSource, reason: str, rewrite: dict[str, Any]
+    call_id: str,
+    op: str,
+    source: LiveCallSource | None,
+    reason: str,
+    rewrite: dict[str, Any],
+    **extra: Any,
 ) -> LiveCallResult:
     return LiveCallResult(
-        id=call_id, op=op, source=source, status="refused", reason=reason, rewrite=rewrite
+        id=call_id, op=op, source=source, status="refused", reason=reason, rewrite=rewrite, **extra
+    )
+
+
+def _reach_unverified(call_id: str, op: str) -> LiveCallResult:
+    return LiveCallResult(
+        id=call_id,
+        op=op,
+        status="unavailable",
+        reason="reach_unverified",
+        rewrite={"text": outcomes.REACH_UNVERIFIED},
+    )
+
+
+def _registration_refused(
+    call_id: str, op: str, source: LiveCallSource, **extra: Any
+) -> LiveCallResult:
+    return LiveCallResult(
+        id=call_id,
+        op=op,
+        source=source,
+        status="unavailable",
+        reason="registration_refused",
+        rewrite={"text": outcomes.REGISTRATION_REFUSED.format(name=source.name)},
+        **extra,
     )
 
 
@@ -201,17 +239,19 @@ def _bind_refusal(
     if isinstance(r, RangeRefusal):
         text = outcomes.range_text(r.param, r.pair, r.max_range_s, r.requested_s)
         return _refused(
-            call_id, call.op, source, r.reason, {"text": text, "params": [r.param, r.pair]}
+            call_id, call.address, source, r.reason, {"text": text, "params": [r.param, r.pair]}
         )
     text = outcomes.param_invalid_text(r.param, r.schema, r.value, [p.name for p in op.params])
     rewrite = {"param": r.param, "schema": r.schema, "value": r.value, "text": text}
-    return _refused(call_id, call.op, source, r.reason, rewrite)
+    return _refused(call_id, call.address, source, r.reason, rewrite)
 
 
 async def resolve(
     org: str, call: LiveCallIn, call_id: str, reach: LiveReach, max_age_s: float | None
 ) -> _Plan:
     """The call's leg, its router, or its answer without a run; nothing is sent upstream."""
+    if call.op is None:
+        return await _resolve_sql(org, call, call_id, reach)
     address = parse_address(call.op)
     if address is None:
         return not_found(call_id, call.op)
@@ -220,13 +260,7 @@ async def resolve(
         return not_found(call_id, call.op)
     admitted = await reach.admits(namespace, Role.VIEWER)
     if admitted is None:
-        return LiveCallResult(
-            id=call_id,
-            op=call.op,
-            status="unavailable",
-            reason="reach_unverified",
-            rewrite={"text": outcomes.REACH_UNVERIFIED},
-        )
+        return _reach_unverified(call_id, call.op)
     if not admitted:
         return not_found(call_id, call.op)
     if name in RESERVED_NAMES:
@@ -240,14 +274,7 @@ async def resolve(
     source = _source(head)
     adapter = engines.adapter(head.engine)
     if adapter is None or adapter.runner is None:
-        return LiveCallResult(
-            id=call_id,
-            op=call.op,
-            source=source,
-            status="unavailable",
-            reason="registration_refused",
-            rewrite={"text": outcomes.REGISTRATION_REFUSED.format(name=head.source_name)},
-        )
+        return _registration_refused(call_id, call.op, source)
     spec = await registrations.active_spec(head)
     op = spec.operations.get(operation) if spec is not None else None
     if op is None or await reach.audience_admits(namespace, op.audience) is not True:
@@ -278,6 +305,156 @@ async def resolve(
         estimate_only=call.estimate_only,
     )
     return _Planned(leg, source, call.op)
+
+
+# ---- ad hoc SQL
+
+
+def parse_source(source: str) -> tuple[str, str] | None:
+    """(namespace, live source) of `<namespace>/<live source>`; None when a part is empty,
+    not a valid name of its kind, or a reserved name."""
+    namespace, _, name = source.rpartition("/")
+    if not namespace or not _NAME.fullmatch(name) or name in RESERVED_NAMES:
+        return None
+    try:
+        validate_namespace_name(namespace)
+    except ValueError:
+        return None
+    return namespace, name
+
+
+async def _resolve_sql(org: str, call: LiveCallIn, call_id: str, reach: LiveReach) -> _Plan:
+    """An ad hoc call's leg, or its answer with nothing sent: `params` or `fields` refused,
+    a source the caller cannot read answered as a missing operation, one that is not ready,
+    one whose ad hoc SQL is off (`sql_disabled`), and a statement whose text breaks a guard
+    rule or whose DESCRIBE or SHOW names a table the source does not allow
+    (`sql_refused`)."""
+    address, sql = call.address, call.sql or ""
+    for name in ("params", "fields"):
+        if getattr(call, name):
+            text = outcomes.adhoc_field_text(name)
+            rewrite = {"param": name, "schema": None, "value": None, "text": text}
+            return _refused(call_id, address, None, "param_invalid", rewrite)
+    parsed = parse_source(address)
+    if parsed is None or (reach.org != org and not reach.unreadable):
+        return not_found(call_id, address)
+    namespace, name = parsed
+    admitted = await reach.admits(namespace, Role.VIEWER)
+    if admitted is None:
+        return _reach_unverified(call_id, address)
+    row = await registrations.row(org, namespace, name) if admitted else None
+    if row is None or row.deleted:
+        return not_found(call_id, address)
+    reg = row.registration()
+    source = _source(reg)
+    adhoc = {"generated": True, "statement_digest": digests.statement_digest(sql)}
+    if registrations.serving_state(reg, utc_now())[0] != "ready":
+        return _registration_refused(call_id, address, source, **adhoc)
+    adapter = engines.adapter(reg.engine)
+    if adapter is None or adapter.sql_runner is None or not source_handlers.ad_hoc_allowed(row):
+        named = await asyncio.to_thread(_named, sql, row.database)
+        rewrite = await suggestion_rewrite(row, named, reach, None)
+        return _refused(call_id, address, source, "sql_disabled", rewrite, **adhoc)
+    checked = await asyncio.to_thread(_checked, sql, row)
+    if not isinstance(checked, sqltext.Lexed):
+        refusal, named = checked
+        _log_refusal(refusal, reg)
+        rewrite = await suggestion_rewrite(row, named, reach, refusal)
+        return _refused(call_id, address, source, "sql_refused", rewrite, **adhoc)
+    leg = Leg(
+        id=call_id,
+        registration=reg,
+        kind="sql",
+        runner=adapter.sql_runner,
+        statement=sql,
+        lexed=checked,
+        named=True,
+        estimate_only=call.estimate_only,
+    )
+    return _Planned(leg, source, address, row)
+
+
+# Each reads the statement once, in Python, so a call runs it off the event loop: a
+# statement near its bound takes tens of milliseconds.
+
+
+def _named(sql: str, default_db: str) -> suggest.Asked:
+    """What `sql` names, for a refusal's suggestions."""
+    return suggest.asked(sql, sqltext.lex_or_empty(sql), default_db)
+
+
+def _checked(sql: str, row: SourceRow) -> sqltext.Lexed | tuple[GuardRefusal, suggest.Asked]:
+    """`sql` as the guard's text rules pass it, else the rule it breaks, a DESCRIBE or SHOW
+    of a table the source does not allow included, and what it names."""
+    tokens = sqltext.lex(sql)
+    lexed = sqltext.check(sql, tokens)
+    if isinstance(lexed, GuardRefusal):
+        refusal = lexed
+    elif lexed.target is None or sqltext.qualify(lexed.target, row.database) in row.objects:
+        return lexed
+    else:
+        refusal = GuardRefusal("table_not_allowed", lexed.target)
+    held = () if isinstance(tokens, GuardRefusal) else tokens
+    return refusal, suggest.asked(sql, held, row.database)
+
+
+def _log_refusal(refusal: GuardRefusal, reg: Registration) -> None:
+    """An ad hoc refusal's log line: its rule and ids, never the statement."""
+    log.info(
+        "live ad hoc statement refused: %s, source %s, request %s",
+        refusal.rule,
+        reg.source_id,
+        request_id_var.get() or "",
+    )
+
+
+async def suggestion_rewrite(
+    row: SourceRow,
+    named: suggest.Asked,
+    reach: LiveReach,
+    refusal: GuardRefusal | None,
+) -> dict[str, Any]:
+    """The `rewrite` of an ad hoc call refused `sql_disabled` (`refusal` None) or
+    `sql_refused`: the rule's sentence and name, the source's operations the caller's
+    audience admits that best match what the statement names (`suggest.rank_operations`),
+    and an excerpt of the schema of the tables it most likely meant, within
+    `suggest.REWRITE_MAX_CHARS`. Operations are best effort: a store that fails while
+    they are read leaves the sentence, which then never says none is open to the caller,
+    and the excerpt."""
+    reg = row.registration()
+    read = True
+    try:
+        spec = await registrations.active_spec(reg)
+    except Exception as e:  # noqa: BLE001 — suggestions are best effort; the refusal stands
+        log.warning("live ad hoc suggestions unread: %s", type(e).__name__)
+        spec, read = None, False
+    ops = [
+        op
+        for op in (spec.operations.values() if spec is not None else ())
+        if await reach.audience_admits(row.namespace, op.audience) is True
+    ]
+    ranked = suggest.rank_operations(named, ops, row.database)[: suggest.OPERATIONS_MAX]
+    if refusal is None:
+        text = outcomes.SQL_DISABLED
+    else:
+        text = outcomes.guard_text(
+            refusal.rule,
+            subject=refusal.subject,
+            pos=refusal.pos,
+            column=refusal.column,
+            allowed=row.objects,
+        )
+    if read and not ranked:
+        text += outcomes.NO_OPERATION_OPEN
+    first = ranked[0] if ranked else None
+    tables = suggest.excerpt_tables(named, first, row.objects, row.database)
+    described = {o.object: o for o in schema_text.objects_from_json(row.objects_json)}
+    prefix = f"{row.namespace}/{row.source_name}"
+    return suggest.bounded_rewrite(
+        {"text": text, "rule": refusal.rule if refusal is not None else None},
+        [_suggestion(f"{prefix}/{op.id}", op) for op in ranked],
+        [described[t] for t in tables if t in described],
+    )
 
 
 async def _route(
@@ -311,7 +488,7 @@ def _envelope_chars(
 ) -> int:
     """The reply with every call as its `not_found` answer and no rows, measured as the
     reply budget measures it: what routed calls share is what this leaves."""
-    empty = [not_found(ids[i], c.op) for i, c in enumerate(calls)]
+    empty = [not_found(ids[i], c.address) for i, c in enumerate(calls)]
     out = LiveQueryOutput(
         request_id=request_id,
         calls=empty,
@@ -364,7 +541,7 @@ async def handle_live_query(input: LiveQueryInput) -> LiveQueryOutput:
         routed_results = dict(
             zip((i for i, _ in routed), cast(list[LiveCallResult], got[1:]), strict=True)
         )
-        calls = _assemble(plans, ids, iter(leg_results), routed_results)
+        calls = await _assemble(plans, ids, iter(leg_results), routed_results, reach)
         calls = await _render_not_found(input.org, calls, reach)
     return LiveQueryOutput(
         request_id=request_id,
@@ -378,11 +555,12 @@ async def handle_live_query(input: LiveQueryInput) -> LiveQueryOutput:
 # ---- answers
 
 
-def _assemble(
+async def _assemble(
     plans: Sequence[_Plan],
     ids: Sequence[str],
     leg_results: Iterator[LegResult],
     routed: Mapping[int, LiveCallResult],
+    reach: LiveReach,
 ) -> list[LiveCallResult]:
     """Every call's answer in request order: a routed call's under the call's own id."""
     out: list[LiveCallResult] = []
@@ -392,7 +570,7 @@ def _assemble(
         elif isinstance(plan, _Routed):
             out.append(routed[i].model_copy(update={"id": ids[i]}))
         else:
-            out.append(_answer(plan, next(leg_results)))
+            out.append(await _answer(plan, next(leg_results), reach))
     return out
 
 
@@ -422,21 +600,26 @@ def _estimate(r: LegResult) -> LiveCallEstimate | None:
     )
 
 
-def _answer(plan: _Planned, r: LegResult) -> LiveCallResult:
+async def _answer(plan: _Planned, r: LegResult, reach: LiveReach) -> LiveCallResult:
     """A leg's result as its call's answer. An answered window that ends inside the
     operation's ingestion lag is provisional, as of the leg's own read (a cached result's
-    read included), and one that read no rows carries the empty-window hint."""
+    read included), and one that read no rows carries the empty-window hint. An ad hoc
+    answer is marked `generated` with its statement's digest, and a statement the guard
+    refused carries its rewrite."""
     leg = plan.leg
     if r.state == "not_found":
         return not_found(leg.id, plan.op)
     if r.state == "unavailable" and r.reason == "reach_unverified":
-        return LiveCallResult(
-            id=leg.id,
-            op=plan.op,
-            status="unavailable",
-            reason=r.reason,
-            rewrite={"text": outcomes.REACH_UNVERIFIED},
+        return _reach_unverified(leg.id, plan.op)
+    rewrite = _rewrite(leg.registration.source_name, r)
+    adhoc = leg.kind == "sql"
+    if adhoc and r.reason == "sql_refused" and plan.row is not None and leg.lexed is not None:
+        refusal = GuardRefusal.of_detail(r.detail)
+        _log_refusal(refusal, leg.registration)
+        named = await asyncio.to_thread(
+            suggest.asked, leg.lexed.statement, leg.lexed.tokens, plan.row.database
         )
+        rewrite = await suggestion_rewrite(plan.row, named, reach, refusal)
     answer = LiveCallResult(
         id=leg.id,
         op=plan.op,
@@ -446,7 +629,9 @@ def _answer(plan: _Planned, r: LegResult) -> LiveCallResult:
         retry_after_s=r.retry_after_s,
         stats=_stats(r),
         estimate=_estimate(r),
-        rewrite=_rewrite(leg.registration.source_name, r),
+        rewrite=rewrite,
+        generated=adhoc,
+        statement_digest=r.digest if adhoc else None,
     )
     table = r.table
     if table is None:
@@ -462,7 +647,7 @@ def _answer(plan: _Planned, r: LegResult) -> LiveCallResult:
         "rows_total_at_least": None if exact else table.total,
         "truncated": not exact,
         "as_of": r.as_of,
-        "operation_digest": r.digest,
+        "operation_digest": None if adhoc else r.digest,
     }
     op = leg.operation
     if op is not None and r.as_of is not None and r.state in ("searched", "partial"):

@@ -1,0 +1,15 @@
+QUERY id: 0
+  PROJECTION COLUMNS
+    day Date
+  PROJECTION
+    LIST id: 1, nodes: 1
+      COLUMN id: 2, column_name: day, result_type: Date, source_id: 3
+  JOIN TREE
+    TABLE_FUNCTION id: 3, alias: __table1, table_function_name: db.by_service
+      ARGUMENTS
+        LIST id: 4, nodes: 1
+          FUNCTION id: 5, function_name: equals, function_type: ordinary
+            ARGUMENTS
+              LIST id: 6, nodes: 2
+                IDENTIFIER id: 7, identifier: service
+                CONSTANT id: 8, constant_value: 'api', constant_value_type: String

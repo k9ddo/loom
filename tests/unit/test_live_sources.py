@@ -888,6 +888,7 @@ async def test_admin_row_carries_edit_fields(store: Store, monkeypatch: pytest.M
         "active_spec",
         "pending_spec",
         "operations",
+        "ad_hoc_sql",
     }
 
 

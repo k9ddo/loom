@@ -1,0 +1,8 @@
+QUERY id: 0
+  PROJECTION COLUMNS
+    1 UInt8
+  PROJECTION
+    LIST id: 1, nodes: 1
+      CONSTANT id: 2, constant_value: UInt64_1, constant_value_type: UInt8
+  JOIN TREE
+    TABLE id: 3, alias: __table1, table_name: system.one

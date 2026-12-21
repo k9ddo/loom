@@ -3,8 +3,9 @@
 An adapter says what its engine accepts on an add (its credential modes, the fields it
 needs and the ones it refuses, the defaults a field left unset takes), whether it seals a
 secret, how it keeps its own options, which checklist proves a candidate, and how it
-parses a spec and proves its operations with their golden parameters, and which runner
-runs an approved operation. The handlers name no engine: they read the adapter.
+parses a spec and proves its operations with their golden parameters, and which runners
+run an approved operation and an ad hoc statement. The handlers name no engine: they read
+the adapter.
 """
 
 from __future__ import annotations
@@ -65,6 +66,8 @@ class EngineAdapter:
     check_spec: SpecCheck | None = None
     # What runs one approved operation of a leg; None: the engine runs none.
     runner: Runner | None = None
+    # What runs one ad hoc statement that a reader wrote; None: the engine runs none.
+    sql_runner: Runner | None = None
 
 
 def _always(_: Candidate) -> bool:
@@ -83,6 +86,7 @@ ENGINES: dict[str, EngineAdapter] = {
         parse_spec=spec.parse_spec,
         check_spec=checklist.check_spec,
         runner=clickhouse.run_operation,
+        sql_runner=clickhouse.run_sql_leg,
     ),
 }
 

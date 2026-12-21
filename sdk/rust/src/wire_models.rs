@@ -62094,6 +62094,10 @@ pub struct LiveCallResult {
     pub hint: Option<String>,
     #[serde(default = "default_live_call_result_operation_digest")]
     pub operation_digest: Option<String>,
+    #[serde(default = "default_live_call_result_statement_digest")]
+    pub statement_digest: Option<String>,
+    #[serde(default = "default_live_call_result_generated")]
+    pub generated: bool,
     #[serde(default = "default_live_call_result_rewrite")]
     pub rewrite: Option<std::collections::HashMap<String, Value>>,
 }
@@ -62192,7 +62196,24 @@ pub struct LiveCallIn {
         deserialize_with = "present_nullable"
     )]
     pub id: Option<Option<String>>,
-    pub op: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub op: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub source: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub sql: Option<Option<String>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -62212,11 +62233,18 @@ pub struct LiveCallIn {
     )]
     pub estimate_only: Option<bool>,
 }
+impl Default for LiveCallIn {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 impl LiveCallIn {
-    pub fn new(op: impl Into<String>) -> Self {
+    pub fn new() -> Self {
         Self {
             id: None,
-            op: op.into(),
+            op: None,
+            source: None,
+            sql: None,
             params: None,
             fields: None,
             estimate_only: None,
@@ -62228,6 +62256,30 @@ impl LiveCallIn {
     }
     pub fn id_null(mut self) -> Self {
         self.id = Some(None);
+        self
+    }
+    pub fn op(mut self, op: impl Into<String>) -> Self {
+        self.op = Some(Some(op.into()));
+        self
+    }
+    pub fn op_null(mut self) -> Self {
+        self.op = Some(None);
+        self
+    }
+    pub fn source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(Some(source.into()));
+        self
+    }
+    pub fn source_null(mut self) -> Self {
+        self.source = Some(None);
+        self
+    }
+    pub fn sql(mut self, sql: impl Into<String>) -> Self {
+        self.sql = Some(Some(sql.into()));
+        self
+    }
+    pub fn sql_null(mut self) -> Self {
+        self.sql = Some(None);
         self
     }
     pub fn params(
@@ -62488,6 +62540,15 @@ pub struct LiveLimits {
     pub permission_lag_s: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LiveSourceRowAdHocSqlOff {
+    #[serde(rename = "deployment")]
+    Deployment,
+    #[serde(rename = "role")]
+    Role,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LiveSourceRow {
@@ -62584,6 +62645,12 @@ pub struct LiveSourceRow {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub ad_hoc_sql: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_nullable"
     )]
     pub checks: Option<Option<Vec<LiveCheckItem>>>,
@@ -62647,6 +62714,18 @@ pub struct LiveSourceRow {
         deserialize_with = "present_nullable"
     )]
     pub required_filters: Option<Option<std::collections::HashMap<String, String>>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub ad_hoc_sql_stored: Option<Option<bool>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub ad_hoc_sql_off: Option<Option<LiveSourceRowAdHocSqlOff>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62879,6 +62958,12 @@ pub struct LiveSourceAddInput {
         deserialize_with = "present_nullable"
     )]
     pub required_filters: Option<Option<std::collections::HashMap<String, String>>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub ad_hoc_sql: Option<Option<bool>>,
 }
 impl std::fmt::Debug for LiveSourceAddInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -62900,6 +62985,7 @@ impl std::fmt::Debug for LiveSourceAddInput {
             .field("attested_objects", &self.attested_objects)
             .field("value_columns", &self.value_columns)
             .field("required_filters", &self.required_filters)
+            .field("ad_hoc_sql", &self.ad_hoc_sql)
             .finish_non_exhaustive()
     }
 }
@@ -62924,6 +63010,7 @@ impl LiveSourceAddInput {
             attested_objects: None,
             value_columns: None,
             required_filters: None,
+            ad_hoc_sql: None,
         }
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
@@ -63036,6 +63123,14 @@ impl LiveSourceAddInput {
     }
     pub fn required_filters_null(mut self) -> Self {
         self.required_filters = Some(None);
+        self
+    }
+    pub fn ad_hoc_sql(mut self, ad_hoc_sql: bool) -> Self {
+        self.ad_hoc_sql = Some(Some(ad_hoc_sql));
+        self
+    }
+    pub fn ad_hoc_sql_null(mut self) -> Self {
+        self.ad_hoc_sql = Some(None);
         self
     }
     pub async fn send(
@@ -63157,6 +63252,15 @@ pub enum LiveSourceListOutputLiveSourceRowServing {
     Stale,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LiveSourceListOutputLiveSourceRowAdHocSqlOff {
+    #[serde(rename = "deployment")]
+    Deployment,
+    #[serde(rename = "role")]
+    Role,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LiveSourceListOutputLiveSourceRow {
@@ -63253,6 +63357,12 @@ pub struct LiveSourceListOutputLiveSourceRow {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub ad_hoc_sql: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "present_nullable"
     )]
     pub checks: Option<Option<Vec<LiveCheckItem>>>,
@@ -63316,6 +63426,18 @@ pub struct LiveSourceListOutputLiveSourceRow {
         deserialize_with = "present_nullable"
     )]
     pub required_filters: Option<Option<std::collections::HashMap<String, String>>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub ad_hoc_sql_stored: Option<Option<bool>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub ad_hoc_sql_off: Option<Option<LiveSourceListOutputLiveSourceRowAdHocSqlOff>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124022,6 +124144,12 @@ fn default_live_call_result_hint() -> Option<String> {
 }
 fn default_live_call_result_operation_digest() -> Option<String> {
     serde_json::from_str("null").expect("schema default")
+}
+fn default_live_call_result_statement_digest() -> Option<String> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_live_call_result_generated() -> bool {
+    serde_json::from_str("false").expect("schema default")
 }
 fn default_live_call_result_rewrite() -> Option<std::collections::HashMap<String, Value>> {
     serde_json::from_str("null").expect("schema default")

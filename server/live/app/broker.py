@@ -21,9 +21,10 @@ in the same loop turn, so their starts differ by less than 50 ms. Each leg then:
   when it refuses;
 - runs under its own deadline, the request's cut less a cancel window for a ClickHouse
   leg, inside a span named after its operation (`live <operation>`, `live search
-  <source>`) whose `traceparent` the runner sends upstream, and inside the upstream budget
-  scope of its credential (`budget_scope`), at the limits an admin declared for its
-  source (`Leg.declared`), which every call the runner sends draws from:
+  <source>`, `live adhoc <source>`) whose `traceparent` the runner sends upstream, and
+  inside the upstream budget scope of its credential (`budget_scope`), at the limits an
+  admin declared for its source (`Leg.declared`), which every call the runner sends
+  draws from:
   a budget that refuses reads `rate_limited` with the wait, a budget store that cannot
   answer reads `unavailable`, and neither sends anything;
 - runs once more after a transient failure, a runner's or a dropped connection under
@@ -816,7 +817,11 @@ async def _upstream(
         limit = now + reg.limits.max_execution_s
         leg_deadline = min(limit, cut - window)
         request_deadline = min(leg_deadline + window, cut)
-        name = f"live {leg.operation.id}" if leg.operation else f"live search {reg.source_name}"
+        name = (
+            f"live {leg.operation.id}"
+            if leg.operation
+            else f"live {'adhoc' if leg.kind == 'sql' else 'search'} {reg.source_name}"
+        )
         attrs = {"loom.live.engine": reg.engine, "loom.live.registration": reg.source_id}
         with otel.traced(name, **attrs) as span:
             ctx = LegContext(
@@ -923,17 +928,22 @@ def _transient(e: Exception) -> bool:
     return upstream_draw.raised_from(e, _DROPPED) is not None
 
 
+def _sent_before(e: Exception) -> int:
+    """The statements an attempt that raised `e` sent before the one that failed."""
+    return e.sent_before if isinstance(e, LegFailure) else 0
+
+
 def _answered(answer: EngineAnswer, retried: int) -> _Outcome:
     """The outcome of a runner that answered, after `retried` calls of a failed attempt.
-    An answer that sent nothing upstream says nothing of its health: the breaker's probe
-    is freed."""
+    An answer that sent nothing upstream says nothing of its health, and the runner may
+    say its answer says nothing (`breaker` False): either frees the breaker's probe."""
     detail = dict(answer.detail)
     sent = answer.stats.upstream_calls if answer.stats is not None else 1
     verdict = outcomes.breaker_verdict(answer.state, answer.reason, detail.get("class", ""))
     return _Outcome(
         answer.state,
         answer.reason,
-        verdict if sent else "none",
+        verdict if sent and answer.breaker is not False else "none",
         retried + sent,
         answer=answer,
         detail=detail,
@@ -942,18 +952,18 @@ def _answered(answer: EngineAnswer, retried: int) -> _Outcome:
 
 def _sent(e: Exception) -> int:
     """The upstream calls of an attempt that raised `e`: its failed call unless its budget
-    refused it, and the estimate statement that answered before it."""
-    estimated = isinstance(e, LegFailure) and e.estimate is not None
-    return int(upstream_draw.denial(e) is None) + int(estimated)
+    refused it, and the statements it sent before that call."""
+    return int(upstream_draw.denial(e) is None) + _sent_before(e)
 
 
 def _failed(leg: Leg, e: Exception, retried: int, budget: upstream_draw.DrawScope) -> _Outcome:
     """The outcome of a runner whose last attempt raised `e`, after `retried` calls of a
     failed attempt. A budget store that did not answer, and a budget that refused, sent
-    nothing; a rate limit, the upstream's or its budget's, waits until the pause the scope
-    recorded ends and says nothing of the upstream's health."""
+    nothing past the attempt's statements before it; a rate limit, the upstream's or its
+    budget's, waits until the pause the scope recorded ends and says nothing of the
+    upstream's health."""
     if upstream_draw.raised_from(e, upstream_budget.Unavailable) is not None:
-        return _Outcome("unavailable", None, "none", retried)
+        return _Outcome("unavailable", None, "none", retried + _sent_before(e))
     calls = retried + _sent(e)
     if isinstance(e, LegFailure):
         detail = dict(e.detail)

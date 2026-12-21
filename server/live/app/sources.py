@@ -32,12 +32,14 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, replace
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from server.auth import authz
 from server.auth.context import current_auth, principal_of
+from server.auth.jwt import AuthInfo
 from server.core.datetimes import as_aware_utc, naive_utc_now_ms, utc_now
 from server.core.errors import (
+    AuthInsufficientError,
     BackendUnavailableError,
     ErasureRunningError,
     NotFoundError,
@@ -107,7 +109,76 @@ def audit_subject(input: Any, response: Mapping[str, Any]) -> dict[str, Any]:
     for f in ("source_id", "engine", "generation", "check_state"):
         if (value := response.get(f)) is not None:
             out[f] = value
+    if "ad_hoc_sql" in input.model_fields_set:
+        out["ad_hoc_sql"] = input.ad_hoc_sql
     return out
+
+
+# ---- ad hoc SQL: the deployment's switch, and each source's, stored as the role of the
+# act that turned it on, so raising the approval role turns off every switch a lower role
+# turned on without rewriting a row
+
+
+_ORG_ADMIN_ONLY = "Only an org admin may turn on ad hoc SQL for a live source here."
+
+
+def _required() -> int:
+    """The role a source's stored switch must hold to serve: live_sql_approval_role."""
+    return int(Role.ORG_ADMIN if settings.live_sql_approval_role == "org_admin" else Role.ADMIN)
+
+
+def _org_admin(auth: AuthInfo | None, org: str) -> bool:
+    # With auth off every caller holds every role.
+    return auth is None or authz.org_wide_admin(auth, org)
+
+
+def _approver(auth: AuthInfo | None, org: str) -> bool:
+    """Whether the caller holds live_sql_approval_role; every caller of an add or a rotate
+    is an admin."""
+    return settings.live_sql_approval_role != "org_admin" or _org_admin(auth, org)
+
+
+def _ad_hoc_value(auth: AuthInfo | None, org: str, wanted: bool | None, stored: int) -> int:
+    """The stored switch after an add that sent `wanted` (None: left out) over `stored`:
+    left out keeps it, false turns it off, and true keeps a switch already on at the
+    required role, else stores the caller's role. Refused when the caller does not hold
+    the approval role."""
+    if wanted is None:
+        return stored
+    if not wanted:
+        return 0
+    if stored >= _required():
+        return stored
+    if not _approver(auth, org):
+        raise AuthInsufficientError(_ORG_ADMIN_ONLY)
+    return int(Role.ORG_ADMIN if _org_admin(auth, org) else Role.ADMIN)
+
+
+def _ad_hoc_switch(
+    auth: AuthInfo | None, org: str, wanted: bool | None, live: SourceRow | None, *, moved: bool
+) -> tuple[int, str]:
+    """(the stored switch, who turned it on) an add or a rotate writes: a kept switch keeps
+    who turned it on, a changed one names the caller, and one off names nobody. A switch
+    follows a target that moved only for a caller who holds the approval role, as the
+    spec waits for approval there again."""
+    stored = live.ad_hoc_sql if live is not None and (not moved or _approver(auth, org)) else 0
+    value = _ad_hoc_value(auth, org, wanted, stored)
+    if value == stored:
+        return value, live.ad_hoc_sql_by if live is not None and value else ""
+    return value, writer_actor("explicit") if value else ""
+
+
+def ad_hoc_allowed(row: SourceRow) -> bool:
+    """Whether the source runs ad hoc SQL now: the deployment's switch is on and the
+    source's is on at the required role."""
+    return settings.live_sql_enabled and row.ad_hoc_sql >= _required()
+
+
+def ad_hoc_off(auth: AuthInfo | None, org: str) -> Literal["deployment", "role"] | None:
+    """Why the caller cannot turn a source's switch on; None when it can."""
+    if not settings.live_sql_enabled:
+        return "deployment"
+    return None if _approver(auth, org) else "role"
 
 
 def input_of(head: SourceRow, a: EngineAdapter) -> dict[str, Any]:
@@ -127,7 +198,7 @@ def input_of(head: SourceRow, a: EngineAdapter) -> dict[str, Any]:
         "limits": asdict(c.limits),
         "attested_objects": list(head.attested_objects),
         "value_columns": list(head.value_columns),
-        "required_filters": json.loads(head.required_filters_json or "{}"),
+        "required_filters": head.required_filters,
         **a.option_fields_of(head.engine_json),
     }
     return {f: v for f, v in stored.items() if f not in a.refused}
@@ -136,8 +207,9 @@ def input_of(head: SourceRow, a: EngineAdapter) -> dict[str, Any]:
 def view(
     row: SourceRow, *, admin: bool, operations: Sequence[LiveOperationCard] = ()
 ) -> LiveSourceRow:
-    """The row a caller is shown: whether it serves and the approved `operations` it is
-    shown for every reader, connection details and checks for a namespace admin only."""
+    """The row a caller is shown: whether it serves, whether it runs ad hoc SQL and the
+    approved `operations` it is shown for every reader; connection details, checks and the
+    ad hoc switch's stored state for a namespace admin only."""
     serving, expires = registrations.serving_state(row, utc_now())
     out: dict[str, Any] = {
         "name": row.source_name,
@@ -155,10 +227,13 @@ def view(
         "active_spec": row.active_spec,
         "pending_spec": row.pending_spec,
         "operations": list(operations),
+        "ad_hoc_sql": ad_hoc_allowed(row),
     }
     if admin:
         a = engines.adapter(row.engine)
         out |= {
+            "ad_hoc_sql_stored": row.ad_hoc_sql >= _required(),
+            "ad_hoc_sql_off": ad_hoc_off(current_auth(), row.org),
             "checks": json.loads(row.check_items or "[]"),
             "host": row.host,
             "login": row.login,
@@ -169,7 +244,7 @@ def view(
             "limits": asdict(row.limits),
             "attested_objects": list(row.attested_objects),
             "value_columns": list(row.value_columns),
-            "required_filters": json.loads(row.required_filters_json or "{}"),
+            "required_filters": row.required_filters,
             **(a.option_fields_of(row.engine_json) if a is not None else {}),
         }
     return LiveSourceRow.model_validate(out)
@@ -209,16 +284,19 @@ async def _checked(
     return results, version, objects_json
 
 
-def _kept_golden(
-    head: SourceRow, candidate: Candidate, results: list[CheckResult]
-) -> tuple[list[CheckResult], bool]:
-    """`results` with the head's golden check kept when the target did not move, and
-    whether it moved: the golden check never ran on another target."""
-    moved = checklist.target(candidate) != checklist.target(head)
+def _moved(candidate: Candidate, head: SourceRow) -> bool:
+    """Whether `candidate` connects to another target than `head`: another host, port,
+    TLS, login or replica hosts."""
+    return checklist.target(candidate) != checklist.target(head)
+
+
+def _kept_golden(head: SourceRow, results: list[CheckResult], *, moved: bool) -> list[CheckResult]:
+    """`results` with the head's golden check kept when the target did not move: the
+    golden check never ran on another target."""
     if moved:
-        return results, True
+        return results
     golden = [r for r in checks.results_of(head.check_items) if r.code == "golden"]
-    return checks.merge(golden, results), False
+    return checks.merge(golden, results)
 
 
 def _checked_fields(
@@ -300,18 +378,16 @@ def _candidate(
     )
 
 
-def _secret(
-    input: LiveSourceAddInput, candidate: Candidate, old: SourceRow | None, needed: bool
-) -> str:
+def _secret(input: LiveSourceAddInput, old: SourceRow | None, needed: bool, *, moved: bool) -> str:
     """The secret the checklist logs in with: the one sent, or a live head's stored one for
-    a re-add to the same target."""
+    a re-add to the same target (`moved` False)."""
     if not needed:
         return ""
     if input.credential is not None:
         return input.credential
     if old is None:
         raise ValidationError("credential: required on a first add", reason=CREDENTIAL_REQUIRED)
-    if checklist.target(candidate) != checklist.target(old):
+    if moved:
         raise ValidationError(
             "send the credential again to change where or as whom this source connects",
             reason=CREDENTIAL_REQUIRED,
@@ -333,10 +409,12 @@ def _added_row(
     moved: bool,
     checked: dict[str, Any],
     objects_json: str,
+    ad_hoc: tuple[int, str],
 ) -> dict[str, Any]:
     """The registration row an add writes, but its version: from the candidate and the
-    merged input, keeping the live head's identity, approval and ad hoc grant. A moved
-    target's active spec waits for approval there again."""
+    merged input, keeping the live head's identity and approval, with the ad hoc switch
+    `ad_hoc` (its value, who turned it on). A moved target's active spec waits for
+    approval there again."""
     active = kept.active_spec if kept else ""
     pending = kept.pending_spec if kept else ""
     return {
@@ -359,8 +437,8 @@ def _added_row(
         "objects_json": objects_json,
         "attested_objects": list(merged.attested_objects or []),
         "value_columns": list(merged.value_columns or []),
-        "ad_hoc_sql": kept.ad_hoc_sql if kept else 0,
-        "ad_hoc_sql_by": kept.ad_hoc_sql_by if kept else "",
+        "ad_hoc_sql": ad_hoc[0],
+        "ad_hoc_sql_by": ad_hoc[1],
         "cluster_reads": c.cluster_reads,
         "required_filters_json": json.dumps(merged.required_filters or {}, sort_keys=True),
         "limits_json": json.dumps(asdict(c.limits), sort_keys=True),
@@ -396,8 +474,15 @@ async def handle_add(input: LiveSourceAddInput) -> LiveSourceRow:
         raise ValidationError(f"`{refused[0]}` is not an option of a {engine} source")
     merged = _merged(input, sent, live, a)
     candidate = _candidate(merged, a, engine, sent=sent)
+    # The switch keeps its own rule: left out, it keeps the stored role, which the merge
+    # would read back as a bool; sent as null, it takes its default, off. Refused before
+    # any connection.
+    wanted = bool(input.ad_hoc_sql) if "ad_hoc_sql" in sent else None
+    # The claim below refuses a head other than `live`, so this holds for the head too.
+    moved = live is not None and _moved(candidate, live)
+    ad_hoc = _ad_hoc_switch(current_auth(), org, wanted, live, moved=moved)
     needed = a.needs_secret(candidate)
-    secret = _secret(merged, candidate, live, needed)
+    secret = _secret(merged, live, needed, moved=moved)
     results, version, objects_json = await _checked(a, candidate, secret)
     async with registrations.writing(org, ns):
         head = await registrations.row(org, ns, name, fresh=True)
@@ -412,9 +497,8 @@ async def handle_add(input: LiveSourceAddInput) -> LiveSourceRow:
         ):
             raise ValidationError("the namespace has reached live_sources_max_per_namespace")
         await registrations.require_fleet()
-        moved = False
         if kept is not None:
-            results, moved = _kept_golden(kept, candidate, results)
+            results = _kept_golden(kept, results, moved=moved)
         sealed = ""
         if needed:
             sealed = (
@@ -432,6 +516,7 @@ async def handle_add(input: LiveSourceAddInput) -> LiveSourceRow:
                 results, candidate.login, version, spec_ready=bool(kept and kept.active_spec)
             ),
             objects_json=objects_json,
+            ad_hoc=ad_hoc,
         )
         row["version"] = await sources.next_version(org, ns, name)
         await registrations.write(org, ns, started, source=row)
@@ -448,13 +533,16 @@ async def handle_rotate(input: LiveSourceRotateInput) -> LiveSourceRow:
     candidate = replace(checklist.candidate_of(old), login=input.login or old.login)
     if not a.needs_secret(candidate):
         raise ValidationError("this source holds no credential")
+    # The claim below refuses a head other than `old`, so this holds for the head too.
+    moved = _moved(candidate, old)
+    ad_hoc_sql, ad_hoc_sql_by = _ad_hoc_switch(current_auth(), org, None, old, moved=moved)
     results, version, objects_json = await _checked(a, candidate, input.credential)
     async with registrations.writing(org, ns):
         head = await registrations.row(org, ns, name, fresh=True)
         if head is None or head.version != old.version:
             raise ValidationError(_CHANGED)
         await registrations.require_fleet()
-        results, moved = _kept_golden(head, candidate, results)
+        results = _kept_golden(head, results, moved=moved)
         row = await registrations.write_next(
             head,
             started,
@@ -462,6 +550,8 @@ async def handle_rotate(input: LiveSourceRotateInput) -> LiveSourceRow:
             credential_enc=seal(CREDENTIAL_PURPOSE, input.credential),
             generation=head.generation + 1,
             objects_json=objects_json,
+            ad_hoc_sql=ad_hoc_sql,
+            ad_hoc_sql_by=ad_hoc_sql_by,
             pending_spec=(head.pending_spec or head.active_spec) if moved else head.pending_spec,
             **_checked_fields(results, candidate.login, version, spec_ready=bool(head.active_spec)),
         )

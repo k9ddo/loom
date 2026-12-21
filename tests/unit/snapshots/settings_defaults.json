@@ -849,6 +849,8 @@
  "live_registration_recheck_s": 3600,
  "live_result_max_bytes": 67108864,
  "live_sources_max_per_namespace": 50,
+ "live_sql_approval_role": "admin",
+ "live_sql_enabled": false,
  "llm_anthropic_effort": "",
  "llm_fallback_model": "",
  "llm_hidden_reasoning_reserve_max": 16384,

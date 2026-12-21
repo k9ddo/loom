@@ -164,6 +164,11 @@ class LiveSourceAddInput(BaseModel):
         description="`{table: column}` every statement over the table must filter on; the "
         "table must be one of `objects`.",
     )
+    ad_hoc_sql: bool | None = Field(
+        default=None,
+        description="Let readers run read-only SQL on the source; left out keeps the stored "
+        "value, null turns it off.",
+    )
 
     @field_validator("required_filters")
     @classmethod
@@ -274,6 +279,9 @@ class LiveSourceRow(ProjectedRow):
     # The approved spec's operations: in a list, those the caller may call; in the
     # answer to an add, rotate, check or approval, every one.
     operations: list[LiveOperationCard] = Field(default_factory=list)
+    # Whether a reader may send the source ad hoc SQL now: the deployment's switch and the
+    # source's are both on.
+    ad_hoc_sql: bool = False
     # The rest is shown to namespace admins only, and null for every other reader.
     checks: list[LiveCheckItem] | None = None
     host: str | None = None
@@ -286,6 +294,12 @@ class LiveSourceRow(ProjectedRow):
     attested_objects: list[str] | None = None
     value_columns: list[str] | None = None
     required_filters: dict[str, str] | None = None
+    # Whether the source's own ad hoc SQL switch is on at the role this deployment asks,
+    # whatever live_sql_enabled says.
+    ad_hoc_sql_stored: bool | None = None
+    # Why the caller cannot turn the switch on: deployment (live_sql_enabled is off) or
+    # role (it needs an org admin); null when the caller can.
+    ad_hoc_sql_off: Literal["deployment", "role"] | None = None
 
 
 class LiveSourceListInput(ReplyChars):

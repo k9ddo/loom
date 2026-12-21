@@ -231,16 +231,22 @@ What counts:
 | `cut_off: deadline`; `unavailable: upstream_error` of no class, `timeout` or `other`                                                                                                                                                                   | failure                     |
 | an `upstream_error` the upstream gave this one request (`unknown_identifier`, `access_denied`, `limit`, `columns_mismatch`), a refusal, a skip, `not_found`, `rate_limited`, a cancellation, an answer that sent nothing upstream (`upstream_calls` 0) | no verdict: frees the probe |
 
+An ad hoc statement's error that the target answered with a code, and its cut at the
+deadline, are the statement's own and free the probe, so a reader's statements never open
+the breaker that the source's named operations share. A dropped connection or a stalled
+read still counts.
+
 Outside [private work](#private-work), each transition is written as a `live.breaker`
 audit row with its `from` and `to` states, under the registration's name and namespace as
 its latest leg gave them, logged, and counted in `loom.live.breaker_transitions`.
 
 ## Spans and audit rows
 
-A leg runs inside a span named after it, `live <operation>` or `live search <source>`,
-with `loom.live.engine`, `loom.live.registration` and `loom.live.outcome`. When the span
-is recorded, the runner gets its W3C `traceparent` to send upstream; under private work
-there is no span and no `traceparent`.
+A leg runs inside a span named after it, `live <operation>`, `live search <source>` or
+`live adhoc <source>` for an ad hoc statement, with `loom.live.engine`,
+`loom.live.registration` and `loom.live.outcome`. When the span is recorded, the runner
+gets its W3C `traceparent` to send upstream; under private work there is no span and no
+`traceparent`.
 
 Each leg leaves one `live.leg` audit row (`live.service_run` for Loom's own legs). Its
 actor is the caller's writer actor, and `system:live` for Loom's own legs and for a run
@@ -488,6 +494,38 @@ registration counts in the in-use check of a namespace name
 (`server/identity/store/namespace_census.py`), so a new owner of a deleted name never
 inherits its host and credential.
 
+A registration's `ad_hoc_sql` holds the role of the act that turned its ad hoc SQL on: 0
+off, 30 a namespace admin, 40 an org admin. A statement runs only while
+`live_sql_enabled` is on and the stored role reaches `live_sql_approval_role`, so raising
+the setting turns off every switch a lower role turned on, with no write; only an act of
+the higher role turns one on again. A re-add that leaves the field out keeps the stored
+value and who set it. A re-add or a rotate that moves the target (another host, port, TLS,
+login or replica hosts) keeps the switch only for a caller who holds
+`live_sql_approval_role`, and otherwise stores 0, as the move sends the spec back to
+approval. The call reads the statement's text once, off the event loop, and the leg carries
+what the text rules passed (`Leg.lexed`). An ad hoc leg (`kind` `sql`) runs
+`run_sql_leg`: the target's `EXPLAIN QUERY TREE` of a query as its `guard` statement,
+judged by `server/live/domain/guard.py`, then a `SELECT` or `WITH` query's estimate
+against the live source's `estimate_max_rows`, then the statement, killed at the leg's
+deadline as an operation's is. With `estimate_only`, a query answers its estimate once
+its plan passed, and a `DESCRIBE`, `SHOW` or `EXPLAIN ESTIMATE` form, which has none,
+answers before anything is sent. The text rules read a bare word in ASCII only, as
+ClickHouse does, and refuse any other character outside a string, quoted name, heredoc
+or comment: ClickHouse skips a Unicode space between tokens, which the rules would
+otherwise read as punctuation and so miss the `(SELECT` or `name (` it splits. The plan
+prints a quoted name raw, so the text rules refuse a name that holds a line break or an
+escape, and the plan reader refuses (`unparsed`) a line that is neither a node nor a section
+header ClickHouse prints, and a second line at the root's indent. ClickHouse runs a
+scalar subquery, an `EXISTS`, an `ANY` or `ALL` comparison and an `EXPLAIN` in brackets
+while it plans `EXPLAIN QUERY TREE`. The text rules therefore refuse every `EXPLAIN` in
+brackets, and every subquery outside a table position, the whole set of an `IN`, a set
+operation or a common table expression's body in the `WITH` list that opens a query: a
+subquery there reads no table before the plan is judged. A `PARALLEL WITH` joins a second
+statement and is refused as one. The plan's text counts against the process's live results
+(`broker.reserve_result_bytes`) as rows do, and is read off the event loop. A failed leg
+counts the statements it sent before the one that failed (`LegFailure.sent_before`), an
+estimate's included. The broker caches no ad hoc leg.
+
 A namespace admin adds a ClickHouse target with `live.source.add`
 ([guide](../guides/live-clickhouse-registration.md)). The add runs its engine's checklist
 on what it would store before it takes the claim, so a slow target never holds the claim,
@@ -662,4 +700,7 @@ no unknown key, so an estimate alone is never answered as a full read. An earlie
 runs a ClickHouse statement with no estimate, no kill at its deadline and no refusal of a
 range that leaves out its start, and answers a too-wide range's `rewrite` with `param`,
 `schema` and `value` where this build sends `text` and `params`. A leg's `estimate` is one
-more audit subject field.
+more audit subject field. Ad hoc SQL adds no column: an earlier build refuses a call with
+`source` and `sql` with 422, names `live.source.add`'s `ad_hoc_sql` in `ignored_args` and
+keeps the stored switch on its re-add, so turn a source's switch on once every replica
+runs this build.

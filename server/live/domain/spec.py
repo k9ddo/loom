@@ -31,7 +31,9 @@ from pydantic import ValidationError as ShapeError
 
 from server.core.content_tag import CONTENT
 from server.core.input_bounds import ClosedModel
+from server.live.domain import sqltext
 from server.live.domain.digests import params_digest, spec_digest
+from server.live.domain.guard import GuardRefusal
 from server.live.domain.model import (
     OBJECT_PATTERN,
     OBJECTS_MAX,
@@ -211,10 +213,12 @@ def _path(loc: Sequence[int | str]) -> str:
 
 # ---- the statement and its placeholders
 
-_COMMENTS = re.compile(r"--[^\n]*|/\*.*?\*/", re.S)
-_LEADING = re.compile(r"(?i)(?:select|with)\b")
-_SETTINGS = re.compile(r"(?i)\bsettings\s+[a-z_][a-z0-9_]*\s*=")
-_FORMAT = re.compile(r"(?i)\bformat\s+[a-z][a-z0-9]*$")
+# What a statement fault says for each rule of the text check it shares with ad hoc SQL.
+_STATEMENT_FAULTS: Final[Mapping[str, str]] = {
+    "multiple_statements": "more than one statement",
+    "settings_clause": "a SETTINGS clause",
+    "format_clause": "a FORMAT clause",
+}
 _PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]{0,63}):([A-Za-z][A-Za-z0-9]*(?:\([^{}]*\))?)\}")
 _NULLABLE = re.compile(r"Nullable\((.*)\)")
 _INT = r"U?Int(?:8|16|32|64)"
@@ -266,34 +270,39 @@ def statement_of(op: Operation) -> str:
 
 
 def _statement_fault(sql: str) -> str | None:
-    """Why `sql`, read without its comments, is not one SELECT or WITH statement the
-    engine runs as it is; None when it is."""
-    text = _COMMENTS.sub(" ", sql).strip()
-    closed = text.endswith(";")
-    body = text[:-1].rstrip() if closed else text
-    if ";" in body:
-        return "more than one statement"
+    """Why `sql` is not one SELECT or WITH statement the engine runs as it is, read as the
+    target reads it (`sqltext`), so a `;` or a keyword inside a string, quoted name or
+    comment is not the statement's own; None when it is."""
+    found = sqltext.one_statement(sql)
+    if isinstance(found, GuardRefusal):
+        return _STATEMENT_FAULTS.get(found.rule) or f"{found.subject} at character {found.pos}"
+    tokens, end = found
     # `statement_of` trims only a `;` that ends the text: one left before a comment
     # would end the statement a check wraps.
-    if closed and not sql.rstrip().endswith(";"):
+    if sql[end + 1 :].strip():
         return "a comment after the closing ;"
-    if not _LEADING.match(body):
+    if sqltext.query_form(tokens) is None:
         return "not SELECT or WITH"
-    if _SETTINGS.search(body):
-        return "a SETTINGS clause"
-    if _FORMAT.search(body):
-        return "a FORMAT clause"
-    return None
+    refusal = sqltext.clause_refusal(tokens)
+    return None if refusal is None else _STATEMENT_FAULTS[refusal.rule]
 
 
 def _placeholder_refusals(op: Operation, at: str) -> list[SpecRefusal]:
     """Each placeholder names a declared parameter of a type it binds, an optional one's
-    is Nullable(...), and each parameter is in one."""
+    is Nullable(...), and each parameter is in one. A placeholder is a query parameter
+    the target reads (`sqltext`), never text inside a string or comment; a statement it
+    cannot read has its statement fault alone."""
+    tokens = sqltext.lex(statement_of(op))
+    if isinstance(tokens, GuardRefusal):
+        return []
     where = f"{at}.sql" if "sql" in op.body else f"{at}.view"
     declared = {p.name: p for p in op.params}
     found: list[SpecRefusal] = []
     used: set[str] = set()
-    for name, ptype in _PLACEHOLDER.findall(_COMMENTS.sub(" ", statement_of(op))):
+    for t in tokens:
+        if t.kind != "param" or (placeholder := _PLACEHOLDER.fullmatch(t.text)) is None:
+            continue
+        name, ptype = placeholder.groups()
         p = declared.get(name)
         if p is None:
             found.append(SpecRefusal(where, "placeholder_undeclared", name))

@@ -206,6 +206,8 @@ _BODIES: dict[str, dict[str, Any]] = {
     "knowledge.draft_decide": {"draft_id": "00000000-0000-4000-8000-000000000005"},
     # A live source's spec is approved by its digest, 64 lower-case hex characters.
     "live.source.approve": {"digest": "a" * 64},
+    # A live call names an operation, or a live source with a statement.
+    "live.query": {"calls": [{"op": "team/events/daily"}]},
 }
 
 

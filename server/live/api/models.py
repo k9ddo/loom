@@ -7,7 +7,15 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, StrictStr
+from pydantic import (
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    model_validator,
+)
 
 from server.core.content_tag import CONTENT
 from server.core.input_bounds import ClosedModel
@@ -22,6 +30,11 @@ _ParamName = Annotated[str, Field(max_length=64)]
 
 # not a setting: the most calls the wire takes, the maximum of `live_query_max_calls`
 CALLS_WIRE_MAX = 256
+# not a setting: the longest ad hoc statement the wire takes
+SQL_WIRE_MAX = 65_536
+# The refusal of a call that names neither an operation nor a live source with a
+# statement, or both.
+CALL_SHAPE = "Send op, or source with sql."
 # not a setting: the longest deadline the wire takes, the maximum of
 # `live_query_deadline_max_s`
 DEADLINE_MS_WIRE_MAX = 600_000
@@ -32,12 +45,19 @@ CallStatus = Literal[
 
 
 class LiveCallIn(ClosedModel):
-    """One call of an approved operation."""
+    """One call: an approved operation, or one ad hoc statement on a live source.
+
+    A statement runs only on a live source whose admin turned ad hoc SQL on."""
 
     # A label echoed on the call's answer; c<position> when unset.
     id: Annotated[str, Field(max_length=64)] | None = None
     # The operation as a catalogue hit shows it: <namespace>/<live source>/<operation>.
-    op: Annotated[str, Field(min_length=5, max_length=256)]
+    op: Annotated[str, Field(min_length=5, max_length=256)] | None = None
+    # The live source an ad hoc statement runs on: <namespace>/<live source>.
+    source: Annotated[str, Field(min_length=3, max_length=256)] | None = None
+    # One read-only statement (SELECT, WITH, DESCRIBE, SHOW or EXPLAIN ESTIMATE) over the
+    # source's tables, with its values written in, sent with `source` instead of `op`.
+    sql: Annotated[str, Field(min_length=1, max_length=SQL_WIRE_MAX)] | None = None
     # The operation's typed parameters, checked against its declaration: a JSON number for
     # an int, a time as now, now-1h or ISO 8601 with Z or an offset.
     params: dict[
@@ -50,6 +70,18 @@ class LiveCallIn(ClosedModel):
     )
     # Answer only what the call would read, its estimate, and read no data; default false.
     estimate_only: bool = False
+
+    @property
+    def address(self) -> str:
+        """What the call names: its operation, or an ad hoc call's live source."""
+        return self.op or self.source or ""
+
+    @model_validator(mode="after")
+    def _one_target(self) -> LiveCallIn:
+        sent = (self.op is not None, self.source is not None, self.sql is not None)
+        if sent not in ((True, False, False), (False, True, True)):
+            raise ValueError(CALL_SHAPE)
+        return self
 
 
 class LiveQueryInput(ReplyChars):
@@ -111,7 +143,8 @@ class LiveCallResult(BaseModel):
     """One call's answer, in the request's order."""
 
     id: str
-    # The address the call named, as it was sent.
+    # The address the call named, as it was sent: the operation's, or an ad hoc call's
+    # live source.
     op: str
     # None when the address names nothing the caller can read.
     source: LiveCallSource | None = None
@@ -143,6 +176,10 @@ class LiveCallResult(BaseModel):
     hint: str | None = None
     # The digest of the operation and its bound parameters.
     operation_digest: str | None = None
+    # An ad hoc call's: the digest of its statement, whitespace collapsed.
+    statement_digest: str | None = None
+    # The call ran a statement the caller wrote, not an approved operation.
+    generated: bool = False
     # How to fix a refusal: fixed keys per reason, and a `text` sentence for a person.
     rewrite: dict[str, Any] | None = None
 

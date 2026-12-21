@@ -4960,6 +4960,20 @@
           "type": "integer",
           "description": "Most live sources one namespace may hold; another add is refused."
         },
+        "live_sql_approval_role": {
+          "default": "admin",
+          "enum": [
+            "admin",
+            "org_admin"
+          ],
+          "type": "string",
+          "description": "Who may turn on a live source's ad hoc SQL: admin (a namespace admin) or org_admin. Raising it to org_admin turns off every switch a namespace admin turned on, without rewriting any live source."
+        },
+        "live_sql_enabled": {
+          "default": false,
+          "type": "boolean",
+          "description": "Whether any live source may run ad hoc SQL that a reader writes. A live source also needs its own switch, turned on by a holder of live_sql_approval_role. Off, every ad hoc call reads refused: sql_disabled."
+        },
         "llm_anthropic_effort": {
           "default": "",
           "type": "string",

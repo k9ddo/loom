@@ -1,0 +1,12 @@
+QUERY id: 0
+  PROJECTION COLUMNS
+    a
+PROJECTION COLUMNS
+  UInt8
+    note String
+  PROJECTION
+    LIST id: 1, nodes: 2
+      CONSTANT id: 2, constant_value: UInt64_1, constant_value_type: UInt8
+      COLUMN id: 3, column_name: note, result_type: String, source_id: 4
+  JOIN TREE
+    TABLE id: 4, alias: __table1, table_name: db.private_notes

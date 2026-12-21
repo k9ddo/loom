@@ -3778,6 +3778,14 @@ class LiveSettings(BaseModel):
     # call reads cut_off: bytes. A call also stops at its process's bound on the live rows
     # it holds, a 32nd of the process's memory share.
     live_result_max_bytes: Annotated[int, LIVE] = Field(default=64 * 1024 * 1024, ge=1024 * 1024)
+    # Whether any live source may run ad hoc SQL that a reader writes. A live source also
+    # needs its own switch, turned on by a holder of live_sql_approval_role. Off, every ad
+    # hoc call reads refused: sql_disabled.
+    live_sql_enabled: Annotated[bool, LIVE] = False
+    # Who may turn on a live source's ad hoc SQL: admin (a namespace admin) or org_admin.
+    # Raising it to org_admin turns off every switch a namespace admin turned on, without
+    # rewriting any live source.
+    live_sql_approval_role: Annotated[Literal["admin", "org_admin"], LIVE] = "admin"
     # Run the live_registration_check worker, which runs each live source's checklist again.
     # Off, no source is checked again, so each stops serving at its check's maximum age.
     live_registration_check_enabled: bool = True

@@ -1,0 +1,8 @@
+QUERY id: 0
+  PROJECTION COLUMNS
+    note String
+  PROJECTION
+    LIST id: 1, nodes: 1
+      COLUMN id: 2, column_name: note, result_type: String, source_id: 3
+  JOIN TREE
+    TABLE id: 3, alias: __table1, table_name: db.private_notes

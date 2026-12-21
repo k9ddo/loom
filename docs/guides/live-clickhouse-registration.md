@@ -154,8 +154,8 @@ the time the last passing run stands until.
 
 - A re-add changes a source: every field you leave out keeps its stored value, and a
   field you set to null takes its default (port 8443, database `default`). A re-add
-  without `credential` may change `objects`, `limits`, `cluster_reads` and the
-  declarations, but not the host, port, TLS, login or replica hosts: send the credential
+  without `credential` may change `objects`, `limits`, `cluster_reads`, the declarations
+  and `ad_hoc_sql`, but not the host, port, TLS, login or replica hosts: send the credential
   again to change where or as whom the source connects. Every re-add raises the source's
   `generation`.
 - `live.source.rotate` replaces the password, and optionally the login. Loom logs in with
@@ -343,6 +343,53 @@ item 12 there, or set the approved spec again to make its digest the pending one
 `live.source.list` shows each source's approved `operations` that the caller's audience
 admits, each with its `address` (`<namespace>/<source>/<operation>`), card text,
 parameters and columns. The answer to an add, rotate, check or approval lists every one.
+
+## Ad hoc SQL
+
+A source's readers may send statements of their own where ad hoc SQL is on
+([live queries](../features/live-queries.md#ad-hoc-sql)). A namespace admin turns it on
+with a re-add:
+
+```bash
+loom call live.source.add --namespace analytics --data '{"name": "events", "ad_hoc_sql": true}'
+```
+
+- The deployment's `live_sql_enabled` must be on as well. Until it is, `live.source.list`
+  shows a namespace admin `ad_hoc_sql_off: "deployment"`.
+- With `live_sql_approval_role` set to `org_admin`, only an org admin may turn it on: a
+  namespace admin's `ad_hoc_sql: true` answers 403, unless an org admin already turned it
+  on, and `live.source.list` shows a namespace admin `ad_hoc_sql_off: "role"`. Raising the
+  role turns off every switch a namespace admin turned on, without a write; an org admin
+  turns each on again.
+- `ad_hoc_sql: false` or `null` turns it off. A re-add that leaves the field out keeps the
+  switch as it is.
+- A re-add or a rotate that moves the source to another host, port, TLS, login or replica
+  hosts keeps the switch only for an admin who may turn it on: with `org_admin`, a
+  namespace admin's move turns it off, as the move sends the spec back to approval.
+- `live.source.list` shows every reader `ad_hoc_sql`, whether the source runs ad hoc SQL
+  now, and a namespace admin `ad_hoc_sql_stored`, whether the source's own switch is on
+  at the role the deployment asks for.
+
+`required_filters` maps a table of `objects` to the column every ad hoc statement that
+reads it must filter on, such as the column a table is partitioned by:
+
+```bash
+loom call live.source.add --namespace analytics \
+  --data '{"name": "events", "required_filters": {"analytics.events": "day"}}'
+```
+
+The guard refuses a statement that reads the table without a condition on that column in
+the `WHERE`, `PREWHERE` or join condition of the query that reads it.
+
+The database user is the boundary. The guard reads each statement and the target's plan
+of it, but what a statement may read is what the user's grants allow, and what it may cost
+is what the user's pinned limits allow. Keep the user as
+[prepared above](#prepare-the-user-on-the-target): `readonly` pinned, `SELECT` granted on
+the source's tables alone, and the result, read and time limits pinned with the `throw`
+overflow modes. With only `SELECT` and `SHOW` access (item 7), the user is refused every
+write, every setting change past its constraints, and the `url`, `file` and `remote`
+table functions and dictionary reads, guard or no guard. A plan larger than the user's
+result limit is refused as `too_complex`.
 
 ## Where to use it
 

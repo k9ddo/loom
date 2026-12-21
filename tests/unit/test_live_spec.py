@@ -229,6 +229,31 @@ def test_each_rule_names_its_field(change: Any, expected: tuple[str, str, str]) 
     assert sentence.startswith(f"{expected[0]}: ") and rule in spec._SENTENCES
 
 
+@pytest.mark.parametrize(
+    ("sql", "fault"),
+    [
+        ("SELECT {id:UInt64} AS id, ';' AS sep", None),
+        ("SELECT {id:UInt64} AS id, 'SETTINGS max_threads = 1' AS note;", None),
+        ("SELECT {id:UInt64} AS id -- FORMAT JSON\n", None),
+        ("(SELECT {id:UInt64} AS id)", None),
+        ("SELECT {id:UInt64} AS format ORDER BY format DESC", None),
+        ("SELECT {id:UInt64} AS id FORMAT `JSON`", "a FORMAT clause"),
+        ("SELECT {id:UInt64} AS id PARALLEL WITH SELECT 1", "more than one statement"),
+        ("SELECT {id:UInt64} AS parallel ORDER BY parallel WITH FILL", None),
+        ("SELECT {id:UInt64} AS id, 'open", "an unterminated string at character 26"),
+    ],
+)
+def test_a_statement_is_read_as_the_target_reads_it(sql: str, fault: str | None) -> None:
+    """A named operation's statement is read by the ad hoc guard's own reader: a `;` or a
+    keyword inside a string or comment is not the statement's."""
+    raw = _raw()
+    raw["operations"][1]["sql"] = sql
+    if fault is None:
+        _spec(raw)
+    else:
+        assert _refusals(raw) == [("operations[1].sql", "statement", fault)]
+
+
 def test_a_view_operations_placeholders_follow_its_parameters() -> None:
     raw = _raw()
     raw["operations"][2]["params"].append({"name": "service", "type": "string"})
@@ -255,11 +280,20 @@ def test_an_optional_array_is_never_nullable() -> None:
     assert _refusals(_with(nullable)) == [("operations[0].sql", "placeholder_type", "ids")]
 
 
-def test_a_placeholder_in_a_comment_is_not_read() -> None:
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT {id:UInt64} AS id -- and {nope:String}\n",
+        "SELECT '--' AS sep, {id:UInt64} AS id",
+        "SELECT '/*' AS open, {id:UInt64} AS id, '*/' AS close",
+        "SELECT '{nope:String}' AS text, {id:UInt64} AS id",
+    ],
+)
+def test_a_placeholder_is_read_as_the_target_reads_it(sql: str) -> None:
+    """A placeholder inside a comment or string is none, and a comment marker inside a
+    string hides no placeholder."""
     op = _op(
-        sql="SELECT {id:UInt64} AS id -- and {nope:String}\n",
-        params=[{"name": "id", "type": "int", "required": True}],
-        golden_params={"id": 1},
+        sql=sql, params=[{"name": "id", "type": "int", "required": True}], golden_params={"id": 1}
     )
     assert isinstance(_parse(_with(op)), Spec)
 

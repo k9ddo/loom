@@ -5,7 +5,9 @@ current rows. A namespace admin registers a live source and approves its spec
 ([register another ClickHouse](../guides/live-clickhouse-registration.md)); a reader of the
 namespace then calls the spec's operations by name, with typed parameters. One request
 holds up to 16 calls. They run in parallel, through the [live broker](../architecture/live-broker.md),
-and answer in request order, each with its own `status`. The op is experimental.
+and answer in request order, each with its own `status`. Where an admin turned it on, a
+call may send one SQL statement instead ([ad hoc SQL](#ad-hoc-sql)). The op is
+experimental.
 
 ## Call an operation
 
@@ -70,6 +72,8 @@ in every answer.
 | -------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `not_found`    | `unknown_operation`       | `operations`: up to five close matches the caller can call, each with its parameters and an example call | Use one of the matches, or check the address.                                                                                                                                                                                                                |
 | `refused`      | `param_invalid`           | `param`, `schema`, `value`                                                                               | Send the parameter as its schema says. `param` is `fields` for a column the operation does not answer.                                                                                                                                                       |
+| `refused`      | `sql_disabled`            | `rule` (null), `operations`, `excerpt`                                                                   | Use one of the operations: ad hoc SQL is off for this source.                                                                                                                                                                                                |
+| `refused`      | `sql_refused`             | `rule`, `operations`, `excerpt`                                                                          | Fix the statement as `text` says, or use one of the operations ([ad hoc SQL](#ad-hoc-sql)).                                                                                                                                                                  |
 | `refused`      | `required_filter_missing` | `text`, `params`: the two ends of the time range                                                         | Send both ends, no further apart than the operation's widest range ([time ranges](#time-ranges)).                                                                                                                                                            |
 | `refused`      | `estimate_over_budget`    | `text`, `params`: the parameters that narrow the call                                                    | Narrow `params` and call again: the estimate is over the operation's ceiling, and the statement did not run ([estimates](#estimates-and-ceilings)).                                                                                                          |
 | `unavailable`  | `upstream_error`          | `class`, `identifier`                                                                                    | `class` is `unknown_identifier`, `access_denied`, `timeout`, `limit`, `columns_mismatch` (the source's columns no longer match the approved spec) or `other`; `identifier` names the column, parameter or table at fault when it is one the source declares. |
@@ -132,16 +136,125 @@ statements; an earlier server needs the grant on `system.processes` that the
 [registration guide](../guides/live-clickhouse-registration.md#prepare-the-user-on-the-target)
 names.
 
+## Ad hoc SQL
+
+Where ad hoc SQL is on, a call may send one statement in place of an operation: `source`
+names the live source as `<namespace>/<live source>`, and `sql` holds the statement.
+
+```bash
+loom call live.query --data '{
+  "calls": [
+    {"source": "analytics/events",
+     "sql": "SELECT service, count() AS n FROM analytics.events WHERE day = today() GROUP BY service"}
+  ]
+}'
+```
+
+A statement runs only while two switches are on: the deployment's `live_sql_enabled`, off
+by default, and the live source's own `ad_hoc_sql`, which a namespace admin turns on
+([owner guide](../guides/live-clickhouse-registration.md#ad-hoc-sql)). The source's switch
+holds the role of the admin who turned it on. With `live_sql_approval_role` set to
+`org_admin`, only an org admin may turn it on, and a switch a namespace admin turned on
+stops serving. While either switch is off, a call reads `refused: sql_disabled`. An ad hoc
+call takes no `params` and no `fields`.
+
+The guard reads the statement's text first. Strings, quoted names, heredocs and comments
+are read as ClickHouse reads them, so a `;` or a keyword inside one is not the
+statement's own. A quoted name may hold no backslash and no line break, and a `$` outside
+a string, quoted name or comment must open a heredoc. Outside them the text is ASCII: a
+letter or a space outside ASCII, such as a no-break space, is refused as `syntax`. The text must be one statement, with
+no second one after a `;` or a `PARALLEL WITH` (one trailing `;` is allowed), that starts
+with one of these forms:
+
+- `SELECT`, or `WITH` followed by a query;
+- `DESCRIBE [TABLE] <table>`, `SHOW COLUMNS FROM <table>` or
+  `SHOW CREATE [TABLE|VIEW] <table>`, naming one of the source's tables;
+- `SHOW TABLES [FROM <db>]` or `SHOW DATABASES`;
+- `EXPLAIN ESTIMATE` of a query.
+
+The text may hold no `SETTINGS` clause, no `FORMAT` clause at its end and no
+`{name:Type}` parameter. It may not read a table function, and it may not call a function
+that reaches a table, a dictionary, a setting or a file by name, such as `dictGet`,
+`joinGet`, `getSetting` or `getSettingOrDefault`. A subquery may stand only as a table of
+the `FROM` list or a `JOIN`, as the whole set of an `IN`, as a set operation's operand, or
+as a common table expression's body in the `WITH` list (`WITH name AS (…)`). The source
+runs any other subquery while it plans the statement, so one would read a table before
+Loom has read the plan: a scalar subquery, including one beside other values in an `IN`
+set (`IN ((SELECT …), 0)`) or in `WITH FILL` or `INTERPOLATE`, an `EXISTS`, and a
+comparison with `ANY` or `ALL`. An `EXPLAIN` in brackets (`(EXPLAIN …)`) is refused
+wherever it stands: the source runs it while it plans, as a table too. A statement that
+breaks one of these rules sends nothing.
+
+A query then goes to the source as `EXPLAIN QUERY TREE`, its `guard` statement, and Loom
+reads the plan:
+
+- every table the plan reads must be one of the source's `objects`; a query with no
+  `FROM` reads `system.one`, which is allowed;
+- a table with a required filter must be filtered on its column in the `WHERE`,
+  `PREWHERE` or join condition of the query that reads it. A filter on an outer query over
+  a subquery does not count, and one inside a common table expression counts for the
+  table it reads;
+- `EXPLAIN ESTIMATE` is answered only over tables in `attested_objects`.
+
+A `SELECT` or `WITH` query is then estimated as an operation's statement is
+([estimates](#estimates-and-ceilings)), against the live source's `estimate_max_rows`, and
+runs only after that, as its `run` statement, killed at its deadline as an operation's
+is. A `DESCRIBE` or `SHOW` form has no plan and runs as written. A call with
+`estimate_only` answers a query's estimate once its plan passed; a `DESCRIBE`, `SHOW` or
+`EXPLAIN ESTIMATE` form has no estimate, so it answers `estimable: false` and sends
+nothing.
+
+The guard is defence in depth. The database user stays the boundary: its grants decide
+what a statement may read, and its pinned limits what it may cost.
+
+An answered ad hoc call reads as an operation's does, with `generated: true`, `op` holding
+the source's address, and `statement_digest`, the digest of the statement with its
+whitespace collapsed, in place of `operation_digest`. A column name the result repeats
+takes a `_<n>` suffix no other column has, so `SELECT n, n` answers `n` and `n_2`. Loom
+never logs or stores the statement's text.
+
+A refused statement reads `refused: sql_refused`, and its `rewrite` holds:
+
+- `rule`, the rule it broke, and `text`, a sentence that says how to fix it;
+- `operations`, up to three of the source's operations you can call, those that read the
+  tables the statement names first, each with an example call that runs as it is sent;
+- `excerpt`, the schema of up to two tables, those the statement names first: the first
+  sentence of the table's comment and up to 40 columns with their types and comments.
+
+The rewrite holds at most 4,000 characters: the excerpt lists fewer columns first, then
+leaves out its second table.
+
+| `rule`                | The statement                                                           |
+| --------------------- | ----------------------------------------------------------------------- |
+| `multiple_statements` | holds more than one statement.                                          |
+| `leading_keyword`     | starts with a form the guard does not run.                              |
+| `show_target`         | is a `DESCRIBE` or `SHOW` form that does not end with one table name.   |
+| `settings_clause`     | holds the word `SETTINGS`; quote a column of that name.                 |
+| `format_clause`       | holds a `FORMAT` clause.                                                |
+| `parameter`           | holds a `{name:Type}` parameter.                                        |
+| `syntax`              | could not be read; `text` names the character.                          |
+| `table_function`      | reads a table function, a parameterized view among them.                |
+| `by_name_lookup`      | calls a function that reaches a table, dictionary or setting by name.   |
+| `subquery`            | holds a subquery the source runs while it plans the statement.          |
+| `table_not_allowed`   | reads a table that is not one of the source's `objects`.                |
+| `table_not_attested`  | asks `EXPLAIN ESTIMATE` over a table that is not in `attested_objects`. |
+| `required_filter`     | reads a table without its required filter.                              |
+| `unparsed`            | has a plan Loom could not read, or one the source could not plan.       |
+| `too_complex`         | has a plan too large to check.                                          |
+| `unknown_identifier`  | names a column, table or function the source does not know.             |
+| `access_denied`       | reads what the source's database user may not read.                     |
+
 ## What the source sees
 
 Every statement Loom sends to a source carries, in the source's `system.query_log`:
 
 - a query id, `loom_<request id>_<nonce>_<call position>_<attempt>_<part>`, where the
   nonce is 8 hex drawn for each attempt, so a retried or repeated request id never reuses
-  a query id, and `part` is `estimate`, `run` or `kill`. A statement of Loom's own work
-  reads `svc` as its request id, and a checklist statement reads
-  `loom_check_<32 hex>_<part>`;
-- a `log_comment`, `{"loom_request": "<request id>", "op": "<address>", "principal": "<tag>"}`;
+  a query id, and `part` is `estimate`, `run` or `kill`, or `guard` for an ad hoc
+  statement's plan. A statement of Loom's own work reads `svc` as its request id, and a
+  checklist statement reads `loom_check_<32 hex>_<part>`;
+- a `log_comment`, `{"loom_request": "<request id>", "op": "<address>", "principal": "<tag>"}`,
+  where an ad hoc statement's address is `<namespace>/<live source>/adhoc`;
 - a `quota_key`, the same tag: a keyed hash of the caller's principal set, so a quota on
   the source can count callers apart without learning who they are;
 - the parameter values, as the source's log keeps any statement's parameters.
@@ -154,6 +267,8 @@ Every statement Loom sends to a source carries, in the source's `system.query_lo
 | `live_query_deadline_s`     | 30      | The wait of a request that sends no `deadline_ms`.                          |
 | `live_query_deadline_max_s` | 120     | The longest wait; a longer `deadline_ms` is lowered and named in `applied`. |
 | `live_result_max_bytes`     | 64 MiB  | Row JSON one call reads; reading stops there with `cut_off: bytes`.         |
+| `live_sql_enabled`          | off     | Whether any live source may run ad hoc SQL.                                 |
+| `live_sql_approval_role`    | `admin` | Who may turn on a live source's ad hoc SQL: `admin` or `org_admin`.         |
 
 The Python and TypeScript SDKs wait 130 s for this op; a deadline above 125 s needs a
 longer client timeout.

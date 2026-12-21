@@ -23,6 +23,7 @@ from server.core.read_envelope import LegState
 
 if TYPE_CHECKING:
     from server.core.upstream_budget import Declared
+    from server.live.domain.sqltext import Lexed
 
 CredentialMode = Literal["service", "connected", "obo", "none"]
 CheckState = Literal["pending", "ready", "refused"]
@@ -200,6 +201,12 @@ class SourceRow:
     @property
     def limits(self) -> Limits:
         return Limits.of(json.loads(self.limits_json or "{}"))
+
+    @property
+    def required_filters(self) -> dict[str, str]:
+        """`{table: column}` every statement over the table must filter on."""
+        filters: dict[str, str] = json.loads(self.required_filters_json or "{}")
+        return filters
 
     def registration(self) -> Registration:
         return Registration(
@@ -402,6 +409,9 @@ class EngineAnswer:
     estimate: Estimate | None = None
     # How to fix a refusal: the fixed keys of its reason (`outcomes`).
     rewrite: Mapping[str, Any] | None = None
+    # As `LegFailure.breaker`: None lets the broker judge the answer by the one breaker
+    # rule; False frees the breaker's probe whatever the state.
+    breaker: bool | None = None
 
     @classmethod
     def unavailable(cls, reason: str) -> EngineAnswer:
@@ -435,7 +445,9 @@ class LegFailure(Exception):
     and detail onto the leg's result, and runs the leg once more when it is `transient`
     and time is left. `breaker=None` lets the broker judge the outcome by the one breaker
     rule (`outcomes.breaker_verdict`); False frees the breaker's probe whatever the
-    state."""
+    state. `code`: the error code the upstream answered with, when it named one.
+    `sent_before`: the statements the attempt sent before the one that failed, which the
+    broker counts with it."""
 
     def __init__(
         self,
@@ -446,6 +458,7 @@ class LegFailure(Exception):
         retry_after_s: float | None = None,
         breaker: bool | None = None,
         detail: Mapping[str, str] | None = None,
+        code: int | None = None,
     ) -> None:
         super().__init__(state, reason)
         self.state: LegState = state
@@ -454,9 +467,11 @@ class LegFailure(Exception):
         self.retry_after_s = retry_after_s
         self.breaker = breaker
         self.detail: Mapping[str, str] = detail or {}
+        self.code = code
         # The leg's estimate, set when its estimate statement answered before this failure:
-        # the failed leg keeps it, and the broker counts that statement as an upstream call.
+        # the failed leg keeps it.
         self.estimate: Estimate | None = None
+        self.sent_before = 0
 
 
 class Runner(Protocol):
@@ -476,6 +491,9 @@ class Leg:
     params: Mapping[str, Any] = field(default_factory=dict, repr=False)
     # Ad hoc statement text: digested, never logged.
     statement: str | None = field(default=None, repr=False)
+    # The ad hoc statement as the guard's text rules passed it when the call resolved, so
+    # the runner never reads the text again.
+    lexed: Lexed | None = field(default=None, repr=False)
     # A search leg's query.
     query: str | None = field(default=None, repr=False)
     # The rows the call reads at most; None: the operation's own bound.

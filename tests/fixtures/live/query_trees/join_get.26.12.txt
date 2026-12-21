@@ -1,0 +1,20 @@
+QUERY id: 0
+  PROJECTION COLUMNS
+    joinGet('db.lookup', 'v', toUInt64(1)) String
+  PROJECTION
+    LIST id: 1, nodes: 1
+      CONSTANT id: 2, constant_value: '', constant_value_type: String
+        EXPRESSION
+          FUNCTION id: 3, function_name: joinGet, function_type: ordinary, result_type: String
+            ARGUMENTS
+              LIST id: 4, nodes: 3
+                CONSTANT id: 5, constant_value: 'db.lookup', constant_value_type: String
+                CONSTANT id: 6, constant_value: 'v', constant_value_type: String
+                CONSTANT id: 7, constant_value: UInt64_1, constant_value_type: UInt64
+                  EXPRESSION
+                    FUNCTION id: 8, function_name: toUInt64, function_type: ordinary, result_type: UInt64
+                      ARGUMENTS
+                        LIST id: 9, nodes: 1
+                          CONSTANT id: 10, constant_value: UInt64_1, constant_value_type: UInt8
+  JOIN TREE
+    TABLE id: 11, alias: __table1, table_name: system.one

@@ -312,7 +312,9 @@ async def test_a_leg_the_broker_cuts_kills_its_statement_after_answering(
     monkeypatch.setattr(clickhouse, "create_deferred_task", lambda coro, **_: deferred.append(coro))
     row = source_row(REG)
     sent = clickhouse.statement_settings(row, _ctx(), time.monotonic() + 30, "run", op=OP.id)
-    task = asyncio.create_task(clickhouse._run(row, _ctx(), _leg(), OP, sent))
+    task = asyncio.create_task(
+        clickhouse._run(row, _ctx(), _leg(), clickhouse.statement_of(OP), OP, sent)
+    )
     await client.started.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):

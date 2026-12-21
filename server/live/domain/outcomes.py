@@ -73,10 +73,13 @@ NO_SUCH_COLUMN_IN_TABLE: Final = 16
 UNKNOWN_FUNCTION: Final = 46
 UNKNOWN_IDENTIFIER: Final = 47
 UNKNOWN_TABLE: Final = 60
+SYNTAX_ERROR: Final = 62
 UNKNOWN_DATABASE: Final = 81
 TOO_MANY_ROWS: Final = 158  # not a setting: ClickHouse's error code
 TIMEOUT_EXCEEDED: Final = 159  # not a setting: ClickHouse's error code
 READONLY: Final = 164
+TOO_DEEP_AST: Final = 167
+TOO_BIG_AST: Final = 168
 QUOTA_EXCEEDED: Final = 201
 TOO_MANY_SIMULTANEOUS_QUERIES: Final = 202
 SOCKET_TIMEOUT: Final = 209  # not a setting: ClickHouse's error code
@@ -305,17 +308,20 @@ def _names(params: Sequence[str]) -> str:
     return shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} and {shown[-1]}"
 
 
-def estimate_text(rows: int | None, ceiling: int, params: Sequence[str]) -> str:
+def estimate_text(
+    rows: int | None, ceiling: int, params: Sequence[str], *, of: str = "this operation"
+) -> str:
     """The sentence of an `estimate_over_budget` refusal, naming the parameters that narrow
-    the call; `rows` None when the counts are withheld, so the sentence names none."""
+    the call and whose ceiling it is (`of`); `rows` None when the counts are withheld, so
+    the sentence names none."""
     narrow = _names(params)
     if rows is None:
         return (
-            f"This call would read more rows than this operation's ceiling of {ceiling:,}. "
+            f"This call would read more rows than {of}'s ceiling of {ceiling:,}. "
             f"Narrow {narrow} and call again."
         )
     return (
-        f"This call would read about {rows:,} rows, over this operation's ceiling of "
+        f"This call would read about {rows:,} rows, over {of}'s ceiling of "
         f"{ceiling:,}. Narrow {narrow} and call again."
     )
 
@@ -329,4 +335,154 @@ def field_invalid_text(field: str, columns: Sequence[str]) -> str:
     the operation, and the columns it answers."""
     return (
         f"{field[:_NAME_CHARS]} is not a column of this operation; it answers {', '.join(columns)}."
+    )
+
+
+# ---- ad hoc SQL: why a statement was refused, and the sentence that says so
+
+# The rule an ad hoc statement broke: one the statement's text shows (the first six and
+# `syntax`, and a table function, by-name lookup or subquery the text holds), or one the
+# target's plan of it shows.
+GuardRule = Literal[
+    "multiple_statements",
+    "leading_keyword",
+    "show_target",
+    "settings_clause",
+    "format_clause",
+    "parameter",
+    "syntax",
+    "table_function",
+    "by_name_lookup",
+    "subquery",
+    "table_not_allowed",
+    "table_not_attested",
+    "required_filter",
+    "unparsed",
+    "too_complex",
+    "unknown_identifier",
+    "access_denied",
+]
+
+GUARD_SENTENCES: Final[Mapping[GuardRule, str]] = {
+    "multiple_statements": (
+        "Send one statement per call; this text holds more than one. Split it into separate calls."
+    ),
+    "leading_keyword": (
+        "Ad hoc SQL runs SELECT, WITH … SELECT, DESCRIBE, SHOW TABLES, SHOW DATABASES, SHOW "
+        "COLUMNS, SHOW CREATE and EXPLAIN ESTIMATE only. This statement starts with {subject}."
+    ),
+    "show_target": "DESCRIBE, SHOW COLUMNS and SHOW CREATE take one allowed table name here.",
+    "settings_clause": (
+        "Remove the SETTINGS clause: Loom sets the statement's settings. Quote an identifier "
+        "named settings."
+    ),
+    "format_clause": "Remove the FORMAT clause: Loom chooses the reply format.",
+    "parameter": (
+        "Ad hoc SQL takes no parameters; write the value in the statement, or use a named "
+        "operation."
+    ),
+    "syntax": (
+        "The statement could not be read: {subject} at character {pos}. Fix it and call again."
+    ),
+    "table_function": (
+        "Table functions are not run here; {subject}(…) was found. Use one of the operations "
+        "below, or query an allowed table."
+    ),
+    "by_name_lookup": (
+        "{subject} looks up a table, dictionary or setting by name and is not run here. Join "
+        "the allowed table instead."
+    ),
+    "subquery": (
+        "A scalar or EXISTS subquery, or an EXPLAIN in brackets, runs while the source plans "
+        "the statement, before its plan is checked, so it is not sent. Put a subquery after "
+        "FROM, JOIN or IN, or name it in WITH name AS (…)."
+    ),
+    "table_not_allowed": "{subject} is not one of this live source's tables. Allowed: {allowed}.",
+    "table_not_attested": (
+        "EXPLAIN ESTIMATE is answered only for tables an admin attested; {subject} is not. "
+        "Send the query itself with estimate_only instead."
+    ),
+    "required_filter": (
+        "Reads of {subject} must filter on {column} in WHERE, PREWHERE or the join condition "
+        "of the query that reads it. Add a condition on {column} and call again."
+    ),
+    "unparsed": "The statement's plan could not be checked. Simplify it and call again.",
+    "too_complex": "The statement's plan is too large to check. Split it into smaller statements.",
+    "unknown_identifier": (
+        "{subject} is not known to the source. The schema of the allowed tables is below."
+    ),
+    "access_denied": (
+        "The source's user may not read what this statement reads. The allowed tables are below."
+    ),
+}
+SQL_DISABLED: Final = (
+    "This live source runs named operations only; ad hoc SQL is off. Use one of the "
+    "operations below."
+)
+# Added to an SQL refusal whose operations the caller's audience leaves none of.
+NO_OPERATION_OPEN: Final = " No named operation of this live source is open to you."
+# The subject of an `unknown_identifier` refusal whose name the source does not declare.
+UNDECLARED_NAME: Final = "A name in the statement"
+# The rule a target's error code names for an ad hoc statement's plan (`guard_rule`).
+GUARD_RULE_BY_CODE: Final[Mapping[int, GuardRule]] = {
+    **dict.fromkeys((TOO_MANY_ROWS_OR_BYTES, TOO_DEEP_AST, TOO_BIG_AST), "too_complex"),
+    **dict.fromkeys(
+        (
+            NO_SUCH_COLUMN_IN_TABLE,
+            UNKNOWN_FUNCTION,
+            UNKNOWN_IDENTIFIER,
+            UNKNOWN_TABLE,
+            UNKNOWN_DATABASE,
+        ),
+        "unknown_identifier",
+    ),
+    ACCESS_DENIED: "access_denied",
+    SYNTAX_ERROR: "syntax",
+}
+# The tables a `table_not_allowed` sentence lists, at most.
+_ALLOWED_SHOWN: Final = 10
+# The statement's own text a sentence repeats, at most.
+_SUBJECT_CHARS: Final = 128
+
+
+def guard_rule(code: int | None) -> GuardRule | None:
+    """The rule a target's error with `code` refuses an ad hoc statement's plan with: the
+    code's own (`GUARD_RULE_BY_CODE`), or `unparsed` for a code of no upstream class, the
+    statement's own error. None for no code, or for a limit, a denial or a timeout, which
+    the leg answers as its `upstream_error`."""
+    if code is None:
+        return None
+    if (rule := GUARD_RULE_BY_CODE.get(code)) is not None:
+        return rule
+    return None if code in _CLASS_BY_CODE else "unparsed"
+
+
+def guard_text(
+    rule: GuardRule,
+    *,
+    subject: str = "",
+    pos: int = 0,
+    column: str = "",
+    allowed: Sequence[str] = (),
+) -> str:
+    """The sentence of an SQL refusal for `rule`: `subject` is the name it concerns, `pos`
+    a `syntax` refusal's character, `column` a required filter's and `allowed` the live
+    source's tables, ten at most, then how many more."""
+    shown = ", ".join(allowed[:_ALLOWED_SHOWN]) or "none"
+    if len(allowed) > _ALLOWED_SHOWN:
+        shown += f" and {len(allowed) - _ALLOWED_SHOWN} more"
+    return GUARD_SENTENCES[rule].format(
+        subject=subject[:_SUBJECT_CHARS],
+        pos=pos,
+        column=column[:_NAME_CHARS],
+        allowed=shown,
+    )
+
+
+def adhoc_field_text(field: str) -> str:
+    """The sentence of a `param_invalid` refusal of an ad hoc call that sent `params` or
+    `fields`."""
+    return (
+        f"Ad hoc SQL takes no {field}: write the values and columns in the statement, or "
+        "use a named operation."
     )

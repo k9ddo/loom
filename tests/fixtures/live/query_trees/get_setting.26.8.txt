@@ -1,0 +1,13 @@
+QUERY id: 0
+  PROJECTION COLUMNS
+    getSetting('max_threads') UInt8
+  PROJECTION
+    LIST id: 1, nodes: 1
+      CONSTANT id: 2, constant_value: UInt64_4, constant_value_type: UInt8
+        EXPRESSION
+          FUNCTION id: 3, function_name: getSetting, function_type: ordinary, result_type: UInt8
+            ARGUMENTS
+              LIST id: 4, nodes: 1
+                CONSTANT id: 5, constant_value: 'max_threads', constant_value_type: String
+  JOIN TREE
+    TABLE id: 6, alias: __table1, table_name: system.one
