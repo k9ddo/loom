@@ -372,11 +372,13 @@ newer stubs than those selections set aside before the hold ends, about
 an unanswered probe, 1000 with the defaults, keeps the other writers' older rows out of
 every selection for as long as its calls go on being held.
 
-Past 10,000 keys that hold a due stub row, a key the worker filled among them until a
-merge drops its stub row, the key set no longer prunes the stub statement through the
+Past 10,000 keys that hold a due stub row (a key the worker filled counts among them until
+a merge drops its stub row), the key set no longer prunes the stub statement through the
 primary index: it reads the key and flag columns, never the vectors, of the namespaces that
 hold a due stub row, from the oldest one's version on, so a due stub as old as their rows
 (the orphan scan queues one at its memory's version) makes it read those namespaces whole.
+Past 10,000 such namespaces, the namespace set stops pruning too, and the read takes those
+columns of every namespace from that version on.
 
 ### Repair walks
 
