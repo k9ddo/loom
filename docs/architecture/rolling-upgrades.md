@@ -12994,9 +12994,11 @@ in ClickHouse as before.
      configuration is committed, a reset to the environment's is, or the committed saved
      configuration's embedder cannot embed either, opened from its envelope, so a refused
      boot leaves no participant row. A saved configuration whose embedder cannot embed
-     beside an environment embedder that can, or one committed after that check, refuses
-     once it loads, after enrolling, and the row it leaves blocks the next model change
-     until it is retired
+     (another model without its key, the key saved empty, or a `local` model without
+     `fastembed`) beside an environment embedder that can, one committed after that
+     check, and configurations that check could not read (a failure other than a missing
+     table or database) are refused once they load, after enrolling, and the row such a
+     boot leaves blocks the next model change until it is retired
      ([where a stopped participant can be retired](provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
      A call that reaches such an embedder at runtime answers 503 `PROVIDER_REFUSED`
      (`EmbedderKeyMissing`). N-1 serves the fake n-gram embedder for the missing key

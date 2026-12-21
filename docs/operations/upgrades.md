@@ -423,9 +423,11 @@ Where the environment's embedder lacks its key, a server refuses before it enrol
 provider participant unless a configuration saved in Settings → Models & keys serves one
 that embeds: with none saved, a reset to the environment's, or a saved configuration
 whose embedder lacks the key too, these restarts leave nothing for a later model change
-to wait on. Where the environment's embedder has its key but the saved configuration's
-does not (another model, or the key saved empty), the server refuses only once the
-saved configuration loads, after it enrolled: each such boot leaves a participant row
+to wait on. The server refuses only once the saved configuration loads, after it
+enrolled, where the environment's embedder embeds but the saved configuration's does not
+(another model without its key, the key saved empty, or a `local` model without
+`fastembed`), and where it could not read the configurations before enrolling (a
+failure other than a missing table or database): each such boot leaves a participant row
 that the next model change waits on until it is retired
 ([where a stopped participant can be retired](../architecture/provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
 
