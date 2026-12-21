@@ -442,9 +442,10 @@ def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
     capsys: pytest.CaptureFixture[str],
     where: str,
 ) -> None:
-    """A key in loom.env is the user's choice of its provider, so it counts as an LLM
-    chosen, also when LOOM_ENV_FILE names that file from `~`: fails when Lite reads the
-    file at the unexpanded path, where it finds no key and writes the preset."""
+    """A key in loom.env counts as the user's choice of its provider, so the variable
+    writes nothing over it, also when LOOM_ENV_FILE names that file from `~`: fails when
+    Lite reads the file at the unexpanded path, where it finds no key and writes the
+    preset. The note names the fix for a key the server does not choose from there."""
     data.mkdir()
     before = {
         "key in loom.env": "OPENAI_API_KEY=sk-mine\n",
@@ -473,9 +474,14 @@ def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
         ) in out
         return
     # The option alone, which every launcher of Lite takes.
+    provider = "openai" if where == "key in loom.env" else "anthropic"
+    key = KEY_ENV_BY_PROVIDER[provider]
     assert (
-        "! LOOM_LOCAL_MODELS=ollama writes nothing: the environment or loom.env chooses an LLM "
-        "(the `--local-llm ollama` option writes the local-LLM preset over it)\n"
+        f"! LOOM_LOCAL_MODELS=ollama writes nothing: {key} in loom.env counts as choosing its "
+        "provider, but the server Lite starts chooses its provider before it reads that "
+        f"file's keys, so it runs the fake LLM (export {key}, or set "
+        f"LOOM_LLM_PROVIDER={provider} in loom.env; the `--local-llm ollama` option writes the "
+        "local-LLM preset over it)\n"
     ) in out
 
 
@@ -675,13 +681,15 @@ def test_the_environments_llm_is_refused_ahead_of_loom_env_file(
     assert other.read_text() == "# mine\n" and not (data / lite.SETTINGS_FILE).exists()
 
 
-# `python -m server.cli <args>` up to `uvicorn.run`, which prints the LLM the settings load.
+# `python -m server.cli <args>` up to `uvicorn.run`, which prints the LLM the settings load
+# and whether its calls run on the fake client.
 _SERVE_UNTIL_UVICORN = """
 import json, runpy, sys, uvicorn
 def run(*args, **kwargs):
+    from server.llm.client import llm_is_fake
     from server.settings import settings
     llm = [settings.llm_provider, settings.llm_model, settings.local_llm_base_url]
-    print(json.dumps(llm))
+    print(json.dumps([*llm, llm_is_fake()]))
 uvicorn.run = run
 runpy.run_module("server.cli", run_name="__main__", alter_sys=True)
 """
@@ -689,17 +697,23 @@ runpy.run_module("server.cli", run_name="__main__", alter_sys=True)
 _POPEN = subprocess.Popen
 
 
-def _served(server: Any) -> tuple[str, str, str]:
-    """The provider, model and local base URL the server Lite started loads: its command
-    and environment run in a process of their own, through the CLI's dotenv load, up to
-    uvicorn."""
+def _loaded(server: Any) -> tuple[str, str, str, bool]:
+    """The provider, model and local base URL the server Lite started loads, and whether
+    its model calls run on the fake client: its command and environment run in a process
+    of their own, through the CLI's dotenv load, up to uvicorn."""
     assert server.argv[1:3] == ["-m", "server.cli"]
     command = [sys.executable, "-c", _SERVE_UNTIL_UVICORN, *server.argv[3:]]
     pipe = subprocess.PIPE
     with _POPEN(command, env=server.env, cwd=REPO_ROOT, stdout=pipe, stderr=pipe) as child:
         out, err = child.communicate()
     assert child.returncode == 0, err.decode()
-    provider, model, base_url = json.loads(out.decode().splitlines()[-1])
+    provider, model, base_url, fake = json.loads(out.decode().splitlines()[-1])
+    return provider, model, base_url, fake
+
+
+def _served(server: Any) -> tuple[str, str, str]:
+    """The provider, model and local base URL the server Lite started loads (`_loaded`)."""
+    provider, model, base_url, _ = _loaded(server)
     return provider, model, base_url
 
 
@@ -743,6 +757,61 @@ def test_the_edit_replaces_and_names_the_value_the_server_reads_where_spellings_
         capsys.readouterr().out
     )
     assert _served(server) == ("local", MODEL, local_llm_preset.LITE_BASE_URL)
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_a_key_only_in_the_settings_file_is_kept_and_the_note_names_a_fix_the_server_reads(
+    monkeypatch: pytest.MonkeyPatch,
+    data: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    named: bool,
+) -> None:
+    """A provider's key only in the settings file Lite reads, its own loom.env or the file
+    LOOM_ENV_FILE names, counts as the user's choice of its provider, so
+    LOOM_LOCAL_MODELS=ollama writes nothing over it; but the server Lite starts chooses
+    its provider before it reads the file's keys and runs the fake LLM, so the note says
+    so and names the fixes, each of which the server reads: LOOM_LLM_PROVIDER in that
+    file, or the key exported. Fails when the note says the file chooses an LLM for such
+    a key, or names a fix the server does not read."""
+    data.mkdir()
+    own = data / lite.SETTINGS_FILE
+    file = tmp_path / "other.env" if named else own
+    file.write_text("OPENAI_API_KEY=sk-file\n")
+    env = {"LOOM_LOCAL_MODELS": "ollama"} | ({"LOOM_ENV_FILE": str(file)} if named else {})
+    (_, server), _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
+    assert code == 0 and file.read_text() == "OPENAI_API_KEY=sk-file\n"
+    shown = str(file) if named else lite.SETTINGS_FILE
+    after = (
+        f"; LOOM_ENV_FILE names {file}, and Lite writes the local-LLM preset only into {own}"
+        if named
+        else ""
+    )
+    option = (
+        "" if named else "; the `--local-llm ollama` option writes the local-LLM preset over it"
+    )
+    assert (
+        f"! LOOM_LOCAL_MODELS=ollama writes nothing: OPENAI_API_KEY in {shown} counts as "
+        "choosing its provider, but the server Lite starts chooses its provider before it "
+        "reads that file's keys, so it runs the fake LLM (export OPENAI_API_KEY, or set "
+        f"LOOM_LLM_PROVIDER=openai in {shown}{option}){after}\n"
+    ) in capsys.readouterr().out
+    provider, _, _, fake = _loaded(server)
+    assert (provider, fake) == ("fake", True)
+    # Each fix the note names (the exported key on loom.env alone, since each server run
+    # takes seconds): the server runs OpenAI on the key, and the note is the one for an LLM
+    # the server reads.
+    plain = "the environment or loom.env chooses an LLM (the `--local-llm ollama` option"
+    fixes = [("LOOM_LLM_PROVIDER=openai\n", {}), ("", {"OPENAI_API_KEY": "sk-file"})]
+    for line, shell in fixes[: 1 if named else 2]:
+        file.write_text(f"OPENAI_API_KEY=sk-file\n{line}")
+        (_, server), _, code = _lite(monkeypatch, data, health=[None, _UP], env=env | shell)
+        assert code == 0 and file.read_text() == f"OPENAI_API_KEY=sk-file\n{line}"
+        out = capsys.readouterr().out
+        assert "counts as choosing" not in out and (plain in out) is not named
+        provider, model, _, fake = _loaded(server)
+        assert (provider, model, fake) == ("openai", DEFAULT_MODEL_BY_PROVIDER["openai"], False)
+    assert not named or not own.exists()
 
 
 @pytest.mark.parametrize("served", [True, False])

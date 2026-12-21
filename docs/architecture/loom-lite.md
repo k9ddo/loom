@@ -129,18 +129,21 @@ can stop both when it receives Ctrl-C.
     `loom.lite.start(local_llm="ollama")` sets at each start it makes, writes it only on
     the first start of a new directory (no `metadata/`, which every start leaves) with
     no LLM chosen: no `LOOM_LLM_PROVIDER`, non-empty `LOOM_LLM_MODEL`, `OPENAI_API_KEY`
-    or `ANTHROPIC_API_KEY` in the environment or in `loom.env`, since a key alone
-    chooses its provider. A directory Lite has served can hold an LLM saved in Models &
-    keys, which its store keeps and a start does not read. Once written, the preset
-    chooses one, so a repeated start keeps the file's edits and the model it names. When
-    the variable writes nothing, the start says so, unless the local provider runs with
-    the preset's lines: every preset key is set, whatever its value, in the environment
-    or in the settings file Lite reads. The preset written into the file sets them all,
-    and so do the lines set in the environment where Lite says to set them when
-    `LOOM_ENV_FILE` is empty. A bare `LOOM_LLM_PROVIDER=local`, in the environment or in
-    that file, gets the note: that provider runs without the preset's other lines. The
-    note names the option, or, with `LOOM_ENV_FILE` naming another file or empty, that
-    setting.
+    or `ANTHROPIC_API_KEY` in the environment or in `loom.env`. A key counts as the
+    user's choice of its provider, also one only in `loom.env`, though the server does
+    not choose its provider from such a key: it loads its settings before it copies
+    `loom.env` into its environment, so it runs the fake LLM, and the variable's note
+    says to export the key or set `LOOM_LLM_PROVIDER` in the file, which the server
+    reads. A directory Lite has served can hold an LLM saved in Models & keys, which its
+    store keeps and a start does not read. Once written, the preset chooses one, so a
+    repeated start keeps the file's edits and the model it names. When the variable
+    writes nothing, the start says so, unless the local provider runs with the preset's
+    lines: every preset key is set, whatever its value, in the environment or in the
+    settings file Lite reads. The preset written into the file sets them all, and so do
+    the lines set in the environment where Lite says to set them when `LOOM_ENV_FILE` is
+    empty. A bare `LOOM_LLM_PROVIDER=local`, in the environment or in that file, gets the
+    note: that provider runs without the preset's other lines. The note names the
+    option, or, with `LOOM_ENV_FILE` naming another file or empty, that setting.
   - **The question.** With neither the option nor the variable, that first start asks,
     on a terminal, while Ollama answers `http://localhost:11434/api/version` and Lite
     reads the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file). A

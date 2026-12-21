@@ -557,10 +557,13 @@ write it:
 
 No LLM is chosen while neither Lite's environment nor the settings file it reads
 (`loom.env`, or the file `LOOM_ENV_FILE` names) sets `LOOM_LLM_PROVIDER`, a non-empty
-`LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`: a key alone chooses its
-provider. The variable and the question wait for a new directory because one Lite has
-served can hold an LLM saved in Models & keys, which a start does not read. Once
-written, the preset is the choice: later starts with the variable (or
+`LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. A key counts as choosing its
+provider, but the server Lite starts chooses its provider before it copies the settings
+file's keys into its environment, so with a key only in that file it runs the fake LLM:
+export the key, or set `LOOM_LLM_PROVIDER=openai` (or `anthropic`) in that file beside
+it. The variable's note says so. The variable and the question wait for a new directory
+because one Lite has served can hold an LLM saved in Models & keys, which a start does
+not read. Once written, the preset is the choice: later starts with the variable (or
 `local_llm="ollama"`) keep your edits to its lines and the model you pulled; the option
 writes the preset again. `off`, as the option or the variable, writes nothing and never
 asks. A start with no terminal (the user service, the SDK's), in the background of a
