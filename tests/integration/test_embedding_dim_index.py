@@ -4,7 +4,7 @@ read skips every granule whose rows all carry a vector, and a migrate run that t
 out on the build leaves one mutation that the next run waits on. The stub read judges
 each key by its newest version before it takes a batch, so the stub versions of keys
 the worker has filled, which wait for a merge, take no slot, and past the primary
-index's key cap it skips the rows older than every stub.
+index's key cap it skips the rows older than every due stub.
 
 Each case copies loom.memory_embeddings into a database of its own, without the index,
 and runs the migration file there (`LOOM_CH_DATABASE`), so the server's workers never
