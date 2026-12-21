@@ -192,9 +192,10 @@ async def find_embedding_stubs(
         extra_where += " AND namespace = {ns_filter:String}"
         params["ns_filter"] = namespace_filter
     extra_where += org_registry.ch_refused_sql("org", sorted(exclude_orgs), params, "exclude_orgs")
-    # Two statements. The first names the batch's keys without FINAL: under FINAL the
-    # WHERE applies after the merge, so it would read every selected column of every row
-    # (3.1 GB and 488k rows per pass) to find an empty queue.
+    # Two statements. The first names the window's keys, the newest batch x 4, without
+    # FINAL: under FINAL the WHERE applies after the merge, so it would read every
+    # selected column of every row (3.1 GB and 488k rows per pass) to find an empty
+    # queue.
     # - A holder is a key with a due stub row, found through the embedding_dim index
     #   (migration 173). A key the worker has filled keeps its stub version until a
     #   merge, so each holder is judged by its newest row before the LIMIT: one write
