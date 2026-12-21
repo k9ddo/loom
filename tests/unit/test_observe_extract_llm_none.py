@@ -1,11 +1,12 @@
 """An observe_extract pass that LOOM_LLM_PROVIDER=none reaches leaves pending
 (`crystallize:ready`) the observations none kept from their extraction, as
 observe.crystallize does under none: none in force when a session would be taken takes no
-session, and none in force before a session's replay, or taking effect during it so that it
-extracted nothing, marks none of its observations DONE. Neither is a failure or a reason to
-wait, so the sessions are distilled once an LLM is in force. A replay that wrote facts before
-none took effect is marked DONE, and a note none keeps from its model is a failed extra:
-extracting the session again would write its facts again, worded anew."""
+session, and none in force before a session's replay, or taking effect before its extract step
+asks the model, marks none of its observations DONE. Neither is a failure or a reason to wait,
+so the sessions are distilled once an LLM is in force. A replay whose extract step asked the
+model, or that the defer list queued, is marked DONE whatever is in force when it returns, and
+a note none keeps from its model is a failed extra: extracting the session again would write
+its facts again, worded anew."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from typing import Any
 import pytest
 
 from server.llm import client as llm_client
+from server.memory.api.models_bulk import MemorySetFromMessagesOutput, _BulkSetResult
 from server.memory.domain.observation_tags import CRYSTALLIZE_DONE_TAG, CRYSTALLIZE_READY_TAG
 from server.memory.store.rows import MemoryRow, identity_key
 from server.memory.workers import observe_extract as ox
@@ -58,17 +60,28 @@ def _llm_comes_into_force(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class _World:
     """Two ready sessions, the heads the DONE mark reads, and the tags each head holds.
-    `none_at` names the step at which none takes effect, once; `writes` is the facts a
-    replay writes with an LLM in force. The extras run as written, with the real client
-    factory, until they distil: the events step records the session, the notes step
-    writes nothing."""
+    `none_at` names the step at which none takes effect, once, and `llm_at` the step at
+    which an LLM comes back; `writes` is the facts a replay writes with an LLM in force, and
+    `defer` has the defer list queue each replay. The replay runs as written up to the
+    extract handler, and the extras with the real client factory until they distil: the
+    events step records the session, the notes step writes nothing."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, none_at: str | None, writes: int = 0):
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        none_at: str | None,
+        writes: int = 0,
+        *,
+        llm_at: str | None = None,
+        defer: bool = False,
+    ):
+        import server.memory.app.extract.handler as mx
         import server.memory.store as memory_repo
         from server.memory.app import trajectory_notes as tn
 
         self.monkeypatch = monkeypatch
         self.none_at = none_at
+        self.llm_at = llm_at
         self.heads = {identity_key(vars(o)): o for o in (_obs("a"), _obs("b"))}
         self.loaded: list[str] = []
         self.replayed: list[str] = []
@@ -85,11 +98,20 @@ class _World:
             self._at("load")  # the session is taken, its replay not yet run
             return [self.heads[identity_key(vars(_obs(session["session_id"])))]]
 
-        async def replay(session: Any, msgs: Any, observation_date: str) -> int:
-            self.replayed.append(session["session_id"])
-            self._at("replay")  # before the extract step asks the model
-            # Under none the extract step asks no model and extracts nothing.
-            return 0 if settings.llm_disabled() else writes
+        async def extract(inp: Any) -> MemorySetFromMessagesOutput:
+            self.replayed.append(inp.session_id)
+            out = MemorySetFromMessagesOutput(deferred=defer)  # queued before any step runs
+            if not defer:
+                self._at("replay")  # before the extract step asks the model
+                # Under none the extract step asks no model: it names no provider and
+                # extracts nothing.
+                if not settings.llm_disabled():
+                    out.llm_provider = "openai"
+                    out.written = [
+                        _BulkSetResult(memory_key=f"f{i}", version=1) for i in range(writes)
+                    ]
+            self._at("wrote")  # the replay's work done, before it returns
+            return out
 
         async def context(*_a: Any, **_k: Any) -> list[Any]:
             self._at("extras")  # after the replay, before the extras ask for their model
@@ -118,7 +140,7 @@ class _World:
         monkeypatch.setattr("server.core.ch.get_client", lambda: None)
         monkeypatch.setattr(ox, "find_ready_sessions", sessions)
         monkeypatch.setattr(ox, "_load_session_observations", observations)
-        monkeypatch.setattr(ox, "_extract_replay", replay)
+        monkeypatch.setattr(mx, "handle_memory_set_from_messages", extract)
         monkeypatch.setattr(ox, "_load_session_context", context)
         monkeypatch.setattr(ox, "get_client_for_context", lambda: None)
         monkeypatch.setattr(tn, "distill_events", events)
@@ -131,6 +153,9 @@ class _World:
         if self.none_at == step:
             self.none_at = None  # once: a later pass runs under what is then in force
             _none_takes_effect(self.monkeypatch)
+        if self.llm_at == step:
+            self.llm_at = None
+            _llm_comes_into_force(self.monkeypatch)
 
     def tags(self) -> dict[str, list[str]]:
         return {str(h.session_id): list(h.tags) for h in self.heads.values()}
@@ -144,8 +169,8 @@ class _World:
         (None, ["a", "b"], {"a": _DONE, "b": _DONE}),
         # None in force when the pass would take its first session: it takes none.
         ("start", [], {"a": _READY, "b": _READY}),
-        # None taking effect during the first session's replay, which then extracted
-        # nothing: that session stays ready, and the next is not taken.
+        # None taking effect during the first session's replay, before its extract step
+        # asks the model: that session stays ready, and the next is not taken.
         ("replay", ["a"], {"a": _READY, "b": _READY}),
     ],
 )
@@ -182,13 +207,22 @@ async def test_none_before_the_replay_leaves_the_session_for_an_llm(
     assert second.failures == [] and second.written_memories == 4
 
 
+@pytest.mark.parametrize(
+    "none_at",
+    [
+        # Once the replay wrote its facts, before it returns.
+        "wrote",
+        # Once the replay returned, before the extras ask for their model.
+        "extras",
+    ],
+)
 async def test_a_replay_that_wrote_facts_is_done_when_none_stops_its_notes(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, none_at: str
 ) -> None:
-    """None taking effect after a session's replay wrote facts, before its extras ask for
-    their model: its observations are marked DONE and the notes count as a failed extra,
-    so a later pass with an LLM does not extract the session again."""
-    world = _World(monkeypatch, "extras", writes=2)
+    """None taking effect after a session's replay wrote facts: its observations are
+    marked DONE and the notes count as a failed extra, so a later pass with an LLM does not
+    extract the session again."""
+    world = _World(monkeypatch, none_at, writes=2)
     first = await ox.run_pass()
     assert world.replayed == ["a"] and world.noted == []
     assert world.tags() == {"a": _DONE, "b": _READY}
@@ -201,3 +235,37 @@ async def test_a_replay_that_wrote_facts_is_done_when_none_stops_its_notes(
     assert world.replayed == ["a", "b"] and world.noted == ["b"]
     assert world.tags() == {"a": _DONE, "b": _DONE}
     assert second.failures == [] and second.written_memories == 2
+
+
+@pytest.mark.parametrize(
+    ("none_at", "llm_at", "defer", "tags", "failures"),
+    [
+        # None in force when the extract step ran, an LLM back before the replay returns:
+        # the turns were not extracted, so the session stays ready.
+        ("replay", "wrote", False, {"a": _READY, "b": _READY}, 0),
+        # The defer list queued the replay and none took effect before it returned: the
+        # queued job extracts the turns, so the session is done and its notes fail.
+        ("wrote", None, True, {"a": _DONE, "b": _READY}, 1),
+    ],
+)
+async def test_what_the_extract_step_did_decides_whether_the_session_is_done(
+    monkeypatch: pytest.MonkeyPatch,
+    none_at: str,
+    llm_at: str | None,
+    defer: bool,
+    tags: dict[str, list[str]],
+    failures: int,
+) -> None:
+    """Whether the session is marked DONE follows what its replay's extract step did,
+    not what is in force when the replay returns."""
+    world = _World(monkeypatch, none_at, writes=2, llm_at=llm_at, defer=defer)
+    first = await ox.run_pass()
+    assert world.replayed == ["a"] and world.tags() == tags
+    assert first.written_memories == 0 and len(first.failures) == failures
+    assert all(f.startswith("llm: LLMDisabledError") for f in first.failures)
+    assert ox._backoff == {}
+
+    _llm_comes_into_force(monkeypatch)
+    await ox.run_pass()
+    assert world.replayed == ["a", *(t for t, v in tags.items() if v == _READY)]
+    assert world.tags() == {"a": _DONE, "b": _DONE}

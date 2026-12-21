@@ -937,8 +937,11 @@ the embedding applies it at once, with no drain) takes no further item, since a 
 it built before then still sends. An item already started finishes with that client:
 `conversation_titler` writes the title, `reflection_distill` the label or reflection,
 and `code_summary` the cards in flight. The pass leaves the item whose model step
-was refused as it was: `observe_extract` marks none of its observations done, so the
-session is taken again; `link_suggestions` gives the claimed job its attempt back;
+was refused as it was: `observe_extract` marks none of a session's observations done when
+`none` kept its replay from extracting, so the session is taken again; one whose replay
+asked its model is marked done, and a note `none` keeps from its model counts as a failed
+extra, since a second extraction would write the facts again in new words;
+`link_suggestions` gives the claimed job its attempt back;
 `structured_profile` puts the user back with no wait; `conflict_resolver` leaves the row
 owed; `profile_consolidation`, `query_history` and `code_summary` record no failure, and
 a definition draft keeps no claim. A code-index purge does not wait on `code_summary`

@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from server.core.errors import LLMDisabledError
 from server.memory.api.models_bulk import MemorySetFromMessagesInput, _Message
 
 _PAYLOAD_LINE = re.compile(r"^(input|output):\s*(.*)$", re.S)
@@ -142,7 +143,10 @@ def replay_instructions() -> str:
 
 async def _extract_replay(session: dict[str, Any], msgs: list[Any], observation_date: str) -> int:
     """Run the replayed turns through extraction; 0 when there are none — a
-    session of successful reads alone has nothing to extract."""
+    session of successful reads alone has nothing to extract. Raises LLMDisabledError when
+    the extract step asked no model (LOOM_LLM_PROVIDER=none in force when the step ran) and
+    the turns were not queued: read from what the step did, since the setting may have
+    changed either way by the time the replay returns."""
     if not msgs:
         return 0
     from server.memory.app.chunk_projection import suppress_chunk_layer
@@ -164,4 +168,8 @@ async def _extract_replay(session: dict[str, Any], msgs: list[Any], observation_
     # already stored as the episodic observations themselves.
     with suppress_chunk_layer():
         out = await handle_memory_set_from_messages(extract_in)
+    # The extract step names the provider that answered, a cached answer's too, and names
+    # none only when it asked no model. A queued replay's job extracts the turns.
+    if not out.deferred and not out.llm_provider:
+        raise LLMDisabledError("LOOM_LLM_PROVIDER=none: the replay's turns were not extracted")
     return len(out.written)

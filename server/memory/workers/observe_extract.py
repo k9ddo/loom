@@ -338,16 +338,15 @@ async def _distill_session(
 
     # LOOM_LLM_PROVIDER=none keeps the replay from extracting when it is in force before
     # the replay or takes effect before the extract step has its client: the step then
-    # extracts nothing, or the client factory raises LLMDisabledError. No source is marked
-    # DONE, and the session is taken again once an LLM is in force; a replay that wrote
-    # nothing adds no copy when it runs again. One that wrote facts is marked DONE below
-    # whenever none takes effect: an extraction run again is worded anew, and a fact's
-    # hash check drops only the same text.
+    # asks no model and `_extract_replay` raises LLMDisabledError, or the client factory
+    # raises it. No source is marked DONE, and the session is taken again once an LLM is
+    # in force; a replay that wrote no fact adds none when it runs again, though it writes
+    # its turns' evidence rows again. One whose extract step asked the model, or that the
+    # defer list queued, is marked DONE below whenever none takes effect: an extraction
+    # run again is worded anew, and a fact's hash check drops only the same text.
     if settings.llm_disabled():
         raise LLMDisabledError("LOOM_LLM_PROVIDER=none: the session waits for an LLM")
     written = await _extract_replay(session, msgs, observation_date)
-    if not written and settings.llm_disabled():
-        raise LLMDisabledError("LOOM_LLM_PROVIDER=none took effect during the replay")
     # The transition events and the two session notes, from the same observations,
     # before they are marked DONE. Fail-open: the facts are already written, and a
     # failed note is a count, not a lost pass. A note none keeps from its model is such
