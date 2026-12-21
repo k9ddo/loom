@@ -962,7 +962,8 @@ conflicts and writes `memory.ask` answers. Both default to fakes that need no ne
   tables are created. The server probes the embedder at boot; a mismatch shows as the
   `embedding_dim_mismatch` problem.
 - **Local embedder.** The image includes it and the default model's files (`bge-small`),
-  pinned to one revision and checked by sha256 at build and at load, so a server with no
+  pinned to one revision and checked by sha256 at build and at a process's first load,
+  and again once a file's stat changes (at every load on Windows), so a server with no
   network embeds. The image keeps them in `/app/models`, outside `/app/var`, which the
   Helm chart mounts its cache volume over. The stack's `env.example` embeds with it. A
   file that does not match its pin is refused.

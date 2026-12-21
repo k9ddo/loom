@@ -574,8 +574,9 @@ class LocalEmbedder:
             with guard:  # taken once the submit below has put this flight in `own`
                 (mine,) = own
                 if not mine.waiters and _monotonic() - mine.left > rejoin:
-                    if flights.get(key) is mine:
-                        del flights[key]
+                    # Unfinished, so still the key's: only a finished flight is replaced
+                    # or dropped.
+                    del flights[key]
                     raise _Unwanted
             return infer()
 
