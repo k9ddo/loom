@@ -232,7 +232,7 @@ async def find_embedding_stubs(
         LIMIT {{cand_lim:UInt32}}
         """,
         params={**params, "cand_lim": int(batch_size) * 4},
-        # No set here is bounded by the batch: the holders' keys prune up to the cap.
+        # Past the cap the holders' namespaces and the floor prune in place of their keys.
         settings={"use_index_for_in_with_subqueries_max_values": _INDEX_SET_MAX_KEYS},
     )
     if not stub_keys:
