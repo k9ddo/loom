@@ -6863,14 +6863,16 @@ class ProviderSettings(ModelSettings):
     # reasoning, and what a cut reply's re-send adds over that cap. A model's reserve is
     # learned in each process: twice the most reasoning its replies report, or 2,048 after
     # a cut reply that showed reasoning and reported no count (not on Vertex AI, which
-    # learns only a reported count), at most this. 0 adds no reserve and re-sends no cut
-    # reply.
+    # learns only a reported count), at most this. The native Bedrock client adds no
+    # reserve and re-sends no cut reply. 0 adds no reserve and re-sends no cut reply.
     llm_hidden_reasoning_reserve_max: int = Field(16384, ge=0)
     # Seconds an LLM call waits for its reply. Generous for hosted models, where only a
     # hung connection reaches it; a model server on a CPU can need longer (the local
-    # preset sets 1800). It bounds each request, so an attempt that re-sends (a refusal,
-    # a cut reply) waits up to it for each; llm_retry_total_s never cuts an attempt. Calls
-    # that must be fast set their own, shorter deadline (HyDE, search budgets).
+    # preset sets 1800). On Bedrock and Vertex AI it bounds the whole call, its re-send
+    # included; on the other providers it bounds each request, so an attempt that
+    # re-sends (a refusal, a cut reply) waits up to it for each. llm_retry_total_s never
+    # cuts an attempt. Calls that must be fast set their own, shorter deadline (HyDE,
+    # search budgets).
     llm_request_timeout_s: float = Field(300.0, gt=0)
     # Seconds an LLM call and its retries may take before it fails PROVIDER_UNAVAILABLE,
     # the fallback model included; an attempt in flight keeps llm_request_timeout_s.

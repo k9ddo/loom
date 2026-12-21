@@ -1026,6 +1026,7 @@ def test_with_auth_off_the_asker_line_says_auth_is_off(monkeypatch: pytest.Monke
 @pytest.fixture
 def native_model(monkeypatch):
     from server.llm import agent as models
+    from server.llm.billing import Usage
 
     calls = []
 
@@ -1033,7 +1034,7 @@ def native_model(monkeypatch):
         async def stream(self, messages, descriptors, maximum, turn):
             calls.append("stream")
             turn.sent = turn.usage_complete = True
-            turn.usage = models.Usage(1000, 100)
+            turn.usage = Usage(1000, 100)
             turn.stop, turn.text = "stop", "Nothing stored in Loom answers this."
             yield turn.text
 

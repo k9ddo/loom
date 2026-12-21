@@ -12,6 +12,7 @@ import pytest
 from server.assistant.app import agent, runtime, service
 from server.core.errors import AssistantUnavailableError, AssistantUpstreamError, classified
 from server.llm import agent as models
+from server.llm.billing import Usage
 from server.observability import cost_accumulator
 from server.settings import Settings, settings
 from tests.unit._docs_tables import ROOT, code_spans, section
@@ -335,7 +336,7 @@ def test_a_free_local_answer_span_costs_what_its_ledger_row_books(configured, mo
     class Replay:
         async def stream(self, messages, descriptors, maximum, turn):
             turn.sent = turn.usage_complete = True
-            turn.usage = models.Usage(1000, 10)
+            turn.usage = Usage(1000, 10)
             turn.stop, turn.text = "stop", "Hello!"
             yield turn.text
 
@@ -368,7 +369,7 @@ def test_routed_alias_reserves_and_accounts_at_its_explicit_price(configured, mo
         async def stream(self, messages, descriptors, maximum, turn):
             assert maximum == 128 and descriptors == []
             turn.sent = turn.usage_complete = True
-            turn.usage = models.Usage(100, 10)
+            turn.usage = Usage(100, 10)
             turn.stop, turn.text = "stop", "Hello!"
             yield turn.text
 

@@ -12,7 +12,8 @@ import pytest
 
 from server.core.errors import AssistantUpstreamError, GatewayRequiredError
 from server.llm import agent_vertex, customer, vertex_auth
-from server.llm.agent import Turn, Usage, model_for
+from server.llm.agent import Turn, model_for
+from server.llm.billing import Usage
 from server.settings import settings
 
 _MODEL = "gemini-3.1-flash-lite"

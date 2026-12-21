@@ -866,6 +866,7 @@ def test_native_host_calls_loom_before_the_first_model_turn(monkeypatch):
 
     from server.assistant.app import agent, runtime
     from server.llm import agent as models
+    from server.llm.billing import Usage
     from server.observability.run_context import current_ledger_run
     from server.transport import mcp, mcp_call
     from tests.unit.mcp_probe import _Out, serve_probe
@@ -921,7 +922,7 @@ def test_native_host_calls_loom_before_the_first_model_turn(monkeypatch):
             assert invoked == ["memory.search", "knowledge.search"]
             assert len([m for m in messages if m["role"] == "tool"]) == 2
             turn.sent = turn.usage_complete = True
-            turn.usage, turn.stop = models.Usage(100, 10), "stop"
+            turn.usage, turn.stop = Usage(100, 10), "stop"
             turn.text = "Nothing stored in Loom answers this."
             yield turn.text
 
