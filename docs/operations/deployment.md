@@ -1160,9 +1160,12 @@ the square of the input.
   `code.ask`'s question, `code.search`'s query (an issue body it searches by its first
   512 words) and hypothetical passage, `tracker.similar`'s pasted text, the duplicate
   check's draft (which `loom_search`'s tracker section builds from a query shaped like a
-  defect report), a bisect's report and extraction's context. Within 96 tokens it runs on the second thread; a longer one takes
-  its turn with the documents and may wait behind them, so a tracker section can reach
-  its deadline while the process ingests.
+  defect report), a bisect's report and extraction's context, and the queries no
+  request waits on: the curator's question searched against the shared documents,
+  calibration's query side and `loom code backfill`'s credential check. Within 96 tokens
+  a query runs on the second thread; a longer one takes its turn with the documents and
+  may wait behind them, so a tracker section can reach its deadline while the process
+  ingests.
 - **Memory under the chart.** The chart's default `resources.limits.memory` is 4Gi with
   2 CPUs, so the image starts 2 server processes, and the pod that leads the workers runs
   them in a third, a child process that loads its own copy of the model. Any web pod can

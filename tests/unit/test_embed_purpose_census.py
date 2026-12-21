@@ -53,8 +53,8 @@ QUERY_CALLS: dict[tuple[str, str], str] = {
     ),
     ("server/memory/app/stack_knowledge.py", "collect"): "the seed a document read searches by",
     ("server/tracker/app/similar.py", "_vector_query"): (
-        "tracker.similar's free text; an item is embedded as a document, also for the "
-        "trackers linked beside the one that holds it"
+        "tracker.similar's pasted text and tracker.duplicate_check's draft; an item is "
+        "embedded as a document, also for the trackers linked beside the one that holds it"
     ),
 }
 
@@ -63,8 +63,8 @@ QUERY_CALLS: dict[tuple[str, str], str] = {
 # legs share one vector and, on a local model with a query lane, it runs beside a
 # document. Every other call keeps the input limit: its text is not such a query (a
 # question whose answer is cached, a draft, a bisect's report, a hypothetical passage,
-# extraction's context, a worker's search), or, for code.search, is an issue body it
-# embeds by its first 512 words.
+# extraction's context, a worker's search, a calibration pair's query side, a credential
+# check), or, for code.search, is an issue body it embeds by its first 512 words.
 SEARCH_QUERY_CALLS: frozenset[tuple[str, str]] = frozenset(
     {
         ("server/identity/app/namespace_catalog.py", "handle_namespace_search_categories"),

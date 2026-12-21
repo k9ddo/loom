@@ -128,7 +128,9 @@ does not extend it). None waits behind a document (`SEARCH_QUERY_CALLS` in
 Every other query keeps the input limit: `code.ask`'s question, `code.search`'s query (an
 issue body it embeds by its first 512 words) and hypothetical passage,
 `tracker.similar`'s pasted text, the duplicate check's draft, a bisect's report and
-extraction's context. One past the lane takes its turn with the documents.
+extraction's context, and the queries no request waits on: the curator's question
+searched against the shared documents, calibration's query side and the backfill's
+credential check. One past the lane takes its turn with the documents.
 
 The lane is as long as a query that still answers inside that bound beside a document at
 the input limit, since both share the session's threads
