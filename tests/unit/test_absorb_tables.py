@@ -468,6 +468,11 @@ def test_a_named_absorb_resumes_its_record_once_the_source_holds_only_its_orgs(
     states: dict[str, str] = {}
     monkeypatch.setattr(cc, "recorded", lambda client, database, key: begun.get(key, {}))
     monkeypatch.setattr(
+        cc,
+        "begun_absorbs",
+        lambda client, db, prefix: {k: cc.recorded_orgs(v) for k, v in begun.items()},
+    )
+    monkeypatch.setattr(
         instance_absorb,
         "_move_row",
         lambda client, db, key, role: {"state": states[key]} if key in states else None,
@@ -509,6 +514,11 @@ def test_a_landed_absorb_of_the_whole_source_that_brought_none_of_the_orgs_keeps
     begun = {whole: {cc.ORGS_RECORD: cc.Done(json.dumps(["acme"]), 1, 0)}}
     states = {whole: "moved"}
     monkeypatch.setattr(cc, "recorded", lambda client, database, key: begun.get(key, {}))
+    monkeypatch.setattr(
+        cc,
+        "begun_absorbs",
+        lambda client, db, prefix: {k: cc.recorded_orgs(v) for k, v in begun.items()},
+    )
     monkeypatch.setattr(
         instance_absorb,
         "_move_row",
@@ -732,11 +742,11 @@ def test_an_org_named_that_the_source_does_not_hold_is_refused() -> None:
         instance_absorb.AbsorbRefused,
         match=r"--org acmee: the ClickHouse at team-a holds no such org \(it holds acme, globex\)",
     ):
-        instance_absorb._refuse_unheld(["acmee"], ["acme", "globex"], [], source)
-    # One an earlier pass of this absorb copied, since let go by the source, is still
-    # named: the run deletes what it copied of it here.
-    instance_absorb._refuse_unheld(["initech"], ["acme"], ["initech"], source)
-    instance_absorb._refuse_unheld(["acme"], ["acme"], [], source)
+        instance_absorb._refuse_unheld(["acmee"], ["acme", "globex"], False, source)
+    # Once the record was begun, its first pass found each org it names on the source: one
+    # the source let go since is still named, and the pass deletes what was copied of it.
+    instance_absorb._refuse_unheld(["initech"], ["acme"], True, source)
+    instance_absorb._refuse_unheld(["acme"], ["acme"], False, source)
 
 
 def test_the_tables_whose_rows_name_a_bucket_object_are_the_ones_that_can() -> None:

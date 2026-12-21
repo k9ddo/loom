@@ -23,7 +23,7 @@ import argparse
 import asyncio
 import os
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -258,8 +258,13 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
     orgs = _absorbed_orgs(request, held_there, source)
     absorb_id = _absorb_key(checked, orgs)
     if set(request.orgs) - set(held_there):
-        brought = cc.recorded_orgs(cc.recorded(dst, target.database, absorb_id))
-        _refuse_unheld(request.orgs, held_there, brought, source)
+        begun = bool(cc.recorded(dst, target.database, absorb_id))
+        _refuse_unheld(request.orgs, held_there, begun, source)
+        # The orgs it let go since keep the record's key and leave the pass, which deletes
+        # what was copied of them here (`_Landing._track_orgs`).
+        orgs = [o for o in orgs if o in held_there]
+        if not orgs:
+            raise AbsorbRefused(f"{source.describe} holds none of {', '.join(request.orgs)} now")
     fence = _Fence((src, source.database), (dst, target.database), held_there, say)
     landed = _move_row(dst, target.database, absorb_id, "target")
     if landed and landed["state"] == "moved":
@@ -318,7 +323,29 @@ def _absorb_key(checked: _Checked, orgs: list[str]) -> str:
     authority one landed that brought none of them (the source, released, took them on and
     let the orgs it brought go). The `*` record would refuse either pass: its first pass
     the rows the named one copied (`_target_checks`), and once landed the orgs it did not
-    bring (`_refuse_taken_on`)."""
+    bring (`_refuse_taken_on`).
+
+    A pass whose key no pass recorded takes the record of a named absorb that holds exactly
+    these orgs: one whose other orgs the source let go, deleted here by a pass since. That
+    absorb's first pass found its orgs on the source, so its key names them all, and
+    `_refuse_beside_named` sends a pass of the orgs it holds back to it."""
+    from server.cli import consolidate_ch as cc
+
+    dst, target = checked.here
+    key = _orgs_key(checked, orgs)
+    if cc.recorded(dst, target.database, key):
+        return key
+    prefix = _key_prefix(checked.deployment_id)
+    whole = record_key(checked.deployment_id, [], [])
+    narrowed = sorted(
+        k
+        for k, held in cc.begun_absorbs(dst, target.database, prefix).items()
+        if k != whole and set(held) == set(orgs)
+    )
+    return narrowed[0] if narrowed else key
+
+
+def _orgs_key(checked: _Checked, orgs: list[str]) -> str:
     key = record_key(checked.deployment_id, orgs, checked.held_there)
     named = record_key(checked.deployment_id, orgs, [])
     if key == named:
@@ -475,15 +502,15 @@ def _absorbed_orgs(request: Request, held_there: list[str], source: Any) -> list
     return orgs
 
 
-def _refuse_unheld(
-    named: Sequence[str], held_there: list[str], brought: Collection[str], source: Any
-) -> None:
-    """Refuse an org the request names that the source holds no namespace of and no
-    earlier pass of this absorb copied: a typo would key a record no absorb of every org
-    finds, and the cutover would suspend on the source an org it never held. One an
-    earlier pass copied and the source has since let go is still named, so the run deletes
-    what it copied of it here."""
-    if missing := sorted(set(named) - set(held_there) - set(brought)):
+def _refuse_unheld(named: Sequence[str], held_there: list[str], begun: bool, source: Any) -> None:
+    """Refuse, on a first pass, an org the request names that the source holds no namespace
+    of: a typo would key a record no absorb of every org finds, and the cutover would
+    suspend on the source an org it never held. Once begun, the record's first pass found
+    every org it names on the source: one the source let go since is still named, so the
+    key finds the record, and the pass deletes what was copied of it here."""
+    if begun:
+        return
+    if missing := sorted(set(named) - set(held_there)):
         held = ", ".join(held_there[:20]) + (" …" if len(held_there) > 20 else "")
         raise AbsorbRefused(
             f"--org {', '.join(missing)}: {source.describe} holds no such org (it holds "

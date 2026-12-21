@@ -328,7 +328,11 @@ instead of replacing:
   between passes, never landed here, so what earlier passes copied of it is the absorb's
   alone: the pass deletes the objects in this deployment's bucket its rows name, then its
   rows in every table the absorb copies, then under the Postgres authority the vector
-  state this deployment's workers derived from them, and records the orgs without it. Once
+  state this deployment's workers derived from them, and records the orgs without it. A
+  run that names such an org keys the record its names give and leaves the org out of the
+  pass: that record's first pass found every org it names on the source. A run whose own
+  key no pass recorded takes the record of a named absorb that holds exactly its orgs, so
+  naming only the orgs the source still holds goes on with that absorb too. Once
   the Postgres copy committed, any change of the orgs refuses instead, an org the source
   took on included, before a unit copies a row of it. Once a `*` absorb has begun, a first
   run of some of its orgs is refused until it lands, as it would copy them twice; once an
