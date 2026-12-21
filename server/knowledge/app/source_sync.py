@@ -542,8 +542,7 @@ class TurnResult:
         if self.dependency_hold is None:
             self.dependency_hold = record
         if self.status in ("ok", "failed"):
-            self.status = "dependency_hold"
-            self.error = f"{self.dependency_hold['dependency']} unavailable"
+            self.fail("dependency_hold", f"{self.dependency_hold['dependency']} unavailable")
 
     def block(self, b: source_gate.Blocked) -> None:
         """Governed state could not be read; nothing was listed or fetched. Called only

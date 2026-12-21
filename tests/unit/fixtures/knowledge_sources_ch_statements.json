@@ -479,7 +479,8 @@
      "",
      "ok",
      "provider_removed",
-     "upstream_budget_unavailable"
+     "upstream_budget_unavailable",
+     "dependency_hold"
     ],
     "prefix": "knowledge_source:",
     "start": 18

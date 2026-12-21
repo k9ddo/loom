@@ -132,7 +132,8 @@ def test_a_run_tried_again_counts_retried(
     stt.ledger_fails = len(app_media.LEDGER_TRIES)
     job_id = _queued(world)
     assert _transcribe(world, job_id) == "pending"
-    assert _job(world, job_id)["error_code"] == "retrying"
+    # The ledger is a store: its outage holds the job, which runs again as a retry.
+    assert _job(world, job_id)["error_code"] == "dependency_hold"
     assert _ends(counted) == [{"state": "retried", "backend": "local"}]
 
 
