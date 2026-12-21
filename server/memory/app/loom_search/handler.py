@@ -29,7 +29,7 @@ from server.memory.app.loom_search.fanout import (
     memory_section,
     search_sections,
 )
-from server.memory.app.loom_search.plan import build_plan, served_order
+from server.memory.app.loom_search.plan import build_plan, continued_order, served_order
 from server.memory.app.loom_search.sections import BudgetDeadline, SearchPlan
 from server.memory.app.search import date_window
 from server.memory.app.search.output import page_expired_output
@@ -106,9 +106,12 @@ async def handle_search(input: SearchInput) -> SearchOutput:
     date_window.window(input)  # refuses `until` earlier than `since`
     if input.match == "all":
         check_every_token(knowledge_bm25.tokenize(input.query))
-    # A page continues the call that parked it, in the order that call was served in: its
-    # own arguments may name no word and no filter. Any other call with neither is refused.
-    served = None if input.page.strip() else served_order(input)
+    # A page continues the call that parked it in the order that call was served in, and
+    # runs no order rule: the build that served it may have taken a query with no word and
+    # no filter, which any other call is refused for. A memory page continues a search by
+    # relevance, the one order that searches memory; a listing's page continues one by
+    # date (`parked.search_query_recent_page`).
+    served = continued_order(input, "relevance") if input.page.strip() else served_order(input)
     # A time field reads the version history of the addressed namespace by its own
     # short path: nothing below serves a request that carries one.
     instants = past_time.instants_of(
@@ -133,7 +136,7 @@ async def handle_search(input: SearchInput) -> SearchOutput:
             "sources": bool(input.sources),
             "kinds": bool(input.kinds),
             "date": input.date == "created",
-            "order": served is not None and served.order == "recent",
+            "order": served.order == "recent",
         },
     )
     if instants is not None:
@@ -181,25 +184,24 @@ _PAGE_VERSIONS = frozenset({PAGE_VERSION, parked.PAGE_VERSION_REFS, parked.PAGE_
 
 async def _listing(
     input: SearchInput, plan: SearchPlan, payload: dict[str, Any], listed_at: datetime
-) -> RecentNote | None:
+) -> RecentNote:
     """Where the listing of `input`, ordered by date and read at `listed_at`, continues:
     its knowledge section's `knowledge.search` cursor, taken off the section, which
-    instead names the page of the next documents (`cut`) when any follow. None when the
-    knowledge section was not searched."""
+    instead names the page of the next documents (`cut`) when any follow. With the
+    knowledge section not searched the note holds no cursor and no scope, and a cut of
+    the answer still parks a version 4 list: an older build answers it as expired instead
+    of reading a first call it would refuse, such as one with an empty query."""
     from server.knowledge.app import parked_reads
     from server.knowledge.app.repo_docs import RepoSearchRequest
 
     knowledge = payload.get("knowledge")
     prepared = plan.knowledge[0] if plan.knowledge is not None else None
+    args = parked.continued(input)
     if not isinstance(knowledge, dict) or not isinstance(prepared, RepoSearchRequest):
-        return None
+        return RecentNote(None, "", listed_at, args, plan.repo_namespace)
     cursor = knowledge.pop("next_cursor", None)
     note = RecentNote(
-        cursor,
-        parked_reads.scope_digest(prepared.base),
-        listed_at,
-        parked.continued(input),
-        plan.repo_namespace,
+        cursor, parked_reads.scope_digest(prepared.base), listed_at, args, plan.repo_namespace
     )
     if cursor is not None:
         await parked.continue_listing(input, knowledge, note)

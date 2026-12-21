@@ -583,10 +583,13 @@ async def _classify(
 ) -> list[tuple[int, KnowledgeSource]]:
     """Settle every name the caller's search leaves out, before any provider is asked,
     and return the rest with their positions, in the request's order. A name in a
-    namespace the request does not read is `not_found`, as a name no source has."""
+    namespace the request does not read is `not_found`, as a name no source has. The
+    names that are not among the caller's connected registrations are looked up in one
+    read, however many a source filter selected."""
     subject, sources = own
     mine = {(source.namespace, source.name): source for source in sources}
     asked: list[tuple[int, KnowledgeSource]] = []
+    unlisted: list[tuple[int, tuple[str, str]]] = []
     for at, (written, name) in enumerate(named.names):
         try:
             namespace = personal_namespace(auth, auth.org, written)
@@ -597,8 +600,7 @@ async def _classify(
             continue
         source = mine.get((namespace, name))
         if source is None:
-            status, reason = await _unlisted(auth.org, namespace, name, subject, deadline)
-            named.settle(at, status, reason=reason)
+            unlisted.append((at, (namespace, name)))
             continue
         reason = _skip(source, subject)
         if not reason and len(asked) >= settings.knowledge_live_search_max_sources:
@@ -607,22 +609,33 @@ async def _classify(
             named.settle(at, "skipped", reason=reason)
         else:
             asked.append((at, source))
+    outcomes = await _unlisted(auth.org, [key for _, key in unlisted], subject, deadline)
+    for (at, _), (status, reason) in zip(unlisted, outcomes, strict=True):
+        named.settle(at, status, reason=reason)
     return asked
 
 
 async def _unlisted(
-    org: str, namespace: str, name: str, subject: str, deadline: float
-) -> tuple[str, str]:
-    """The status and reason of a name that is not among the caller's connected
-    registrations, in a namespace the request reads: no active source is `not_found`,
+    org: str, names: list[tuple[str, str]], subject: str, deadline: float
+) -> list[tuple[str, str]]:
+    """The status and reason of each `(namespace, name)` of `names`, none among the
+    caller's connected registrations and each in a namespace the request reads, from one
+    read of the active sources of their namespaces: no active source is `not_found`,
     another person's connection is skipped with `owner`, any other source with `kind`."""
+    if not names:
+        return []
     try:
-        source = await source_store.get_source(org, namespace, name)
-    except Exception:  # noqa: BLE001 — a failed point read exposes no detail and stops no other name
+        active = await source_store.active_sources_in(org, sorted({ns for ns, _ in names}))
+    except Exception:  # noqa: BLE001 — a failed registry read exposes no detail and stops none of the caller's own sources
         if _expired(deadline):
             raise TimeoutError from None
         degradations.partial("knowledge", "live_results_dropped")
-        return "unavailable", ""
+        return [("unavailable", "")] * len(names)
+    found = {(source.namespace, source.name): source for source in active}
+    return [_unlisted_outcome(found.get(key), subject) for key in names]
+
+
+def _unlisted_outcome(source: KnowledgeSource | None, subject: str) -> tuple[str, str]:
     if source is None:
         return "not_found", ""
     if is_worker_source(source) or source.credential_mode != "connected":

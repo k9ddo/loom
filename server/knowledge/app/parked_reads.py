@@ -62,6 +62,7 @@ from server.knowledge.domain.document_access import public_tags
 from server.knowledge.domain.search_order import UNSCORED_SOURCE
 from server.knowledge.store import source_candidates
 from server.knowledge.store.source_candidates import HIT_FIELDS, ChunkKey, VersionKey
+from server.observability import degradations
 
 # A parked ref of a document chunk, with its index in the parked list.
 Ref = tuple[int, Mapping[str, Any]]
@@ -300,7 +301,8 @@ async def written_since(
     namespaces' own documents, ended at the first row (`recent_statement`'s
     `written_after`), and when none, the same statement over the copies in their
     mirrors that `plan` reads, ended at the first copy the caller's access admits
-    (`source_search.collect_leg`). None when a mirror could not be read."""
+    (`source_search.collect_leg`). None when a mirror could not be read, which is noted
+    in `degraded`."""
     input = request.input
     if request.selects_nothing() or not request.namespaces:
         return False
@@ -329,7 +331,10 @@ async def written_since(
     if await ch.query_all(sql, params=bound):
         return True
     copies = await collect_leg(plan, query, "recent", limit=1, written_after=listed_at)
-    return None if plan.failed or plan.unread else bool(copies)
+    if plan.failed or plan.unread:
+        degradations.partial("search.query", "set_changed_unread", "mirror_unread")
+        return None
+    return bool(copies)
 
 
 __all__ = ["scope_digest", "serve_parked_chunks", "served_note", "written_since"]

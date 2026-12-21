@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from server.core.errors import ValidationError
+from server.knowledge.api.models_conversations import CONVERSATION_TOP_K_MAX
 from server.knowledge.app.source_filter import SourceSelection
 from server.memory.api.models_loom_search import SearchInput
 from server.memory.app.loom_search import fanout, plan
@@ -168,7 +169,7 @@ def test_the_conversation_leg_lists_newest_first_within_its_bound() -> None:
     """Fails when the conversation search is asked for more than it answers, or a
     search ordered by date ranks its turns by relevance."""
     recent = fanout._conversation_input(_plan(order="recent", top_k=300))
-    assert recent.order == "recent" and recent.top_k == fanout.CONVERSATION_TOP_K_MAX
+    assert recent.order == "recent" and recent.top_k == CONVERSATION_TOP_K_MAX
     assert fanout._conversation_input(_plan()).order is None
 
 

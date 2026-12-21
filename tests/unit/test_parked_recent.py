@@ -5,6 +5,7 @@ documents after the cursor, and says whether the listing changed since the first
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ import pytest
 
 from server.auth.context import principal_of, set_current_auth
 from server.auth.jwt import AuthInfo
+from server.core.errors import LimitExceededError
 from server.core.read_envelope import Coverage, LegCoverage, ReplyBudget, bind_budget
 from server.knowledge.api.models_knowledge import KnowledgeSearchInput
 from server.knowledge.app import parked_reads
@@ -28,7 +30,9 @@ from server.memory.app import search_pages
 from server.memory.app.loom_search import fanout, handler, parked, plan
 from server.memory.app.search_pages import PAGE_VERSION
 from server.memory.domain.search_types import RecentNote
+from server.observability import degradations
 from server.operations.base import Role
+from tests.unit._search_plan import plan_of
 
 ORG, NS = "acme", "team"
 LISTED = datetime(2026, 11, 2, 10, 0, tzinfo=UTC)
@@ -454,7 +458,9 @@ async def test_a_copy_written_since_the_first_page_changes_the_listing(
     copies[0] = []
     assert await parked_reads.written_since(request, read, LISTED) is False
     read.failed = True
-    assert await parked_reads.written_since(request, read, LISTED) is None
+    with degradations.scoped() as notes:
+        assert await parked_reads.written_since(request, read, LISTED) is None
+    assert notes == ["search.query: set_changed_unread (mirror_unread)"]
 
 
 def test_the_mirror_pass_reads_only_copies_written_after_the_listing() -> None:
@@ -471,3 +477,125 @@ def test_the_mirror_pass_reads_only_copies_written_after_the_listing() -> None:
     prewhere = sql.split("PREWHERE", 1)[1].split("WHERE", 1)[0]
     assert prewhere.strip().startswith("created_at > {written:DateTime}")
     assert params["written"] == LISTED
+
+
+async def test_a_cut_listing_that_searched_no_documents_parks_a_version_4_list(
+    monkeypatch: pytest.MonkeyPatch, blobs: list[dict[str, Any]]
+) -> None:
+    """A search by date over conversations alone, with an empty query, cut by its budget.
+    Fails when the cut parks a version 3 list, which an older build reads by validating
+    the first call, refusing its empty query, instead of answering it as expired; or when
+    its page reads documents or says whether the listing changed, which it cannot tell."""
+    call = SearchInput(
+        org=ORG,
+        namespace=NS,
+        query="",
+        contains="ERR_42",
+        sections=["conversations"],
+        reply_chars=900,
+    )
+    built = dataclasses.replace(plan_of(call), order="recent")
+    note = await handler._listing(call, built, {"conversations": {"results": []}}, LISTED)
+    assert (note.cursor, note.scope, note.listed_at) == (None, "", LISTED)
+    turns = [{"ref": f"s1:{n}", "msg_id": f"m{n}", "namespace": NS} for n in (1, 2)]
+    answer = SearchOutput.model_validate(
+        {
+            "memory": {"results": []},
+            "knowledge": {"results": []},
+            "conversations": {"results": turns},
+        }
+    )
+    answer._recent = note
+    with parked.ref_book(), bind_budget(ReplyBudget(900, "call")):
+        next_call = await parked.parker("search.query")(answer, _auth(), call)([turns[1]], 1)
+    assert next_call is not None
+    [row] = blobs
+    blob = row["blob"]
+    assert (blob["v"], blob["cursor"], blob["scope"]) == (parked.PAGE_VERSION_RECENT, None, "")
+    assert [ref["item"] for ref in blob["refs"]] == ["s1:2"]
+
+    async def no_plan(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("a page of a listing that searched no documents planned a search")
+
+    async def serve(section: str, asked: Any, blob: Any, refs: Any) -> Any:
+        assert section == "conversations"
+        return [(i, {"ref": ref["item"], "said": "user"}) for i, ref in refs], 0, []
+
+    monkeypatch.setattr(plan, "build_plan", no_plan)
+    monkeypatch.setattr(parked, "_serve_section", serve)
+    page = await parked.search_query_recent_page(_call(), ("page/x", 0, blob))
+    assert page is not None and page.set_changed is None
+    assert [t["ref"] for t in page.conversations["results"]] == ["s1:2"]
+    assert "cut" not in page.knowledge and blobs == [row]
+
+
+async def test_a_page_reads_in_the_order_its_first_call_was_served_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A first call with no word and no filter, which an older build served by relevance.
+    Fails when its memory page, its page of parked documents, or a later page of a listing
+    runs the order rule again and refuses it midway, or reads in another order."""
+    asked = SearchInput(org=ORG, namespace=NS, query="?")
+    refs_page = parked._knowledge_input(asked, {"v": parked.PAGE_VERSION_REFS})
+    assert refs_page.order == "relevance"
+    listing = parked._knowledge_input(_call(), {"v": parked.PAGE_VERSION_RECENT})
+    assert listing.order == "recent"
+
+    class _Stop(Exception):
+        pass
+
+    served: list[Any] = []
+
+    async def read(op: str, org: str, namespace: str, handle: str) -> Any:
+        return ("page/x", 0, {"v": PAGE_VERSION})
+
+    async def build(input: SearchInput, **kw: Any) -> Any:
+        served.append(kw["served"])
+        raise _Stop
+
+    monkeypatch.setattr(parked, "read_page", read)
+    monkeypatch.setattr(handler, "build_plan", build)
+    with pytest.raises(_Stop):
+        await handler.handle_search(asked.model_copy(update={"page": "page/x@0"}))
+    assert served == [plan.ServedOrder("relevance", None, True)]
+
+
+async def test_a_later_page_of_a_listing_is_not_refused_by_a_lowered_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both limits lowered between two pages of a listing. Fails when the page is refused
+    naming fields its call never sent, refuses a source gone since, or is served in
+    another order than by date; or when the same call as a first call is served."""
+    from server.knowledge.app import knowledge_search
+    from server.observability import capture_consent
+    from server.settings import settings
+
+    resolved: list[bool] = []
+
+    async def fan_out(org: str, namespace: str, scope: str) -> tuple[list[str], list[str]]:
+        return [namespace], []
+
+    async def nothing(*_a: Any, **_k: Any) -> Any:
+        return None
+
+    async def resolve(input: Any, *, refuse: bool = True) -> knowledge_search.SearchScope:
+        resolved.append(refuse)
+        return knowledge_search.SearchScope((NS,), ())
+
+    async def prepare(input: Any, _repo: str, _scope: Any) -> tuple[str, ReadPlan]:
+        return "scope", ReadPlan(input.org)
+
+    monkeypatch.setattr(settings, "search_top_k_max", 10)
+    monkeypatch.setattr(settings, "search_sources_max", 1)
+    monkeypatch.setattr("server.auth.fanout.namespaces_to_search", fan_out)
+    monkeypatch.setattr(plan, "repo_namespace_in_scope", lambda org: nothing())
+    monkeypatch.setattr(knowledge_search, "resolve_scope", resolve)
+    monkeypatch.setattr(plan, "_prepare_knowledge", prepare)
+    monkeypatch.setattr(capture_consent, "narrow_to", nothing)
+    leg = SearchInput(
+        org=ORG, namespace=NS, query="", top_k=50, kinds=["wiki", "drive"], sections=["knowledge"]
+    )
+    built = await plan.build_plan(leg, cursor=CURSOR, continued=True)
+    assert (built.order, built.order_applied, resolved) == ("recent", None, [False])
+    with pytest.raises(LimitExceededError):
+        await plan.build_plan(leg)

@@ -278,9 +278,9 @@ def _synthetic_tool_descriptors_core() -> list[dict[str, Any]]:
                 "use it; if empty, answer from this conversation. Coverage says what "
                 f"was searched. {EMPTY_RESULT_RULE} Re-call on a NEW question, "
                 "never the same one in a turn.\n\n"
-                "**Paging.** When `cut.next` or `memory.cut.next` is set AND the "
-                "answer is not in hand (a list, a count), make that call; stop when "
-                "none is set or the answer is complete.\n\n"
+                "**Paging.** When `cut.next`, `memory.cut.next` or `knowledge.cut.next` "
+                "is set AND the answer is not in hand (a list, a count), make that "
+                "call; stop when none is set or the answer is complete.\n\n"
                 "Namespaces and trackers are selected server-side; "
                 "no namespace argument. Under a code scope, defect reports also "
                 "get a duplicate verdict. Do NOT call for general "
@@ -1081,6 +1081,8 @@ READER_RULE_POINTER = (
     "\nReading rule: as given at this session's first search — the fact row or CURRENT FACTS "
     "line beats a digest, trust the most recent, cite each claim with its [memory_key]."
 )
+# Under the knowledge hits of a listing ordered by date that has more documents.
+KNOWLEDGE_CUT_LINE = "More documents follow: knowledge.cut.next lists them."
 # The callers' MCP sessions that received the reading rule in the last 12 hours.
 _INSTRUCTED: TtlCache[CallerSession, bool] = TtlCache(
     12 * 3600.0, name="transport.mcp_instructed", maxsize=5000, fresh_s=RECENT_USE_S
@@ -1495,8 +1497,9 @@ def search_answer(
 ) -> dict[str, Any]:
     """The MCP result of `search.query` (the `loom_search` tool): the text
     summary clients read first — the tracker verdict, the counts, the reply budget's cut,
-    a line for each name a person marked not an entity, then each section's hits — and
-    the lean structured result. `payload` is the op's output as the handler assembled it;
+    a line for each name a person marked not an entity, then each section's hits, those
+    of documents followed by a line when `knowledge.cut.next` lists more — and the lean
+    structured result. `payload` is the op's output as the handler assembled it;
     `namespace` the one it addressed; `instructions` whether a reader block is preceded
     by the full reading rule rather than its pointer (`reading_rule_due`: the caller marks
     the session once the answer is sent); `reviewed_only` the validated input's flag, which
@@ -1568,6 +1571,8 @@ def search_answer(
             once = once.replace(code_change.INDEXED + ".", "").strip()
         if once:
             lines.append(once)
+        if payload["knowledge"].get("cut"):
+            lines.append(KNOWLEDGE_CUT_LINE)
     lines.extend(_conversation_lines(conv, conv_hits[:top_k], arguments, namespace))
     live_hits = (payload.get("live") or {}).get("results") or []
     if live_hits:

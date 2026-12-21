@@ -36,7 +36,10 @@ documents, the digest of the scope the first page read and when it was read
 page serves those refs as a version 3 page does, then the documents after the cursor up
 to `top_k` (`search_query_recent_page`), and says whether the listing changed since the
 first page (`set_changed`). A cut of such a page parks its dropped hits beside the next
-cursor, so the reply names one continuation.
+cursor, so the reply names one continuation. A cut of a search ordered by date that
+searched no documents parks a version 4 blob too, with no cursor: an older build, which
+reads no version 4 blob, answers it as expired instead of reading a first call it would
+refuse, such as one with an empty query.
 """
 
 from __future__ import annotations
@@ -49,7 +52,7 @@ from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Final, TypedDict
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, TypedDict
 
 from pydantic import BaseModel
 
@@ -74,6 +77,7 @@ from server.knowledge.api.models_conversations import _ConversationHit
 from server.knowledge.api.models_knowledge import KnowledgeSearchInput, KnowledgeSearchOutput
 from server.knowledge.app.conversations import read_turns_around
 from server.knowledge.app.session_search import excerpt_needles
+from server.knowledge.domain.search_order import Order
 from server.knowledge.domain.session_refs import parse_ref
 from server.memory.api.models_loom_search import SearchInput, SearchOutput
 from server.memory.api.models_search import MemorySearchInput
@@ -693,7 +697,7 @@ async def _serve_section(
         from server.knowledge.app import parked_reads
 
         return await parked_reads.serve_parked_chunks(
-            _knowledge_input(asked), refs, repo_namespace=str(blob.get("repo") or "")
+            _knowledge_input(asked, blob), refs, repo_namespace=str(blob.get("repo") or "")
         )
     # Only a `search.query` list parks a hit of another section.
     assert isinstance(asked, SearchInput)
@@ -709,11 +713,16 @@ async def _serve_section(
     return hits, missed, []
 
 
-def _knowledge_input(asked: Asked) -> KnowledgeSearchInput:
-    """The `knowledge.search` input the fresh search `asked` ran its documents with."""
+def _knowledge_input(asked: Asked, blob: Mapping[str, Any]) -> KnowledgeSearchInput:
+    """The `knowledge.search` input the fresh search `asked`, parked in `blob`, ran its
+    documents with, in the order it was served in: by date for a listing's page, else by
+    relevance, the one order a `search.query` that parks a list of another version
+    serves its documents in. The order rule is not run again: a first call an older
+    build served may hold no word and no filter."""
     if isinstance(asked, KnowledgeSearchInput):
         return asked
-    return knowledge_input(asked, asked.namespace_scope or "all_mine")
+    order: Order = "recent" if blob.get("v") == PAGE_VERSION_RECENT else "relevance"
+    return knowledge_input(asked, asked.namespace_scope or "all_mine", order=order)
 
 
 async def _serve_memory(
@@ -865,21 +874,11 @@ async def search_query_recent_page(
     """`search.query`'s answer to a version 4 page, a page of a listing ordered by date;
     None for the expired answer: one of another op, or parked for another principal.
 
-    Its refs are read again as a version 3 page reads them, every one of them, and kept
-    in the book, so a cut of this page parks them again. Then, when the listing has a
-    cursor and the refs left room in the knowledge section's `top_k`, the knowledge
-    section runs from the cursor under the first call's arguments, over the scope the
-    caller reads now; the documents it lists follow the refs' and its cursor is the next
-    page's. When it does not run, or fails, the listing keeps its cursor. A source the
-    first call named that is gone selects nothing (`build_plan`'s `continued`) and changes
-    the scope's digest. `set_changed` says whether the scope digests otherwise than on the
-    first page or a document it lists was written since (`parked_reads.written_since`);
-    absent when that cannot be told."""
-    from server.knowledge.app.repo_docs import RepoSearchRequest
-    from server.memory.app.loom_search.fanout import SERVED_APPLIED, search_sections
-    from server.memory.app.loom_search.plan import build_plan
-    from server.memory.app.loom_search.sections import BudgetDeadline
-
+    It serves the parked refs (`_served_refs`), then the documents after the listing's
+    cursor (`_listed_on`), and names the page of the next ones when any follow.
+    `set_changed` says whether the scope digests otherwise than on the first page or a
+    document it lists was written since (`parked_reads.written_since`); absent when that
+    cannot be told."""
     blob_key, _, blob = found
     if (
         blob.get("v") != PAGE_VERSION_RECENT
@@ -889,7 +888,6 @@ async def search_query_recent_page(
         return None
     args = dict(blob.get("args") or {})
     asked = SearchInput.model_validate(args)
-    refs: list[ParkedRef] = list(blob.get("refs") or [])
     cursor = blob.get("cursor")
     note = RecentNote(
         cursor if isinstance(cursor, str) else None,
@@ -898,41 +896,85 @@ async def search_query_recent_page(
         args,
         str(blob.get("repo") or ""),
     )
+    answer = await _served_refs(asked, blob_key, blob)
+    sections = _page_sections(input, answer)
+    listed = await _listed_on(asked, answer, note)
+    if listed.section is not None:
+        sections["knowledge"] = _joined(sections["knowledge"], listed.section)
+    applied = [*answer.applied, *(a for a in listed.applied if a not in answer.applied)]
+    coverage = _listing_coverage(answer, listed.coverage, view=input.coverage)
+    metrics.record_coverage("search.query", coverage)
+    if listed.note.cursor is not None:
+        await continue_listing(input, sections["knowledge"], listed.note)
+    out = SearchOutput.model_validate(
+        {**sections, "coverage": coverage, "applied": applied, "set_changed": listed.changed}
+    )
+    out._memory_hits = answer.hits("memory")
+    out._recent = listed.note
+    return out
+
+
+async def _served_refs(asked: SearchInput, blob_key: str, blob: Mapping[str, Any]) -> PageAnswer:
+    """The refs of the listing's page `blob` read again as a version 3 page reads them,
+    all in one window, and kept in the book, so a cut of this page parks them again
+    beside the cursor. No window is needed: they are the hits a reply budget cut from one
+    page of the listing, at most the `top_k` of each section a search by date serves
+    (knowledge and conversations), and a cut of this page parks the ones it leaves out
+    instead of naming where its own list continues, as a version 3 page does."""
+    refs: list[ParkedRef] = list(blob.get("refs") or [])
     for org, namespaces in _namespaces(asked, refs).items():
         await narrow_to(org, namespaces)
     answer = PageAnswer(blob_key, {}, 0)
     if refs:
         with _page_tag():
             await _serve_window("search.query", asked, blob, list(enumerate(refs)), answer)
-    sections = _page_sections(input, answer)
-    applied = list(answer.applied)
-    fresh: Coverage | None = None
+    return answer
+
+
+class _ListedOn(NamedTuple):
+    """What a listing's page read past its cursor (`_listed_on`): the note of where the
+    listing continues, the knowledge section it listed and that run's coverage (None
+    when it did not run), whether the listing changed since its first page (None when
+    that cannot be told), and the options the run served otherwise than sent."""
+
+    note: RecentNote
+    section: dict[str, Any] | None = None
+    coverage: Coverage | None = None
     changed: bool | None = None
-    if asked.sections is None or "knowledge" in asked.sections:
-        room = asked.top_k - len(answer.served.get("knowledge", ()))
-        leg = asked.model_copy(
-            update={"top_k": max(room, 1), "sections": ["knowledge"], "live": False}
-        )
-        plan = await build_plan(leg, cursor=note.cursor, continued=True)
-        if note.cursor is not None and room > 0:
-            payload, fresh = await search_sections(plan, BudgetDeadline())
-            listed = payload["knowledge"]
-            if "next_cursor" in listed:  # the section served a page in date order
-                note = note._replace(cursor=listed.pop("next_cursor"))
-            sections["knowledge"] = _joined(sections["knowledge"], listed)
-            applied += [a for a in payload.get(SERVED_APPLIED, []) if a not in applied]
-        if plan.knowledge is not None and isinstance(plan.knowledge[0], RepoSearchRequest):
-            changed = await _changed(plan.knowledge[0].base, plan.knowledge[1], note)
-    coverage = _listing_coverage(answer, fresh, view=input.coverage)
-    metrics.record_coverage("search.query", coverage)
-    if note.cursor is not None:
-        await continue_listing(input, sections["knowledge"], note)
-    out = SearchOutput.model_validate(
-        {**sections, "coverage": coverage, "applied": applied, "set_changed": changed}
-    )
-    out._memory_hits = answer.hits("memory")
-    out._recent = note
-    return out
+    applied: tuple[Applied, ...] = ()
+
+
+async def _listed_on(asked: SearchInput, answer: PageAnswer, note: RecentNote) -> _ListedOn:
+    """The documents after the cursor of the listing `note` continues, when it has one
+    and the refs `answer` served left room in the knowledge section's `top_k`: the
+    knowledge section runs from the cursor under the first call's arguments `asked`, over
+    the scope the caller reads now, and its cursor is the next page's. When it does not
+    run, or fails, the listing keeps its cursor. A source the first call named that is
+    gone selects nothing (`build_plan`'s `continued`) and changes the scope's digest.
+    Nothing is read for a first call that did not search the knowledge section."""
+    from server.knowledge.app.repo_docs import RepoSearchRequest
+    from server.memory.app.loom_search.fanout import SERVED_APPLIED, search_sections
+    from server.memory.app.loom_search.plan import build_plan
+    from server.memory.app.loom_search.sections import BudgetDeadline
+
+    if asked.sections is not None and "knowledge" not in asked.sections:
+        return _ListedOn(note)
+    room = asked.top_k - len(answer.served.get("knowledge", ()))
+    leg = asked.model_copy(update={"top_k": max(room, 1), "sections": ["knowledge"], "live": False})
+    plan = await build_plan(leg, cursor=note.cursor, continued=True)
+    section: dict[str, Any] | None = None
+    coverage: Coverage | None = None
+    applied: tuple[Applied, ...] = ()
+    if note.cursor is not None and room > 0:
+        payload, coverage = await search_sections(plan, BudgetDeadline())
+        section = payload["knowledge"]
+        if "next_cursor" in section:  # the section served a page in date order
+            note = note._replace(cursor=section.pop("next_cursor"))
+        applied = tuple(payload.get(SERVED_APPLIED, []))
+    changed = None
+    if plan.knowledge is not None and isinstance(plan.knowledge[0], RepoSearchRequest):
+        changed = await _changed(plan.knowledge[0].base, plan.knowledge[1], note)
+    return _ListedOn(note, section, coverage, changed, applied)
 
 
 def _joined(served: dict[str, Any], listed: dict[str, Any]) -> dict[str, Any]:
@@ -947,9 +989,12 @@ def _joined(served: dict[str, Any], listed: dict[str, Any]) -> dict[str, Any]:
 async def _changed(request: SearchRequest, read: ReadPlan, note: RecentNote) -> bool | None:
     """Whether the listing `note` continues changed since its first page, as the search
     `request` reads it now under the source access `read`: its scope digests otherwise,
-    or a document it lists was written since; None when the check could not read."""
+    or a document it lists was written since; None when that cannot be told, as when the
+    first page searched no documents or the check could not read."""
     from server.knowledge.app import parked_reads
 
+    if not note.scope:
+        return None  # the first page searched no documents: no scope to compare
     if parked_reads.scope_digest(request) != note.scope:
         return True
     try:

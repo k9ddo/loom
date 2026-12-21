@@ -96,6 +96,7 @@ from server.memory.app.loom_search.tracker_leg import tracker_leg
 from server.memory.app.profile_search import search_profile
 from server.memory.app.serve_line import drop_off_line_search_hits
 from server.memory.domain import code_change
+from server.memory.domain.assistant_rules import serves_agent
 from server.memory.domain.context_block import keeps_served_place
 from server.memory.domain.cut_mark import marked
 from server.memory.domain.memory_kinds import kind_tags, serve_kinds_first
@@ -356,9 +357,15 @@ async def _filtered_knowledge(
         lexical = first_path([lexical, found._lexical])
         return list(wider["results"])
 
-    know["results"] = await served_hits(
-        know["results"], expanded, lambda hit: hit["tags"], request_rule_agent(plan.agent), top_k
-    )
+    agent = request_rule_agent(plan.agent)
+    if plan.order == "recent":
+        # A page in date order is continued by its cursor, which is past the hits dropped
+        # here: a wider read would serve documents the next page lists again.
+        know["results"] = [h for h in know["results"] if serves_agent(h["tags"], agent)]
+    else:
+        know["results"] = await served_hits(
+            know["results"], expanded, lambda hit: hit["tags"], agent, top_k
+        )
     # A page ordered by date is unscored: no similarity to hold a floor against.
     floor = 0.0 if plan.order == "recent" else plan.min_similarity
     section, below = knowledge_above_floor(know, floor, literal=plan.input.literal)
@@ -509,8 +516,6 @@ def _raise_fatal(results: Iterable[SectionResult], *, reviewed_only: bool) -> No
 # The literal filters the conversation section applies: `contains`, as its search's
 # word-bounded `phrase`.
 _CONVERSATION_FILTERS: frozenset[PlanFilter] = frozenset({"contains"})
-# The most hits the conversation search answers (its own `top_k` bound).
-CONVERSATION_TOP_K_MAX = 200
 
 
 def _searched(
@@ -574,7 +579,10 @@ def conversation_words(input: SearchInput) -> tuple[str, str | None]:
 
 
 def _conversation_input(plan: SearchPlan) -> ConversationSearchInput:
-    from server.knowledge.api.models_conversations import ConversationSearchInput
+    from server.knowledge.api.models_conversations import (
+        CONVERSATION_TOP_K_MAX,
+        ConversationSearchInput,
+    )
 
     query, phrase = conversation_words(plan.input)
     return ConversationSearchInput(

@@ -4258,10 +4258,11 @@ write time ([rolling upgrades](../architecture/rolling-upgrades.md)).
 
 `order: "recent"` on `knowledge.search` answers "the latest documents that mention this
 word": the documents with a chunk whose text or context holds at least one word of the
-query, newest first, one hit per document. A word is a run of letters or digits: the
-search matches those of three bytes or more, as the lexical leg does, and the shorter
-ones only when the query holds no longer one, so `UI` matches `ui`. Ranking by relevance and sorting that page by
-date returns the newest of the most relevant documents, which is another answer.
+query, newest first, one hit per document. A word is a run of letters or digits, and the
+search matches those of three bytes or more, as the lexical leg does. A query whose words
+are all shorter matches them instead, so `UI` matches `ui`. Ranking by relevance and
+sorting that page by date returns the newest of the most relevant documents, which is
+another answer.
 
 ```bash
 loom call knowledge.search query="deploy window" order=recent since=2024-03-01T00:00:00Z

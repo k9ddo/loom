@@ -12957,7 +12957,11 @@ in ClickHouse as before.
      take `sources`, `kinds` and `date`, and `search.query` takes `order` and an empty
      `query`. N-1 names the three fields and `order` in `ignored_args` and searches
      every source by each document's date, and refuses an empty `query` with 422
-     `VALIDATION_FAILED`; the SDKs raise their not-applied error on such an answer.
+     `VALIDATION_FAILED`; the SDKs raise their not-applied error on such an answer. N
+     refuses a query that holds no word and sends no filter, such as `?`, which N-1
+     serves by relevance, with 422 `ORDER_RECENT_NEEDS_A_WORD`; a page of a call N-1
+     served is read in the order N-1 served it, and no page runs the order rule or the
+     limits below again.
      `search_top_k_max` starts at 100, N-1's fixed bound, so a mixed fleet refuses the
      same `top_k`, N-1 with its pydantic body and N with `reason` `limit_exceeded`.
      Raise it past 100 only once every replica runs N. N serves `knowledge.search` with
@@ -12969,8 +12973,11 @@ in ClickHouse as before.
      documents in `knowledge.cut.next`, a version 4 list in `loom.context_blobs` holding
      the parked refs, the `knowledge.search` cursor and the scope's digest under the
      caller's identity, which the erasure of a namespace or a user covers as it covers a
-     version 3 list. N-1 answers a version 4 page `page_expired`, and the caller runs the
-     search again; after a rollback the lists expire after `search_page_ttl_s`.
+     version 3 list. A reply cut to its budget parks its dropped hits in a version 4 list
+     too, one with no cursor when the search read no documents, so no version 3 list
+     holds a first call with an empty `query`, which N-1 would refuse while reading it.
+     N-1 answers a version 4 page `page_expired`, and the caller runs the search again;
+     after a rollback the lists expire after `search_page_ttl_s`.
      `tests/unit/test_parked_recent.py` checks that N writes and serves a version 4 list,
      and the mixed-version gate does not check this rule.
 

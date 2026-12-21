@@ -66,12 +66,13 @@ async def resolve(
     if not sources and not kinds:
         return None
     active = await store.active_sources_in(org, list(readable))
-    names = sorted({s.name for s in active})
-    known = set(names)
-    for index, name in enumerate(sources):
-        if refuse and name not in known:
-            nearest = difflib.get_close_matches(name, names, n=NEAREST_SOURCES_MAX)
-            raise unknown_source("sources", index, nearest)
+    if refuse:
+        names = sorted({s.name for s in active})
+        known = set(names)
+        for index, name in enumerate(sources):
+            if name not in known:
+                nearest = difflib.get_close_matches(name, names, n=NEAREST_SOURCES_MAX)
+                raise unknown_source("sources", index, nearest)
     named, of_kind = set(sources), set(kinds)
     chosen = tuple(
         s for s in active if (not named or s.name in named) and (not of_kind or s.kind in of_kind)

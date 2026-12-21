@@ -9,6 +9,7 @@ them.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import math
 import time
@@ -797,6 +798,23 @@ async def test_the_knowledge_section_takes_the_notes_of_the_search_it_serves(
     assert bool(asked) is drops_a_hit
     assert notes.recheck_unavailable == [served]
     assert "_coverage_notes" not in section
+
+
+async def test_a_page_in_date_order_leaves_out_a_rule_without_a_wider_read() -> None:
+    """Fails when a search ordered by date widens past a rule it drops, whose wider read
+    serves documents past the first read's cursor that the next page lists again, or
+    when the page loses that cursor."""
+    rule = _hit("rule", "source-kind:assistant_turn", "agent:another-bot")
+    first = _noted_output([_hit("a"), rule, _hit("b")], "first")
+    first.next_cursor = "after-b"
+
+    async def widen(k: int) -> Any:
+        raise AssertionError("a page in date order asked for a wider read")
+
+    plan = dataclasses.replace(knowledge_plan("support-bot"), order="recent")
+    section, *_ = await fanout._filtered_knowledge(first, widen, plan, 3)
+    assert [h["source_uri"] for h in section["results"]] == ["a", "b"]
+    assert section["next_cursor"] == "after-b"
 
 
 @pytest.mark.parametrize(

@@ -1323,6 +1323,30 @@ def test_teammate_marked_hit_names_writer_and_clause(monkeypatch: pytest.MonkeyP
     assert shown[0] == f"{served_label.OUT_OF_DATE_PART}."
 
 
+def test_a_listing_with_more_documents_says_which_call_lists_them() -> None:
+    """Fails when the text of a listing whose knowledge section names the page of its next
+    documents does not say so, so a reader of the text alone stops at the first page, or
+    a section with no such page says it."""
+    from server.knowledge.api.models_knowledge import _SearchHit
+    from server.transport.mcp_tools import KNOWLEDGE_CUT_LINE, search_answer
+
+    hit = _SearchHit(
+        source_uri="docs/a.md", chunk_idx=0, content="a", tags=[], distance=1.0, similarity=0.0
+    )
+    cut = {"reason": "limit", "next": {"op": "search.query", "arguments": {"page": "page/x@0"}}}
+    payload = {
+        "memory": {"results": []},
+        "knowledge": {"results": [hit.model_dump()], "cut": cut},
+        "profile": {"results": []},
+        "conversations": {"results": []},
+    }
+    text = search_answer(payload, {"query": ""}, "team")["content"][0]["text"]
+    assert text.splitlines()[-1] == KNOWLEDGE_CUT_LINE
+    del payload["knowledge"]["cut"]
+    text = search_answer(payload, {"query": ""}, "team")["content"][0]["text"]
+    assert KNOWLEDGE_CUT_LINE not in text
+
+
 def test_a_meeting_hit_names_its_turns_under_one_legend() -> None:
     """Fails when a knowledge hit of a meeting prints no speaker, time or offset in its
     bracket, prints its link twice, or when the legend under the hits header explains a

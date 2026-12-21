@@ -71,8 +71,8 @@ import { LiveSourcePicker, LiveSourceResults } from "./LiveSourcePicker";
 
 // The passages a search lists first, and how many more each "Show more" adds.
 const TOP_K = 10;
-// The most a Show more asks for: what knowledge.search lists by default (the
-// `search_top_k_max` setting), unless the server refuses it as past a lower setting.
+// The most hits a Show more asks for. A server whose `search_top_k_max` setting is lower
+// refuses past it and names its limit (`topKLimit`), which bounds Show more from then on.
 const MAX_TOP_K = 100;
 
 // A change to the filter row is sent this long after the last one, so typing an exact text

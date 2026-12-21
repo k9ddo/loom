@@ -71,6 +71,13 @@ def served_order(input: SearchInput) -> ServedOrder:
     return ServedOrder(order, applied, not words)
 
 
+def continued_order(input: SearchInput, order: Order) -> ServedOrder:
+    """The order a page of `input` is served in: `order`, the one its first call was
+    served in. The order rule is not run again: a first call an older build served may
+    hold no word and no filter."""
+    return ServedOrder(order, None, not recent_words(input.query))
+
+
 async def build_plan(
     input: SearchInput,
     *,
@@ -83,8 +90,9 @@ async def build_plan(
     page its `page` names as the handler read it (`parked`), in the order `served` (the
     handler's, computed here when not given). A later page of a listing ordered by date
     (`continued`) continues its knowledge search from the `knowledge.search` cursor
-    `cursor`, and selects what is left of its sources: a source gone since its first page
-    selects nothing instead of being refused. An
+    `cursor`, by date, under the limits its first call was admitted with, and selects
+    what is left of its sources: a source gone since its first page selects nothing
+    instead of being refused. An
     `all_mine` search also reads the caller's memory-kind namespaces; when they cannot
     be resolved it narrows to `namespace`, never widens.
 
@@ -100,8 +108,12 @@ async def build_plan(
     from server.knowledge.app.knowledge_search import resolve_scope
     from server.observability.capture_consent import narrow_to
 
-    source_filter.check_limits(top_k=input.top_k, sources=input.sources, kinds=input.kinds)
-    order, order_applied, listing = served or served_order(input)
+    if continued:
+        # Neither a limit lowered since its first call nor the order rule refuses a page.
+        order, order_applied, listing = served or continued_order(input, "recent")
+    else:
+        source_filter.check_limits(top_k=input.top_k, sources=input.sources, kinds=input.kinds)
+        order, order_applied, listing = served or served_order(input)
     sections = set(input.sections or SECTION_NAMES)
     # A live hit is undated and carries no tag: under a window, required or excluded tags
     # or a later page the live sources are not asked, nor under `reviewed_only`.

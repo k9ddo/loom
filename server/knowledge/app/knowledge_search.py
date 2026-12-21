@@ -185,8 +185,8 @@ class _SearchRenderer:
         uncreated: list[tuple[int, _SearchHit]] = []
         if _by_creation(self.input):
             ordered, uncreated, found = await _created_only(self.input.org, ordered)
-        top, next_cursor = _page(self.input, ordered, edge)
-        no_created_at = _uncreated_before(uncreated, ordered, top, next_cursor, self.input)
+        top, position = _page(self.input, ordered, edge)
+        no_created_at = _uncreated_skipped(self.input, uncreated, top, len(ordered), position)
         if self.input.narrow_spans and top:
             await _narrow_spans(self.embedder, self.query_vec, top, proofs=proofs)
         top = await dressed_hits(
@@ -237,7 +237,11 @@ class _SearchRenderer:
         if self.input.order == "recent":
             # Set, null included, only by a search ordered by date: the answer of a
             # ranked search, which is not paged, carries no such key.
-            output.next_cursor = next_cursor
+            output.next_cursor = (
+                None
+                if position is None
+                else search_cursor.encode(position, _cursor_digest(self.input))
+            )
         output._query_vec, output._missed = self.query_vec, missed
         return output
 
@@ -1303,16 +1307,13 @@ def _position(hit: _SearchHit) -> Position:
 
 def _page(
     input: KnowledgeSearchInput, hits: list[_SearchHit], edge: PageEdge
-) -> tuple[list[_SearchHit], str | None]:
-    """The `top_k` hits served and, for a search ordered by date, the cursor of the next
-    page (`search_cursor.cut_page`); None when no document follows, and in relevance
-    order."""
+) -> tuple[list[_SearchHit], Position | None]:
+    """The `top_k` hits served and, for a search ordered by date, the position its next
+    page continues from (`search_cursor.cut_page`); None when no document follows, and in
+    relevance order."""
     if input.order != "recent":
         return hits[: input.top_k], None
-    top, position = search_cursor.cut_page(hits, input.top_k, edge, _position)
-    if position is None:
-        return top, None
-    return top, search_cursor.encode(position, _cursor_digest(input))
+    return search_cursor.cut_page(hits, input.top_k, edge, _position)
 
 
 def _by_creation(input: KnowledgeSearchInput) -> bool:
@@ -1327,7 +1328,7 @@ async def _created_only(
     """`hits` filled from their documents (`hit_documents.fill`, which also takes off a
     copy past the withhold bound) less those whose document records no creation time,
     which the statement let through for this check; the hits left out, each with how many
-    kept hits precede it; and the rows read, by stored address. Every hit is one the
+    kept hits rank above it; and the rows read, by stored address. Every hit is one the
     caller may read, so only those are counted."""
     found = await hit_documents.fill(org, hits)
     kept: list[_SearchHit] = []
@@ -1340,20 +1341,25 @@ async def _created_only(
     return kept, uncreated, found
 
 
-def _uncreated_before(
-    uncreated: list[tuple[int, _SearchHit]],
-    ordered: list[_SearchHit],
-    top: list[_SearchHit],
-    next_cursor: str | None,
+def _uncreated_skipped(
     input: KnowledgeSearchInput,
+    uncreated: list[tuple[int, _SearchHit]],
+    top: list[_SearchHit],
+    kept: int,
+    position: Position | None,
 ) -> int:
-    """The documents with no creation time a page left out up to its end (`top`, the
-    served part of `ordered`): all of them once the page ends the search, else those
-    before the first hit it did not serve, which a later page reads again."""
-    ended = next_cursor is None and (input.order == "recent" or len(top) == len(ordered))
-    return len(
-        {(h.namespace, h.source_uri) for before, h in uncreated if ended or before < len(top)}
-    )
+    """The documents with no creation time a page left out for good, of the `uncreated`
+    hits `_created_only` took off beside the `kept` it served `top` from. In date order,
+    those that sort at or ahead of `position`, where the next page continues: it reads
+    only the rows after it, so such a hit is never read again; every one at the end
+    (None). In relevance order, which is not paged, those ranked above the last hit
+    served, and every one when every kept hit is served."""
+    if input.order == "recent":
+        skipped = [h for _, h in uncreated if position is None or _position(h) >= position]
+    else:
+        served_all = len(top) == kept
+        skipped = [h for above, h in uncreated if served_all or above < len(top)]
+    return len({(h.namespace, h.source_uri) for h in skipped})
 
 
 async def _unanswered(org: str, legs: LegPools, hits: list[ChunkHit]) -> list[ChunkHit]:
