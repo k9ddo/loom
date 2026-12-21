@@ -372,10 +372,11 @@ newer stubs than those selections set aside before the hold ends, about
 an unanswered probe, 1000 with the defaults, keeps the other writers' older rows out of
 every selection for as long as its calls go on being held.
 
-The stub statement reads only the keys that hold a due stub row, its key set, and no row
-below the oldest due stub row's version, its floor. A key counts in the key set even once
-the worker filled it, until a merge drops that row. A stub row in another month's
-partition than the key's newest row never merges with it: a queued stub takes its
+The statement that picks the window keeps only the keys that hold a due stub row, its key
+set, and skips every row below the oldest due stub row's version, its floor. A key counts
+in the key set even once the worker filled it, until a merge drops that row. A stub row in
+another month's partition than the key's newest row never merges with it: a stub queued
+from its memory row, as the orphan scan, a copy and a restore queue one, takes the
 memory's month, and a write before the fill moves the key to the current month. Every
 pass, an idle one too, reads the granules of each such key, and its version can set the
 floor. Past 10,000 keys with a due stub row, the key set no longer prunes the statement
