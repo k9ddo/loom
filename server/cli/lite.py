@@ -808,20 +808,20 @@ def _preset_refused(data: Path, target: Path) -> bool:
     `_write_local_llm` would write it (`_refused_with`). A file that cannot be read is left
     to that write to report."""
     try:
-        _, text, _ = _preset_edit(data, target.resolve())
+        _, text, _ = _preset_edit(data, target.resolve(), rewritten=False)
     except (OSError, ValueError):
         return False
     return _refused_with(text, data) is not None
 
 
-def _preset_edit(data: Path, path: Path) -> tuple[str, str, list[str]]:
+def _preset_edit(data: Path, path: Path, *, rewritten: bool) -> tuple[str, str, list[str]]:
     """The text of the settings file at `path` ('' while it is missing), that text with
     the preset's lines set, and the keys whose lines the preset replaces. Raises what a
     read that fails raises."""
-    # The file can hold keys, and on Windows a rewrite takes the access list of the
-    # directory it is written in, which a symlink can put outside the data directory:
-    # both are checked before the text is read or copied into the data directory.
-    for directory in dict.fromkeys((data, path.parent)):
+    # The file can hold keys. The settings check copies its text into the data directory,
+    # and on Windows a rewrite takes the access list of the directory it is written in,
+    # which a symlink can put outside the data directory: each is checked before the read.
+    for directory in dict.fromkeys((data, path.parent) if rewritten else (data,)):
         _check_private(directory)
     try:
         with path.open(encoding="utf-8", newline="") as f:
@@ -860,7 +860,7 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
     values = local_llm_preset.lite_preset()
     # Read again after a question's answer, which can wait while the file changes.
     try:
-        old, text, changed = _preset_edit(data, path)
+        old, text, changed = _preset_edit(data, path, rewritten=True)
     except (OSError, ValueError) as e:
         print(f"✗ cannot read {path}: {e}", file=sys.stderr)
         return None

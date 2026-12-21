@@ -591,10 +591,10 @@ note is left out. Where the preset cannot apply:
   wins over `loom.env`.
 - Where Lite's settings refuse to load with the preset's lines, as under a required
   inference gateway whose `LOOM_INFERENCE_GATEWAY_HOSTS` does not list the preset's
-  model server, the option and the variable stop the start with exit 2
-  (`loom.lite.start()` and `loom.lite.ephemeral()` raise `RuntimeError`), printing why
-  the settings refuse, and leave `loom.env` as it was. A start from a terminal does not
-  ask, and goes on.
+  model server, the option, and the variable where it would write, stop the start with
+  exit 2 (`loom.lite.start()` and `loom.lite.ephemeral()` raise `RuntimeError`),
+  printing why the settings refuse, and leave `loom.env` as it was. A start from a
+  terminal does not ask, and goes on.
 
 On an ephemeral start (`--ephemeral`), the option, or the variable with no LLM chosen,
 writes the preset into its new temporary directory: it applies to that run alone and is

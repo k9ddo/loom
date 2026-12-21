@@ -149,12 +149,12 @@ can stop both when it receives Ctrl-C.
     on a terminal, while Ollama answers `http://localhost:11434/api/version`, Lite reads
     the directory's own `loom.env` (`LOOM_ENV_FILE` unset or naming that file) and
     Lite's settings load with the preset's lines in it (below). A decline, or the end of
-    input, writes nothing. The user service and
-    `loom.lite.start` have no terminal and are never asked. On Unix neither is a start
-    outside the terminal's foreground process group, which a read would stop. An
-    ephemeral start is never asked either: its answer would go with its directory, so
-    every start would ask again. Nor is a start with `--stop-on-stdin-close`, whose
-    standard input is its caller's stop request, even on a terminal.
+    input, writes nothing. The user service and `loom.lite.start` have no terminal and
+    are never asked. On Unix neither is a start outside the terminal's foreground
+    process group, which a read would stop. An ephemeral start is never asked either:
+    its answer would go with its directory, so every start would ask again. Nor is a
+    start with `--stop-on-stdin-close`, whose standard input is its caller's stop
+    request, even on a terminal.
   - **The environment's LLM.** A `LOOM_LLM_PROVIDER` or `LOOM_LLM_MODEL` the environment
     sets wins over `loom.env`, also when its name is spelled in another letter case: the
     server loads its settings before it copies `loom.env` into its environment. Lite
@@ -176,14 +176,15 @@ can stop both when it receives Ctrl-C.
     it, appends the missing keys, and keeps every other line and its line ending. A
     symlinked `loom.env` is written where it points, owner-only. On Windows the data
     directory and the directory the file is written in must both pass the privacy check
-    before the file is read, for the question as for the write, since a rewritten file
-    takes the access list of its directory.
+    before the write reads the file, since a rewritten file takes the access list of its
+    directory. The question checks the data directory alone, where its settings check
+    copies the file's text.
   - **Settings that refuse it.** Lite loads its settings from the edited text, in a
     temporary file in the data directory, before it asks and before it writes. When they
     refuse, as under a required inference gateway that does not list the preset's model
-    server, the question is not asked and the start goes on; with the option or the
-    variable the start refuses (exit 2). Either way `loom.env` stays as it was, so a
-    later start, `--local-llm off` included, still loads.
+    server, the question is not asked and the start goes on; with the option, or the
+    variable where it would write, the start refuses (exit 2). Either way `loom.env`
+    stays as it was, so a later start, `--local-llm off` included, still loads.
 - A Loom serving the directory is the server `lite.json` names, when the process that
   answers `/v1/health` at its URL is that server (the body's `instance` is
   `hostname:pid`); it is reported, and nothing starts. A file that names any other

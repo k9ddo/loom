@@ -254,7 +254,8 @@ def ephemeral(
     model jobs run on the Ollama of this machine, over a provider key in the
     environment. Lite exits instead (RuntimeError) while the environment sets
     `LOOM_LLM_PROVIDER` to a provider other than `local` or to an empty value, or sets
-    `LOOM_ENV_FILE`.
+    `LOOM_ENV_FILE`, and while Lite's settings refuse the preset, as a required inference
+    gateway that does not list the preset's model server does.
     "off" leaves the preset out; None leaves it to `LOOM_LOCAL_MODELS` in the
     environment. The local embedding model stays in the directory every Lite shares
     (`LOOM_LOCAL_EMBEDDING_MODEL_DIR`, by default `~/.loom/models`), so only the first

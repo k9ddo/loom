@@ -751,8 +751,12 @@ def test_the_flag_refuses_while_lites_environment_chooses_another_llm(
     assert (loaded.llm_provider, loaded.llm_model) != ("local", MODEL)
 
 
+@pytest.mark.parametrize("asked_by", ["the option", "the variable"])
 def test_a_preset_lites_settings_refuse_is_not_written(
-    monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    data: Path,
+    capsys: pytest.CaptureFixture[str],
+    asked_by: str,
 ) -> None:
     """Fails when the preset is written before Lite's settings load from it: under a
     required gateway, the preset's model server on this machine is refused, and a file
@@ -767,7 +771,13 @@ def test_a_preset_lites_settings_refuse_is_not_written(
     data.mkdir()
     target = data / lite.SETTINGS_FILE
     target.write_text("LOOM_LOG_LEVEL=INFO\n")
-    started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=shell, local_llm="ollama")
+    if asked_by == "the option":
+        started, _, code = _lite(
+            monkeypatch, data, health=[None, _UP], env=shell, local_llm="ollama"
+        )
+    else:
+        env = {**shell, "LOOM_LOCAL_MODELS": "ollama"}
+        started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
     assert (started, code) == ([], 2)
     out, err = capsys.readouterr()
     assert local_llm_preset.CHOSEN.format(model=MODEL) not in out
@@ -819,6 +829,37 @@ def test_the_question_checks_the_data_directory_is_private_before_copying_loom_e
     with pytest.raises(SystemExit, match="private Loom Lite directory"):
         _lite(monkeypatch, data, health=[None, _UP], ollama=True)
     assert copied == [] and asked == []
+
+
+def test_the_question_leaves_the_directory_a_symlinked_loom_env_is_in_to_the_write(
+    monkeypatch: pytest.MonkeyPatch, data: Path, tmp_path: Path
+) -> None:
+    """Fails when the question checks the directory a symlinked `loom.env` points into:
+    only a rewrite takes that directory's access list, so a start whose person declines
+    serves however others can read that directory."""
+    kept = tmp_path / "shared" / "loom.env"
+    kept.parent.mkdir()
+    kept.write_text("LOOM_LOG_LEVEL=INFO\n")
+    data.mkdir()
+    try:
+        (data / lite.SETTINGS_FILE).symlink_to(kept)
+    except (OSError, NotImplementedError) as e:  # Windows without the privilege
+        pytest.skip(f"no symlink on this system: {e}")
+    checked: list[Path] = []
+
+    def private(directory: Path) -> None:
+        if directory == kept.parent.resolve():
+            raise SystemExit(
+                f"Use a private Loom Lite directory. Check who can access {directory}."
+            )
+        checked.append(directory)
+
+    monkeypatch.setattr(lite, "_check_private", private)
+    asked = _on_terminal(monkeypatch, "n")
+    started, _, code = _lite(monkeypatch, data, health=[None, _UP], ollama=True)
+    assert code == 0 and len(started) == 2 and len(asked) == 1
+    assert set(checked) == {data}
+    assert kept.read_text() == "LOOM_LOG_LEVEL=INFO\n"
 
 
 @pytest.mark.parametrize(
