@@ -147,7 +147,8 @@ def start(
     `local_llm` is `LOOM_LOCAL_MODELS` for the Lite this call starts: "ollama" writes the
     local-LLM preset into that `loom.env` only on the first start of a new data directory
     with no LLM chosen, "off" never writes it, and None leaves the choice to the
-    application's `LOOM_LOCAL_MODELS`. `lite.log` says why when nothing is written; the
+    application's `LOOM_LOCAL_MODELS`. `lite.log` says why when "ollama" writes nothing,
+    unless the preset's lines are already set, in that `loom.env` or the environment; the
     models and keys guide's "On Loom Lite" section gives the rules. A Lite already serving
     keeps its settings.
     Raises ValueError for any other `local_llm`, before anything starts; RuntimeError

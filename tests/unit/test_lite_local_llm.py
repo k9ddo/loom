@@ -1241,28 +1241,43 @@ def test_a_settings_file_lite_does_not_own_is_never_written(
     assert not (data / lite.SETTINGS_FILE).exists()
 
 
-def test_the_variable_stops_a_start_whose_named_settings_file_chooses_no_llm(
+@pytest.mark.parametrize("served", [False, True], ids=["new", "served"])
+def test_the_variable_stops_a_new_directorys_start_whose_named_settings_file_chooses_no_llm(
     monkeypatch: pytest.MonkeyPatch,
     data: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    served: bool,
 ) -> None:
     """With no LLM chosen the variable asks for a write Lite cannot make: the file
-    LOOM_ENV_FILE names is not the directory's, so the start stops and prints the lines."""
+    LOOM_ENV_FILE names is not the directory's, so the start stops and prints the lines.
+    A directory Lite has served can hold an LLM saved in Models & keys, so there the
+    variable writes nothing and the start goes on, its note naming LOOM_ENV_FILE alone:
+    fails when it also gives the served directory's fix, the option, which refuses
+    there."""
+    if served:
+        (data / "metadata").mkdir(parents=True)
     other = tmp_path / "other.env"
     other.write_text("# no LLM chosen here\n")
     env = {"LOOM_ENV_FILE": str(other), "LOOM_LOCAL_MODELS": "ollama"}
     started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
+    printed = capsys.readouterr()
+    assert other.read_text() == "# no LLM chosen here\n"
+    assert not (data / lite.SETTINGS_FILE).exists()
+    if served:
+        assert code == 0 and len(started) == 2
+        assert (
+            f"! LOOM_LOCAL_MODELS=ollama writes nothing: LOOM_ENV_FILE names {other}, and "
+            f"Lite writes the local-LLM preset only into {data / lite.SETTINGS_FILE}\n"
+        ) in printed.out
+        return
     assert (started, code) == ([], 2)
-    err = capsys.readouterr().err
     assert (
         f"✗ LOOM_ENV_FILE names {other}, and Lite writes the local-LLM preset only into "
         f"{data / lite.SETTINGS_FILE}: unset LOOM_ENV_FILE, or set these lines in the file "
         "it names:\n"
-    ) in err
-    assert f"  LOOM_LLM_MODEL={MODEL}" in err
-    assert other.read_text() == "# no LLM chosen here\n"
-    assert not (data / lite.SETTINGS_FILE).exists()
+    ) in printed.err
+    assert f"  LOOM_LLM_MODEL={MODEL}" in printed.err
 
 
 @pytest.mark.parametrize(
