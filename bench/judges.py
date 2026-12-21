@@ -170,6 +170,8 @@ async def achat(
 
     payload = build()
     r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
+    # A starved 400 or a cut reply with room is re-sent with `payload`'s cap raised in
+    # place (`resend`, `traits.resend_room`); a refusal is rebuilt.
     for _ in range(traits.MAX_RESENDS):
         if not resend(r, payload):
             if learn(model, r, payload):

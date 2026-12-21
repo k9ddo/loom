@@ -369,8 +369,9 @@ class AnthropicLLMClient:
             with attempt:
                 gen.note_attempt()
                 r = await _post(client, self.model, key, payload, who)
-                # Each answer but the last may be re-sent (a refusal rebuilt, a
-                # thinking-starved reply with room): at most traits.MAX_RESENDS per attempt,
+                # Each answer but the last may be re-sent: a refusal, rebuilt, or a
+                # thinking-starved reply with room, whose `_resend_cut` raises `payload`'s
+                # cap in place when it answers True. At most traits.MAX_RESENDS per attempt,
                 # of any kind.
                 for _ in range(traits.MAX_RESENDS):
                     refused = _refusal(self.model, r, payload)

@@ -428,9 +428,9 @@ class OpenAILLMClient:
             with attempt:
                 gen.note_attempt()
                 r = await _post(client, url, headers, payload)
-                # Each answer but the last may be re-sent (a starved 400 or a cut reply with
-                # room, a refusal rebuilt): at most traits.MAX_RESENDS per attempt, of any
-                # kind.
+                # Each answer but the last may be re-sent: a starved 400 or a cut reply with
+                # room, whose helper raises `payload`'s cap in place when it answers True,
+                # or a refusal, rebuilt. At most traits.MAX_RESENDS per attempt, of any kind.
                 for _ in range(traits.MAX_RESENDS):
                     if not resend_starved(wire, model, call.max_tokens, r, payload):
                         if learn_from_refusal(wire, model, r, payload):
