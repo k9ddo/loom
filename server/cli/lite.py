@@ -799,6 +799,25 @@ def _offered_local_llm(args: argparse.Namespace) -> bool:
     return answer.strip()[:1] in ("", "y", "Y")
 
 
+def _refused_with(text: str, data: Path) -> str | None:
+    """Why Lite's settings refuse to load with `text` as its settings file, from a temp
+    file in `data`; None when they load."""
+    from pydantic import ValidationError
+
+    from server.settings import Settings
+
+    fd, check = tempfile.mkstemp(prefix=f".{SETTINGS_FILE}.", suffix=".check", dir=data)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        Settings(_env_file=check, storage="chdb", chdb_path=str(data))
+    except ValidationError as e:
+        return str(e.errors()[0]["msg"])
+    finally:
+        Path(check).unlink(missing_ok=True)
+    return None
+
+
 def _write_local_llm(data: Path, target: Path) -> bool | None:
     """Set the preset's lines in `target` and keep every other line as it is, a symlink
     followed rather than replaced. Whether the file changed; None once a failure is
@@ -824,6 +843,11 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
             print(f"! {found[0]} in Lite's environment wins over {SETTINGS_FILE}")
     if text == old:
         return False
+    # Checked before the write: a file Lite's settings refuse would stop every later
+    # start, `--local-llm off` included, before the option is read.
+    if (why := _refused_with(text, data)) is not None:
+        print(f"✗ the local-LLM preset is not written to {path}: {why}", file=sys.stderr)
+        return None
     try:
         write_private(path, text, newline="")
     except OSError as e:

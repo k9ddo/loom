@@ -176,6 +176,11 @@ can stop both when it receives Ctrl-C.
     symlinked `loom.env` is written where it points, owner-only. On Windows the data
     directory and the directory the file is written in must both pass the privacy check,
     since a rewritten file takes the access list of its directory.
+  - **Settings that refuse it.** Lite loads its settings from the edited text, in a
+    temporary file in the data directory, before it writes. When they refuse, as under a
+    required inference gateway that does not list the preset's model server, the start
+    refuses (exit 2) and `loom.env` stays as it was, so a later start, `--local-llm off`
+    included, still loads.
 - A Loom serving the directory is the server `lite.json` names, when the process that
   answers `/v1/health` at its URL is that server (the body's `instance` is
   `hostname:pid`); it is reported, and nothing starts. A file that names any other

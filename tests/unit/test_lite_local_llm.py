@@ -16,6 +16,8 @@ import re
 import subprocess
 import sys
 import threading
+import urllib.error
+import urllib.request
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -338,6 +340,28 @@ def test_the_probe_sends_a_base_urls_credential_as_the_server_does() -> None:
         ("GET /v1/models HTTP/1.1", host, f"Basic {basic}"),
         ("GET /gateway/v1/models HTTP/1.1", host, f"Basic {base64.b64encode(b'u:p').decode()}"),
         ("GET /v1/models HTTP/1.1", host, f"Basic {base64.b64encode(b'u:p').decode()}"),
+    ]
+
+
+def test_the_probe_takes_a_credential_off_a_host_with_no_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails when `user:password@` stays in the address: with no port after the host, the
+    standard library reads `p@host` as the port and raises an error no probe catches, so
+    Lite's start ended on a gateway address the server reaches."""
+    sent: list[urllib.request.Request] = []
+
+    def opened(self: Any, request: urllib.request.Request, *args: Any, **kwargs: Any) -> Any:
+        sent.append(request)
+        raise urllib.error.URLError("refused")
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", opened)
+    assert local_llm_preset.served_models("http://u:p@gateway.example/v1") is None
+    assert local_llm_preset.ollama_answers("http://u:p@gateway.example") is False
+    basic = f"Basic {base64.b64encode(b'u:p').decode()}"
+    assert [(r.full_url, r.host, r.unredirected_hdrs.get("Authorization")) for r in sent] == [
+        ("http://gateway.example/v1/models", "gateway.example", basic),
+        ("http://gateway.example/api/version", "gateway.example", basic),
     ]
 
 
@@ -725,6 +749,34 @@ def test_the_flag_refuses_while_lites_environment_chooses_another_llm(
     preset.write_text("".join(f"{k}={v}\n" for k, v in LITE_PRESET.items()))
     loaded = Settings(_env_file=str(preset), storage="chdb")  # type: ignore[call-arg]
     assert (loaded.llm_provider, loaded.llm_model) != ("local", MODEL)
+
+
+def test_a_preset_lites_settings_refuse_is_not_written(
+    monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when the preset is written before Lite's settings load from it: under a
+    required gateway, the preset's model server on this machine is refused, and a file
+    that kept the preset would stop every later start, `--local-llm off` included,
+    before the option is read."""
+    shell = {
+        "LOOM_INFERENCE_GATEWAY_REQUIRED": "true",
+        "LOOM_INFERENCE_GATEWAY_HOSTS": "gateway.example",
+        "LOOM_OPENAI_BASE_URL": "https://gateway.example/v1",
+        "LOOM_ANTHROPIC_BASE_URL": "https://gateway.example",
+    }
+    data.mkdir()
+    target = data / lite.SETTINGS_FILE
+    target.write_text("LOOM_LOG_LEVEL=INFO\n")
+    started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=shell, local_llm="ollama")
+    assert (started, code) == ([], 2)
+    out, err = capsys.readouterr()
+    assert local_llm_preset.CHOSEN.format(model=MODEL) not in out
+    assert err.startswith(f"✗ the local-LLM preset is not written to {target.resolve()}: ")
+    assert "LOOM_LOCAL_LLM_BASE_URL at a host in LOOM_INFERENCE_GATEWAY_HOSTS" in err
+    assert target.read_text() == "LOOM_LOG_LEVEL=INFO\n"
+    assert sorted(p.name for p in data.iterdir()) == [lite.SETTINGS_FILE]
+    started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=shell, local_llm="off")
+    assert code == 0 and len(started) == 2
 
 
 @pytest.mark.parametrize(

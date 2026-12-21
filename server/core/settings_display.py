@@ -19,41 +19,41 @@ from server.settings._live import to_json
 # Each is masked up to its last `@` and a refusal counts an `@` in either, so a display hides
 # whatever a refusal catches, at times more than the userinfo. Each match consumes its span:
 # both passes are linear.
-SPANS = (re.compile(r"(//)(\S*)"), re.compile(r"(//)([^/]*)"))
+_SPANS = (re.compile(r"(//)(\S*)"), re.compile(r"(//)([^/]*)"))
 
 
 # What a display puts in place of a URL's text after its `//`, up to its last `@`.
-MASK = "***"
+_MASK = "***"
 
 
 def _masked(m: re.Match[str]) -> str:
     slashes, span = m.group(1), m.group(2)
     at = span.rfind("@")
-    return m.group(0) if at < 0 else f"{slashes}{MASK}{span[at:]}"
+    return m.group(0) if at < 0 else f"{slashes}{_MASK}{span[at:]}"
 
 
 def holds_masked_url(value: Any) -> bool:
     """Whether `value`, as `shown` gives it, hides a URL's text up to an `@`. No override
     holds such an `@` (`settings_overrides.check_field`), so the hidden text is a
     started-with value's."""
-    return f"{MASK}@" in str(value)
+    return f"{_MASK}@" in str(value)
 
 
 def has_url_at(value: Any) -> bool:
     """Whether a URL in `value` (its JSON text when not a string) holds an `@` after its
-    `//`, within either span `SPANS` masks, masked as `***@` or not. Such an `@` may end
+    `//`, within either span `_SPANS` masks, masked as `***@` or not. Such an `@` may end
     userinfo, though it need not (`http://host/v1?user=a@b`)."""
     text = value if isinstance(value, str) else json.dumps(value, default=str)
-    return any("@" in m.group(2) for span in SPANS for m in span.finditer(text))
+    return any("@" in m.group(2) for span in _SPANS for m in span.finditer(text))
 
 
 def redacted(value: Any) -> Any:
     """`value` with every URL in its text shown as `***` after its `//`, at least up to its
-    last `@` (`SPANS`): a value from the environment may hold a credential, and a listing,
+    last `@` (`_SPANS`): a value from the environment may hold a credential, and a listing,
     the audit and a refusal show it. The second span reads what the first left, so it can
     mask past the `@` a refusal counts (`//a/b@c d@e/f` shows as `//***@e/f`)."""
     if isinstance(value, str):
-        for span in SPANS:
+        for span in _SPANS:
             value = span.sub(_masked, value)
         return value
     if isinstance(value, list):
