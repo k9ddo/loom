@@ -454,6 +454,7 @@ class Table:
     engine: str
     columns: tuple[Column, ...]
     partition_key: str = ""
+    sorting_key: str = ""  # what the engine's merges collapse rows by, where they do
 
     @property
     def stored(self) -> tuple[Column, ...]:
@@ -469,13 +470,14 @@ class Table:
         return bool(_COLLAPSING.search(self.engine))
 
 
-def _listed(client: Any, database: str) -> dict[str, tuple[str, str]]:
-    """{table: (engine, partition key)} of `database`, views and the engine's own tables
-    left out."""
+def _listed(client: Any, database: str) -> dict[str, tuple[str, str, str]]:
+    """{table: (engine, partition key, sorting key)} of `database`, views and the engine's
+    own tables left out."""
     return {
-        str(name): (str(engine), str(key))
-        for name, engine, key in client.query(
-            "SELECT name, engine, partition_key FROM system.tables WHERE database = {db:String} "
+        str(name): (str(engine), str(key), str(sort))
+        for name, engine, key, sort in client.query(
+            "SELECT name, engine, partition_key, sorting_key FROM system.tables "
+            "WHERE database = {db:String} "
             "AND (engine LIKE '%MergeTree' OR engine LIKE 'KeeperMap%')",
             parameters={"db": database},
         ).result_rows
@@ -526,7 +528,7 @@ def inventory(client: Any, database: str) -> dict[str, Table]:
         if str(table) in columns:
             columns[str(table)].append(Column(str(name), str(typ), str(kind)))
     return {
-        name: Table(name, tables[name][0], tuple(columns[name]), tables[name][1])
+        name: Table(name, tables[name][0], tuple(columns[name]), tables[name][1], tables[name][2])
         for name in sorted(tables)
     }
 

@@ -735,8 +735,8 @@ class _Unit:
         (`acl_versions`) under the Postgres authority, the only one with a commit.
         Elsewhere each row stays, matched by its hash over the columns the copy does not
         rewrite."""
-        if self.table.collapsing:
-            h: str | None = f"({self._sorting_key()})"
+        if self.table.collapsing and self.table.sorting_key:
+            h: str | None = f"({self.table.sorting_key})"
         else:
             h = move_ch.row_hash(
                 tuple(c for c in self.table.stored if c.name not in self.rewritten)
@@ -751,16 +751,6 @@ class _Unit:
             settings=dict(move_ch.READ_SETTINGS),
         ).result_rows[0][0]
         return not int(missing)
-
-    def _sorting_key(self) -> str:
-        """The key this table's engine collapses rows by."""
-        return str(
-            self.dst.query(
-                "SELECT sorting_key FROM system.tables WHERE database = {db:String} "
-                "AND name = {t:String}",
-                parameters={"db": self.a.target.database, "t": self.table.name},
-            ).result_rows[0][0]
-        )
 
     def _stage(self, pid: str | None, staging: str) -> int:
         """The orgs' rows of one source unit, written to staging, and how many: sealed

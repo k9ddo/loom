@@ -259,7 +259,7 @@ class _Catalog:
 
     def query(self, sql: str, parameters: object = None) -> Any:
         if "system.tables" in sql:
-            rows = [(n, "ReplacingMergeTree", "") for n in self.names]
+            rows = [(n, "ReplacingMergeTree", "", "org") for n in self.names]
         else:
             rows = [(n, "org", "LowCardinality(String)", "") for n in self.names]
         return type("Result", (), {"result_rows": rows})()
