@@ -48,7 +48,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import ClassVar, Literal, Protocol
 
 from server.core import request_work
-from server.core.diagnostics import codes_only
 from server.embedding import local_models
 from server.embedding._cache import cached_embed, consume_exception
 from server.embedding._provider import check_size, fit_query
@@ -220,7 +219,8 @@ def _lane_key(text: str) -> _LaneKey | None:
     (`request_work.share_key`). None outside a request (a worker, a rebuild, the CLI)."""
     if org := cache_org():
         return (org, text)
-    if codes_only() and admitted_org() and (own := request_work.share_key()) is not None:
+    # An admitted org the cache does not key by: private work.
+    if admitted_org() and (own := request_work.share_key()) is not None:
         return ("request", own, text)
     return None
 
