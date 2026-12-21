@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from server import embedding
-from server.knowledge.app import hit_documents, pg_serving, search
+from server.core import per_item_scope
+from server.knowledge.app import hit_documents, pg_serving, search, source_search
 from server.knowledge.app.knowledge_search import not_noise
 from server.knowledge.app.search import ChunkHit, HybridSearchQuery
 from server.knowledge.app.search_legs import LegPools
@@ -68,7 +69,9 @@ async def _select(
 async def collect(
     org: str, namespace: str, agent: str, seed: str, top_k: int, plan: ReadPlan
 ) -> StackKnowledge:
-    """Keep semantic widths distinct; marked readers collect each width once."""
+    """Keep semantic widths distinct; marked readers collect each width once. Under a
+    plan whose sources the request's per-item scope leaves out, the first width counts
+    the copies of theirs it would have ranked (`source_search.count_left_out`)."""
     if plan.org != org:
         raise ValueError("document read scope changed")
     embedder = embedding.get_embedder()
@@ -96,8 +99,15 @@ async def collect(
             legs.query, serving, legs=("semantic",), fallback=fallback, top_k=width
         )
 
+    # The passages count what the request's per-item scope leaves out, as a search does,
+    # none when the plan leaves no source out, so a pack's answer carries the entry.
+    per_item_scope.note_left_out()
     first = await ordinary(top_k)
     if not plan.marked:
+        if plan.left_out_sources:
+            await source_search.count_left_out(
+                plan, captured[0].query, legs=("semantic",), limit=top_k
+            )
         selected = await served_hits(
             first, ordinary, lambda hit: hit.tags, agent, top_k, keep=not_noise()
         )

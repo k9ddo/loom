@@ -12,12 +12,13 @@ from unittest.mock import AsyncMock
 import pytest
 
 from server.auth.reader_identity import ReaderIdentity
-from server.core import pg, request_work
+from server.core import per_item_scope, pg, request_work
 from server.knowledge.app import (
     hit_documents,
     pg_serving,
     search,
     source_access,
+    source_search,
     source_search_passes,
     synced_from,
 )
@@ -185,6 +186,33 @@ async def test_marked_stack_uses_exact_separate_widths_and_one_seed_embedding(wo
     values = [entry.value for entry in output.entries if entry.section == "knowledge"]
     assert values == (["private", "first-a"] if admit else ["first-a", "first-b"])
     assert world.state.prefix_calls == 1
+
+
+async def test_a_stack_whose_scope_leaves_its_sources_out_counts_their_copies(world, monkeypatch):
+    """A pack that serves no item gives the stack a plan that leaves its sources out: the
+    stack serves its ordinary passages and counts the copies its first width ranks, and
+    a plan that leaves nothing out still answers the entry."""
+    counted = []
+
+    async def count_left_out(plan, query, *, legs, limit):
+        counted.append((plan, query.namespaces, query.top_k, legs, limit))
+        per_item_scope.note_left_out([(NS, URI)])
+
+    monkeypatch.setattr(source_search, "count_left_out", count_left_out)
+    left_out = source_access.ReadPlan("acme", left_out_sources={(NS, SID): "docs"})
+    scope = per_item_scope.PerItemScope(
+        per_item_scope.Items.NONE, per_item_scope.Rows.NONE, counts=True
+    )
+    with per_item_scope.bound(scope):
+        checked = await stack.run_checked_stack(request(), left_out)
+        entry = per_item_scope.applied_entry()
+    assert [e.value for e in checked.output.entries] == ["prefix", "first-a", "first-b"]
+    assert counted == [(left_out, ("docs",), 2, ("semantic",), 2)]
+    assert entry is not None and entry.left_out == 1
+    with per_item_scope.bound(scope):
+        await stack.run_checked_stack(request(), source_access.ReadPlan("acme"))
+        entry = per_item_scope.applied_entry()
+    assert len(counted) == 1 and entry is not None and entry.left_out == 0
 
 
 @pytest.mark.parametrize("loss", ["revoked", "chunk_gone", "failed", "unread"])

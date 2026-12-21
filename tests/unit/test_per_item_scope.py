@@ -170,6 +170,19 @@ def test_a_counting_scope_answers_one_entry_with_each_item_left_out_once(unbound
     assert entry is not None and entry.left_out == 2
 
 
+def test_a_failed_count_names_no_number(unbound: None) -> None:
+    """A partial count would read as exact; the next request counts afresh."""
+    per_item_scope.bind(resolve(RECALL, None, MCP))
+    per_item_scope.note_left_out([("acl-1", "doc://a")])
+    per_item_scope.note_uncounted()
+    entry = per_item_scope.applied_entry()
+    assert entry is not None and entry.left_out is None
+    per_item_scope.bind(resolve(RECALL, None, MCP))
+    per_item_scope.note_left_out()
+    entry = per_item_scope.applied_entry()
+    assert entry is not None and entry.left_out == 0
+
+
 def test_the_entry_names_the_items_and_the_rows_served_apart(unbound: None) -> None:
     """An earlier client's search serves admitted items and only its own rows."""
     facts = RequestFacts(op="knowledge.search", transport="http")

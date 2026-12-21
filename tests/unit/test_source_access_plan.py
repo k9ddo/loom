@@ -800,15 +800,29 @@ async def test_a_left_out_copy_the_reader_cannot_read_is_not_counted(world):
     assert entry is not None and entry.left_out == 0
 
 
-async def test_a_failed_count_fails_the_plan_and_leaves_no_mirror_unread(world, monkeypatch):
+async def test_a_failed_count_fails_the_plan_names_no_count_and_leaves_no_mirror_unread(world):
     with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=True)):
         plan = await app.prepare("acme", ["docs"])
-        world["metadata"].side_effect = RuntimeError("private row")
         per_item_scope.note_left_out()  # the search counts, as `_run_search` says
-        await plan.count_left_out([candidate()], chunks=True)
+        await plan.count_left_out([candidate(chunk_idx=0)], chunks=True)
+        world["metadata"].side_effect = RuntimeError("private row")
+        await plan.count_left_out([candidate(chunk_idx=1)], chunks=True)
         entry = per_item_scope.applied_entry()
     assert plan.failed and not plan.unread and not world["bag"].mirror_marked
-    assert entry is not None and entry.left_out == 0
+    # The first batch counted one copy: a partial count would read as exact.
+    assert entry is not None and entry.left_out is None
+
+
+async def test_a_failed_prepare_under_no_item_binds_nothing_and_names_no_count(world):
+    """Nothing was to be served, so no mirror reads as unread, as a catalog would say."""
+    world["mirrors"].side_effect = RuntimeError("private row")
+    with per_item_scope.bound(_scope(per_item_scope.Items.NONE, counts=True)):
+        plan = await app.prepare("acme", ["docs"])
+        per_item_scope.note_left_out()
+        entry = per_item_scope.applied_entry()
+    assert (plan.sources, plan.left_out_sources) == ({}, {})
+    assert not (plan.failed or plan.unread or plan.marked or world["bag"].mirror_marked)
+    assert entry is not None and entry.left_out is None
 
 
 async def test_a_scope_that_admits_items_serves_the_copy(world):

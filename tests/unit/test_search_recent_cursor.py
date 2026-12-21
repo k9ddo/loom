@@ -796,6 +796,7 @@ def _mirrored(
         marked=True,
         discovery_sources={(MIRROR, SID): "n"},
         stale_sources={},
+        left_out_sources={},
         searched_sources={(MIRROR, SID): "n"},
         discovery_reader=None,
         failed=False,

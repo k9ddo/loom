@@ -11,13 +11,13 @@ import pytest
 
 from server.auth import sign_in_client
 from server.auth.jwt import mint_token, verify_token
-from server.core import per_item_scope
+from server.core import per_item_scope, request_work
 from server.core.per_item_scope import RECALL_LIMIT, Items, Rows
 from server.core.read_envelope import Applied
 from server.knowledge.api.models_knowledge import KnowledgeSearchOutput
 from server.memory.api.models_context import ContextPackInput
 from server.operations.registry import OPERATIONS_BY_NAME
-from server.transport import gates
+from server.transport import gates, mcp
 
 PACK = OPERATIONS_BY_NAME["context.pack"]
 SEARCH = OPERATIONS_BY_NAME["knowledge.search"]
@@ -127,3 +127,24 @@ def test_an_answer_no_read_counted_for_carries_no_entry() -> None:
     assert per_item_scope.current().counts
     answer = KnowledgeSearchOutput(results=[], embedding_model="m")
     assert gates._with_per_item_entry(answer) is answer
+
+
+async def test_each_entry_of_an_mcp_batch_reads_under_no_earlier_entrys_scope() -> None:
+    """A prompt read after a tool call in one batch reads under no per-item scope, as
+    outside any request the transport bound."""
+    seen: list[per_item_scope.PerItemScope] = []
+
+    async def dispatch(entry: dict[str, object]) -> dict[str, object]:
+        if entry["method"] == "tools/call":
+            gates.per_item(PACK, None, _pack(include_per_item=True), transport="mcp")
+        seen.append(per_item_scope.current())
+        return {"jsonrpc": "2.0", "id": entry["id"], "result": {}}
+
+    batch = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call"},
+        {"jsonrpc": "2.0", "id": 2, "method": "prompts/get"},
+    ]
+    with request_work.http_owner({"type": "http"}):
+        await mcp._dispatch_batch(batch, dispatch)
+    assert seen[0].items is Items.ADMITTED
+    assert seen[1] == per_item_scope.UNBOUND

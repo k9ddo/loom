@@ -217,7 +217,7 @@ class Applied(BaseModel):
     # Why it was served differently, as a code (`no_query`).
     reason: str | None = None
     # How many items or rows the caller may read that the read left out for it: the
-    # `include_per_item` entry's count, 0 when none.
+    # `include_per_item` entry's count, 0 when none and None when the count failed.
     left_out: int | None = Field(default=None, ge=0)
 
 

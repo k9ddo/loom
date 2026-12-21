@@ -31,9 +31,9 @@ Under a scope that counts, each read that counts what it leaves out says so
 (`note_left_out`), and the answer then carries one `include_per_item` entry in its
 `applied`: the items and rows it served, and how many the caller's per-item check admits
 that it left out, 0 when none, so an answer reads the same whether or not unreadable
-content matched (`applied_entry`). Outside a request the transport bound (a route
-outside the op endpoint, the MCP primer's resources and prompts, a worker), `current()`
-serves neither and counts nothing.
+content matched (`applied_entry`), and no number when a count failed (`note_uncounted`).
+Outside a request the transport bound (a route outside the op endpoint, the MCP primer's
+resources and prompts, a worker), `current()` serves neither and counts nothing.
 
 No I/O.
 """
@@ -131,7 +131,15 @@ def resolve(cls: CensusClass | None, sent: Sent, facts: RequestFacts) -> PerItem
     def scope(
         items: Items, rows: Rows, *, counts: bool, clamp: frozenset[str] = frozenset()
     ) -> PerItemScope:
-        return PerItemScope(items, rows, clamp, facts.caller_kind, facts.own_actor, counts, sent)
+        return PerItemScope(
+            items=items,
+            rows=rows,
+            clamp=clamp,
+            caller_kind=facts.caller_kind,
+            own_actor=facts.own_actor,
+            counts=counts,
+            requested=sent,
+        )
 
     if cls is CensusClass.RENDERED:
         return scope(Items.NONE, Rows.NONE, counts=False)
@@ -170,6 +178,8 @@ class _Bound:
     scope: PerItemScope
     # A read of the request counted what the scope leaves out (`note_left_out`).
     counted: bool = False
+    # A count of the request failed (`note_uncounted`).
+    uncounted: bool = False
     # What the request left out that the caller's per-item check admits, each once.
     left_out: set[Hashable] = field(default_factory=set)
 
@@ -183,8 +193,8 @@ def bind(scope: PerItemScope) -> None:
 
 
 def clear() -> None:
-    """Drop the binding: an MCP batch runs its calls in one context, and a call refused
-    before its scope is resolved must not inherit the previous call's."""
+    """Drop the binding: an MCP batch runs its entries in one context, so neither an entry
+    nor a call refused before its scope is resolved reads under an earlier call's."""
     _bound.set(None)
 
 
@@ -216,9 +226,19 @@ def note_left_out(items: Iterable[Hashable] = ()) -> None:
         held.left_out.update(items)
 
 
+def note_uncounted() -> None:
+    """Record that a count of what this request's scope leaves out failed: the answer's
+    entry then names no count, since a partial one would read as exact. Nothing when the
+    scope does not count."""
+    held = _bound.get()
+    if held is not None and held.scope.counts:
+        held.uncounted = True
+
+
 def applied_entry() -> Applied | None:
     """The answer's `include_per_item` entry: the items and rows the scope served, and the
-    count. None when the scope does not count or no read of the request counted."""
+    count, None when a count failed (`note_uncounted`). None when the scope does not count
+    or no read of the request counted."""
     held = _bound.get()
     if held is None or not held.counted:
         return None
@@ -228,5 +248,5 @@ def applied_entry() -> Applied | None:
         requested=scope.requested,
         served={"items": scope.items.value, "rows": scope.rows.value},
         reason="left_out",
-        left_out=len(held.left_out),
+        left_out=None if held.uncounted else len(held.left_out),
     )

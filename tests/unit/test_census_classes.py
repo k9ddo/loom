@@ -4,7 +4,7 @@ class, and its input takes `include_per_item` unless it renders a block."""
 from __future__ import annotations
 
 from server.core.per_item_scope import FIELD, CensusClass
-from server.operations.content import CENSUS, census_class, content_reader
+from server.operations.content import CENSUS, census_class
 from server.operations.registry import ALL_OPERATIONS, OPERATIONS_BY_NAME
 
 
@@ -35,16 +35,9 @@ def test_the_named_classes() -> None:
     )
 
 
-def test_a_rendered_block_leaves_per_item_content_out_and_every_other_class_checks_it() -> None:
+def test_an_ops_census_class_is_its_census_entry() -> None:
     for op in ALL_OPERATIONS:
-        cls = census_class(op)
-        expected = (
-            None
-            if cls is None
-            else ("excludes_mirrors" if cls is CensusClass.RENDERED else "checked")
-        )
-        assert content_reader(op) == expected, op.name
-        assert op.census_class is cls, op.name
+        assert op.census_class is CENSUS.get(op.name), op.name
 
 
 def test_the_field_is_on_every_classified_input_but_a_rendered_ones() -> None:

@@ -1,7 +1,8 @@
 """Which per-item content a read serves when the call does not say, over HTTP against a
 server that requires sign-in. A pack leaves a mirrored passage out unless asked and
 counts it in `applied` for the reader the copy's list admits; asked, it serves the
-passage under that list. A search serves the passage unasked."""
+passage under that list and counts nothing left out. A search serves the passage
+unasked."""
 
 from __future__ import annotations
 
@@ -93,8 +94,16 @@ async def test_a_pack_leaves_a_mirrored_passage_out_unless_asked_and_a_search_se
             assert _per_item(unseen) == {**_per_item(unasked), "left_out": 0}
 
             # Asked, the pack serves the passage to X under the copy's list, and not to Y.
+            # A recall read that asks still counts, with nothing left out.
             asked = await pack(x, include_per_item=True)
-            assert secret in asked["rendered"] and _per_item(asked) is None
+            assert secret in asked["rendered"]
+            admitted = {"items": "admitted", "rows": "admitted"}
+            assert _per_item(asked) == {
+                **_per_item(unasked),
+                "requested": True,
+                "served": admitted,
+                "left_out": 0,
+            }
             assert secret not in (await pack(y, include_per_item=True))["rendered"]
 
             # A search serves it unasked. A client of this release is told nothing; an

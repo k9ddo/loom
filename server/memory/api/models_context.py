@@ -353,5 +353,5 @@ class ContextPackOutput(BaseModel):
     coverage: Coverage | None = None
     # Request options served differently from how they were asked: the
     # `include_per_item` entry, with how many mirrored documents the caller may read
-    # that the knowledge section left out.
+    # that the knowledge section and the memory stack left out.
     applied: list[Applied] = Field(default_factory=list)

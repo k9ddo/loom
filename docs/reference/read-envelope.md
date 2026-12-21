@@ -36,7 +36,8 @@ An `applied` entry:
 The `include_per_item` entry's `served` is `{items, rows}`: which per-item documents the
 read served (`none`, `admitted`) and which rows carrying per-item entries (`none`, `own`,
 `admitted`) ([which reads serve per-item
-content](../architecture/access-lists.md#which-reads-serve-per-item-content)).
+content](../architecture/access-lists.md#which-reads-serve-per-item-content)). Its
+`left_out` is `null` when a read of the count failed.
 
 `cut`:
 

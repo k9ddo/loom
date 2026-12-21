@@ -477,9 +477,9 @@ From this release a content read's `include_per_item` decides which per-item con
 serves: the copies of a mirrored source, each read through its own access list, and the
 rows derived from them ([which reads serve per-item
 content](../architecture/access-lists.md#which-reads-serve-per-item-content)). Unasked,
-`context.pack`'s knowledge section serves no mirrored passage, where the previous release
-served each one the caller's list admitted, and its answer counts what it left out in an
-`include_per_item` entry of `applied`. A caller that wants them sends `include_per_item:
+neither the knowledge section nor the memory stack of `context.pack` serves a mirrored
+passage, where the previous release served each one the caller's list admitted, and its
+answer counts what it left out in an `include_per_item` entry of `applied`. A caller that wants them sends `include_per_item:
 true` (`agent.context.pack(..., include_per_item=True)` in the Python SDK). Search,
 `knowledge.get`, `knowledge.list` and every other question or keyed read serve them as
 before. A client of an earlier release that calls one of these reads over HTTP without the

@@ -182,21 +182,22 @@ read scope, from the op's class, the field, the client's build and the automatic
 and binds the answer for the request (`server/core/per_item_scope.py`); every read takes
 it from there and never reads the field. A mirrored copy follows the answer's items in
 the read plan (`source_access.prepare`), on every document read and in the knowledge
-section of `context.pack`. The answer's rows name which rows carrying per-item entries a
+section and the memory stack of `context.pack`. The answer's rows name which rows carrying per-item entries a
 read serves; no stored row carries any, so they leave no row out.
 
-The document search of `knowledge.search`, `search.query` and `context.pack` counts what
-the call leaves out, and the answer carries one `applied` entry, `{field:
-"include_per_item", requested, served, reason: "left_out", left_out}`. `served` is
-`{items, rows}`, the answer's items (`none`, `admitted`) and rows (`none`, `own`,
-`admitted`). `left_out` counts the left-out copies the search's statements rank, before
-the page is cut, that the caller's per-item check admits, with the same check a served
-copy takes. The entry is sent with 0 when nothing was left out, so an answer reads the
-same whether or not a copy the caller cannot open matched. A call counts when it leaves
-per-item content out by its class or by sending `false` or `"own"`; one that sends
-`true` counts only on a `bulk` or `recall` op, or when the client marks the read
-automatic (below), and never from a person's dashboard session or on `erasure.export`.
-Other reads count nothing and answer no entry.
+The document search of `knowledge.search`, `search.query` and `context.pack`, and the
+knowledge passages of the pack's memory stack, count what the call leaves out, and the
+answer carries one `applied` entry, `{field: "include_per_item", requested, served,
+reason: "left_out", left_out}`. `served` is `{items, rows}`, the answer's items (`none`,
+`admitted`) and rows (`none`, `own`, `admitted`). `left_out` counts the left-out copies
+the search's statements rank, before the page is cut, that the caller's per-item check
+admits, with the same check a served copy takes. The entry is sent with 0 when nothing
+was left out, so an answer reads the same whether or not a copy the caller cannot open
+matched, and with `left_out: null` when a read of the count failed, since a partial count
+would read as exact. A call counts when it leaves per-item content out by its class or by
+sending `false` or `"own"`; one that sends `true` counts only on a `bulk` or `recall` op,
+or when the client marks the read automatic (below), and never from a person's dashboard
+session or on `erasure.export`. Other reads count nothing and answer no entry.
 
 Two facts beside the body change the default of a `read` op:
 
@@ -283,8 +284,8 @@ unchanged beside the new one.
 A previous build serves per-item content as before: it reads no `include_per_item`,
 names it in `ignored_args` and answers no `include_per_item` entry. No row carries
 per-item entries yet, so a mixed fleet serves no more per-item content than either build.
-From the deploy on, `context.pack`'s knowledge section serves no mirrored passage to a
-call that does not send `include_per_item: true`.
+From the deploy on, neither the knowledge section nor the memory stack of `context.pack`
+serves a mirrored passage to a call that does not send `include_per_item: true`.
 
 Search and listing hide `org` and `link` copies from the deploy on, without waiting for
 the gate, since the class of a list stored without one is derived on read; a previous

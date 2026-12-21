@@ -81,13 +81,11 @@ __all__ = [
     "NOT_CONTENT_SUFFIXES",
     "REASONS",
     "UNREVIEWED",
-    "ContentReader",
     "ContentTag",
     "FieldVerdict",
     "census_class",
     "classify",
     "content_fields",
-    "content_reader",
     "field_key",
     "returns_content",
     "unclassified",
@@ -129,8 +127,8 @@ NOT_CONTENT_SUFFIXES: Final[Mapping[str, str]] = {
 # and each read whose answer names rows without their text (`memory.keys`, `memory.changes`,
 # `task.counts`). A bulk read pages or exports a scope's rows; a recall read is what a client
 # recalls into a session; a rendered block is shown to readers Loom cannot check one by
-# one; every other content op is a read. An op with no class serves no per-item content
-# unless asked, and `tests/unit/test_census_classes.py` refuses a content op that has none.
+# one; every other content op is a read. An op with no class answers no content:
+# `tests/unit/test_census_classes.py` refuses a content op that has none.
 _BULK: Final = (
     "memory.bulk_get", "memory.export_evidence", "memory.keys", "memory.list",
     "namespace.snapshot",
@@ -212,10 +210,6 @@ CENSUS: Final[Mapping[str, CensusClass]] = {
     **dict.fromkeys(_READ, CensusClass.READ),
 }
 
-# How a content op keeps per-item content to its readers: it serves what the caller's
-# per-item check admits, or it leaves every per-item item and row out.
-ContentReader = Literal["checked", "excludes_mirrors"]
-
 # The reasons a census entry may give, besides "not_content:<why>" in plain words.
 REASONS: Final = frozenset({
     "address", "config", "count", "cursor", "enum", "error", "hash", "id", "own_name",
@@ -286,15 +280,6 @@ def returns_content(op: Operation) -> bool:
 def census_class(op: Operation) -> CensusClass | None:
     """`op`'s class in `CENSUS`; None for an op that has none."""
     return CENSUS.get(op.name)
-
-
-def content_reader(op: Operation) -> ContentReader | None:
-    """How `op` keeps per-item content to its readers: a rendered block leaves it out, any
-    other classified op checks it; None for an op with no class."""
-    cls = census_class(op)
-    if cls is None:
-        return None
-    return "excludes_mirrors" if cls is CensusClass.RENDERED else "checked"
 
 
 @functools.cache

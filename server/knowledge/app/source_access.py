@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -281,18 +281,9 @@ class ReadPlan:
         """Count as `acl_stale` the copies among a bounded batch, read from the mirrors of
         `stale_sources`, that `stale_counted` counts. None is served. A failed read
         invalidates the whole plan, as one of `check` does."""
-        async with self._checking:
-            if self.failed or self.unread or not self.stale_sources or not candidates:
-                return
-            set_query_tag("knowledge.mirror.count_stale")
-            try:
-                # Decision statements: a wrong read discloses a copy in a count.
-                with sequential_reads(), private_work(), decision_reads():
-                    await self._refresh_scope()
-                    items = await self._items(candidates, self.stale_sources, chunks=chunks)
-            except Exception:  # noqa: BLE001 — a failed candidate read must disclose no partial leg
-                self.failed = True
-                return
+        items = await self._counted(
+            candidates, lambda: self.stale_sources, "knowledge.mirror.count_stale", chunks=chunks
+        )
         coverage_tally.add_withheld(
             "acl_stale", [_address(i) for i in items if self.stale_counted(i)]
         )
@@ -304,22 +295,45 @@ class ReadPlan:
         batch, read from the mirrors of `left_out_sources`, that the reader's access admits
         now and that search would show (`current`, `discoverable`), so the count names no
         copy the reader could not read. None is served. A failed read invalidates the whole
-        plan, as one of `check` does."""
+        plan, as one of `check` does, and the answer names no count
+        (`per_item_scope.note_uncounted`)."""
+        items = await self._counted(
+            candidates,
+            lambda: self.left_out_sources,
+            "knowledge.mirror.count_left_out",
+            chunks=chunks,
+        )
+        if self.failed:
+            per_item_scope.note_uncounted()
+            return
+        per_item_scope.note_left_out(
+            _address(i) for i in items if self.current(i) and self.discoverable(i)
+        )
+
+    async def _counted(
+        self,
+        candidates: list[dict[str, Any]],
+        held: Callable[[], dict[tuple[str, str], str]],
+        tag: str,
+        *,
+        chunks: bool,
+    ) -> list[Admitted]:
+        """The items among a bounded batch of candidates of the sources `held()` names
+        once the scope is refreshed, for a count that serves none of them; none when the
+        plan failed or holds no such source. A failed read fails the whole plan and
+        counts nothing."""
         async with self._checking:
-            if self.failed or self.unread or not self.left_out_sources or not candidates:
-                return
-            set_query_tag("knowledge.mirror.count_left_out")
+            if self.failed or self.unread or not held() or not candidates:
+                return []
+            set_query_tag(tag)
             try:
                 # Decision statements: a wrong read discloses a copy in a count.
                 with sequential_reads(), private_work(), decision_reads():
                     await self._refresh_scope()
-                    items = await self._items(candidates, self.left_out_sources, chunks=chunks)
+                    return await self._items(candidates, held(), chunks=chunks)
             except Exception:  # noqa: BLE001 — a failed candidate read must disclose no partial count
                 self.failed = True
-                return
-        per_item_scope.note_left_out(
-            _address(i) for i in items if self.current(i) and self.discoverable(i)
-        )
+                return []
 
     async def _refresh_scope(self) -> None:
         """Refresh conditional evidence without adding a discovery leg to this request:
@@ -594,7 +608,8 @@ async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False)
     The plan follows the items of the request's per-item scope (`per_item_scope.current`).
     Under `Items.NONE` it serves no mirrored copy: it reads nothing, or, when the scope
     counts what it leaves out, binds the sources it would serve to `left_out_sources`
-    without marking the request, which it serves nothing from."""
+    without marking the request, which it serves nothing from. A failed read then binds
+    none, and the answer names no count."""
     scope = per_item_scope.current()
     serves = scope.items is per_item_scope.Items.ADMITTED
     plan = ReadPlan(org, keeps_stale=keeps_stale and serves)
@@ -636,9 +651,10 @@ async def prepare(org: str, namespaces: list[str], *, keeps_stale: bool = False)
                 )
     except Exception:  # noqa: BLE001 — unreadable unconditional evidence must fail closed uniformly
         if not serves:
-            # Nothing was to be served: nothing is counted, and no mirror goes unread.
-            plan.left_out_sources, plan.failed = {}, True
-            return plan
+            # Nothing was to be served, so the plan binds no source and no mirror goes
+            # unread; the answer names no count of what the scope left out.
+            per_item_scope.note_uncounted()
+            return ReadPlan(org)
         degradations.partial("knowledge", "mirror_unread")
         plan.marked = plan.unread = True
         request_work.mark_mirrored()

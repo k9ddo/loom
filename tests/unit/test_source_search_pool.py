@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from server.core import per_item_scope
 from server.knowledge.app import coverage_tally, lexical_leg
 from server.knowledge.app import source_search as app
 from server.knowledge.app.search import HybridSearchQuery
@@ -393,7 +394,8 @@ async def test_the_copies_a_scope_leaves_out_are_counted_from_one_bounded_read_p
     from one statement per leg, ended at `limit` rows, and checks each chunk the legs
     rank once (`ReadPlan.count_left_out`). Fails when a leg's statement reads past its
     limit, when a namespace the search does not read is counted, when a chunk two legs
-    rank is checked twice, or when a failed count marks the mirror unread."""
+    rank is checked twice, when a failed count marks the mirror unread, or when its
+    answer names a count."""
     plan, q, _sizes, _opened, _closed, _install = world
     plan.discovery_sources = {}
     plan.left_out_sources = {(MIRROR, SID): "docs", (STALE_MIRROR, STALE_SID): "elsewhere"}
@@ -430,5 +432,12 @@ async def test_the_copies_a_scope_leaves_out_are_counted_from_one_bounded_read_p
         yield
 
     monkeypatch.setattr(app.store, "candidates", failing)
-    await app.count_left_out(plan, q, legs=("semantic",), limit=3)
+    scope = per_item_scope.PerItemScope(
+        per_item_scope.Items.NONE, per_item_scope.Rows.NONE, counts=True
+    )
+    with per_item_scope.bound(scope):
+        per_item_scope.note_left_out()
+        await app.count_left_out(plan, q, legs=("semantic",), limit=3)
+        entry = per_item_scope.applied_entry()
     assert plan.failed and not plan.unread
+    assert entry is not None and entry.left_out is None

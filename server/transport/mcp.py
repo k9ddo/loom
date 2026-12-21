@@ -43,7 +43,7 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, Request, Response
 
 from server.auth.context import caller_org
-from server.core import admission, ratelimit, request_tail, request_work
+from server.core import admission, per_item_scope, ratelimit, request_tail, request_work
 from server.core.admission import ServerBusyError
 from server.core.errors import LoomServerError, RateLimitedError, classified
 from server.core.listed_names import quoted_name, shown_name
@@ -535,6 +535,8 @@ async def _dispatch_batch(
                 responses.append(_err(req_id, INVALID_REQUEST, _SEND_ALONE))
                 continue
             request_work.begin()
+            # A prompt or resource read after a tool call reads under no per-item scope.
+            per_item_scope.clear()
             method = (shown_name(req.get("method")) or "") if isinstance(req, dict) else ""
             with request_tail.publication_group() as publication:
                 with otel.traced("mcp.batch.entry", rpc_method=method, batch_index=i):

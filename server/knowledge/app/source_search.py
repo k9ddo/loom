@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from server.core import pg, request_work
+from server.core import per_item_scope, pg, request_work
 from server.core.ch import query_tag, sequential_reads, set_query_tag
 from server.core.datetimes import parse_iso_dt
 from server.core.diagnostics import private_work
@@ -98,7 +99,7 @@ async def collect_leg(
                     if batch and len(out) < limit:
                         await take(batch)
             if stale:
-                await _count_stale(plan, query, leg, stale, limit=limit, after=after)
+                await _count_stale(plan, query, leg, stale, limit=limit)
     except Exception:  # noqa: BLE001 — a discovery failure invalidates every mirror leg
         if leg == "literal":
             # An additive leg: it drops alone, named without its error as `mirror_unread`
@@ -167,17 +168,34 @@ async def _count_stale(
     stale: dict[tuple[str, str], str],
     *,
     limit: int,
-    after: tuple[datetime, str, str, int] | None,
 ) -> None:
     """Count the copies of `stale` that `leg` ranks first, at most `limit` rows, whose
     access list admits the reader (`ReadPlan.count_stale`). The statement ends at
     `limit` rows, so a source that stopped syncing costs one bounded read however many
     copies it holds, and its copies never crowd the stream of the sources served."""
-    sql, params = _statement(plan, query, leg, stale, after=after, limit=limit)
+    await _in_batches(await _ranked(plan, query, leg, stale, limit=limit), plan.count_stale)
+
+
+async def _ranked(
+    plan: ReadPlan,
+    query: HybridSearchQuery,
+    leg: store.Leg,
+    sources: dict[tuple[str, str], str],
+    *,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """The candidates of `sources` that `leg` ranks first, from one statement ended at
+    `limit` rows; on a later page of a search ordered by date, after its position."""
+    after = query.after if leg == "recent" else None
+    sql, params = _statement(plan, query, leg, sources, after=after, limit=limit)
     async with store.candidates(sql, params) as stream:
-        rows = [row async for row in stream]
+        return [row async for row in stream]
+
+
+async def _in_batches(rows: list[dict[str, Any]], count: Callable[..., Awaitable[None]]) -> None:
+    """Pass `rows` to one of the plan's counts, 64 chunks a check."""
     for start in range(0, len(rows), 64):
-        await plan.count_stale(rows[start : start + 64], chunks=True)
+        await count(rows[start : start + 64], chunks=True)
 
 
 async def count_left_out(
@@ -189,27 +207,25 @@ async def count_left_out(
     leg. The legs' statements run at once, as `discover` runs its legs, each ended at
     `limit` rows as `_count_stale`'s is, and a chunk several legs rank is checked once,
     64 chunks a check. The count is taken before the page is cut. A failed read fails the
-    plan and counts no more: the plan serves no copy, so no mirror goes unread."""
+    plan and counts no more, and the answer names no count: the plan serves no copy, so no
+    mirror goes unread."""
     left_out = _asked(plan.left_out_sources, query)
     if not left_out or limit <= 0 or plan.failed:
         return
-
-    async def ranked(leg: store.Leg) -> list[dict[str, Any]]:
-        after = query.after if leg == "recent" else None
-        sql, params = _statement(plan, query, leg, left_out, after=after, limit=limit)
-        async with store.candidates(sql, params) as stream:
-            return [row async for row in stream]
 
     try:
         # Runs in the search's own task: the tag ends with the count.
         with query_tag("knowledge.mirror.count_left_out"), sequential_reads(), private_work():
             async with asyncio.TaskGroup() as group:
-                reads = [group.create_task(ranked(leg)) for leg in legs]
+                reads = [
+                    group.create_task(_ranked(plan, query, leg, left_out, limit=limit))
+                    for leg in legs
+                ]
             rows = list({store.chunk_key(r): r for read in reads for r in read.result()}.values())
-            for start in range(0, len(rows), 64):
-                await plan.count_left_out(rows[start : start + 64], chunks=True)
+            await _in_batches(rows, plan.count_left_out)
     except Exception:  # noqa: BLE001 — a failed count serves nothing and leaves no mirror unread
         plan.failed = True
+        per_item_scope.note_uncounted()
 
 
 async def discover(
