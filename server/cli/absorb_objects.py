@@ -112,11 +112,13 @@ class Relocation:
 
 def here() -> Relocation | None:
     """This deployment's place for originals; None without a document bucket."""
+    from server.core import object_store as objects
     from server.settings import settings
 
     if not settings.document_s3_bucket:
         return None
-    return Relocation(f"s3://{settings.document_s3_bucket}/{settings.document_s3_prefix}")
+    # The originals' root, less the '/' it ends in: the settings refuse a prefix with one.
+    return Relocation(f"s3://{settings.document_s3_bucket}/{objects.root_prefix()[:-1]}")
 
 
 def refusal(count: int, roots: Iterable[str], reloc: Relocation | None) -> str | None:
