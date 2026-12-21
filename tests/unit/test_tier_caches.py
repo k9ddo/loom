@@ -545,6 +545,20 @@ def test_unsafe_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert tier_caches.unsafe_root(str(fresh)) == ""
 
 
+def test_unsafe_root_refuses_the_env_file_named_from_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A LOOM_ENV_FILE from `~` names the file the server's settings read, so a root that
+    holds it is refused: fails when `env_file_path()` returns the name as given."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "code_repos_root", str(tmp_path / "repos"))
+    monkeypatch.setattr(settings, "code_scip_checkout_dir", str(tmp_path / "checkout"))
+    monkeypatch.setenv("LOOM_ENV_FILE", "~/srv/.env")
+    root = tmp_path / "srv"
+    held = f"{tmp_path}/srv/.env"
+    assert tier_caches.unsafe_root(str(root)) == f"{root} is or holds the env file ({held})"
+
+
 def test_unsafe_root_refuses_overlapping_cache_roots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

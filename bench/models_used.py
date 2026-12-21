@@ -157,9 +157,11 @@ def pin_lines(
 
 def policy_refusal(model: str) -> str:
     """Why the check cannot run, or "": it needs the server's env file and a priced model."""
+    from server.core.env_file import env_file_path
     from server.observability.cost_accumulator import is_priced_for
 
-    env_file = os.environ.get("LOOM_ENV_FILE", "")
+    # Set, not the `.env` default, and with a `~` expanded as the server's settings read it.
+    env_file = env_file_path() if os.environ.get("LOOM_ENV_FILE") else None
     if not env_file:
         return (
             "model policy: LOOM_ENV_FILE is not set; point it at the env file the server "

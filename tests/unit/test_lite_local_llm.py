@@ -784,9 +784,10 @@ def test_a_key_only_in_the_settings_file_is_kept_and_the_note_names_a_fix_the_se
     LOOM_LOCAL_MODELS=ollama writes nothing over it; but the server Lite starts chooses
     its provider before it copies the file's keys into its environment and runs the fake
     LLM, so the note says so and names the fixes, each of which the server reads:
-    LOOM_LLM_PROVIDER in that file, or the key exported. Fails when the note says the
-    file chooses an LLM for such a key, names a fix the server does not read, or when the
-    server gets a `~` LOOM_ENV_FILE unexpanded, whose dotenv copy then finds no key."""
+    LOOM_LLM_PROVIDER in that file, or the key exported. A file named from `~` is said by
+    its expanded path. Fails when the note says the file chooses an LLM for such a key,
+    names a fix the server does not read, or when the server gets a `~` LOOM_ENV_FILE
+    unexpanded, whose dotenv copy then finds no key."""
     data.mkdir()
     own = data / lite.SETTINGS_FILE
     named = where != "loom.env"
@@ -800,7 +801,8 @@ def test_a_key_only_in_the_settings_file_is_kept_and_the_note_names_a_fix_the_se
         env["LOOM_ENV_FILE"] = f"~/{file.name}"
     (_, server), _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
     assert code == 0 and file.read_text() == "OPENAI_API_KEY=sk-file\n"
-    shown = env.get("LOOM_ENV_FILE", lite.SETTINGS_FILE)
+    # The path Lite prints: a `~` expanded, with HOME still the test's directory.
+    shown = os.path.expanduser(env["LOOM_ENV_FILE"]) if named else lite.SETTINGS_FILE
     after = (
         f"; LOOM_ENV_FILE names {shown}, and Lite writes the local-LLM preset only into {own}"
         if named
@@ -852,8 +854,11 @@ def test_loom_local_models_writes_only_on_the_first_start_of_a_new_directory(
         assert "writes nothing" not in out
         return
     assert not (data / lite.SETTINGS_FILE).exists()
-    assert "! LOOM_LOCAL_MODELS=ollama writes nothing: Lite has served this directory" in out
-    assert "(the `--local-llm ollama` option writes the local-LLM preset)" in out
+    assert (
+        "! LOOM_LOCAL_MODELS=ollama writes nothing: Lite has served this directory, which can "
+        "hold an LLM saved in Models & keys (the `--local-llm ollama` option writes the "
+        "local-LLM preset)\n"
+    ) in out
     assert "`loom" not in out
 
 

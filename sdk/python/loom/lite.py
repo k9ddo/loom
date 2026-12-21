@@ -144,24 +144,12 @@ def start(
     not the application's `.env`): the one already serving there, else one started on
     `port` (0: a free one) and waited for (a first start downloads the local embedding
     model and applies the schema).
-    `local_llm` is `LOOM_LOCAL_MODELS` for the Lite this call starts: "ollama" writes
-    the local-LLM preset into that `loom.env` on the first start of a new data
-    directory with no LLM chosen, so Loom's model jobs run on the Ollama of this machine
-    and a later start keeps the file's edits. An LLM is chosen by `LOOM_LLM_PROVIDER`, a
-    non-empty `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, set in the
-    application's environment or in Lite's settings file (that `loom.env`, or the file
-    `LOOM_ENV_FILE` names). A key alone chooses its provider, so with one in the
-    application's environment the preset writes nothing and extraction runs on that
-    provider. A key only in Lite's settings file counts as chosen too, but the server
-    Lite starts does not choose its provider from it and runs the fake LLM unless one is
-    saved in Models & keys; `lite.log` names the fix, which is to export the key or set
-    `LOOM_LLM_PROVIDER` in that file. On a directory Lite has served the preset writes
-    nothing either. When it writes nothing, `lite.log` says so, except where Lite
-    already runs the local provider with the preset's lines (the models and keys guide,
-    under Loom Lite, gives the rule). With `LOOM_ENV_FILE` naming another file or empty,
-    that first start writes nothing either: Lite exits, and `lite.log` gives the lines
-    to set in that file or in the application's environment.
-    "off" leaves the preset out; a Lite already serving keeps its settings.
+    `local_llm` is `LOOM_LOCAL_MODELS` for the Lite this call starts: "ollama" writes the
+    local-LLM preset into that `loom.env` only on the first start of a new data directory
+    with no LLM chosen, "off" never writes it, and None leaves the choice to the
+    application's `LOOM_LOCAL_MODELS`. `lite.log` says why when nothing is written; the
+    models and keys guide's "On Loom Lite" section gives the rules. A Lite already serving
+    keeps its settings.
     Raises ValueError for any other `local_llm`, before anything starts; RuntimeError
     when the started Lite exits instead, with its log named; and TimeoutError past
     `timeout_s`, with the checks it still failed.

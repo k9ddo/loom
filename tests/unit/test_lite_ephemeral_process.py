@@ -665,7 +665,8 @@ def test_an_ephemeral_lite_on_the_local_llm_takes_the_preset_for_that_run_alone(
     tmp_path: Path,
 ) -> None:
     """`loom.lite.ephemeral(local_llm="ollama")`: the preset is written into the directory
-    Lite made, its server reads it there, and it goes with the directory."""
+    Lite made, the banner names that file as the settings read at start, and once the
+    application is killed the directory is gone and the stand-in server answers no more."""
     from dotenv import dotenv_values
 
     from server.cli.local_llm_preset import PULL, lite_preset, model
@@ -686,13 +687,15 @@ def test_an_ephemeral_lite_on_the_local_llm_takes_the_preset_for_that_run_alone(
         said = run.until("no banner", lambda: "Ctrl-C" in (t := output.read_text()) and t, holder)
         assert f"  Written to {settings_file}\n" in said
         assert f"Settings:   {settings_file} (read at start)" in said
-        # The pull check asked the closed port the environment names, not this machine's
-        # Ollama, whose base URL the file holds.
+        # The environment's base URL, a closed port, wins over the file's, and no model
+        # server answered with the model. Which one the check asks is pinned in
+        # test_lite_local_llm.py.
         assert "! LOOM_LOCAL_LLM_BASE_URL in Lite's environment wins over loom.env\n" in said
         assert PULL.format(model=model()) in said
         holder.kill()
         holder.wait()
         run.until("Lite outlived the application", lambda: not run.directories())
-        assert not ready[0].exists() and list(run.home.iterdir()) == []
+        assert not ready[0].exists() and not _answers(known["url"])
+        assert list(run.home.iterdir()) == []
     finally:
         _end(holder)

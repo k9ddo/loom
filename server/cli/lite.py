@@ -42,6 +42,7 @@ from server.cli._client import server_shown
 from server.cli._paths import write_private
 from server.cli.up import _http_get_json, print_connect
 from server.core.document_formats import serves_documents
+from server.core.env_file import env_file_path
 from server.core.file_lock import lock_exclusive
 
 # Under the data directory: the root secret the server signs with and seals the keys
@@ -313,7 +314,7 @@ class _Extractor:
         from dotenv import dotenv_values
 
         # Its own settings from Lite's settings file, the shell's over them.
-        read = dotenv_values(Path(self.env_file).expanduser()) if self.env_file else {}
+        read = dotenv_values(self.env_file) if self.env_file else {}
         env = {k: v for k, v in read.items() if k.startswith("LOOM_EXTRACTOR_") and v is not None}
         env |= {k: v for k, v in os.environ.items() if k.startswith("LOOM_EXTRACTOR_")}
         env |= {
@@ -467,10 +468,10 @@ def _data(args: argparse.Namespace) -> Path:
 
 
 def _env_file(data: Path) -> str | None:
-    """The dotenv file Lite reads: LOOM_ENV_FILE when set (empty reads none), else the
-    data directory's own, wherever Lite is started."""
-    named = os.environ.get("LOOM_ENV_FILE")
-    return (named or None) if named is not None else str(data / SETTINGS_FILE)
+    """The dotenv file Lite reads: LOOM_ENV_FILE when set, a `~` expanded as the settings
+    expand it (empty reads none), else the data directory's own, wherever Lite is
+    started."""
+    return env_file_path() if "LOOM_ENV_FILE" in os.environ else str(data / SETTINGS_FILE)
 
 
 def _running_file(data: Path) -> dict[str, Any] | None:
@@ -650,11 +651,10 @@ def _key_only_in_file(settings: Any, env_file: str | None) -> tuple[str, str] | 
 
 def _file_values(env_file: str | None) -> dict[str, str | None]:
     """The keys `env_file`, Lite's settings file, sets, as dotenv reads them; empty
-    without one. `~` is the user's home: the file they named."""
+    without one."""
     from dotenv import dotenv_values
 
-    path = Path(env_file).expanduser() if env_file else None
-    return dotenv_values(path) if path and path.is_file() else {}
+    return dotenv_values(env_file) if env_file and os.path.isfile(env_file) else {}
 
 
 def _local_chosen(settings: Any, env_file: str | None) -> bool:
@@ -736,42 +736,46 @@ def _shadowed(names: list[str]) -> tuple[str, str]:
     return why, "it" if one else "them"
 
 
-def _llm_kept(settings: Any, env_file: str | None, data: Path, elsewhere: bool) -> str | None:
-    """Why LOOM_LOCAL_MODELS=ollama and the question leave Lite's LLM as it is, said with
-    the fix; None while they may write it. A directory Lite has served (every start
-    leaves metadata/) can hold an LLM saved in Models & keys, which its store keeps and a
-    start does not read. With `elsewhere`, Lite's settings come from `env_file`, a file it
-    does not write, or from no file, which the caller says after this (`_writes_only`) in
-    place of the option's fix, which refuses there: only what still needs a fix there is
-    said, the environment's LLM or a key the server does not choose from, and "" for
-    neither."""
+def _llm_kept(
+    settings: Any, named: str | None, data: Path, elsewhere: bool, ephemeral: bool
+) -> list[str] | None:
+    """The sentences saying why LOOM_LOCAL_MODELS=ollama and the question leave Lite's LLM
+    as it is, each with its fix; None while they may write it. A directory Lite has
+    served (every start leaves metadata/) can hold an LLM saved in Models & keys, which
+    its store keeps and a start does not read. With `elsewhere`, Lite's settings come
+    from `named`, a file it does not write, or from no file: the option refuses there, so
+    the LOOM_ENV_FILE sentence (`_writes_only`), said last, replaces its fix."""
     option = "the `--local-llm ollama` option writes the local-LLM preset"
     if names := _llm_shadowing():
         why, them = _shadowed(names)  # the option refuses until it is unset
         then = "" if elsewhere else ", then start with the `--local-llm ollama` option"
-        return f"{why} (unset {them}{then})"
-    if found := _key_only_in_file(settings, env_file):
+        said = [f"{why} (unset {them}{then})"]
+    elif found := _key_only_in_file(settings, named):
         provider, key = found
-        file = (env_file if elsewhere else None) or SETTINGS_FILE
+        file = (named if elsewhere else None) or SETTINGS_FILE
         fix = f"export {key}, or set LOOM_LLM_PROVIDER={provider} in {file}"
         # A served directory's store can hold an LLM saved in Models & keys, which the
         # server runs over the fake one.
         saved = " unless an LLM is saved in Models & keys" if (data / "metadata").is_dir() else ""
-        return (
+        said = [
             f"{key} in {file} counts as choosing its provider, but the server Lite starts "
             "chooses its provider before it copies that file's keys into its environment, so "
             f"it runs the fake LLM{saved} ({fix}{'' if elsewhere else f'; {option} over it'})"
-        )
-    if _llm_chosen(settings):
-        why = f"the environment or {SETTINGS_FILE} chooses an LLM ({option} over it)"
+        ]
+    elif elsewhere and (_llm_chosen(settings) or (data / "metadata").is_dir()):
+        said = []  # their fix is the option, which refuses there
+    elif _llm_chosen(settings):
+        said = [f"the environment or {SETTINGS_FILE} chooses an LLM ({option} over it)"]
     elif (data / "metadata").is_dir():
-        why = (
+        said = [
             "Lite has served this directory, which can hold an LLM saved in Models & keys "
             f"({option})"
-        )
+        ]
     else:
         return None
-    return "" if elsewhere else why
+    if elsewhere:
+        said.append(_writes_only(named, data / SETTINGS_FILE, ephemeral))
+    return said
 
 
 def _writes_only(named: str | None, target: Path, ephemeral: bool) -> str:
@@ -871,15 +875,12 @@ def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | No
     target = data / SETTINGS_FILE
     named = _env_file(data)
     # Whether Lite's settings come from another file, or from no file.
-    elsewhere = named is None or Path(named).expanduser().resolve() != target.resolve()
+    elsewhere = named is None or Path(named).resolve() != target.resolve()
     ephemeral = getattr(args, "ephemeral", False)
-    if not flag and (kept := _llm_kept(settings, named, data, elsewhere)) is not None:
+    if not flag and (said := _llm_kept(settings, named, data, elsewhere, ephemeral)) is not None:
         # Quiet once the environment and the settings file hold every preset line, as
         # after the preset's write: a bare local provider runs without the others.
         if choice and not _local_chosen(settings, named):
-            said = [kept] if kept else []
-            if elsewhere:
-                said.append(_writes_only(named, target, ephemeral))
             print(f"! LOOM_LOCAL_MODELS=ollama writes nothing: {'; '.join(said)}")
         return False
     if elsewhere:
