@@ -3,6 +3,7 @@
 #   python -m tests.analyzer.corpus --write
 # and review the diff: a new line is a new statement shape.
 0028ff84bbed	SELECT agent, user_id, session_id, memory_key FROM loom.memory FINAL WHERE org = {org:String} AND namespace = {ns:String} AND tombstoned_at IS NULL AND has(tags, {tag:String}) ORDER BY updated_at DESC
+0032e8273634	ALTER TABLE loom.memory UPDATE value = ?, value_json = ?, evidence = ?, rejection_reason = ?, entities = [], concepts = [], tags = arrayFilter(t -> NOT startsWith(t, ?), tags), redacted_at = {ts:DateT
 005a138705f2	DELETE FROM loom.documents WHERE (org = {org:String} AND namespace IN {ns:Array(String)} AND superseded_at <= {cut:DateTime}) AND ({erasure_mutation_tag:String} = {erasure_mutation_tag:String}) SETTIN
 005d9c786103	SELECT scope_type, scope_path, summary, pagerank, in_degree, out_degree, key_symbols FROM loom.code_summaries FINAL WHERE org = {org:String} AND namespace = {ns:String} AND embedding_model = {model:St
 0062d9d41ef8	SELECT id, org, scope_type, scope_value, requester, actor, urgency, purge, mirror_marked, reference, detail, attempts, steps_completed, requested_at, failure_reason, residue_count, residue, verified_a
@@ -451,7 +452,6 @@
 1841efbf8e59	SELECT source_uri, count() AS n FROM loom.discussion_turns WHERE org = {org:String} AND namespace = {ns:String} AND (cityHash64(namespace, source_uri) IN {f_d0:Array(UInt64)}) GROUP BY source_uri
 184ff5a46b17	SELECT DISTINCT namespace FROM loom.legal_holds FINAL WHERE org = {org:String} AND state = ? LIMIT ?
 1855f4978ef9	SELECT count() AS n FROM loom.memory_event_refs WHERE org = {org:String} AND namespace IN {ns:Array(String)}
-185d8f5080a7	ALTER TABLE loom.memory_versions UPDATE value = ?, value_json = ?, evidence = ?, rejection_reason = ?, entities = [], concepts = [], tags = arrayFilter(t -> NOT startsWith(t, ?), tags), redacted_at =
 185f9d5cda68	SELECT memory_key, memory_id, namespace, agent, user_id, session_id, version, content_sha256, memory_type, tags, pinned, verified_by, verified_sha256, sensitivity, files FROM loom.memory FINAL WHERE o
 1874492b7e5b	SELECT count() AS n FROM loom.code_search_outcome WHERE org = {org:String} AND namespace = {ns:String}
 1875645bf32e	SELECT * EXCEPT (distance) FROM ( SELECT e.memory_key AS memory_key, e.memory_type AS memory_type, e.content_excerpt AS content_excerpt, cosineDistance(e.embedding, {qv:Array(Float32)}) AS distance, ?
@@ -2299,6 +2299,7 @@
 7d3135564601	SELECT object, numeric_value, unit, occurred_at FROM loom.derived_facts WHERE org = {org:String} AND namespace = {ns:String} AND subject IN {subjects_expanded:Array(String)} AND predicate IN {verbs:Ar
 7d43341a2607	ALTER TABLE loom.blacklist UPDATE tombstoned_at = {ts:DateTime} WHERE pattern_id = {pid:UUID} SETTINGS mutations_sync=?
 7d5addfa6536	SELECT path, scope, symbol_ids, kind, start_line, end_line, content, embedding_model, toString(indexed_commit) AS indexed_commit FROM ( SELECT path, scope, symbol_ids, kind, start_line, end_line, cont
+7d6327a9b738	ALTER TABLE loom.memory_versions UPDATE value = ?, value_json = ?, evidence = ?, rejection_reason = ?, entities = [], concepts = [], tags = arrayFilter(t -> NOT startsWith(t, ?), tags), redacted_at =
 7d78e761fcfe	SELECT count() AS n FROM loom.document_link_targets WHERE org = {org:String} AND (namespace IN {ns:Array(String)} OR target_namespace IN {ns:Array(String)})
 7d7aed7a4bc7	SELECT count() AS n FROM loom.stewardship_events WHERE org = {org:String} AND namespace = {ns:String}
 7d82a831fe45	SELECT count() AS n FROM loom.scim_users FINAL WHERE deleted = ? AND has(work_addresses, {a:String})
@@ -3839,7 +3840,6 @@ cda6ebc4e0e5	SELECT DISTINCT org, namespace, agent, user_id, session_id, memory_
 cdbb82d64f6f	SELECT source_uri, version, superseded_at, revision, title, tags, metadata FROM loom.documents FINAL WHERE org = {org:String} AND namespace = {ns:String} AND source_uri IN {uris:Array(String)}
 cdbfc7409ff2	SELECT source_uri, count() AS n FROM loom.documents WHERE org = {org:String} AND namespace = {ns:String} AND source_uri IN {uris:Array(String)} AND revision < transform(source_uri, {uris:Array(String)
 cdc9a7269eba	SELECT memory_key, content_excerpt, event_date, distance FROM ( SELECT memory_key, content_excerpt, toDate(coalesce(temporal_anchor, valid_at)) AS event_date, cosineDistance(embedding, {q:Array(Float3
-cdd534099387	ALTER TABLE loom.memory UPDATE value = ?, value_json = ?, evidence = ?, rejection_reason = ?, entities = [], concepts = [], tags = arrayFilter(t -> NOT startsWith(t, ?), tags), redacted_at = {ts:DateT
 cdec9e99bfd1	SELECT count() AS n FROM loom.memory_chunks WHERE org = {org:String} AND (user_id = {uid:String} OR (user_id = ? AND (namespace, parent_memory_key) IN {keys:Array(Tuple(String, String))}))
 cdf8f2db8d60	SELECT memory_key, toString(memory_id) AS mid, version, content_sha256, agent, user_id, session_id, actor, memory_type, sensitivity, tags, toString(created_at) AS created, conflict_with, cross_promote
 ce0fd8b93ea7	SELECT f AS path, argMin(pr_number, merged_at) AS first_pr, min(merged_at) AS first_merged_at FROM loom.code_pr_history FINAL ARRAY JOIN files AS f WHERE org = {org:String} AND namespace = {ns:String}

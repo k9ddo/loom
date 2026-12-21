@@ -111,7 +111,7 @@ async def test_both_version_tables_scrub_every_text_column() -> None:
         # Only the named version and its later copies on the key (none here): the other
         # versions share the memory_id.
         assert "memory_id = {mid:UUID}" in sql and "(version = {v:UInt64}" in sql
-        assert (params["v"], params["copies"]) == (17, [])
+        assert (params["v"], params["last"]) == (17, 17)
 
 
 async def test_a_rollback_to_a_redacted_version_never_revives_the_object() -> None:
@@ -243,6 +243,49 @@ async def test_a_redaction_clears_the_reason_of_each_version_it_reaches() -> Non
         assert stored[5]["value"] == SECRET and SECRET not in str(
             [r for v, r in stored.items() if v != 5]
         ), table
+
+
+@pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
+async def test_a_key_with_thousands_of_copies_binds_fields_that_fit() -> None:
+    """Each touch, lock or verification of a key writes a copy of its text, and a
+    redaction reaches them all. With 7,000 copies at nanosecond versions every bound field
+    stays within `ch_params.FIELD_BYTES` (ClickHouse refuses a longer form field, and every
+    retry would fail the same way), every copy is scrubbed and the version with other text
+    after them keeps it. Fails when the copies are bound one entry each."""
+    from server.core import ch_params
+    from tests.unit.clickhouse_local import ddl
+    from tests.unit.test_profile_redaction import _StatefulLocalCH
+
+    org, namespace, agent, user_id, session_id, key = _KEY
+    first, copies = 1_700_000_000_000_000_000, 7000
+    tables = ("memory", "memory_versions")
+    # The named version, its copies, then a version with other text.
+    copy = f"number <= {copies}"
+    inserts = [
+        f"INSERT INTO loom.{t} (org, namespace, agent, user_id, session_id, memory_key, "
+        "memory_type, value, memory_id, content_sha256, version) SELECT "
+        f"'{org}', '{namespace}', '{agent}', '{user_id}', '{session_id}', '{key}', 'semantic', "
+        f"if({copy}, '{SECRET}', 'other text'), '{_MID}', "
+        f"if({copy}, '{_TEXT_SHA}', '{_OTHER_SHA}'), {first} + number FROM numbers({copies + 2})"
+        for t in tables
+    ]
+    ch = _StatefulLocalCH(*(ddl(t) for t in tables), *inserts)
+    scrubbed = await redaction.redact_versions(
+        _KEY,
+        _MID,
+        first,
+        when=datetime(2026, 1, 1),
+        reason_blob="leak|admin",
+        head=None,
+        profiles=[],
+        ch=ch,
+    )
+    assert scrubbed == [first + n for n in range(1, 1 + copies)]
+    assert max(len(b.encode()) for b in ch.bound) <= ch_params.FIELD_BYTES
+    rows = await ch.query_all("SELECT version, value FROM loom.memory_versions ORDER BY version")
+    assert [r["value"] for r in rows] == [redaction.REDACTED_VALUE] * (1 + copies) + ["other text"]
+    for table in tables:
+        assert SECRET not in str(await ch.query_all(f"SELECT value FROM loom.{table}")), table
 
 
 @pytest.mark.parametrize("head_live", [True, False])
