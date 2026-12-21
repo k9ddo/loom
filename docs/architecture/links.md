@@ -535,11 +535,16 @@ statement fails, the removal is refused (`BACKEND_UNAVAILABLE`, 503, retryable) 
 source stays. The retraction runs before the removal takes the namespace's sources
 lease, whose bound on one write a large source's retraction outlasts, so a removal
 refused after it, for a busy lease among others, also leaves the items to the source's
-next syncs. A second pass under the lease, after the removal, tombstones what a write
-racing it stored. A declarer's links survive the removal; only their item's deletion
-removes them. A moved item's live links and aliases are written again under its new
-address at new versions with their `asserted_at` kept, before the old address's
-tombstone retracts them (`carry_on_move`); a failed carry is logged and the move stands.
+next syncs. A second pass, the last step under the lease, tombstones what a write
+racing the removal stored, and a wave that derives after the removal reads the source
+retired and retracts the source's rows itself. Both read every derivation record of the
+namespace, so each is cut within its lease or claim: the second pass at nine tenths of
+what is left of the lease's block, a wave's at half of what is left of its claim's. A
+cut pass ends as a failed one does, logged, and leaves the rest of the block its time.
+A declarer's links survive the removal; only their item's deletion removes them. A
+moved item's live links and aliases are written again under its new address at new
+versions with their `asserted_at` kept, before the old address's tombstone retracts
+them (`carry_on_move`); a failed carry is logged and the move stands.
 
 A sync turn of a `gdrive`, `notion` or `recording` source, unless the source is mirrored
 or a worker source, reads the derivation records of the stored copies it compares

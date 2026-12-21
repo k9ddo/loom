@@ -5,8 +5,10 @@ tables do and answers the newest version of each key, as the store's reads do.""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
+import time
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -15,6 +17,7 @@ from typing import Any
 import pytest
 
 from server.auth.machines import ROLLOUT_INCOMPLETE
+from server.core import rmt_carry
 from server.core.errors import OverloadedError
 from server.core.paths import MIGRATIONS_DIR
 from server.knowledge.app import anchoring, item_links_write
@@ -1166,6 +1169,30 @@ async def test_a_wave_racing_a_source_removal_leaves_no_live_row(
         uri = f"kb://docs/{n}.md"
         assert (links.live(uri), links.live_alias_reasons(uri)) == ({}, {})
         assert links.record(uri)["state"] == "retracted"
+
+
+async def test_a_late_retraction_is_cut_inside_its_claims_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A late retraction that outlasts its share of what is left of the claim's block
+    raises TimeoutError, an Exception its caller handles, while the block is still open;
+    outside a claim it runs to its end."""
+
+    async def slow(src: KnowledgeSource) -> int:
+        await asyncio.sleep(3600)  # a namespace too large for the block
+        return 0
+
+    async def quick(src: KnowledgeSource) -> int:
+        return 4
+
+    monkeypatch.setattr(item_links_write, "retract_source", slow)
+    end = time.monotonic() + 60
+    async with asyncio.timeout(60):  # the claim's block
+        with rmt_carry.under_lease(end), pytest.raises(TimeoutError):
+            await item_links_write.retract_late(_source(), share=0.001)  # 60 ms of it
+        assert time.monotonic() < end - 30
+    monkeypatch.setattr(item_links_write, "retract_source", quick)
+    assert await item_links_write.retract_late(_source(), share=0.001) == 4
 
 
 # ---- the sync's catch-up ----

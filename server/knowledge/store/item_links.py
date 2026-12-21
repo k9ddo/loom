@@ -27,8 +27,6 @@ from server.knowledge.domain.item_links import (
     DERIVATION_TABLE,
     EPOCH,
     LINK_TABLE,
-    STATEMENT_BYTES_MAX,
-    STATEMENT_ROWS_MAX,
     AliasKey,
     AliasReason,
     DerivationCounts,
@@ -449,11 +447,13 @@ FROM (
     ORDER BY owner_uri, alias_key, canonical_address, version DESC
     LIMIT 1 BY owner_uri, alias_key, canonical_address)
 WHERE removed = 0"""
-# A retraction forms its parts and view blocks at about one link insert's size, not the
-# server's million rows, which keeps a large source's statements small in memory.
+# The rows and bytes at which a retraction forms each part and view block, not the
+# server's million rows: a large source's statement writes many parts, each small in memory.
+RETRACT_BLOCK_ROWS: Final = 100_000  # not a setting: bounds a retraction's memory
+RETRACT_BLOCK_BYTES: Final = 64 * 1024 * 1024  # not a setting: as RETRACT_BLOCK_ROWS
 _RETRACT_BLOCKS: Final = {
-    "min_insert_block_size_rows": STATEMENT_ROWS_MAX,
-    "min_insert_block_size_bytes": STATEMENT_BYTES_MAX,
+    "min_insert_block_size_rows": RETRACT_BLOCK_ROWS,
+    "min_insert_block_size_bytes": RETRACT_BLOCK_BYTES,
 }
 _RETRACT_RECORDS: Final = f"""INSERT INTO {DERIVATION_TABLE}
 SELECT * REPLACE ('retracted' AS state, {{actor:String}} AS actor,

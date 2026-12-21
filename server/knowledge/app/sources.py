@@ -3082,8 +3082,8 @@ async def handle_knowledge_source_remove(
     # lease's bound on one write. It is idempotent, and a removal refused after it leaves
     # the items to the source's next syncs, as a failed retraction does.
     with sequential_reads():
-        retracted = await _source_to_remove(input, name)
-    await _retract_links(retracted)
+        first = await _source_to_remove(input, name)
+    await _retract_links(first)
     async with sources_lease(input.org, input.namespace):
         with sequential_reads():
             src = await _source_to_remove(input, name)
@@ -3097,7 +3097,7 @@ async def handle_knowledge_source_remove(
                 if input.delete_documents
                 else 0
             )
-        if src.source_id != retracted.source_id:
+        if src.source_id != first.source_id:
             await _retract_links(src)  # removed and added again since the first read
         async with governance_journal.removal(
             "knowledge.source.remove",
@@ -3133,12 +3133,12 @@ async def handle_knowledge_source_remove(
 
             await retire(src)
             await _write_removed(retired, queued)
-            await _retract_late_links(src)
             await _drop_exclusions(src)
             await catalog_admin.blank_card(src)
             unsettled = await _drop_governance(src.org, src.namespace, [src])
             if src.kind in ARCHIVE_KINDS:
                 await _end_import_jobs(src)
+            await _retract_late_links(src)  # last: a slow pass costs no other step
     # After the lease: candidates are paged, and a failure leaves them to governance.
     await _cancel_candidates(src, unsettled.get(src.name, []))
     withheld = src.access == domain.MIRRORED_ACCESS
@@ -3197,12 +3197,19 @@ async def _retract_links(src: KnowledgeSource) -> None:
         ) from e
 
 
+# The share of what is left of the sources lease's block the removal's late retraction
+# takes: it is the block's last step, so only the block's exit needs the rest.
+LATE_RETRACT_SHARE = 0.9  # not a setting: a bound inside one write
+
+
 async def _retract_late_links(src: KnowledgeSource) -> None:
     """Once the registry row is retired: what a sync turn still running wrote after the
-    first retraction, tombstoned. A derive that writes after this reads the source
-    retired and retracts its own rows. A failure is logged: the source is removed."""
+    first retraction, tombstoned, within `LATE_RETRACT_SHARE` of what is left of the
+    lease's block (`item_links_write.retract_late`). A derive that writes after this reads
+    the source retired and retracts its own rows. A failure, a cut pass included, is
+    logged: the source is removed."""
     try:
-        await item_links_write.retract_source(src)
+        await item_links_write.retract_late(src, share=LATE_RETRACT_SHARE)
     except Exception as e:  # noqa: BLE001 — the source is retired; a derive's own check retracts what a late wave wrote
         log.warning(
             "late links of a removed source in %s not retracted: %s", src.org, type(e).__name__

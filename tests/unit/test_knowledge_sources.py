@@ -7,6 +7,8 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+import logging
+import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -20,7 +22,7 @@ import pytest
 import server.auth.authz as authz
 from server.auth.authz import Role, check_authorized
 from server.auth.jwt import AuthInfo
-from server.core import leases
+from server.core import leases, rmt_carry
 from server.core.ch import sequential_reads_active
 from server.core.errors import (
     BadConfigError,
@@ -1046,6 +1048,64 @@ def test_remove_retracts_the_links_before_it_takes_the_lease(
     asyncio.run(app.handle_knowledge_source_remove(body))
     assert steps == [f"retract {first.source_id}", "lease", "retract another", "retract another"]
     assert fake.rows[key].active is False
+
+
+def test_a_late_retraction_cut_in_the_leases_block_leaves_every_other_step(
+    fake: _Store, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The late retraction reads every derivation record of the namespace, so it runs
+    last under the lease and is cut inside the lease's block: one that outlasts its share
+    is logged, the block stays open, and every other step of the removal runs."""
+    asyncio.run(app.handle_knowledge_source_add(_add()))
+    steps: list[str] = []
+
+    async def retract(src: KnowledgeSource) -> int:
+        if "lease" in steps:  # the late pass, over a namespace too large for the block
+            steps.append("late retraction")
+            await asyncio.sleep(3600)
+        return 0
+
+    @contextlib.asynccontextmanager
+    async def block(org: str, namespace: str) -> AsyncIterator[None]:
+        steps.append("lease")
+        end = time.monotonic() + 60
+        async with asyncio.timeout(60):  # past it, the claim would answer ClaimExpired
+            with rmt_carry.under_lease(end):
+                yield
+        steps.append("lease released")
+
+    def recorded(name: str, step: Any) -> Any:
+        async def run(*args: Any, **kwargs: Any) -> Any:
+            steps.append(name)
+            return await step(*args, **kwargs)
+
+        return run
+
+    for name in ("_drop_exclusions", "_drop_governance", "_cancel_candidates"):
+        monkeypatch.setattr(app, name, recorded(name, getattr(app, name)))
+    monkeypatch.setattr(
+        app.catalog_admin, "blank_card", recorded("blank_card", app.catalog_admin.blank_card)
+    )
+    monkeypatch.setattr(app.item_links_write, "retract_source", retract)
+    monkeypatch.setattr(app, "sources_lease", block)
+    monkeypatch.setattr(app, "LATE_RETRACT_SHARE", 0.001)  # cut 60 ms into the block
+    body = KnowledgeSourceRemoveInput(
+        org=ORG, namespace=NS, name="design-decks", confirm="design-decks"
+    )
+    with caplog.at_level(logging.WARNING, logger=app.log.name):
+        out = asyncio.run(app.handle_knowledge_source_remove(body))
+    assert out.name == "design-decks"
+    assert steps == [
+        "lease",
+        "_drop_exclusions",
+        "blank_card",
+        "_drop_governance",
+        "late retraction",
+        "lease released",
+        "_cancel_candidates",
+    ]
+    assert fake.rows[(ORG, NS, "design-decks")].active is False
+    assert "late links of a removed source in acme not retracted: TimeoutError" in caplog.text
 
 
 def test_remove_with_documents_marks_them_for_the_worker(fake: _Store) -> None:

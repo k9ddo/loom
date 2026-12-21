@@ -17,6 +17,7 @@ whenever a row may exist (`may_hold_rows`).
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import time
@@ -29,6 +30,7 @@ from itertools import batched
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 from server.auth.machines import ROLLOUT_INCOMPLETE, fleet_at_cached, fleet_state
+from server.core import rmt_carry
 from server.core.ch import decision_reads, get_client, query_tag, sequential_reads
 from server.core.datetimes import naive_utc_now_ms
 from server.core.errors import OverloadedError
@@ -116,6 +118,10 @@ WAVE_MAX: Final = 100
 # not a setting: the waves one turn's catch-up runs, so a turn derives 2,000 copies at most
 # and one source's backlog is bounded per turn
 CATCH_UP_WAVES: Final = 20
+# not a setting: the share of what is left of its claim's block a wave's retraction of a
+# source removed meanwhile takes; the wave's other steps and the claim's next waves keep
+# the rest
+WAVE_RETRACT_SHARE: Final = 0.5
 # Every metric label of a namespace's own relation, so the labels stay bounded.
 _OTHER_RELATION: Final = "other"
 
@@ -240,6 +246,15 @@ def _retired(index: RelationIndex) -> frozenset[str]:
     return frozenset(n for n, d in index.relations.items() if d.status == "tombstoned")
 
 
+def _known_kind(asserter: str) -> bool:
+    """Whether `asserter_kind` knows who stands behind `asserter`."""
+    try:
+        asserter_kind(asserter)
+    except ValueError:
+        return False
+    return True
+
+
 def _checked(
     org: str,
     links: Iterable[LinkAssertion],
@@ -255,11 +270,7 @@ def _checked(
     owner's deletion would retract."""
     kept: dict[OwnedKey, LinkAssertion] = {}
     for a in links:
-        try:
-            if not owns(a.asserter, asserters):
-                raise ValueError("asserter_invalid")
-            asserter_kind(a.asserter)
-        except ValueError:
+        if not owns(a.asserter, asserters) or not _known_kind(a.asserter):
             counts["asserter_invalid"] += 1
             continue
         try:
@@ -755,12 +766,13 @@ async def _derive(org: str, pairs: Sequence[tuple[DocumentRow, str]]) -> None:
 async def _after_removal(org: str, sources: Iterable[tuple[str, str]]) -> None:
     """Retract the rows of each source that is no longer active: a removal that ran
     while this wave derived found none of what it wrote after its own retraction. The
-    registry is read again, uncached."""
+    registry is read again, uncached; each retraction is cut at `WAVE_RETRACT_SHARE` of
+    what is left of the claim's block (`retract_late`)."""
     for namespace, name in sorted(sources):
         if await sources_store.get_source(org, namespace, name) is not None:
             continue
         if (gone := await sources_store.latest_source(org, namespace, name)) is not None:
-            await retract_source(gone)
+            await retract_late(gone, share=WAVE_RETRACT_SHARE)
 
 
 async def unsourced(org: str, namespace: str, rows: Sequence[DocumentRow]) -> None:
@@ -941,6 +953,20 @@ async def retract_source(src: KnowledgeSource) -> int:
     if written:
         log.info("links of a removed source in %s retracted: %d rows", src.org, written)
     return written
+
+
+async def retract_late(src: KnowledgeSource, *, share: float) -> int:
+    """`retract_source` for a source retired while a wave may still write, inside a claim:
+    cut at `share` of what is left of the claim's block (`rmt_carry.lease_end`), since its
+    record read covers the whole namespace. A cut pass raises TimeoutError, which its
+    caller handles as any store error, so the claim's block, and every step after the
+    pass, outlives it; a statement it cut runs on to its claim's statement bound.
+    Unbounded outside a claim."""
+    end = rmt_carry.lease_end()
+    if end is None:
+        return await retract_source(src)
+    async with asyncio.timeout((end - time.monotonic()) * share):
+        return await retract_source(src)
 
 
 async def behind(src: KnowledgeSource, copies: list[dict[str, str]]) -> None:
