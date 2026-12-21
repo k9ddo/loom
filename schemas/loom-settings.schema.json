@@ -4974,7 +4974,7 @@
           "default": 16384,
           "minimum": 0,
           "type": "integer",
-          "description": "Most output tokens a call adds over the caller's cap for a model's hidden reasoning, a cut reply's re-send included; server/llm/traits.py says how the reserve per model is learned."
+          "description": "Most output tokens a call adds over the caller's cap for a model's hidden reasoning, and what a cut reply's re-send adds over that cap. A model's reserve is learned in each process: twice the most reasoning its replies report, or 2,048 after a cut reply that showed reasoning and reported no count, at most this. 0 adds no reserve and re-sends no cut reply."
         },
         "llm_max_tokens_overrides": {
           "default": "",

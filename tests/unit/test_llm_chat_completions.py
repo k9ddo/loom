@@ -276,6 +276,28 @@ def test_a_reply_starved_by_reasoning_is_sent_once_more_with_room(monkeypatch) -
     assert sent[1]["max_tokens"] == 100 + settings.llm_hidden_reasoning_reserve_max
 
 
+def test_a_reserve_ceiling_of_0_adds_no_reserve_and_re_sends_no_cut_reply(monkeypatch) -> None:
+    """`llm_hidden_reasoning_reserve_max=0`, as its settings comment says: a cut reply's
+    re-send would carry the cap it was cut at, so none is sent, and its reasoning teaches
+    no reserve to the next call."""
+    from server.settings import settings
+
+    monkeypatch.setattr(settings, "llm_hidden_reasoning_reserve_max", 0)
+    starved = {
+        "choices": [{"message": {"content": ""}, "finish_reason": "length"}],
+        "usage": {
+            "prompt_tokens": 1,
+            "completion_tokens": 100,
+            "completion_tokens_details": {"reasoning_tokens": 100},
+        },
+    }
+    sent, results = _complete_results(
+        "gpt-thinks", monkeypatch, [_Resp(200, starved), _Resp(200, _OK)], calls=2
+    )
+    assert [r["max_tokens"] for r in sent] == [100, 100]
+    assert results[0].text == ""
+
+
 def test_other_400s_still_raise(monkeypatch) -> None:
     body = {"error": {"message": "Invalid prompt", "param": "messages"}}
     with pytest.raises(httpx.HTTPStatusError):
