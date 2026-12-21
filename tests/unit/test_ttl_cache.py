@@ -403,6 +403,7 @@ UNTIMED_CACHES: dict[str, str] = {
     "code.repo_status": "repository: an index status, refreshed while served",
     "code.unsandboxed_logged": "none: a skip logged once",
     "identity.autoregistered": "none: the namespaces registered",
+    "identity.vocabulary_generations": "none: a generation count per namespace",
     "insights.incident_locks": "none: a lock per incident read",
     "knowledge.query_history_breakers": "none: a circuit per source",
     "live.breakers": "none: a circuit per source",
