@@ -388,6 +388,21 @@ def test_the_pull_is_asked_of_the_model_server_lites_environment_names(
     assert probed == [elsewhere, elsewhere]
 
 
+def test_the_write_names_and_checks_the_model_lites_environment_sets(
+    monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Lite's environment wins over loom.env, so the preset's local provider runs the model
+    it names: fails when the write names the preset's model, or asks whether the model
+    server serves that one, which it can serve while the shell's model is missing."""
+    env = {"LOOM_LLM_MODEL": " llama3.2:3b"}
+    _lite(monkeypatch, data, health=[None, _UP], env=env, local_llm="ollama", models={MODEL})
+    assert _settings_file(data) == LITE_PRESET
+    out = capsys.readouterr().out.splitlines()
+    assert local_llm_preset.CHOSEN.format(model="llama3.2:3b") in out
+    assert local_llm_preset.PULL.format(model="llama3.2:3b") in out
+    assert not [line for line in out if MODEL in line]
+
+
 def test_loom_local_models_is_the_flags_environment_counterpart(
     monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

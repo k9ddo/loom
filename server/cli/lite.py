@@ -803,6 +803,8 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
     """Set the preset's lines in `target` and keep every other line as it is, a symlink
     followed rather than replaced. Whether the file changed; None once a failure is
     said."""
+    from server.core.llm_provider import resolve_llm_provider
+
     path = target.resolve()
     # The file can hold keys, and on Windows a rewrite takes the access list of the
     # directory it is written in, which a symlink can put outside the data directory.
@@ -828,7 +830,10 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
     except OSError as e:
         print(f"✗ cannot write {path}: {e}", file=sys.stderr)
         return None
-    model = local_llm_preset.model()
+    # The model the server runs: the environment's, which wins over loom.env and which
+    # the preset's local provider runs (`_llm_shadowing`), else the preset's.
+    found = _environ("LOOM_LLM_MODEL")
+    model = resolve_llm_provider("local", found[1]).model if found else values["LOOM_LLM_MODEL"]
     print(local_llm_preset.CHOSEN.format(model=model))
     # Key names alone: an old base URL can carry a credential.
     print(f"  Written to {path}" + (f", replacing {', '.join(changed)}" if changed else ""))
