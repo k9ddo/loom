@@ -1740,6 +1740,18 @@ def test_a_rollback_stopped_before_it_read_its_start_names_no_flag(capsys: Any) 
     assert f"swapped: {_ROLLBACK} --yes` undoes it" in step and "--history-checked" not in step
 
 
+def test_a_rollback_given_a_time_stopped_before_it_read_its_start_keeps_the_time(
+    capsys: Any,
+) -> None:
+    """A rollback given `--history-checked <TIME>` that a signal stops before it reads its
+    start names itself again with that time, to which the check by hand covers."""
+    ch = _StopAtStart(**_rolled_back_tables())
+    flag = "2000-01-31T23:59:59Z"
+    assert _run(ch, "--rollback", "--history-checked", flag, "--yes") == tr.INTERRUPTED
+    step = _next(capsys.readouterr().out)
+    assert f"swapped: {_ROLLBACK} --history-checked {flag} --yes` undoes it" in step
+
+
 @pytest.mark.parametrize("stepped", [True, False], ids=["steps", "no-steps"])
 def test_a_dry_run_on_a_swapped_table_names_the_yes_only_for_steps_left_to_run(
     stepped: bool, tmp_path: Path, capsys: Any
@@ -2106,9 +2118,11 @@ def test_a_rollback_refuses_while_the_two_tables_differ_on_a_column(
     out = capsys.readouterr().out
     assert "differ on columns ['added']: an ALTER" in out
     # The release's own file is undone from a backup; an operator's ALTER is run again. The
-    # next step says the same, not the rollback that refused.
+    # next step says the same, not the rollback that refused, and only it does.
     step = _next(out)
     assert "restore a backup taken before the upgrade" in step
+    (refused,) = [line for line in out.splitlines() if "REFUSED:" in line]
+    assert "restore a backup" not in refused
     again = " --since 3" if flags else ""
     # Whichever table took the ALTER, the one the comparison starts from may have: the step
     # asks for the check by hand and the rollback with `--history-checked`.

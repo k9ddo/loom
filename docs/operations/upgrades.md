@@ -753,40 +753,40 @@ Upgrading to the first release after 1.4 does not roll: it is
    saga's delete on both tables reads as one, and a later erasure of the same rows as
    another; an org deletion's runs outside a saga, so the rollback names each table's for
    the other, which deletes nothing more there. On the old table it reads those since the
-   new layout's metadata time: its creation, or a later `ALTER` of it (an index, a
-   setting, a TTL), which leaves a delete on the old table before that `ALTER` uncompared.
-   These times come from the replicas' clocks, which it takes to agree. A table keeps its
-   last `finished_mutations_to_keep` finished mutations (100 by default, 0 keeps all), so
-   the rollback refuses once the new layout lists that many, or the old table that many
-   since. It refuses too once the new layout's setting changed since its creation, since
-   raising it does not bring back what a lower value dropped (one lowered and then reset to
-   its default reads as unchanged), when a Replicated new layout's oldest listed mutation
-   id is not `0000000000` (one dropped or killed), and when the old table was altered since
-   that creation, as a setting lowered and raised again leaves it. Check by hand that each
-   erasure since the time the swapping run's `swap:` line says its checks cover from
+   new layout's metadata time: its creation, or a later `ALTER` of it (an index, a setting,
+   a TTL), which leaves a delete on the old table before that `ALTER` uncompared. These
+   times come from the replicas' clocks, which it takes to agree. A table keeps its last
+   `finished_mutations_to_keep` finished mutations (100 by default, 0 keeps all), so the
+   rollback refuses once the new layout lists that many, or the old table that many since.
+   It refuses too once the new layout's setting changed since its creation, since raising
+   it does not bring back what a lower value dropped (one lowered and then reset to its
+   default reads as unchanged), when a Replicated new layout's oldest listed mutation id
+   is not `0000000000` (one dropped or killed), and when the old table was altered since
+   that creation, as a setting lowered and raised again leaves it. Check by hand that
+   each erasure since the time the swapping run's `swap:` line says its checks cover from
    reached both tables (`system.query_log` lists the statements while its TTL keeps them,
-   each under the name its table had when it ran, which the exchange swapped, and each node
-   its own: on a cluster read `clusterAllReplicas('<cluster>', system.query_log)`, with
-   `--session_timezone=UTC`, the zone of every time the tool prints), then run the command
-   its `next:` line names with `--history-checked`, which a resume it names later keeps
-   once the command read its start, or restore a backup taken before the upgrade. The check
-   covers each erasure until the command starts, or until the earlier of that start and the
-   time the flag is given, in UTC as one word, as a `next:` line names it for the time its
-   run's check covered to
+   each under the name its table had when it ran, which the exchange swapped, and each
+   node its own: on a cluster read `clusterAllReplicas('<cluster>', system.query_log)`,
+   with `--session_timezone=UTC`, the zone of every time the tool prints), then run the
+   command its `next:` line names with `--history-checked`, or restore a backup taken
+   before the upgrade. A resume that command names later keeps the flag once the command
+   read its start or when it was given a time. The check covers each erasure until the
+   command starts, or until the earlier of that start and the time the flag is given, in
+   UTC as one word, as a `next:` line names it for the time its run's check covered to
    (`--history-checked 2000-01-31T23:59:59Z`; `new_job` passes it as it is). Past that flag
    a listing that may have dropped a mutation created since that time, or a table altered
-   since, refuses, naming a new check by hand and the flag bare, and a listing cut before it
-   cannot show that its table lacks a delete the other took, so the command leaves one from
-   before that time to the check and names one since to run only if the query log shows the
-   table lacks it. After its exchange keep the rollback copy, which alone holds the rows
-   written since the swap. Otherwise its first check refuses (exit 3), on a `--since` resume
-   too, and a later one stops it (exit 6). Its `next:` line names the `ALTER TABLE`
-   statements to run (once it has exchanged, a delete on the live table again too, for the
-   rows a copy back wrote after it), the wait for the new layout's mutations, and the
-   command to run then. A statement on the old layout's copy is accepted while its merges
-   are stopped and runs once the rollback starts them; a rollback that could not start them
-   exits 7 and names the `SYSTEM START MERGES` to run before its `--since`, as a later
-   stop's `next:` line does first. A delete run again removes every row its condition
+   since, refuses, naming a new check by hand and the flag bare, and a listing cut before
+   it cannot show that its table lacks a delete the other took, so the command leaves
+   one from before that time to the check and names one since to run only if the query
+   log shows the table lacks it. After its exchange keep the rollback copy, which alone
+   holds the rows written since the swap. Otherwise its first check refuses (exit 3), on
+   a `--since` resume too, and a later one stops it (exit 6). Its `next:` line names the
+   `ALTER TABLE` statements to run (once it has exchanged, a delete on the live table again
+   too, for the rows a copy back wrote after it), the wait for the new layout's mutations,
+   and the command to run then. A statement on the old layout's copy is accepted while its
+   merges are stopped and runs once the rollback starts them; a rollback that could not
+   start them exits 7 and names the `SYSTEM START MERGES` to run before its `--since`, as a
+   later stop's `next:` line does first. A delete run again removes every row its condition
    matches then, so run it before the application writes to that scope again.
 
    A rebuild stops after the swap (exit 6) when its old table took a delete after the

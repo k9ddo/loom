@@ -124,60 +124,59 @@ that line says its checks cover from is on both tables.
 Materialized views follow the name: a view reading the table and a view
 writing to it both act on whichever table holds the name after the exchange.
 
-`--rollback` exchanges `<t>_pre_rebuild` back in, starts its merges, and copies
-into it every row of the new layout at or above the version it held at the
-exchange, which its `rollback:` line names: the rows written since the swap. It
-then copies back each old key the new-layout copy holds at a newer version, or
-the live table lacks: a row written since at an older version, as an edge that
-`memory.move` carries to a new key keeps its `created_at`. It logs
-`ROLLED BACK:` once no such key is left. A rollback stopped after its exchange
-is finished by `--rollback --since <v> --yes`, which copies from that version
-again without exchanging. Most erasures reach one of the two tables alone, an
-org deletion and a `code_*` namespace purge both, so before its exchange,
-before each copy and after its last read the rollback checks that each delete
-or update `system.mutations` lists on one table ran on the other too, and that
-none still runs on the new layout. An erasure saga's tag is compared without
-the digest it takes on each table, so one saga's delete on both reads as one
-and a later erasure of the same rows as another; a delete outside a saga, as
-an org deletion's, carries a tag of its own on each table and is named to run
-on the other. It reads every one on the new layout, and on the old table those
-since the new layout's metadata time: its creation, from which step 5 stops
-the swap for a mutation the twin did not see, or a later `ALTER` of it, which
-leaves a delete on the old table before that `ALTER` uncompared. Those times
-come from the replicas' clocks, which it takes to agree. A table keeps its
-last `finished_mutations_to_keep` finished mutations (0 keeps all), so it
-refuses when one it needs may have dropped out: a table that lists that many,
-a new layout whose setting changed since its creation (raising it does not
-bring back what a lower value dropped, and one lowered and then reset to its
-default reads as unchanged), a Replicated one whose oldest listed
-mutation id is not 0000000000 (one dropped or killed), or an old table altered
-since that creation, which a setting lowered and raised again leaves.
-`--history-checked` says each delete since the time the swapping run's `swap:`
-line says its checks cover from was checked by hand to be on both tables, until
-the earlier of the time it is given, in UTC as one word
-(`--history-checked 2000-01-31T23:59:59Z`), and the run's start, or bare until
-the run starts (`system.query_log` lists them while its TTL keeps them, each
-under the name its table had when it ran, which the exchange swapped, and each
-node its own: on a cluster read
-`clusterAllReplicas('<cluster>', system.query_log)`, with
-`--session_timezone=UTC`, the zone of every time the tool prints); a resume its
-`next:` line names keeps it, with the time that run's check covered to, once that
-run read its start. Past
-it, a listing that may have dropped a mutation created since that time, or a
-table altered since, refuses, naming a new check by hand, and a listing cut
-before it cannot show that its table lacks a delete the other took: the check
-covers one from before that time, and one since is named to run only if the
-query log shows the table lacks it, after which the `next:` line names the time
-the run read the listings. The rollback's first check refuses (exit 3) and a
-later one stops it (exit 6), its `next:` line naming the statements to run
-(once it has exchanged, a delete on the old table again too, for the rows a
-copy back wrote after it), the wait on the new layout, and the same command
-again, with `--since` once it has exchanged. A lightweight update shows only as
-a patch part the live table gains after the run starts, so a resume does not
-see one from before it started. A rollback whose `SYSTEM START MERGES` failed
-copies back and exits 7: a delete the old table took while its merges were
-stopped runs only once they start, so a later stop's `next:` line names that
-start first.
+`--rollback` exchanges `<t>_pre_rebuild` back in, starts its merges, and
+copies into it every row of the new layout at or above the version it held
+at the exchange, which its `rollback:` line names: the rows written since the
+swap. It then copies back each old key the new-layout copy holds at a newer
+version, or the live table lacks: a row written since at an older version,
+as an edge that `memory.move` carries to a new key keeps its `created_at`.
+It logs `ROLLED BACK:` once no such key is left. A rollback stopped after
+its exchange is finished by `--rollback --since <v> --yes`, which copies
+from that version again without exchanging. Most erasures reach one of the
+two tables alone, an org deletion and a `code_*` namespace purge both, so
+before its exchange, before each copy and after its last read the rollback
+checks that each delete or update `system.mutations` lists on one table ran
+on the other too, and that none still runs on the new layout. An erasure
+saga's tag is compared without the digest it takes on each table, so one
+saga's delete on both reads as one and a later erasure of the same rows as
+another; a delete outside a saga, as an org deletion's, carries a tag of its
+own on each table and is named to run on the other. It reads every one on
+the new layout, and on the old table those since the new layout's metadata
+time: its creation, from which step 5 stops the swap for a mutation the twin
+did not see, or a later `ALTER` of it, which leaves a delete on the old table
+before that `ALTER` uncompared. Those times come from the replicas' clocks,
+which it takes to agree. A table keeps its last `finished_mutations_to_keep`
+finished mutations (0 keeps all), so it refuses when one it needs may
+have dropped out: a table that lists that many, a new layout whose setting
+changed since its creation (raising it does not bring back what a lower value
+dropped, and one lowered and then reset to its default reads as unchanged),
+a Replicated one whose oldest listed mutation id is not 0000000000 (one
+dropped or killed), or an old table altered since that creation, which a
+setting lowered and raised again leaves. `--history-checked` says each delete
+since the time the swapping run's `swap:` line says its checks cover from
+was checked by hand to be on both tables, until the earlier of the time it
+is given, in UTC as one word (`--history-checked 2000-01-31T23:59:59Z`),
+and the run's start, or bare until the run starts (`system.query_log`
+lists them while its TTL keeps them, each under the name its table had
+when it ran, which the exchange swapped, and each node its own: on a
+cluster read `clusterAllReplicas('<cluster>', system.query_log)`, with
+`--session_timezone=UTC`, the zone of every time the tool prints); a resume
+its `next:` line names keeps it, with the time that run's check covered to,
+once that run read its start or when it was given a time. Past it, a listing
+that may have dropped a mutation created since that time, or a table altered
+since, refuses, naming a new check by hand, and a listing cut before it cannot
+show that its table lacks a delete the other took: the check covers one from
+before that time, and one since is named to run only if the query log shows the
+table lacks it, after which the `next:` line names the time the run read the
+listings. The rollback's first check refuses (exit 3) and a later one stops it
+(exit 6), its `next:` line naming the statements to run (once it has exchanged,
+a delete on the old table again too, for the rows a copy back wrote after it),
+the wait on the new layout, and the same command again, with `--since` once
+it has exchanged. A lightweight update shows only as a patch part the live
+table gains after the run starts, so a resume does not see one from before it
+started. A rollback whose `SYSTEM START MERGES` failed copies back and exits 7:
+a delete the old table took while its merges were stopped runs only once they
+start, so a later stop's `next:` line names that start first.
 
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
 long enough. With the old layout live, after a rollback's exchange, it first
@@ -1066,7 +1065,7 @@ class Rebuild:
         leaves to do by hand. Outside a rollback it names the `--yes` that finishes a swap
         while this run has not both run the steps (if any) and made the check after them, with
         the flag `swapped_before` asks for; a rollback's resume keeps its `--history-checked`
-        once the rollback read its start."""
+        once the rollback read its start or when it was given a time."""
         live, twin, pre = (tr.live_layout(self.ch, n) for n in (self.t, self.twin, self.pre))
         left = not self.a.rollback and not (self.checked and (self.steps_done or not self.steps))
         return (
@@ -1538,7 +1537,7 @@ class Rebuild:
             )
             log(
                 f"REFUSED: loom.{self.t} and loom.{self.pre} differ on columns {diff}: an ALTER "
-                f"since the swap reached one of them alone. {self.next_step}"
+                "since the swap reached one of them alone"
             )
             return REFUSED
         # Read before the exchange: the version a rollback stopped after it resumes from.
