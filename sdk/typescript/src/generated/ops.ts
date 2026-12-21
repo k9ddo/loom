@@ -18158,6 +18158,20 @@ export interface NamespaceListOutput {
   truncated?: boolean;
 }
 
+export interface NamespaceListAccessibleInput {
+  org: string;
+}
+
+export interface NamespaceAccessibleEntry {
+  namespace: string;
+  role: "viewer" | "writer" | "admin";
+}
+
+export interface NamespaceListAccessibleOutput {
+  rows: NamespaceAccessibleEntry[];
+  wildcard_role?: "viewer" | "writer" | "admin" | null;
+}
+
 export interface NamespaceListCategoriesInput {
   reply_chars?: number | null;
   org: string;
@@ -23336,6 +23350,7 @@ export type OpName =
   | "namespace.join"
   | "namespace.leave"
   | "namespace.list"
+  | "namespace.list_accessible"
   | "namespace.list_categories"
   | "namespace.list_mine"
   | "namespace.list_ontology"
@@ -23913,6 +23928,7 @@ export interface OpMap {
   "namespace.join": { input: NamespaceJoinInput; output: NamespaceJoinOutput };
   "namespace.leave": { input: NamespaceLeaveInput; output: NamespaceLeaveOutput };
   "namespace.list": { input: NamespaceListInput; output: NamespaceListOutput };
+  "namespace.list_accessible": { input: NamespaceListAccessibleInput; output: NamespaceListAccessibleOutput };
   "namespace.list_categories": { input: NamespaceListCategoriesInput; output: NamespaceListCategoriesOutput };
   "namespace.list_mine": { input: NamespaceListMineInput; output: NamespaceListMineOutput };
   "namespace.list_ontology": { input: NamespaceListOntologyInput; output: NamespaceListOntologyOutput };
@@ -24490,6 +24506,7 @@ export const OPS: readonly OpSpec[] = [
   { name: "namespace.join", group: "namespace", method: "join", idempotent: true, role: "viewer", maturity: "experimental", budgetP99Ms: 80, audit: true, readOnly: false },
   { name: "namespace.leave", group: "namespace", method: "leave", idempotent: true, role: "viewer", maturity: "experimental", budgetP99Ms: 80, audit: true, readOnly: false },
   { name: "namespace.list", group: "namespace", method: "list", idempotent: true, role: "org_admin", maturity: "experimental", budgetP99Ms: 80, audit: false, readOnly: false, replays: false },
+  { name: "namespace.list_accessible", group: "namespace", method: "listAccessible", idempotent: true, role: "viewer", maturity: "experimental", budgetP99Ms: 120, audit: false, readOnly: true },
   { name: "namespace.list_categories", group: "namespace", method: "listCategories", idempotent: true, role: "viewer", maturity: "experimental", budgetP99Ms: 80, audit: false, readOnly: true },
   { name: "namespace.list_mine", group: "namespace", method: "listMine", idempotent: true, role: "viewer", maturity: "stable", budgetP99Ms: 120, audit: false, readOnly: true, appliedFields: {"include_review_counts": ""} },
   { name: "namespace.list_ontology", group: "namespace", method: "listOntology", idempotent: true, role: "viewer", maturity: "experimental", budgetP99Ms: 60, audit: false, readOnly: true, appliedFields: {"names": ""} },
