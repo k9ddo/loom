@@ -4,9 +4,9 @@ observe.crystallize does under none: none in force when a session would be taken
 session, and none in force before a session's replay, or taking effect before its extract step
 asks the model, marks none of its observations DONE. Neither is a failure or a reason to wait,
 so the sessions are distilled once an LLM is in force. A replay whose extract step asked the
-model, or that the defer list queued, is marked DONE whatever is in force when it returns, and
-a note none keeps from its model is a failed extra: extracting the session again would write
-its facts again, worded anew."""
+model, that the defer list queued or that had no turns to send is marked DONE whatever is in
+force when it returns, and a note none keeps from its model is a failed extra: extracting the
+session again would write its facts again, worded anew."""
 
 from __future__ import annotations
 
@@ -235,6 +235,30 @@ async def test_a_replay_that_wrote_facts_is_done_when_none_stops_its_notes(
     assert world.replayed == ["a", "b"] and world.noted == ["b"]
     assert world.tags() == {"a": _DONE, "b": _DONE}
     assert second.failures == [] and second.written_memories == 2
+
+
+async def test_a_session_with_no_turns_to_replay_is_done_when_none_stops_its_notes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session whose observations carry no result has no turns to replay, so its replay
+    asks no model: none taking effect before its notes ask for theirs marks it DONE, with
+    the notes as a failed extra, as for a replay that wrote facts."""
+    world = _World(monkeypatch, "extras")
+    for key, head in list(world.heads.items()):
+        world.heads[key] = head.model_copy(
+            update={"value": {"narrative": "[command_run] tool=Bash\ninput: pytest -q"}}
+        )
+    first = await ox.run_pass()
+    assert world.loaded == ["a"] and world.replayed == [] and world.noted == []
+    assert world.tags() == {"a": _DONE, "b": _READY}
+    assert first.distilled_count == 1 and first.written_memories == 0
+    assert len(first.failures) == 1 and first.failures[0].startswith("llm: LLMDisabledError")
+    assert ox._backoff == {}
+
+    _llm_comes_into_force(monkeypatch)
+    await ox.run_pass()
+    assert world.replayed == [] and world.noted == ["b"]
+    assert world.tags() == {"a": _DONE, "b": _DONE}
 
 
 @pytest.mark.parametrize(
