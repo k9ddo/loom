@@ -47,8 +47,19 @@ _NOT_LOCKED_AGAINST_EXPIRY = (
 # so the primary index prunes it.
 _MEMORY_KEY = ", ".join(IDENTITY_COLUMNS)
 
-# loom.memory_embeddings' sort key: one embedding row slot (`_stub_key`).
-_STUB_KEY = "org, namespace, agent, user_id, session_id, scope, embedding_model, memory_key"
+# loom.memory_embeddings' sort key: one embedding row slot. The FINAL read pairs the
+# statement's column list with each key's values, so both come from this tuple.
+_STUB_KEY_COLUMNS = (
+    "org",
+    "namespace",
+    "agent",
+    "user_id",
+    "session_id",
+    "scope",
+    "embedding_model",
+    "memory_key",
+)
+_STUB_KEY = ", ".join(_STUB_KEY_COLUMNS)
 
 
 async def find_expired_candidates(
@@ -181,37 +192,24 @@ async def find_embedding_stubs(
         extra_where += " AND namespace = {ns_filter:String}"
         params["ns_filter"] = namespace_filter
     extra_where += org_registry.ch_refused_sql("org", sorted(exclude_orgs), params, "exclude_orgs")
-    # Two reads, as the expiry sweep's. Under FINAL the WHERE applies after the merge,
-    # so one statement would read every selected column of every row (3.1 GB and 488k
-    # rows per pass) to find an empty queue. The first names the batch's keys:
-    #   holders  no FINAL: the keys that hold a due stub row. The PREWHERE on the
-    #            UInt16 `embedding_dim` skips every granule without a stub through the
-    #            column's minmax index (migration 173). A key the worker has since
-    #            embedded still holds its stub version until a merge collapses it. A
-    #            held row is no holder: a key this read returns has a due stub as its
-    #            newest row. A hold rewrites the stub at its version + 1
-    #            (_carry_signals in the embedding worker), and the earlier due row
-    #            stays a holder until a merge drops it. Once it has, the held stubs of
-    #            an org whose key was refused neither fill the key set nor lower the
-    #            floor below.
-    #   stubs    no FINAL, the narrow columns of the holders' rows, each key judged by
-    #            its newest version. A key whose newest row carries a vector, a
-    #            tombstone, a poison mark or a later retry time is dropped here,
-    #            before the LIMIT, so however many wait for a merge they take no slot
-    #            from a stub: one write queues thousands (an import, a restore), and
-    #            the versions the worker has filled are newer than those it has not.
-    #            The newest `batch_size` x 4 by version. The holders' keys prune this
-    #            read through the primary index up to _INDEX_SET_MAX_KEYS of them (the
-    #            batch, when that is larger). Past that, the holders' (org, namespace)
-    #            pairs prune it to their namespaces, and the oldest holder row's
-    #            version prunes those through the `version` minmax index: a row older
-    #            than every holder row is never a holder's newest, so no verdict
-    #            changes. The read takes the rows those namespaces gained since the
-    #            oldest due stub; one floor serves them all, so a due stub as old as
-    #            the namespaces (one the orphan scan queued at its memory's version)
-    #            makes it read them whole, never the vectors.
-    # The second is the FINAL read of those keys, pruned by the primary index to their
-    # granules: the oldest `batch_size` by `created_at`.
+    # Two statements. The first names the batch's keys without FINAL: under FINAL the
+    # WHERE applies after the merge, so it would read every selected column of every row
+    # (3.1 GB and 488k rows per pass) to find an empty queue.
+    # - A holder is a key with a due stub row, found through the embedding_dim index
+    #   (migration 173). A key the worker has filled keeps its stub version until a
+    #   merge, so each holder is judged by its newest row before the LIMIT: one write
+    #   queues thousands (an import, a restore), and the versions the worker filled are
+    #   newer than those it has not.
+    # - A held row is no holder, so held stubs neither fill the key set nor lower the
+    #   floor. A hold rewrites the stub at version + 1 (_carry_signals in the embedding
+    #   worker); the earlier due row stays a holder until a merge drops it, and the
+    #   newest-row check drops its key.
+    # - Past _INDEX_SET_MAX_KEYS holder keys the primary index prunes by the holders'
+    #   namespaces, and the `version` minmax index by the oldest holder row's version: a
+    #   row older than every holder row is never a holder's newest, so no verdict
+    #   changes. A due stub as old as its namespace makes the read take the namespace
+    #   whole, never the vectors.
+    # The second is the FINAL read of those keys, pruned by the primary index.
     holding = f"""
             FROM loom.memory_embeddings
             PREWHERE embedding_dim = 0
@@ -240,9 +238,8 @@ async def find_embedding_stubs(
         LIMIT {{cand_lim:UInt32}}
         """,
         params={**params, "cand_lim": int(batch_size) * 4},
-        settings={
-            "use_index_for_in_with_subqueries_max_values": max(int(batch_size), _INDEX_SET_MAX_KEYS)
-        },
+        # No set here is bounded by the batch: the holders' keys prune up to the cap.
+        settings={"use_index_for_in_with_subqueries_max_values": _INDEX_SET_MAX_KEYS},
     )
     if not stub_keys:
         return []
@@ -264,16 +261,7 @@ def _oldest_first(rows: list[dict[str, Any]]) -> None:
 
 
 def _stub_key(r: dict[str, Any]) -> tuple[str, ...]:
-    return (
-        str(r["org"]),
-        str(r["namespace"]),
-        str(r["agent"]),
-        str(r["user_id"]),
-        str(r["session_id"]),
-        str(r["scope"]),
-        str(r["embedding_model"]),
-        str(r["memory_key"]),
-    )
+    return tuple(str(r[c]) for c in _STUB_KEY_COLUMNS)
 
 
 async def _stub_rows(

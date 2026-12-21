@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -128,10 +129,11 @@ def _seed_backlog(ch: Any, db: str, *, filled: int, waiting: int) -> None:
     )
 
 
-def _stubs(ch: Any, env: dict[str, str], tag: str) -> list[str]:
+def _stubs(ch: Any, env: dict[str, str], tag: str, *, cold: bool = True) -> list[str]:
     # A cold read: from 26.12 the query condition cache lets a repeated read skip the
     # granules an earlier one found without a stub, index or not.
-    ch.command("SYSTEM DROP QUERY CONDITION CACHE")
+    if cold:
+        ch.command("SYSTEM DROP QUERY CONDITION CACHE")
     r = subprocess.run(
         [sys.executable, "-c", _STUBS, tag],
         cwd=ROOT,
@@ -145,7 +147,7 @@ def _stubs(ch: Any, env: dict[str, str], tag: str) -> list[str]:
 
 
 def _stub_rows_read(ch: Any, tag: str) -> int:
-    """read_rows of the stub read's first, whole-table statement."""
+    """read_rows of the stub read's key statement."""
     ch.command("SYSTEM FLUSH LOGS query_log")
     rows = ch.query(
         "SELECT read_rows FROM system.query_log WHERE type = 'QueryFinish' "
@@ -349,3 +351,43 @@ def test_held_stubs_take_no_part_in_the_stub_reads_key_cap_or_floor(
     tag = f"itest-dim-{uuid.uuid4().hex[:8]}"
     assert _stubs(ch_client, env, tag) == ["p0000007"]
     assert _stub_rows_read(ch_client, tag) < populated / 2
+
+
+def test_a_held_stub_is_read_once_its_retry_time_passes_with_the_condition_cache_kept(
+    ch_client: Any, copy: tuple[str, dict[str, str], Path]
+) -> None:
+    """The query condition cache keeps, per granule, what a read's filter matched. A held
+    stub in a merged part beside a due one of its namespace is read once its retry time
+    passes, by the same statement run again with the cache kept: the key filter's sets
+    change between the reads, its text does not."""
+    db, env, mig_dir = copy
+    r = _migrate(env, mig_dir, wait_s=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    ch_client.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version) "
+        "SELECT 'itest-dim', 'ns', 'agent', '-', '-', "
+        "concat('f', leftPad(toString(number), 7, '0')), 'fact', 'shared', 'm', 768, now(), "
+        "1000 + number FROM numbers(50000)"
+    )
+    ch_client.command(
+        f"INSERT INTO {db}.memory_embeddings (org, namespace, agent, user_id, session_id, "
+        "memory_key, memory_type, scope, embedding_model, embedding_dim, created_at, version, "
+        "embed_retry_at) VALUES "
+        "('itest-dim', 'ns', 'agent', '-', '-', 'a0000000', 'fact', 'shared', 'm', 0, now(), "
+        "1, NULL), "
+        "('itest-dim', 'ns', 'agent', '-', '-', 'h0000000', 'fact', 'shared', 'm', 0, now(), "
+        "100000, now64(3) + INTERVAL 15 SECOND)"
+    )
+    ch_client.command(f"OPTIMIZE TABLE {db}.memory_embeddings FINAL")
+    assert _stubs(ch_client, env, f"itest-dim-{uuid.uuid4().hex[:8]}") == ["a0000000"]
+    for _ in range(40):
+        due = ch_client.query(
+            f"SELECT count() FROM {db}.memory_embeddings WHERE embed_retry_at <= now64(3)"
+        ).result_rows[0][0]
+        if due:
+            break
+        time.sleep(0.5)
+    assert due, "the held stub's retry time never passed"
+    tag = f"itest-dim-{uuid.uuid4().hex[:8]}"
+    assert _stubs(ch_client, env, tag, cold=False) == ["a0000000", "h0000000"]
