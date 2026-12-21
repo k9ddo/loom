@@ -177,11 +177,11 @@ async def achat(
             else:
                 reply = take(r)
                 field = cap_field(payload)
-                if not (reply.starved and field):
+                if not (
+                    reply.starved
+                    and field
+                    and traits.resend_room(model, max_tokens, payload, field)
+                ):
                     return reply.text.strip()
-                room = traits.starved_cap(model, max_tokens, int(payload[field]))
-                if room is None:
-                    return reply.text.strip()
-                payload[field] = room
         r = await client.post(url, headers=headers, json=payload, timeout=timeout_s)
     return take(r).text.strip()

@@ -144,22 +144,19 @@ def _thinking_starved(data: dict[str, Any]) -> bool:
 
 
 def _note(model: str, data: dict[str, Any]) -> None:
-    """What the reply teaches the model's reserve (`traits.note_reply`). A thinking-starved
-    reply carries thinking blocks, so it showed reasoning."""
-    traits.note_reply(model, _thinking_tokens(data), starved=_thinking_starved(data), reasoned=True)
+    """What the reply teaches the model's reserve (`traits.note_reply`): it showed
+    reasoning when it carries a thinking block."""
+    reasoned = any(b.get("type") == "thinking" for b in data.get("content") or [])
+    traits.note_reply(
+        model, _thinking_tokens(data), starved=_thinking_starved(data), reasoned=reasoned
+    )
 
 
 def _resend_cut(model: str, cap: int, data: dict[str, Any], payload: dict[str, Any]) -> bool:
     """Whether `data`, the answer to `payload`, was thinking-starved and `payload` now
-    re-sends it, its `max_tokens` set by `traits.starved_cap` from `cap`, the caller's own.
-    False when that returns None, because `payload` already had the room."""
-    if not _thinking_starved(data):
-        return False
-    room = traits.starved_cap(model, cap, int(payload["max_tokens"]))
-    if room is None:
-        return False
-    payload["max_tokens"] = room
-    return True
+    re-sends it, its `max_tokens` set by `traits.resend_room` from `cap`, the caller's own.
+    False when `payload` already had the room."""
+    return _thinking_starved(data) and traits.resend_room(model, cap, payload, "max_tokens")
 
 
 def _payload(

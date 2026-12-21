@@ -201,6 +201,17 @@ def starved_cap(model: str, cap: int, sent: int) -> int | None:
     return room if room > sent else None
 
 
+def resend_room(model: str, cap: int, payload: dict[str, Any], field: str) -> bool:
+    """Whether a request cut at `payload[field]` is re-sent: True with that cap set to
+    `starved_cap`'s room from `cap`, the caller's own; False, `payload` unchanged, when
+    it already had that room."""
+    room = starved_cap(model, cap, int(payload[field]))
+    if room is None:
+        return False
+    payload[field] = room
+    return True
+
+
 def _error_text(body: Any) -> tuple[str, str]:
     """(message, param) of a provider error body, either shape."""
     err = body.get("error") if isinstance(body, dict) else None

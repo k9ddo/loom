@@ -173,33 +173,24 @@ def resend_starved(
 ) -> bool:
     """Whether `r` is a starved 400 (`traits.starved_error`) that `payload` now
     re-sends: it is noted as a cut reply that showed reasoning (`traits.note_reply`),
-    and its cap is set by `traits.starved_cap` from `cap`, the caller's own. False when
-    that returns None, because `payload` already had the room. The rule is in
-    server/llm/traits.py."""
+    and its cap is set by `traits.resend_room` from `cap`, the caller's own. False when
+    `payload` already had the room. The rule is in server/llm/traits.py."""
     cap_field = wire.cap_field(payload)
     body = _error_body(r)
     if cap_field is None or body is None or not traits.starved_error(body):
         return False
     traits.note_reply(model, 0, starved=True, reasoned=True)
-    room = traits.starved_cap(model, cap, int(payload[cap_field]))
-    if room is None:
-        return False
-    payload[cap_field] = room
-    return True
+    return traits.resend_room(model, cap, payload, cap_field)
 
 
 def _resend_cut(wire: Wire, model: str, cap: int, reply: Reply, payload: dict[str, Any]) -> bool:
     """Whether `reply`, the answer to `payload`, hit its cap with no visible text and
-    `payload` now re-sends it, its cap set by `traits.starved_cap` from `cap`, the caller's
-    own. False when that returns None, because `payload` already had the room."""
+    `payload` now re-sends it, its cap set by `traits.resend_room` from `cap`, the
+    caller's own. False when `payload` already had the room."""
     cap_field = wire.cap_field(payload)
     if cap_field is None or not reply.starved:
         return False
-    room = traits.starved_cap(model, cap, int(payload[cap_field]))
-    if room is None:
-        return False
-    payload[cap_field] = room
-    return True
+    return traits.resend_room(model, cap, payload, cap_field)
 
 
 # The Responses API refuses a smaller `max_output_tokens`.

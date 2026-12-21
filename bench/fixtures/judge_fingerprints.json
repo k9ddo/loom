@@ -1,11 +1,11 @@
 {
   "judges": {
     "agent_work_judge": {
-      "fingerprint": "jf1:c604e03f84ce28cdd12f11cc5f1228aa",
+      "fingerprint": "jf1:bb706ed934b2d0338547792dc7232114",
       "models": []
     },
     "beam": {
-      "fingerprint": "jf1:9de385ce096a2ea2fe52d9d16ca1ef96",
+      "fingerprint": "jf1:33ac66b9f74408ffca967606640507a0",
       "models": [
         "gpt-4o-2024-08-06"
       ]
@@ -23,7 +23,7 @@
       ]
     },
     "design_rationale": {
-      "fingerprint": "jf1:a619112f544ffb5087d7a44b0455ee9f",
+      "fingerprint": "jf1:a15daafb684caa19d4fad5eadebb334a",
       "models": []
     },
     "dialogue_consistency": {
@@ -33,13 +33,13 @@
       ]
     },
     "locomo_qa": {
-      "fingerprint": "jf1:3dd124ab44275773ca0730323daaf2d1",
+      "fingerprint": "jf1:f4a312dd2e9cd3f5a47cdd39a0b8916d",
       "models": [
         "gpt-4.1"
       ]
     },
     "longmemeval": {
-      "fingerprint": "jf1:c45c23e6b6917484a8e093293925f12c",
+      "fingerprint": "jf1:385a95302ca040a1511072547928df5f",
       "models": [
         "gpt-4o-2024-08-06"
       ]
