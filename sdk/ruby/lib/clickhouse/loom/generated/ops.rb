@@ -61,6 +61,8 @@ module ClickHouse
         "code.outcome" => OpSpec.new("code.outcome", "code", "outcome", true, false, "viewer", "stable", %w[org namespace agent user_id consumer trace_run_id action targets source tokens_saved spans reason].freeze, %w[action].freeze),
         "code.outline" => OpSpec.new("code.outline", "code", "outline", true, true, "viewer", "experimental", %w[reply_chars include_lessons lesson_namespaces org namespace agent user_id consumer path kinds token_budget].freeze, %w[path].freeze),
         "code.path_guards" => OpSpec.new("code.path_guards", "code", "path_guards", true, true, "viewer", "experimental", %w[reply_chars org namespace agent user_id consumer from_symbol to_symbol mentions depth].freeze, %w[from_symbol to_symbol].freeze),
+        "code.paths_ingest" => OpSpec.new("code.paths_ingest", "code", "paths_ingest", true, false, "writer", "experimental", %w[org namespace agent user_id consumer batch_id seq header payload].freeze, %w[batch_id seq payload].freeze),
+        "code.paths_status" => OpSpec.new("code.paths_status", "code", "paths_status", true, true, "viewer", "experimental", %w[org namespace agent user_id consumer batch_id].freeze, [].freeze),
         "code.pr_check" => OpSpec.new("code.pr_check", "code", "pr_check", true, true, "viewer", "experimental", %w[reply_chars org namespace agent user_id consumer title body paths symbols issues pr_number top_k].freeze, [].freeze),
         "code.read" => OpSpec.new("code.read", "code", "read", true, true, "viewer", "experimental", %w[reply_chars include_lessons lesson_namespaces org namespace agent user_id consumer ranges path start_line end_line prefix token_budget count_only].freeze, [].freeze),
         "code.recent_commits" => OpSpec.new("code.recent_commits", "code", "recent_commits", true, true, "viewer", "stable", %w[reply_chars org namespace agent user_id consumer limit].freeze, [].freeze),
@@ -253,6 +255,7 @@ module ClickHouse
         "knowledge.source.import_archive" => OpSpec.new("knowledge.source.import_archive", "knowledge", "source_import_archive", false, false, "admin", "experimental", %w[org namespace name upload_ids channels since until dry_run cancel_job].freeze, %w[org namespace name].freeze),
         "knowledge.source.inspect" => OpSpec.new("knowledge.source.inspect", "knowledge", "source_inspect", true, true, "viewer", "experimental", %w[reply_chars org namespace name].freeze, %w[org namespace name].freeze),
         "knowledge.source.list" => OpSpec.new("knowledge.source.list", "knowledge", "source_list", true, true, "viewer", "experimental", %w[reply_chars org namespace].freeze, %w[org namespace].freeze),
+        "knowledge.source.list_org" => OpSpec.new("knowledge.source.list_org", "knowledge", "source_list_org", true, false, "org_admin", "experimental", %w[org rows page_size cursor].freeze, %w[org].freeze, false),
         "knowledge.source.live" => OpSpec.new("knowledge.source.live", "knowledge", "source_live", true, true, "viewer", "experimental", %w[reply_chars org namespace name resource_id].freeze, %w[org namespace name resource_id].freeze),
         "knowledge.source.parse_links" => OpSpec.new("knowledge.source.parse_links", "knowledge", "source_parse_links", true, true, "viewer", "experimental", %w[reply_chars org namespace links].freeze, %w[org namespace links].freeze),
         "knowledge.source.push_configure" => OpSpec.new("knowledge.source.push_configure", "knowledge", "source_push_configure", false, false, "admin", "experimental", %w[org namespace name enabled agent user_id session_id].freeze, %w[org namespace name].freeze, false),
@@ -645,7 +648,7 @@ module ClickHouse
         "knowledge.list" => { "cause" => "", "deleted_only" => "", "delimiter" => "", "exclude_replaced" => "", "has_open_draft" => "", "hidden_not_checked" => "", "holds_hidden_text" => "", "mine" => "", "my_drafts" => "", "property_equals" => "", "protected" => "", "repo" => "", "rests_on" => "", "stale" => "" }.freeze,
         "knowledge.ingest" => { "recheck_hidden" => "", "transcription" => "" }.freeze,
         "knowledge.outline" => { "include_hidden" => "" }.freeze,
-        "knowledge.search" => { "contains_whole" => "", "exclude_tags" => "", "include_hidden" => "", "include_turns" => "", "lifecycle" => "", "reply_chars" => "" }.freeze,
+        "knowledge.search" => { "contains_whole" => "", "exclude_tags" => "", "include_hidden" => "", "include_turns" => "", "lifecycle" => "", "page" => "", "reply_chars" => "" }.freeze,
         "knowledge.source.worker_assign" => { "access" => "", "permission_lag_bound_s" => "", "discover_org_wide" => "" }.freeze,
         "knowledge.source.worker_assign_preview" => { "access" => "", "permission_lag_bound_s" => "", "discover_org_wide" => "" }.freeze,
         "knowledge.synthesize" => { "include_hidden" => "", "include_turns" => "" }.freeze,
@@ -1028,6 +1031,17 @@ module ClickHouse
         # Required: from_symbol, to_symbol.
         def path_guards(body = nil, request_options: nil, **fields)
           call_op("code.path_guards", body, fields, request_options)
+        end
+
+        # `code.paths_ingest` (writer, Idempotency-Key, experimental).
+        # Required: batch_id, seq, payload.
+        def paths_ingest(body = nil, request_options: nil, **fields)
+          call_op("code.paths_ingest", body, fields, request_options)
+        end
+
+        # `code.paths_status` (viewer, read-only, experimental).
+        def paths_status(body = nil, request_options: nil, **fields)
+          call_op("code.paths_status", body, fields, request_options)
         end
 
         # `code.pr_check` (viewer, read-only, experimental).
@@ -2374,6 +2388,13 @@ module ClickHouse
         # Required: org, namespace.
         def source_list(body = nil, request_options: nil, **fields)
           call_op("knowledge.source.list", body, fields, request_options)
+        end
+
+        # `knowledge.source.list_org` (org_admin, Idempotency-Key, no replay, experimental).
+        # Every source of the org, a page at a time, for an org admin.
+        # Required: org.
+        def source_list_org(body = nil, request_options: nil, **fields)
+          call_op("knowledge.source.list_org", body, fields, request_options)
         end
 
         # `knowledge.source.live` (viewer, read-only, experimental).
