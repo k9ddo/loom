@@ -176,8 +176,9 @@ To run extraction and Loom's other model jobs on Ollama too, with no key, start 
 with `--local-llm ollama`: it writes the local-LLM preset, the one `install.sh` writes
 for the Docker stack, into `loom.env`, and names the model to pull.
 `LOOM_LOCAL_MODELS=ollama` writes it too, but only on the first start of a new data
-directory with no `LOOM_LLM_PROVIDER`, non-empty `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or
-`ANTHROPIC_API_KEY` set and no provider or model in the YAML file `LOOM_SETTINGS_FILE`
+directory with no `LOOM_LLM_PROVIDER` in Lite's environment (an empty one included), no
+non-empty `LOOM_LLM_PROVIDER`, `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`
+in it or in `loom.env`, and no provider or model in the YAML file `LOOM_SETTINGS_FILE`
 names, so a start that repeats it keeps your edits. A key alone chooses its provider:
 with one in Lite's environment, it writes nothing and extraction runs on that provider.
 A key only in `loom.env` also stops the write, though the server Lite starts does not

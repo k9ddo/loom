@@ -555,21 +555,22 @@ write it:
 | `LOOM_LOCAL_MODELS=ollama` in Lite's environment                                            | `loom.lite.start(local_llm="ollama")`       | On the first start of a new data directory with no LLM chosen                                                                       |
 | A yes to the question a start from a terminal asks when Ollama answers on `localhost:11434` | Not offered: the SDK's Lite has no terminal | On the first start of a new data directory with no LLM chosen, when Lite reads its `loom.env` and its settings load with the preset |
 
-No LLM is chosen while neither Lite's environment nor the settings file it reads
-(`loom.env`, or the file `LOOM_ENV_FILE` names) sets `LOOM_LLM_PROVIDER`, a non-empty
-`LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, and the YAML file
-`LOOM_SETTINGS_FILE` names, if any, sets no provider or model. A key counts as choosing its
-provider, but the server Lite starts chooses its provider before it copies the settings
-file's keys into its environment, so with a key only in that file it runs the fake LLM
-unless an LLM is saved in Models & keys: export the key, or set
+No LLM is chosen while Lite's environment sets no `LOOM_LLM_PROVIDER`, an empty one
+included, since the server reads it over the preset's line; neither that environment nor
+the settings file it reads (`loom.env`, or the file `LOOM_ENV_FILE` names) sets a non-empty
+`LOOM_LLM_PROVIDER`, `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`; and the
+YAML file `LOOM_SETTINGS_FILE` names, if any, sets no provider or model. A key counts as
+choosing its provider, but the server Lite starts chooses its provider before it copies the
+settings file's keys into its environment, so with a key only in that file it runs the fake
+LLM unless an LLM is saved in Models & keys: export the key, or set
 `LOOM_LLM_PROVIDER=openai` (or `anthropic`) in that file beside it. The variable's note
-says so. The variable and the question wait for a new directory because one Lite has
-served can hold an LLM saved in Models & keys, which a start does not read. Once
-written, the preset is the choice: later starts with the variable (or
-`local_llm="ollama"`) keep your edits to its lines and the model you pulled; the option
-writes the preset again. `off`, as the option or the variable, writes nothing and never
-asks. A start with no terminal (the user service, the SDK's), in the background of a
-shell (`&`), ephemeral or with `--stop-on-stdin-close` is never asked.
+says so. The variable and the question wait for a new directory because one Lite has served
+can hold an LLM saved in Models & keys, which a start does not read. Once written, the
+preset is the choice: later starts with the variable (or `local_llm="ollama"`) keep your
+edits to its lines and the model you pulled; the option writes the preset again. `off`, as
+the option or the variable, writes nothing and never asks. A start with no terminal (the
+user service, the SDK's), in the background of a shell (`&`), ephemeral or with
+`--stop-on-stdin-close` is never asked.
 
 When the variable writes nothing, Lite says why and what to run instead (in `lite.log`
 for a Lite the SDK starts); the

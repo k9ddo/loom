@@ -508,6 +508,7 @@ def test_a_repeated_start_with_loom_local_models_keeps_the_files_edits(
         "key in loom.env named from ~",
         "key in a served directory's loom.env",
         "provider in shell",
+        "empty provider in shell",
     ],
 )
 def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
@@ -533,8 +534,10 @@ def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
     }.get(where, "")
     (data / lite.SETTINGS_FILE).write_text(before)
     env = {"LOOM_LOCAL_MODELS": "ollama"}
-    if where == "provider in shell":
-        env["LOOM_LLM_PROVIDER"] = "anthropic"
+    shell = where in ("provider in shell", "empty provider in shell")
+    if shell:
+        # An empty provider too: the server reads it over the preset's line.
+        env["LOOM_LLM_PROVIDER"] = "anthropic" if where == "provider in shell" else ""
     elif where == "key in loom.env named from ~":
         env |= {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
         env["LOOM_ENV_FILE"] = f"~/{data.name}/{lite.SETTINGS_FILE}"
@@ -543,7 +546,7 @@ def test_loom_local_models_writes_nothing_over_another_llm_and_says_so(
     assert (data / lite.SETTINGS_FILE).read_text() == before
     out = capsys.readouterr().out
     assert "`loom" not in out
-    if where == "provider in shell":
+    if shell:
         # The variable to unset first: the option refuses while the shell wins over the
         # preset it writes, and this start serves the directory, so the variable would not
         # write on the next.
@@ -1076,19 +1079,37 @@ def test_loom_local_models_writes_only_on_the_first_start_of_a_new_directory(
     assert "`loom" not in out
 
 
-@pytest.mark.parametrize("where", ["loom.env", "shell"])
-def test_an_empty_llm_model_chooses_no_llm(
-    monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str], where: str
+@pytest.mark.parametrize(
+    ("key", "where"),
+    [
+        ("LOOM_LLM_MODEL", "loom.env"),
+        ("LOOM_LLM_MODEL", "shell"),
+        ("LOOM_LLM_PROVIDER", "loom.env"),
+        ("OPENAI_API_KEY", "loom.env"),
+        ("OPENAI_API_KEY", "shell"),
+    ],
+)
+def test_an_empty_llm_setting_chooses_no_llm(
+    monkeypatch: pytest.MonkeyPatch,
+    data: Path,
+    capsys: pytest.CaptureFixture[str],
+    key: str,
+    where: str,
 ) -> None:
-    """An empty LOOM_LLM_MODEL leaves the server on the fake LLM, so the variable fills it."""
+    """An empty LOOM_LLM_MODEL or key, or an empty LOOM_LLM_PROVIDER in loom.env, leaves the
+    server on the fake LLM, so the variable fills it. An empty provider in Lite's
+    environment wins over the preset's, so it writes nothing there (the case "empty
+    provider in shell" above)."""
     data.mkdir()
-    (data / lite.SETTINGS_FILE).write_text("LOOM_LLM_MODEL=\n" if where == "loom.env" else "")
+    (data / lite.SETTINGS_FILE).write_text(f"{key}=\n" if where == "loom.env" else "")
     env = {"LOOM_LOCAL_MODELS": "ollama"}
     if where == "shell":
-        env["LOOM_LLM_MODEL"] = ""
+        env[key] = ""
     started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=env)
     assert code == 0 and len(started) == 2
-    assert _settings_file(data) == LITE_PRESET
+    # A line the preset does not set stays as it was.
+    kept = {key: ""} if where == "loom.env" and key not in LITE_PRESET else {}
+    assert _settings_file(data) == {**kept, **LITE_PRESET}
     assert "writes nothing" not in capsys.readouterr().out
 
 
@@ -1821,10 +1842,8 @@ def test_the_banner_says_whether_the_server_serves_the_model_jobs_model(
     probed.clear()
     lines = lite._local_models(live.model_copy(update=ask), jobs, LITE_URL)
     assert lines[1].startswith(f"! Ask AI runs {MODEL} on a local model server, and none")
-    assert lines[2:] == [f"  The model jobs run gemma3 at {other_root}"] and probed == [
-        root,
-        other_root,
-    ]
+    assert lines[2:] == [f"  The model jobs run gemma3 at {other_root}"]
+    assert probed == [root, other_root]
     # An environment root the server reports, which these settings do not hold: the jobs
     # call the server's.
     _reports(

@@ -128,9 +128,10 @@ can stop both when it receives Ctrl-C.
   - **The variable.** `LOOM_LOCAL_MODELS=ollama`, which
     `loom.lite.start(local_llm="ollama")` sets at each start it makes, writes it only on
     the first start of a new directory (no `metadata/`, which every start leaves) with
-    no LLM chosen: no `LOOM_LLM_PROVIDER`, non-empty `LOOM_LLM_MODEL`, `OPENAI_API_KEY`
-    or `ANTHROPIC_API_KEY` in the environment or in `loom.env`, and no provider or model
-    in the YAML file `LOOM_SETTINGS_FILE` names, which the note then names too. A key
+    no LLM chosen: no `LOOM_LLM_PROVIDER` in the environment (an empty one included), no
+    non-empty `LOOM_LLM_PROVIDER`, `LOOM_LLM_MODEL`, `OPENAI_API_KEY` or
+    `ANTHROPIC_API_KEY` in it or in `loom.env`, and no provider or model in the YAML file
+    `LOOM_SETTINGS_FILE` names, which the note then names too. A key
     counts as the user's choice of its provider, also one only in `loom.env`, which the
     server does not choose its provider from ([models and
     keys](../getting-started/models-and-keys.md#on-loom-lite) says why and what to set).
