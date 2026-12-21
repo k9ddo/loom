@@ -14,7 +14,7 @@ import json
 from typing import Any
 
 from server.auth import authz, machines, tenancy
-from server.core import ch, hosts, leases, pg, secrets_at_rest
+from server.core import ch, hosts, leases, pg
 from server.core.datetimes import naive_utc_now, to_naive_utc
 from server.core.errors import (
     NotFoundError,
@@ -24,6 +24,7 @@ from server.core.errors import (
 )
 from server.core.hashing import valid_unicode
 from server.core.lite_command import lite_flags
+from server.core.secrets_at_rest import seal
 from server.identity.api.models_instance import (
     BUNDLE_PART_BYTES,
     BundleGetPartInput,
@@ -305,7 +306,7 @@ async def handle_absorb(inp: InstanceAbsorbInput) -> Transfer:
         orgs=orgs,
         apply=inp.apply,
         source=json.dumps(source),
-        sealed=secrets_at_rest.seal(absorb_source.SEALED_PURPOSE, json.dumps(secrets)),
+        sealed=seal(absorb_source.SEALED_PURPOSE, json.dumps(secrets)),
     )
     # The row, then its orgs: an erasure of one finds the absorb, and ends it, by the org
     # index. An absorb of every org the source holds names them once its run reads them.

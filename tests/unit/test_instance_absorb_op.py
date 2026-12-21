@@ -255,6 +255,44 @@ def test_a_pass_of_every_org_names_the_absorbs_of_some_begun_here(
     assert prefixes == ["absorb:d:"]
 
 
+@pytest.mark.parametrize(
+    ("named", "then"),
+    [
+        (["acme"], "run --org acme --org globex until it lands"),
+        (
+            ["acme", "beta"],
+            "run --org acme --org globex until it lands, then bring the others with --org beta",
+        ),
+    ],
+)
+def test_a_pass_of_some_orgs_names_an_absorb_of_some_of_them_begun_under_another_record(
+    monkeypatch: pytest.MonkeyPatch, named: list[str], then: str
+) -> None:
+    """Under the ClickHouse authority a pass of acme, once a pass of acme and globex began
+    their record, would copy acme again, and its first pass would refuse acme's copied rows
+    as held here toward a merge, whose rows the begun absorb's next pass deletes: it names
+    that absorb to finish, and the orgs that come by their own --org."""
+    begun = {
+        "absorb:d:acme,globex": {cc.ORGS_RECORD: cc.Done(json.dumps(["acme", "globex"]), 2, 0)}
+    }
+    held = ("acme", "beta", "globex", "zeta")
+    monkeypatch.setattr(ia, "_checked", lambda request, say: _checked(None, held))
+    monkeypatch.setattr(cc, "recorded", lambda client, db, key: begun.get(key, {}))
+    monkeypatch.setattr(
+        cc,
+        "begun_absorbs",
+        lambda client, db, prefix: {k: cc.recorded_orgs(v) for k, v in begun.items()},
+    )
+    monkeypatch.setattr(ia, "_move_row", lambda client, db, key, role: None)
+    monkeypatch.setattr(ia, "_target_checks", lambda *args: pytest.fail("ran the first pass"))
+    request = ia.Request(clickhouse="http://source:8123", orgs=named, dry_run=True)
+    with pytest.raises(ia.AbsorbRefused) as refused:
+        ia.absorb(request, say=lambda line: None)
+    assert str(refused.value) == (
+        f"an absorb of acme, globex from x was begun here, which this pass would copy again: {then}"
+    )
+
+
 def test_an_org_the_source_does_not_hold_refuses_before_the_landed_record_is_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -681,10 +719,17 @@ def test_a_live_pass_holds_back_the_bots_with_the_accounts_and_grants(
 ) -> None:
     """A bot mints a token from its own row, whose `ns_roles` reach the orgs' namespaces,
     with no org directory entry: copied early, it would reach content still landing. A
-    person's verified alias admits them where a list names it, so it waits with the
-    accounts too."""
+    person's verified alias admits them where a list names it, and an org admin row makes
+    a sign-in an org admin, so both wait with the accounts too."""
     copied: list[str] = []
-    names = ("memory", cc.BOTS, "namespace_grants", "person_aliases", "org_directory")
+    names = (
+        "memory",
+        cc.BOTS,
+        "namespace_grants",
+        "org_admins",
+        "person_aliases",
+        "org_directory",
+    )
     tables = {n: object() for n in names}
     monkeypatch.setattr(move_ch, "connect", lambda endpoint: object())
     monkeypatch.setattr(cc, "org_tables", lambda client, db: tables)

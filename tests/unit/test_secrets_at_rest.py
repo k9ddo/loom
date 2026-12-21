@@ -350,6 +350,11 @@ async def test_a_postgres_secret_is_resealed_only_where_it_still_holds_the_value
 # Purposes sealed only into values that expire well within a rotation (a cookie,
 # a Keeper claim with a TTL): nothing stored to reseal. Each with its reason.
 SHORT_LIVED: dict[str, str] = {
+    "instance-absorb": (
+        "an absorb's source credentials, held in its transfer while the pass is queued or "
+        "runs and cleared once it ends, fails or is deleted: a pass whose credentials no "
+        "longer open fails, to be asked for again"
+    ),
     "oidc sign-in in flight": "the state cookie of an SSO round trip, refused after ten minutes",
     "org host sign-in hand-off": (
         "the cookie binding an org host's sign-in to its browser, refused after ten minutes"

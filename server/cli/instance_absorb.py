@@ -272,9 +272,9 @@ def absorb(request: Request, say: Say = print, stop: Callable[[], bool] = lambda
         fence.write(landed, orgs)
         return Outcome(orgs, landed=True)
     done = cc.recorded(dst, target.database, absorb_id)
-    if not done and set(orgs) != set(held_there):
-        _refuse_beside_whole(checked)
-    elif not done:
+    if not done:
+        if set(orgs) != set(held_there):
+            _refuse_beside_whole(checked)
         _refuse_beside_named(checked, orgs)
     copied = pg_side is not None and pg_side.copied(absorb_id)
     _check_pass(request, copied)
@@ -390,10 +390,11 @@ def _refuse_beside_whole(checked: _Checked) -> None:
 
 
 def _refuse_beside_named(checked: _Checked, orgs: list[str]) -> None:
-    """Refuse a first pass of every org the source holds once an absorb of some of them was
-    begun here, landed or not: the pass would copy them again, and its first pass refuses
-    the rows that absorb copied as held here. Each such absorb goes on with its own --org,
-    and the orgs none of them brought come by theirs."""
+    """Refuse a first pass once an absorb of some of its orgs was begun here under another
+    record, landed or not: the pass would copy them again, and its first pass refuses the
+    rows that absorb copied as held here, toward a merge that absorb's next pass deletes.
+    Each such absorb goes on with its own --org, and the orgs none of them brought come by
+    theirs."""
     from server.cli import consolidate_ch as cc
 
     (dst, target), source = checked.here, checked.there[1]

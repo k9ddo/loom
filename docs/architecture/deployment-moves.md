@@ -332,22 +332,22 @@ instead of replacing:
   the Postgres copy committed, any change of the orgs refuses instead, an org the source
   took on included, before a unit copies a row of it. Once a `*` absorb has begun, a first
   run of some of its orgs is refused until it lands, as it would copy them twice; once an
-  absorb of some orgs has begun, a first run of every org the source holds is refused for
-  the same reason, naming that absorb's `--org` and those of the orgs no absorb brought. A
-  run of some orgs whose source has let its other orgs go since names every org the source
-  holds: it resumes the record of those orgs, landed or not, unless a `*` absorb was begun
-  that has not landed or that brought one of them. Under the ClickHouse authority such a
-  run also keys its own record when a landed `*` absorb brought none of its orgs: the
-  source, released, took them on and let that absorb's orgs go. Under the Postgres
-  authority an absorb takes the whole source once, and such an org comes by a merge. A
-  later run copies again only a partition whose parts or tally changed, after deleting the
-  orgs' rows the earlier pass attached there (the orgs held nothing here before the first
-  pass, so those rows are the absorb's own). Under the ClickHouse authority an org with no
-  directory row here serves as its tokens claim, so a token for the orgs used here between
-  passes would write rows that the next copy of their unit deletes: the plan of a pass
-  while the source serves says to use none until the last run lands. A pass while the
-  source serves (`--live`) holds back the identity tables (`IDENTITY_LAST`), so nobody
-  signs in to an org still landing;
+  absorb of some orgs has begun, a first run of any of them under another record, or of
+  every org the source holds, is refused for the same reason, naming that absorb's `--org`
+  and those of the orgs no absorb brought. A run of some orgs whose source has let its
+  other orgs go since names every org the source holds: it resumes the record of those
+  orgs, landed or not, unless a `*` absorb was begun that has not landed or that brought
+  one of them. Under the ClickHouse authority such a run also keys its own record when a
+  landed `*` absorb brought none of its orgs: the source, released, took them on and let
+  that absorb's orgs go. Under the Postgres authority an absorb takes the whole source
+  once, and such an org comes by a merge. A later run copies again only a partition whose
+  parts or tally changed, after deleting the orgs' rows the earlier pass attached there
+  (the orgs held nothing here before the first pass, so those rows are the absorb's own).
+  Under the ClickHouse authority an org with no directory row here serves as its tokens
+  claim, so a token for the orgs used here between passes would write rows that the next
+  copy of their unit deletes: the plan of a pass while the source serves says to use none
+  until the last run lands. A pass while the source serves (`--live`) holds back the
+  identity tables (`IDENTITY_LAST`), so nobody signs in to an org still landing;
   the last pass, with the source stopped, attaches them and records the absorb in this
   deployment's `deployment_moves` (state `moved`). A later run of the same absorb reads
   that row and copies nothing: a copy then would bring the source's fence along. A run of
