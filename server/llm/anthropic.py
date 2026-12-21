@@ -144,13 +144,9 @@ def _thinking_starved(data: dict[str, Any]) -> bool:
 
 
 def _note(model: str, data: dict[str, Any]) -> None:
-    """What the reply teaches the model's reserve: a thinking-starved reply through
-    `traits.note_starved` (its thinking blocks are reasoning it showed), any other through
-    `traits.note_hidden`."""
-    if _thinking_starved(data):
-        traits.note_starved(model, _thinking_tokens(data), reasoned=True)
-    else:
-        traits.note_hidden(model, _thinking_tokens(data))
+    """What the reply teaches the model's reserve (`traits.note_reply`). A thinking-starved
+    reply carries thinking blocks, so it showed reasoning."""
+    traits.note_reply(model, _thinking_tokens(data), starved=_thinking_starved(data), reasoned=True)
 
 
 def _resend_cut(model: str, cap: int, data: dict[str, Any], payload: dict[str, Any]) -> bool:

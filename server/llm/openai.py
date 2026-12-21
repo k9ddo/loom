@@ -59,7 +59,7 @@ class Reply:
     stop_reason: str
     # Whether the reply showed reasoning whatever its count: a block its text opened
     # with `<think>`, a reasoning field or item. A starved reply that reports no count
-    # teaches a reserve only with it (traits.note_starved).
+    # teaches a reserve only with it (traits.note_reply).
     reasoned: bool = False
 
     @property
@@ -171,7 +171,7 @@ def resend_starved(
     wire: Wire, model: str, cap: int, r: httpx.Response, payload: dict[str, Any]
 ) -> bool:
     """Whether `r` is a starved 400 (`traits.starved_error`) that `payload` now
-    re-sends: it is noted as a cut reply that showed reasoning (`traits.note_starved`),
+    re-sends: it is noted as a cut reply that showed reasoning (`traits.note_reply`),
     and its cap is set by `traits.starved_cap` from `cap`, the caller's own. False when
     that returns None, because `payload` already had the room. The rule is in
     server/llm/traits.py."""
@@ -179,7 +179,7 @@ def resend_starved(
     body = _error_body(r)
     if cap_field is None or body is None or not traits.starved_error(body):
         return False
-    traits.note_starved(model, 0, reasoned=True)
+    traits.note_reply(model, 0, starved=True, reasoned=True)
     room = traits.starved_cap(model, cap, int(payload[cap_field]))
     if room is None:
         return False
@@ -199,15 +199,6 @@ def _resend_cut(wire: Wire, model: str, cap: int, reply: Reply, payload: dict[st
         return False
     payload[cap_field] = room
     return True
-
-
-def _note(model: str, reply: Reply) -> None:
-    """What the reply teaches the model's reserve: a reply that hit its cap with no visible
-    text through `traits.note_starved`, any other through `traits.note_hidden`."""
-    if reply.starved:
-        traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
-    else:
-        traits.note_hidden(model, reply.hidden)
 
 
 # The Responses API refuses a smaller `max_output_tokens`.
@@ -464,11 +455,11 @@ class OpenAILLMClient:
     def _read(self, url: str, r: httpx.Response, billed: Billed) -> Reply:
         """The reply of an answer that is neither an HTTP error nor a failed response. Every
         reply read is billed and teaches the model's reserve, so it is added to `billed`
-        and noted (`_note`) here."""
+        and noted (`traits.note_reply`) here."""
         _raise_for_status(r, self._source)
         data = r.json()
         _raise_for_failed(data, url, self._source)
         reply = self._wire.reply(data)
         billed.add(reply.usage)
-        _note(self.model, reply)
+        traits.note_reply(self.model, reply.hidden, starved=reply.starved, reasoned=reply.reasoned)
         return reply

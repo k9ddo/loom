@@ -169,10 +169,7 @@ async def achat(
         reply = read(resp.json())
         count_usage(usage, reply.usage, calls=calls)
         calls = 0
-        if reply.starved:
-            traits.note_starved(model, reply.hidden, reasoned=reply.reasoned)
-        else:
-            traits.note_hidden(model, reply.hidden)
+        traits.note_reply(model, reply.hidden, starved=reply.starved, reasoned=reply.reasoned)
         return reply
 
     payload = build()

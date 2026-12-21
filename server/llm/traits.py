@@ -28,7 +28,7 @@ are learned from provider responses, once per model:
   Every reply sets the reserve by its reasoning count. A cut reply that reports
   no count but showed reasoning (a block it opened with `<think>`, a reasoning
   field or item, thinking blocks) teaches the reserve a count of `STARVED_FLOOR`
-  would and no more, whatever cap it was cut at (`note_starved`): that cap holds
+  would and no more, whatever cap it was cut at (`note_reply`): that cap holds
   the reserve earlier cuts taught, so a reserve taken from it would double at
   every cut. One that showed none, such as a run of whitespace, teaches nothing.
   Two senders differ: Vertex AI re-sends only a cut reply that reports its count
@@ -178,14 +178,14 @@ def note_hidden(model: str, hidden: int) -> None:
         t.reserve = min(_reserve_max(), max(t.reserve, 2 * hidden))
 
 
-def note_starved(model: str, hidden: int, *, reasoned: bool) -> None:
-    """Record a reply that hit its cap with no visible text, in place of `note_hidden`:
-    its reasoning count sets the reserve as `note_hidden` does; with no count, one that
-    showed reasoning (`reasoned`) teaches `STARVED_FLOOR`, and one that showed none
+def note_reply(model: str, hidden: int, *, starved: bool, reasoned: bool) -> None:
+    """Record what one reply teaches the model's reserve: its reasoning count, through
+    `note_hidden`; with no count, a reply that hit its cap with no visible text
+    (`starved`) and showed reasoning (`reasoned`) teaches `STARVED_FLOOR`, and any other
     teaches nothing (the module docstring says why)."""
     if hidden:
         note_hidden(model, hidden)
-    elif reasoned:
+    elif starved and reasoned:
         note_hidden(model, STARVED_FLOOR)
 
 
