@@ -250,7 +250,8 @@ def test_over_none_the_inferred_conflict_resolver_follows_the_applied_llm(
     monkeypatch.setattr(registry, "settings", loaded)
     assert loaded.memory_conflict_resolver_enabled is False
     # The supervisor reads the enabled set when it starts: the worker starts beside `none`
-    # and `needs_llm` holds its passes, so a saved LLM runs them with no restart.
+    # and `needs_llm` holds its passes, so an LLM coming into force runs them with no
+    # restart.
     assert "conflict_resolver" in registry.enabled_worker_names()
     assert registry.worker_meta()["conflict_resolver"]["llm_off"] is True
     runtime.apply_configuration(setup_input())

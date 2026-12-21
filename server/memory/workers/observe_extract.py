@@ -336,22 +336,29 @@ async def _distill_session(
         if va is not None:
             observation_date = va.date().isoformat()
 
+    # LOOM_LLM_PROVIDER=none keeps the replay from extracting when it is in force before
+    # the replay or takes effect before the extract step has its client: the step then
+    # extracts nothing, or the client factory raises LLMDisabledError. No source is marked
+    # DONE, and the session is taken again once an LLM is in force; a replay that wrote
+    # nothing adds no copy when it runs again. One that wrote facts is marked DONE below
+    # whenever none takes effect: an extraction run again is worded anew, and a fact's
+    # hash check drops only the same text.
+    if settings.llm_disabled():
+        raise LLMDisabledError("LOOM_LLM_PROVIDER=none: the session waits for an LLM")
     written = await _extract_replay(session, msgs, observation_date)
+    if not written and settings.llm_disabled():
+        raise LLMDisabledError("LOOM_LLM_PROVIDER=none took effect during the replay")
     # The transition events and the two session notes, from the same observations,
     # before they are marked DONE. Fail-open: the facts are already written, and a
-    # failed note is a count, not a lost pass.
+    # failed note is a count, not a lost pass. A note none keeps from its model is such
+    # a failure (`_distill_extras` records the LLMDisabledError).
     # A call the switch holds (`customer.HOLDS`: switched off since the session was
     # picked, or a copy too old to read) propagates instead: the sources stay
     # un-DONE and the whole session is distilled again once the org is back on.
-    # Its events and hints are keyed by the session and its facts deduplicated by
-    # hash, so the rerun replaces them rather than adding copies.
+    # Its events and hints are keyed by the session, so the rerun replaces them; its
+    # facts are extracted again, and only one worded as before is dropped by its hash.
     context = await _load_session_context(session, ch=get_client_for_context())
     extras = await _distill_extras(session, readable, context=context)
-    if settings.llm_disabled():
-        # LOOM_LLM_PROVIDER=none took effect during the replay, which then extracted
-        # nothing, or before the extras asked for their model: no source is marked done,
-        # so the session is taken again once an LLM is in force.
-        raise LLMDisabledError("LOOM_LLM_PROVIDER=none took effect during the distillation")
 
     # Mark sources DONE from the head as it is now: a key deleted or rewritten during the
     # replay is skipped. The stamp is drawn first so a later write wins.

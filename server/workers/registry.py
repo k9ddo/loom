@@ -561,8 +561,8 @@ _WORKERS: tuple[_Worker, ...] = (
         "memory_conflict_resolver_interval_seconds",
         max_pass_setting="memory_conflict_resolver_max_pass_seconds",
         needs_llm=True,
-        # Off under LOOM_LLM_PROVIDER=none until a saved LLM turns it on: started then
-        # too, `needs_llm` holding every pass until that LLM is in force.
+        # Off under LOOM_LLM_PROVIDER=none until an LLM coming into force turns it on:
+        # started then too, `needs_llm` holding every pass until that LLM is in force.
         starts_while="conflict_resolver_waits_for_llm",
     ),
     # One model call per coding capture that wrote rows: kind and link suggestions. Always

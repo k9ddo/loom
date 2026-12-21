@@ -13,9 +13,9 @@
   also one asleep in a failure hold, and a pass that ends while `none` still holds
   publishes 0 and waits the held wait in place of its interval, failed-leg retry or
   failure hold.
-- A saved LLM starts them once the configuration is applied: a save that also queues an
-  embedding rebuild leaves `none` in force, and the conflict resolver held and off, until
-  the rebuild commits.
+- An LLM starts them once it is in force, when a saved configuration is applied: a save
+  that also queues an embedding rebuild leaves `none` in force, and the conflict resolver
+  held and off, until the rebuild commits.
 - `workers.status` reads such a switched-on worker as not effective, with
   `disabled_reason` `llm_disabled`.
 """
@@ -158,14 +158,14 @@ async def test_a_worker_held_at_boot_looks_within_a_minute_not_after_its_stagger
 
     def on_sleep(n: int) -> bool:
         if n == 2:
-            monkeypatch.setattr(settings, "llm_provider", "openai")  # saved in a held wait
+            monkeypatch.setattr(settings, "llm_provider", "openai")  # in force in a held wait
         return bool(passes)
 
     spec = WorkerSpec("code_summary", WEEK, body, needs_llm=True)
     assert sup.first_pass_delay(spec) > 24 * 3600  # the weekly stagger it skips
     await _supervise(spec, slept, on_sleep)
-    # Boot waits the name's offset into a held wait, then held waits; the look after the
-    # save runs the pass at once, and the next one waits the interval.
+    # Boot waits the name's offset into a held wait, then held waits; the first look with
+    # an LLM in force runs the pass at once, and the next one waits the interval.
     assert slept == [float(zlib.crc32(b"code_summary") % 60), 60.0, WEEK]
     assert passes == ["openai"]
 
@@ -502,7 +502,7 @@ async def test_every_held_row_looks_first_within_a_minute_of_boot(ch: _FakeCH) -
     rows = [row for row in registry._WORKERS if row.needs_llm]
     firsts = {row.name: (await sup._begin_loop(registry._spec_for(row)))[0] for row in rows}
     assert all(0 <= first < 60 for first in firsts.values()), firsts
-    # Spread by name, so a save does not start them all in one second.
+    # Spread by name, so an LLM coming into force does not start them all in one second.
     assert len(set(firsts.values())) > len(rows) // 2, firsts
 
 

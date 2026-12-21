@@ -313,8 +313,8 @@ class Settings(
 
     def conflict_resolver_waits_for_llm(self) -> bool:
         """Whether the conflict resolver's switch is off only until an LLM is in force: no
-        source set it and LOOM_LLM_PROVIDER=none is, so a saved LLM turns it on
-        (`follow_llm_configuration`)."""
+        source set it and LOOM_LLM_PROVIDER=none is, so an LLM coming into force turns it
+        on (`follow_llm_configuration`)."""
         return self.llm_disabled() and "memory_conflict_resolver_enabled" in self._inferred_fields
 
     def ch_users_per_statement(self) -> bool:
