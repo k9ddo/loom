@@ -5,8 +5,9 @@ Each card of a namespace has one line in `loom.knowledge_catalog_index`, with it
 (`catalog.index_lines`): a source's name, kind, mode, quality tier and the first sentence
 of its description, and the name and description of each of at most
 `catalog.INDEX_ITEMS_PER_SOURCE` items of a source shown to every reader of the namespace.
-A mirrored source's items get no line, and past INDEX_LINES_MAX lines a namespace's items
-get none either, every card keeping its own. A refresh writes what changed: a line stored
+A mirrored source's items get no line, nor do the channels of a Slack source that reads
+private channels, and past INDEX_LINES_MAX lines a namespace's items get none either,
+every card keeping its own. A refresh writes what changed: a line stored
 with the same text, model and width is not embedded again, a text another card of the
 namespace already embedded reuses that vector, and a card no longer listed gets a
 tombstone, purged TOMBSTONE_KEEP_DAYS later. It runs under the namespace's

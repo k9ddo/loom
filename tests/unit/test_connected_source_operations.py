@@ -362,11 +362,8 @@ async def test_a_connected_add_naming_a_new_drive_kind_waits_for_the_fleet(
     assert saved.config["include"] == ["pdf", "sheets"]
 
 
-@pytest.mark.parametrize("on", [True, False])
-async def test_an_administrators_connected_add_stores_discover_org_wide(
-    world, monkeypatch: pytest.MonkeyPatch, on: bool
-) -> None:
-    """Fails when a connected add drops `discover_org_wide`, as the stored row reads back."""
+async def _admin_add(world: Any, monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
+    """An administrator's connected add of a free name, with `fields` on its input."""
     state, bag = world
 
     async def free(*_a: Any, **_kw: Any) -> None:
@@ -386,14 +383,37 @@ async def test_an_administrators_connected_add_stores_discover_org_wide(
         credential_mode="connected",
         items=[{"type": "file", "id": _FILE}],
         include=["pdf"],
-        discover_org_wide=on,
+        **fields,
     )
     with request_work.bind(bag), acting_as(_auth(roles=(Role.ADMIN,))):
         await sources.handle_knowledge_source_add(add)
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_an_administrators_connected_add_stores_discover_org_wide(
+    world, monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    """Fails when a connected add drops `discover_org_wide`, as the stored row reads back."""
+    state, _ = world
+    await _admin_add(world, monkeypatch, discover_org_wide=on)
     [saved] = state.source_writes
     stored = source_store._source(source_store._row(saved, source_store._raw_columns(saved)))
     assert stored.discover_org_wide is on
     assert (stored.credential_mode, stored.items) == ("connected", [{"type": "file", "id": _FILE}])
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_a_connected_add_refreshes_the_catalogue_index_of_its_namespace(
+    world, monkeypatch: pytest.MonkeyPatch, dry_run: bool
+) -> None:
+    """Fails when a connected add leaves its card out of `loom_search` until the governance
+    worker's next pass, or when a dry run, which registers nothing, starts a refresh."""
+    state, _ = world
+    started: list[KnowledgeSource] = []
+    monkeypatch.setattr(connected_sources.catalog_admin, "start_index", started.append)
+    await _admin_add(world, monkeypatch, dry_run=dry_run)
+    assert started == ([] if dry_run else state.source_writes)
+    assert len(state.source_writes) == (0 if dry_run else 1)
 
 
 async def test_namespace_admin_cannot_choose_new_items_for_another_owners_account(world) -> None:

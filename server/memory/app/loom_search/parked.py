@@ -6,7 +6,8 @@ version 3 blob in `loom.context_blobs` under the request's org, namespace and id
 (`search_pages.store_page`), bound to the digest of who asked (`principal_of`). A
 knowledge, conversation or tracker ref holds the hit's address alone; a memory ref holds
 the row a `memory.search` page parks (`search_pages.parked_row`), since a chunk hit and a
-hit with no row identity have no key to read again.
+hit with no row identity have no key to read again. A catalogue hit a cut leaves out is
+counted with the others and parked as none: the next search names it again.
 
 A page runs no retrieval. Each ref is read again by its key through its own plane's app,
 under the caller's current access and the scope the fresh search would read with: a
@@ -87,6 +88,9 @@ PAGE_TAG: Final = "search.page"
 # The sections whose hits a cut parks, in the order a `search.query` reply serves them.
 # Live hits are never parked.
 PARKABLE: Final = ("memory", "knowledge", "conversations", "tracker")
+# The sections served after PARKABLE whose hits a cut counts and drops with the others but
+# never parks: a catalogue hit says where to look, and the next search names it again.
+UNPARKED: Final = ("catalog",)
 # The call arguments a parked list leaves out: the page itself, and the budget, which each
 # page call sends again.
 _NOT_CONTINUED: Final = frozenset({"page", "reply_chars"})
@@ -265,8 +269,9 @@ def chunk_ref(
 
 def _served_items(op: str, result: Any) -> list[tuple[str, Any]]:
     """The items of `result` as the reply serves them, each with its section: a memory hit
-    as its search model, any other as the handler answered it. No items of an answer that
-    is no output model, such as a stored answer replayed, which parks nothing."""
+    as its search model, any other as the handler answered it, a catalogue hit last, as
+    the reply shape's paths count it. No items of an answer that is no output model, such
+    as a stored answer replayed, which parks nothing."""
     if op == "knowledge.search":
         if not isinstance(result, KnowledgeSearchOutput):
             return []
@@ -278,15 +283,16 @@ def _served_items(op: str, result: Any) -> list[tuple[str, Any]]:
     out: list[tuple[str, Any]] = [
         ("memory", models[i] if i < len(models) else None) for i in range(len(rows))
     ]
-    for section in PARKABLE[1:]:
+    for section in (*PARKABLE[1:], *UNPARKED):
         value = getattr(result, section, None) or {}
         out += [(section, hit) for hit in value.get("results") or []]
     return out
 
 
 def _ref_of(section: str, hit: Any, input: BaseModel, book: RefBook | None) -> ParkedRef | None:
-    """The ref a dropped hit parks as; None for one that cannot be read again by key."""
-    if hit is None:
+    """The ref a dropped hit parks as; None for one that cannot be read again by key, and
+    for a hit of a section no cut parks (UNPARKED)."""
+    if hit is None or section in UNPARKED:
         return None
     if section == "memory":
         return ParkedRef(section="memory", row=search_pages.parked_row(hit))

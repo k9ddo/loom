@@ -2308,9 +2308,11 @@ the first sentence of its description. Up to 200 items of each source shown to e
 reader of its namespace have one too, the described items first and then by name: the
 source's and the item's names, the kind and the first sentence of the item's description.
 A namespace indexes at most 2,000 lines, every card's own line before any item's. An item
-of a mirrored source has no line, since its name comes from the mirror, so no search finds
-one by name: the source's card lists the items its reader is shown. A line holds no count,
-so a sync leaves it as it is.
+of a mirrored source has no line, since its name comes from the mirror, nor has a channel
+of a Slack source that reads private channels, which `knowledge.source.list` and
+`.inspect` show to the namespace's admins alone; no search finds one by name, and the
+source's card lists the items its reader is shown. A line holds no count, so a sync
+leaves it as it is.
 
 - A card is a hit when the question names it exactly (the question, or one of its words,
   is the card's name or key, `<source>/<item key>` for an item) or when its line's cosine
@@ -2330,16 +2332,17 @@ so a sync leaves it as it is.
   percent-encoded, and `namespace`. An item's hit reads its source's card. The card comes
   back as Markdown: its description, kind, engine, mode with its ceilings, tier, clocks,
   facets, items, data sets, examples and last probe, as `knowledge.catalog` shows it to
-  that reader, and a long card pages by `chars` as a document does. An address in another
-  namespace than `namespace`, of a card the reader is not shown or of none answers
-  `found: false`. `include_superseded`, `known_as_of`, `revision`, `draft`, `draft_id`,
-  `include_turns`, `turns_cursor` and `include_hidden` are refused with 422
-  `VALIDATION_FAILED`. A `catalog://` address names a card alone: `knowledge.add`,
-  `.upsert`, `.bulk_add` and `.ingest` refuse a `source_uri` that starts with it (422
-  `VALIDATION_FAILED`). A document an earlier release stored at such an address is still
-  listed and searched, but `knowledge.get` of the address reads the card: `knowledge.list`
-  with `uri_prefix` `catalog://` finds such documents, and once one is written again at
-  another address, `knowledge.delete` removes the old one.
+  that reader, and a long card pages by `chars` as a document does. The address of a card
+  the reader is not shown, or of none, answers `found: false`. `include_superseded`,
+  `known_as_of`, `revision`, `draft`, `draft_id`, `include_turns`, `turns_cursor` and
+  `include_hidden` are refused with 422 `VALIDATION_FAILED`. A `catalog://` address names
+  a card alone: `knowledge.add`, `.upsert`, `.bulk_add` and `.ingest` refuse a
+  `source_uri` that starts with it (422 `VALIDATION_FAILED`). A document an earlier
+  release stored at such an address is still listed and searched, and `knowledge.get`
+  reads it as a document unless its address names a card of `namespace` as `next` spells
+  it, which reads the card: `knowledge.list` with `uri_prefix` `catalog://` finds such
+  documents, and once one is written again at another address, `knowledge.delete` removes
+  the old one.
 - The section runs on the first page of a search that names no `sections`, and not at
   another time (`known_as_of`, `as_of`). A question with no words, `reviewed_only`, a
   literal filter (`contains`, `match: "all"`, `uri_prefix`), `tags`, `exclude_tags`,

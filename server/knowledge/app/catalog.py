@@ -121,6 +121,7 @@ from server.knowledge.domain.sources import (
     is_worker_source,
     item_key,
     json_object,
+    private_slack,
     sync_of_state,
 )
 from server.knowledge.store import catalog as catalog_store
@@ -1045,8 +1046,10 @@ async def index_lines(org: str, namespace: str) -> list[IndexLine]:
     INDEX_ITEMS_PER_SOURCE listed items of each source shown to every reader of the
     namespace, and each provider's lines. A mirrored source's items get none: their names
     come from its mirror and stay there (docs/architecture/document-sources.md), and its
-    card's line holds the configured name and description alone. A read that fails
-    raises, so the caller keeps the lines it has."""
+    card's line holds the configured name and description alone. Nor do the channels of
+    a Slack source that reads private channels, which list and inspect show to the
+    namespace's admins alone. A read that fails raises, so the caller keeps the lines it
+    has."""
     srcs = await source_store.list_sources(org, namespace)
     lines = await _source_lines(org, namespace, srcs) if srcs else []
     for provider in _providers:
@@ -1058,7 +1061,8 @@ async def index_lines(org: str, namespace: str) -> list[IndexLine]:
 async def _source_lines(
     org: str, namespace: str, srcs: Sequence[KnowledgeSource]
 ) -> list[IndexLine]:
-    shared = [s.source_id for s in srcs if s.access == NAMESPACE_ACCESS]
+    # Whose items get lines: a private channel's name is not a reader's to learn here.
+    shared = [s.source_id for s in srcs if s.access == NAMESPACE_ACCESS and not private_slack(s)]
 
     async def items() -> dict[str, _Stats]:
         return (await _read_stats(org, namespace, shared, ("item",), None)).stats if shared else {}

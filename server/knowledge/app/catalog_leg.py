@@ -33,9 +33,11 @@ table's migration.
 Beside them an index lane refreshes the catalogue index (`catalog_section.refresh_index`)
 of each active namespace that holds an active source or index rows, of an org that takes
 work, CATALOG_CONCURRENCY at once; none starts past `stop_at`, and each embeds until then
-at most, leaving the rest for the next pass. An inactive namespace that holds index rows,
-such as one a build without the index erased, is refreshed as retired: its lines become
-tombstones, purged after their keep.
+at most, leaving the rest for the next pass. The lane goes round the namespaces in name
+order from the first one the last pass did not reach (`INDEX_CURSOR` of the worker's
+cursor), so a pass that runs out of time never leaves the same namespaces behind. An
+inactive namespace that holds index rows, such as one a build without the index erased,
+is refreshed as retired: its lines become tombstones, purged after their keep.
 
 Beside the retags, a probe lane runs the examples of every active source's card that are
 due (`catalog_probe.due`): changed since their last run, or a day old. One probe runs at a
@@ -57,6 +59,7 @@ the rest for its next one.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import itertools
 import math
 import time
@@ -70,7 +73,7 @@ from server.core import leases, org_registry
 from server.core.background import bounded_gather, gather_or_cancel
 from server.core.ch import query_tag, sequential_reads
 from server.core.datetimes import as_aware_utc, utc_now
-from server.knowledge.app import catalog_probe, catalog_section, catalog_stats, catalog_tags
+from server.knowledge.app import catalog_probe, catalog_stats, catalog_tags
 from server.knowledge.app.catalog_tags import Owner, RetagResult
 from server.knowledge.domain.card_tag_state import OwnerState, moved
 from server.knowledge.domain.card_tags import Wanted
@@ -93,6 +96,9 @@ CATALOG_CONCURRENCY = 4  # not a setting: owners retagged at once, each under it
 # leaves what it does not reach for its source's next turn.
 TURN_SECONDS = 5.0  # not a setting: what the retag adds to its turn at most
 TURN_BATCHES = 5  # not a setting: batches the retag writes at most, within TURN_SECONDS
+# The key of the worker's cursor that holds [org, namespace], the first namespace the last
+# pass's index lane did not reach: the next pass starts there.
+INDEX_CURSOR = "catalog_index"
 
 StateKey = tuple[str, str, str]  # (org, namespace, state key)
 
@@ -429,9 +435,14 @@ async def index_lane(
     reads: PassReads, refused: Collection[str] | None, *, stop_at: float, tally: Tally
 ) -> None:
     """The catalogue index of each namespace that holds an active source or index rows, of
-    an org that takes work, refreshed CATALOG_CONCURRENCY at once; none starts past
-    `stop_at`, and one namespace's failure stops no other. An inactive namespace holds no
-    active source here, and its index rows are refreshed as retired: tombstones only."""
+    an org that takes work, refreshed CATALOG_CONCURRENCY at once, from where the last
+    pass stopped (`_from_cursor`); none starts past `stop_at`, and one namespace's failure
+    stops no other. The first namespace not started is left in the worker's cursor. An
+    inactive namespace holds no active source here, and its index rows are refreshed as
+    retired: tombstones only."""
+    # The catalogue's document sets import the source sync, which imports this module.
+    from server.knowledge.app import catalog_section
+
     try:
         srcs = await probe_sources(reads, refused)
         held = list(
@@ -441,19 +452,35 @@ async def index_lane(
     except Exception as e:  # noqa: BLE001 — a failed index read must not stop the retags
         pass_context.note_failure(e, "catalog index")
         return
-    places = sorted({(s.org, s.namespace) for s in srcs} | set(held))
+    places = _from_cursor(sorted({(s.org, s.namespace) for s in srcs} | set(held)))
 
-    async def refresh(org: str, namespace: str) -> None:
+    async def refresh(org: str, namespace: str) -> bool:
+        """Whether the namespace's refresh started."""
         if time.monotonic() >= stop_at:
             tally.behind = True
-            return
+            return False
         retired = (org, namespace) in inactive
         try:
             await catalog_section.refresh_index(org, namespace, stop_at=stop_at, retired=retired)
         except Exception as e:  # noqa: BLE001 — one namespace's refresh must not stop the others
             pass_context.note_failure(e, "catalog index")
+        return True
 
-    await bounded_gather(CATALOG_CONCURRENCY, [refresh(*p) for p in places])
+    started = await bounded_gather(CATALOG_CONCURRENCY, [refresh(*p) for p in places])
+    left = [p for p, ran in zip(places, started, strict=True) if not ran]
+    if left:
+        pass_context.set_cursor_key(INDEX_CURSOR, list(left[0]))
+
+
+def _from_cursor(places: list[Place]) -> list[Place]:
+    """`places`, in name order, from the first at or after the namespace the last pass's
+    index lane did not reach, round to the one before it; from the first when the last
+    pass left none, or a cursor this build cannot read."""
+    saved = pass_context.resume_key(INDEX_CURSOR)
+    if not (isinstance(saved, list) and len(saved) == 2):
+        return places
+    at = bisect.bisect_left(places, (str(saved[0]), str(saved[1])))
+    return places[at:] + places[:at]
 
 
 async def run_once(*, refresh_stop_at: float, stop_at: float, reads: PassReads) -> Tally:

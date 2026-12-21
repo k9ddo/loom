@@ -4,6 +4,8 @@
 -- ranks the lines, and checks each card it serves against the catalogue as the caller
 -- reads it, so a line grants no access. An item of a mirrored source gets no line: its
 -- name comes from its mirror, and nothing of a mirror is written or embedded outside it.
+-- Nor does a channel of a Slack source that reads private channels, which list and
+-- inspect show to the namespace's admins alone.
 -- Derived from the registry and the cards, and rebuilt by `catalog_section.refresh_index`,
 -- which re-embeds only a line whose text, model or vector width changed and writes a
 -- removed card as a tombstone (`removed`, no line, no vector) that it deletes 30 days

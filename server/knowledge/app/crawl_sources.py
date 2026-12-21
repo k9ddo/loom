@@ -37,6 +37,7 @@ from server.knowledge.api.models_sources import (
     KnowledgeSourceUpdateOutput,
 )
 from server.knowledge.app import (
+    catalog_admin,
     crawl_authority,
     crawl_delegation,
     crawl_expansion,
@@ -262,6 +263,7 @@ async def add(
             source, draft = await _approve(source, input.credential, expected=None)
         if not input.dry_run:
             await _commit(source, draft)
+            catalog_admin.start_index(source)
         return KnowledgeSourceAddOutput(
             name=name,
             kind=kind,

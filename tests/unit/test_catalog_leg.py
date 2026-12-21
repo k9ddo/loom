@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import json
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,7 +24,7 @@ from server.code.app.index.pass_budget import PassBudget
 from server.core import leases, org_registry
 from server.core.ch import current_query_tag
 from server.core.errors import OverloadedError
-from server.knowledge.app import catalog_leg, catalog_stats, catalog_tags
+from server.knowledge.app import catalog_leg, catalog_section, catalog_stats, catalog_tags
 from server.knowledge.app.catalog_tags import Owner, RetagResult
 from server.knowledge.app.source_governance import PassReads
 from server.knowledge.domain.card_tag_state import Cursor, OwnerState, tags_pending
@@ -247,7 +249,7 @@ class _Leg:
         monkeypatch.setattr(catalog_store, "repository_cards", repository_cards)
         monkeypatch.setattr(catalog_store, "read_owner_states", read_owner_states)
         monkeypatch.setattr(catalog_store, "indexed_namespaces", indexed_namespaces)
-        monkeypatch.setattr(catalog_leg.catalog_section, "refresh_index", refresh_index)
+        monkeypatch.setattr(catalog_section, "refresh_index", refresh_index)
         monkeypatch.setattr(org_registry, "work_refused", work_refused)
         monkeypatch.setattr(catalog_tags, "wanted_of", wanted_of)
         monkeypatch.setattr(catalog_tags, "retag", retag)
@@ -435,6 +437,49 @@ def test_an_inactive_namespace_holding_index_rows_is_refreshed_as_retired(leg: _
     leg.refused = ["globex"]
     leg.run()
     assert (leg.index_refreshed, leg.index_retired) == ([(ORG, NS)], [(ORG, "erased")])
+
+
+def test_the_index_lane_starts_where_the_last_pass_ran_out_of_time(
+    leg: _Leg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fails when a pass that runs out of time leaves the same namespaces behind on every
+    pass: the next one starts at the first namespace it did not reach, in name order, and
+    goes round. A pass that reached every namespace leaves the cursor as it was, and one
+    whose namespace is gone starts at the next after it."""
+    clock = [0.0]
+    monkeypatch.setattr(catalog_leg, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    stub = catalog_section.refresh_index
+
+    async def a_second_each(org: str, namespace: str, *, stop_at: float, retired: bool) -> bool:
+        clock[0] += 1
+        return await stub(org, namespace, stop_at=stop_at, retired=retired)
+
+    monkeypatch.setattr(catalog_section, "refresh_index", a_second_each)
+    leg.sources = [_source(f"s-{ns}", namespace=ns) for ns in ("e", "c", "a", "d", "b")]
+
+    def lane(cursor: str, seconds: float) -> tuple[str, str]:
+        """The namespaces one pass's lane refreshed, resuming from `cursor` with time for
+        `seconds` refreshes, and the cursor the supervisor keeps after it."""
+        leg.index_refreshed.clear()
+        clock[0] = 0.0
+        ctx = pass_context.begin(catalog_leg.WORKER, resume_cursor=cursor)
+        try:
+            asyncio.run(
+                catalog_leg.index_lane(PassReads(), [], stop_at=seconds, tally=catalog_leg.Tally())
+            )
+        finally:
+            pass_context.clear()
+        return "".join(ns for _, ns in leg.index_refreshed), ctx.cursor or cursor
+
+    first, cursor = lane("", 2.5)
+    assert first == "abc" and json.loads(cursor) == {catalog_leg.INDEX_CURSOR: [ORG, "d"]}
+    second, cursor = lane(cursor, 2.5)
+    assert second == "dea" and json.loads(cursor) == {catalog_leg.INDEX_CURSOR: [ORG, "b"]}
+    whole, kept = lane(cursor, 10)
+    assert whole == "bcdea" and kept == cursor
+    gone = json.dumps({catalog_leg.INDEX_CURSOR: [ORG, "bb"]})
+    assert lane(gone, 10)[0] == "cdeab"
+    assert lane("not a cursor", 10)[0] == "abcde"
 
 
 def test_a_busy_source_or_a_failed_one_leaves_the_rest_and_marks_the_pass_behind(

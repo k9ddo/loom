@@ -22,8 +22,8 @@ from server.knowledge.api.models_sources import (
     KnowledgeSourceUpdateInput,
     KnowledgeSourceUpdateOutput,
 )
+from server.knowledge.app import catalog_admin, source_draw, source_gates
 from server.knowledge.app import connected_accounts as accounts
-from server.knowledge.app import source_draw, source_gates
 from server.knowledge.app import sources as source_ops
 from server.knowledge.domain import sources as domain
 from server.knowledge.domain.connected_accounts import KINDS
@@ -178,6 +178,7 @@ async def _add(
                 detail={},
             )
             await source_store.insert_source(source)
+    catalog_admin.start_index(source)
     return out
 
 

@@ -1,8 +1,9 @@
 """`knowledge.get` of a catalogue card's address, `catalog://<namespace>/<card>`, the call
 a catalogue hit's `next` makes (docs/features/knowledge.md, Catalogue hits): the card as
 its reader is shown it, rendered as Markdown. The address reads the namespace the
-request names and the card now: an address of another namespace, a card the reader is
-not shown and one that does not exist answer as a missing document."""
+request names and the card now: a card the reader is not shown and one that does not
+exist answer as a missing document. Any other address, one of another namespace or in
+another spelling included, is a document's (`card_of`)."""
 
 from __future__ import annotations
 
@@ -38,15 +39,19 @@ def check(input: KnowledgeGetInput) -> None:
         raise ValidationError(CARD_FIELDS_REFUSED)
 
 
-async def get(input: KnowledgeGetInput) -> KnowledgeGetOutput:
+def card_of(input: KnowledgeGetInput) -> str | None:
     """The card `input.source_uri` addresses in `input.namespace`, the namespace the
-    transport authorized, with its whole text to serve (`_served`); `found` false for an
-    address that is not a card's, one of another namespace, and a card the reader is not
-    shown."""
+    transport authorized; None for any other address, which `knowledge.get` reads as a
+    document, so a document an earlier build stored at a `catalog://` address stays
+    readable unless the address names a card of its namespace."""
     parsed = parse_card_uri(input.source_uri)
-    if parsed is None or parsed[0] != input.namespace:
-        return KnowledgeGetOutput(found=False, source_uri=input.source_uri)
-    card = await catalog.full_card(input.org, input.namespace, parsed[1])
+    return parsed[1] if parsed is not None and parsed[0] == input.namespace else None
+
+
+async def get(input: KnowledgeGetInput, name: str) -> KnowledgeGetOutput:
+    """The card `name` of `input.namespace` (`card_of`) with its whole text to serve
+    (`_served`); `found` false for a card the reader is not shown, or none."""
+    card = await catalog.full_card(input.org, input.namespace, name)
     if card is None:
         return KnowledgeGetOutput(found=False, source_uri=input.source_uri)
     content = render_card(card)

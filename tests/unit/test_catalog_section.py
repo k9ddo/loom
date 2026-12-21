@@ -165,6 +165,25 @@ def test_a_mirrored_sources_items_get_no_line(world: _World) -> None:
     assert all(ns == [NS] for ns, _ in world.stats_reads)
 
 
+def test_the_channels_of_a_source_that_reads_private_channels_get_no_line(
+    world: _World,
+) -> None:
+    """Fails when a Slack source whose private channels every reader of its namespace
+    reads gives a channel an index line: list and inspect show its channels to the
+    namespace's admins alone, so no hit may name one to another reader. The source's own
+    line stays. (A source that reads them for their members is mirrored, whose items get
+    no line either.)"""
+    world.cards[("chat", SHARED.source_id)] = {"description": "Support chat."}
+    reads = replace(SHARED, kind_options={"private_channels": {"access": "namespace"}})
+    world.sources[NS] = [reads, PRIVATE]
+    lines = asyncio.run(catalog.index_lines(ORG, NS))
+    assert [(line.card_type, line.card_key) for line in lines] == [
+        ("source", "chat"),
+        ("source", "private"),
+    ]
+    assert lines[0].line.endswith("— Support chat.")
+
+
 def test_every_cards_line_comes_before_the_items_a_source_has_past_its_bound(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

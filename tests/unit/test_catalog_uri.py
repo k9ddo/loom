@@ -1,13 +1,15 @@
 """A catalogue card's address, `catalog://<namespace>/<card>`, and `knowledge.get` of one:
-the address round-trips any name, only Loom's own spelling parses, an address outside the
-request's namespace or of a card the reader is not shown answers as a missing document,
-a field of a document's past, drafts, turns or hidden text is refused, and no document
-write takes an address of the scheme."""
+the address round-trips any name, only Loom's own spelling parses, the address of a card
+the reader is not shown answers as a missing document, any other address of the scheme
+reads the document stored there, a field of a document's past, drafts, turns or hidden
+text is refused, and no document write takes an address of the scheme."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pydantic
 import pytest
@@ -26,8 +28,9 @@ from server.knowledge.api.models_knowledge import (
     KnowledgeIngestInput,
     KnowledgeUpsertInput,
 )
-from server.knowledge.app import catalog, catalog_fetch, document_reads
+from server.knowledge.app import catalog, catalog_fetch, document_reads, source_access
 from server.knowledge.domain.catalog_card import card_uri, parse_card_uri
+from server.knowledge.store import documents
 
 ORG, NS = "acme", "support"
 
@@ -122,23 +125,55 @@ async def test_the_card_of_an_address_is_served_as_markdown(cards: list[Any]) ->
     assert cards == [(ORG, NS, "handbook")]
 
 
-@pytest.mark.parametrize(
-    "uri",
-    [
-        card_uri("finance", "handbook"),  # another namespace than the request's
-        card_uri(NS, "absent"),  # a card the reader is not shown, or none at all
-        "catalog://support/team/notes",  # malformed
-    ],
-)
-async def test_an_address_the_reader_cannot_read_answers_as_a_missing_document(
-    cards: list[Any], uri: str
+async def test_a_card_the_reader_is_not_shown_answers_as_a_missing_document(
+    cards: list[Any],
 ) -> None:
+    uri = card_uri(NS, "absent")  # a card the reader is not shown, or none at all
     out = await document_reads.handle_knowledge_get(_get(uri))
     assert (
         out.model_dump()
         == catalog_fetch.KnowledgeGetOutput(found=False, source_uri=uri).model_dump()
     )
-    assert all(namespace == NS for _, namespace, _ in cards)
+    assert cards == [(ORG, NS, "absent")]
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        card_uri("finance", "handbook"),  # a card of another namespace than the request's
+        "catalog://support/team/notes",  # not Loom's spelling of a card's address
+        "catalog://support",
+    ],
+)
+async def test_an_address_that_names_no_card_of_the_namespace_reads_its_document(
+    cards: list[Any], monkeypatch: pytest.MonkeyPatch, uri: str
+) -> None:
+    """Fails when a document an earlier build stored at a `catalog://` address that names
+    no card of its namespace cannot be read in full, or when such a read asks for a card."""
+    row = documents.DocumentRow(
+        org=ORG,
+        namespace=NS,
+        source_uri=uri,
+        doc_id="22222222-2222-4222-8222-222222222222",
+        content="The notes the team kept before the catalogue.",
+        title="Team notes",
+        version=4,
+        revision=1,
+        content_sha256="a" * 64,
+        ingested_at=datetime(2025, 1, 1, tzinfo=UTC),
+    )
+
+    async def own(org: str, namespace: str, source_uri: str, **_: Any) -> Any:
+        return row if (org, namespace, source_uri) == (ORG, NS, uri) else None
+
+    monkeypatch.setattr(
+        source_access, "prepare", AsyncMock(return_value=SimpleNamespace(marked=False))
+    )
+    monkeypatch.setattr(documents, "get_one", AsyncMock(side_effect=own))
+    out = await document_reads.handle_knowledge_get(_get(uri))
+    assert out.found and out.complete and out.title == "Team notes"
+    assert out.content == row.content
+    assert cards == []
 
 
 @pytest.mark.parametrize(

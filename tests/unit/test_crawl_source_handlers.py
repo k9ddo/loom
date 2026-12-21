@@ -430,6 +430,41 @@ async def test_an_add_stores_discover_org_wide_beside_the_selectors(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_an_add_refreshes_the_catalogue_index_of_its_namespace(
+    in_request: None, monkeypatch: pytest.MonkeyPatch, dry_run: bool
+) -> None:
+    """Fails when a crawl add leaves its card out of `loom_search` until the governance
+    worker's next pass, or when a dry run, which registers nothing, starts a refresh."""
+    committed: list[KnowledgeSource] = []
+    started: list[KnowledgeSource] = []
+
+    async def approve(source: KnowledgeSource, _credential: str, *, expected: Any) -> Any:
+        return source, crawl_sources._Draft(source, None, None, deadline=0.0)
+
+    async def commit(source: KnowledgeSource, _draft: Any) -> None:
+        committed.append(source)
+
+    monkeypatch.setattr(crawl_sources, "_approve", approve)
+    monkeypatch.setattr(crawl_sources, "_commit", commit)
+    monkeypatch.setattr(crawl_sources.source_gates, "require_fleet", AsyncMock())
+    monkeypatch.setattr(crawl_sources.catalog_admin, "start_index", started.append)
+    request = KnowledgeSourceAddInput(
+        org="org",
+        namespace="team",
+        name="workspace",
+        kind="gdrive",
+        credential_mode="crawl",
+        credential="key",
+        crawl_options=_crawl_options("one@example.com"),
+        dry_run=dry_run,
+    )
+    await crawl_sources.add(request, name="workspace", kind="gdrive", config={}, items=[])
+    assert started == committed
+    assert len(committed) == (0 if dry_run else 1)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("kind", "options", "credential", "code"),
     [

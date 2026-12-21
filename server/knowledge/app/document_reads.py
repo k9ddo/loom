@@ -86,7 +86,6 @@ from server.knowledge.domain import (
     mark_notes,
     source_fields,
 )
-from server.knowledge.domain.catalog_card import CARD_URI_SCHEME
 from server.knowledge.domain.chunk_metadata import read_structure
 from server.knowledge.domain.chunking import Chunk
 from server.knowledge.domain.date_range import date_range
@@ -1015,15 +1014,16 @@ async def handle_knowledge_get(input: KnowledgeGetInput) -> KnowledgeGetOutput:
     `chars` or `lines` asked, a page at a time past the reply budget (`_fit_page`); with
     `known_as_of` or `revision`, the namespace's own document as recorded then
     (`past_time.get_past`). A meeting or chat document answers its `discussion`, with a
-    page of turns when `include_turns`. A catalogue card's address answers the card
-    (`catalog_fetch`)."""
+    page of turns when `include_turns`. The address of a catalogue card of the namespace
+    answers the card (`catalog_fetch`)."""
     from server.knowledge.app import catalog_fetch, past_time, source_access
 
-    if input.source_uri.startswith(CARD_URI_SCHEME):
+    name = catalog_fetch.card_of(input)
+    if name is not None:
         catalog_fetch.check(input)
         _check_lines(input, past=False)
         _check_chars(input, past=False)
-        card = await catalog_fetch.get(input)
+        card = await catalog_fetch.get(input, name)
         _fit_page(card, input)
         return card
     if input.include_hidden:  # before any read

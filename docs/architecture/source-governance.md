@@ -604,10 +604,13 @@ once, each under its index lease, in no retag slot. A refresh embeds the lines w
 model or emitted width changed, inside the pass, in batches of 64; it starts no batch once
 20 seconds have passed since it began or past 95% of the pass's deadline, so a batch
 started before then can run past it, and the next pass embeds the rest. A namespace not
-started by then marks the pass behind. Nothing is read or written until every live replica
-runs the index table's migration. A refresh that fails is noted on the pass and keeps the
-lines it had; it marks no owner's tags pending and does not mark the pass behind, and the
-other namespaces go on. A retag that raises stops this lane too.
+started by then marks the pass behind. The lane takes the namespaces in name order from the
+first one the last pass did not start, which the worker's cursor keeps, and goes round, so
+a pass that runs out of time does not leave the same namespaces behind each time. Nothing
+is read or written until every live replica runs the index table's migration. A refresh
+that fails is noted on the pass and keeps the lines it had; it marks no owner's tags
+pending and does not mark the pass behind, and the other namespaces go on. A retag that
+raises stops this lane too.
 
 ### Attribution opt-out leg
 

@@ -18,7 +18,7 @@ import pytest
 
 from server.auth.context import principal_of, set_current_auth
 from server.auth.jwt import AuthInfo
-from server.core.read_envelope import ReplyBudget, bind_budget
+from server.core.read_envelope import NextCall, ReplyBudget, bind_budget
 from server.identity.app.request_scope import request_scope
 from server.identity.domain.read_scope import READ_SCOPE_KEY, stored_read_scope
 from server.knowledge.api.models_knowledge import (
@@ -27,13 +27,15 @@ from server.knowledge.api.models_knowledge import (
     _SearchHit,
 )
 from server.knowledge.app import knowledge_search
-from server.memory.api.models_loom_search import SearchInput, SearchOutput
+from server.memory.api.models_loom_search import CatalogSearchHit, SearchInput, SearchOutput
 from server.memory.api.models_search import MemorySearchInput, _MemorySearchHit
 from server.memory.app import search_pages
 from server.memory.app.loom_search import parked, sections, tracker_leg
 from server.memory.app.search.output import serve_parked_rows
 from server.operations.base import Role
+from server.operations.registry import OPERATIONS_BY_NAME
 from server.tracker.app import parked_reads as tracker_reads
+from server.transport.reply_budget import HTTP_MEASURE, fit_answer
 
 ROOT = Path(__file__).resolve().parents[2]
 ORG, NS = "acme", "team"
@@ -260,6 +262,59 @@ async def test_a_parked_list_holds_addresses_and_no_text(
     assert "private text" not in json.dumps(blob["refs"])
     # What sizes a page's first window: the items this answer kept within its budget.
     assert (blob["kept"], blob["kept_chars"]) == (1, 900)
+
+
+async def test_a_cut_that_drops_catalogue_hits_parks_the_documents_it_dropped_with_them(
+    parked_blobs: list[dict[str, Any]],
+) -> None:
+    """A `search.query` cut counts its catalogue hits, served last, with the other hits
+    and drops them first. The page its `next` names reads the document, turn and record
+    it dropped with them; no catalogue hit is parked, since the next search names it."""
+    answer = _search_answer([])
+    answer.catalog = {
+        "results": [
+            CatalogSearchHit(
+                type="source",
+                name=f"notes-{i}",
+                namespace=NS,
+                kind="crawl",
+                state="current",
+                next=NextCall(
+                    op="knowledge.get",
+                    arguments={
+                        "org": ORG,
+                        "namespace": NS,
+                        "source_uri": f"catalog://{NS}/notes-{i}",
+                    },
+                ),
+            )
+            for i in (1, 2)
+        ]
+    }
+    input = SearchInput(org=ORG, namespace=NS, query="launch plan", reply_chars=750)
+    with parked.ref_book(), bind_budget(ReplyBudget(750, "call")):
+        _note_documents()
+        fitted = await fit_answer(
+            OPERATIONS_BY_NAME["search.query"],
+            answer,
+            answer.model_dump(mode="json"),
+            input_obj=input,
+            auth=_auth(),
+            measure=HTTP_MEASURE,
+        )
+    served = fitted.payload
+    assert [h["ref"] for h in served["knowledge"]["results"]] == ["doc-ref-1"]
+    assert not served["catalog"]["results"]
+    assert served["cut"]["dropped"] == 5
+    [row] = parked_blobs
+    blob_key = search_pages.page_blob_key(row["content"])
+    page = served["cut"]["next"]
+    assert page["op"] == "search.query"
+    assert search_pages.parse_handle(page["arguments"]["page"]) == (blob_key, 0)
+    refs = row["blob"]["refs"]
+    assert [r["section"] for r in refs] == ["knowledge", "conversations", "tracker"]
+    assert refs[0]["uri"] == "doc://b"
+    assert "catalog" not in json.dumps(refs)
 
 
 async def test_a_page_names_its_list_and_what_validates_the_call(

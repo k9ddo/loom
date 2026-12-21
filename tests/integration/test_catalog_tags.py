@@ -128,7 +128,7 @@ class _Leg:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from server.embedding import get_embedder
-        from server.knowledge.app import catalog_leg
+        from server.knowledge.app import catalog_leg, catalog_section
         from server.knowledge.app.source_governance import PassReads
         from server.settings import settings
 
@@ -165,7 +165,7 @@ class _Leg:
         # The index lane embeds the cards' lines, never a copy: it keeps an embedder the
         # refusal of `unembedded` does not reach.
         lines = copy.copy(self.embedder)
-        monkeypatch.setattr(catalog_leg.catalog_section, "get_embedder", lambda: lines)
+        monkeypatch.setattr(catalog_section, "get_embedder", lambda: lines)
         monkeypatch.setattr(catalog_leg.source_store, "get_source", registration)
         # A card edited a moment ago is scanned at once: no other process caches it.
         monkeypatch.setattr(settings, "runtime_overrides_refresh_seconds", 0)

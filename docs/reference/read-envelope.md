@@ -482,9 +482,10 @@ document chunk's key at the version it was served at, a conversation turn's ref,
 record's number in its tracker namespace and org. A record of a duplicate check is parked
 with the check's reading of it (its relation, confidence, reasons, linked fixes by number
 and release), which a page cannot compute again. A memory hit is parked as a
-`memory.search` page parks it: the row with its identity, its version and its text. An
-answer at another time (`as_of` or `known_as_of`) parks nothing, since a page reads
-today's rows: its cut names no `next`. The list is kept for
+`memory.search` page parks it: the row with its identity, its version and its text. A
+catalogue hit the cut leaves out is counted in `dropped` and not parked: it says where to
+look, and the next search names it again. An answer at another time (`as_of` or
+`known_as_of`) parks nothing, since a page reads today's rows: its cut names no `next`. The list is kept for
 `search_page_ttl_s` (1,800 seconds by default), under the caller's org, namespace and
 identity, which the erasure of a namespace or a user covers as it covers a `memory.search`
 page, and only the caller who made it can read it.
