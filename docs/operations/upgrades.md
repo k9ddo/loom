@@ -426,9 +426,10 @@ whose embedder lacks the key too, these restarts leave nothing for a later model
 to wait on. The server refuses only once the saved configuration loads, after it
 enrolled, where the environment's embedder embeds but the saved configuration's does not
 (another model without its key, the key saved empty, or a `local` model without
-`fastembed`), and where it could not read the configurations before enrolling (a
-failure other than a missing table or database): each such boot leaves a participant row
-that the next model change waits on until it is retired
+`fastembed`), where it could not read the configurations before enrolling (a failure
+other than a missing table or database), and where a configuration that cannot embed was
+committed after that read: each such boot leaves a participant row that the next model
+change waits on until it is retired
 ([where a stopped participant can be retired](../architecture/provider-reconfiguration.md#where-a-stopped-participant-can-be-retired)).
 
 Two ways through:
