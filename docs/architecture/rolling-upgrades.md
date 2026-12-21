@@ -13021,6 +13021,24 @@ in ClickHouse as before.
      `tests/unit/test_catalog_cards.py` check N's side; the mixed-version gate checks a
      catalogue chain read on by the other replica of N, and N-1's answer to N's cursor.
 
+596. **`memory.export_evidence` lists a caller's own links** (no migration, no stored
+     form; wire change): N's `memory.export_evidence` takes `own` with `kind: edges`,
+     lists only the links the token's subject holds a live row of, each with that row's
+     fields, and answers `own: true`; with any other `kind` it refuses `own` with 422
+     `VALIDATION_FAILED`. N-1 names `own` in `ignored_args`, lists every author's links
+     once and answers no `own`, on which the Python, TypeScript, Go, Ruby and Rust SDKs
+     raise their not-applied error (`APPLIED_FIELDS`). N's `loom import --prune` reads
+     its own links this way to retract the ones that left the bundle, and takes a page
+     as the caller's only when the answer says `own`: against N-1 it retracts no link,
+     says so in its last line, prints the not-applied line and exits as it otherwise
+     would, and a later run against N retracts them. The retraction is `memory.link`
+     with `tombstone`, which N-1 serves. N's `loom export` writes
+     `loom.links_complete` into a bundle's root index; N-1's import and lint ignore the
+     key, and N's import retracts no link from a bundle without it, as N-1's export
+     writes. Nothing is stored apart from the tombstones, so a rollback leaves nothing
+     behind. `tests/unit/test_okf_cli_sync.py` checks the import against a server that
+     does not know `own`; the mixed-version gate does not check this rule.
+
 ## What checks them
 
 `scripts/gates/mixed_version.py` (`make test-mixed-version`, the `mixed-version` CI job)
