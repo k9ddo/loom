@@ -244,6 +244,42 @@ export interface OntologyRef {
   confirmed_note: string;
 }
 
+/** An entity kind's match key (`server/memory/domain/entity_kinds.py::MatchKeySpec`). */
+export interface EntityMatchKey {
+  name: string;
+  /** An email-like contact identifier, stored as a person key; a person kind's only. */
+  contact: boolean;
+}
+
+/** An entity kind's identity spec, on an entity type
+ *  (`server/memory/domain/entity_kinds.py::EntitySpec`): patterns and field names, never a
+ *  value. */
+export interface EntitySpec {
+  /** The RE2 pattern every key of the kind matches in full. */
+  key_pattern: string;
+  /** The record fields that hold display names. */
+  names: string[];
+  /** The verified keys records are joined by; each value is stored as a keyed hash. */
+  match_keys: EntityMatchKey[];
+  /** The attributes a tie between records is broken by. */
+  context: string[];
+  /** The other attributes that identify a record; nothing else is stored. */
+  identity_attributes: string[];
+  tie_rule: { context: string | null; window_s: number };
+  /** The lowest name score a suggestion is made at, 0.5 to 1. */
+  suggest_min_score: number;
+  /** The kind's records are people. */
+  person: boolean;
+}
+
+/** One refusal of a spec, as a 422 lists them in `refusals`: `field` is the spec's path
+ *  (`entity.key_pattern`, `entity.match_keys[0]`, …). */
+export interface EntitySpecRefusal {
+  field: string;
+  reason: string;
+  message: string;
+}
+
 export interface OntologyEntry extends Partial<RelationFields> {
   kind: OntologyKind;
   name: string;
@@ -283,6 +319,9 @@ export interface OntologyEntry extends Partial<RelationFields> {
   /** One of those refs is in a repository the caller cannot read: a confirm by them is
    *  refused. */
   stale_hidden?: boolean;
+  /** An entity type's entity kind spec; null or unset when it has none, and unset from a
+   *  server that predates entity kinds. */
+  entity?: EntitySpec | null;
 }
 
 /** An entry with the vocabulary fields a server before them leaves out, at their defaults,
@@ -344,6 +383,8 @@ export interface TermChanges extends Partial<RelationFields> {
   /** The whole list: a kept ref in its `code_refs_declared` form, a new one as typed. */
   code_refs?: string[];
   transitive?: boolean;
+  /** An entity type's entity kind spec; null clears it. Left out, the stored spec stays. */
+  entity?: EntitySpec | null;
 }
 
 /** The term a save is of: the stored one, or the kind and name of a new one. */
@@ -361,6 +402,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   from_types: docsText("ui.structure.relation_from_types"),
   to_types: docsText("ui.structure.relation_to_types"),
   attributes: docsText("ui.structure.relation_attributes"),
+  entity: docsText("ui.structure.entity_kind"),
 };
 
 /** POST /v1/namespace.register_ontology. The register replaces a term's description,

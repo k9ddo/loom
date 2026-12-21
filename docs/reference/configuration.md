@@ -1309,6 +1309,7 @@ Knowledge documents and conversations: chunking, search floor, thread titles.
 | `LOOM_KNOWLEDGE_RELATIONS_MAX` | `int` | `256` | live | The most relations (relation_verb entries not tombstoned, memory verbs included) a namespace registers, 16 to 4,096; a new one past it is refused with 422 `relations_max`. |
 | `LOOM_KNOWLEDGE_RELATION_ATTRIBUTES_MAX` | `int` | `16` | live | The most typed attributes one relation declares, 1 to 64; more is refused with 422 `relation_attributes_max`. |
 | `LOOM_KNOWLEDGE_LINKS_PER_ITEM_MAX` | `int` | `2000` | live | The link rows one item may own over all its asserters, 100 to 20,000. Past it a write keeps its strong links first; the rest are counted in the source's `links_capped`, not stored. |
+| `LOOM_KNOWLEDGE_ENTITY_CATALOG_HISTORY_DAYS` | `int` | `180` | live | Days a retired entity record still resolves its address, 1 to 3,650; a record retired longer ago reads as absent. |
 
 ## Live
 

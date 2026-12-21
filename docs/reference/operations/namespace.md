@@ -585,6 +585,7 @@ Register an entity type or relation verb for a namespace.
 | `to_types` | `list[str] \| None` | `None` | Endpoint types allowed at the to end, as from_types. |
 | `attributes` | `list[RelationAttributeIn] \| None` | `None` | Typed attributes a link of this relation carries, at most knowledge_relation_attributes_max. |
 | `aliases` | `list[str] \| None` | `None` | Other spellings of the name. |
+| `entity` | `EntitySpec \| None` | `None` | entity_type only: the entity kind's identity spec (key pattern, match keys, name fields, context, tie rule). |
 
 | Output field | Type | Meaning |
 | --- | --- | --- |

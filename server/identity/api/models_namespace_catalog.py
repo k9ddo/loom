@@ -25,6 +25,7 @@ from server.identity.domain.vocabulary import (
     USAGE_NOTES_MAX,
     VOCABULARY_FIELDS,
 )
+from server.memory.domain.entity_kinds import EntitySpec
 from server.operations.reply_shape import ReplyChars
 from server.settings.catalog import RELATION_ATTRIBUTES_CEILING
 
@@ -296,6 +297,9 @@ class NamespaceRegisterOntologyInput(BaseModel):
     # On an entity type, spellings that trigger delivery to agents (not used by
     # extraction). Not on an attribute. At most 16.
     aliases: list[_Spelling] | None = Field(default=None, max_length=ALIASES_MAX)
+    # entity_type only: the entity kind's identity spec (key pattern, match keys, name
+    # fields, context, tie rule). Omitted keeps the stored spec; null clears it.
+    entity: EntitySpec | None = None
 
     def relation_fields(self) -> dict[str, Any]:
         """The relation fields sent, by name."""
@@ -406,6 +410,9 @@ class _OntologyEntry(BaseModel):
     # refs, delivery on (vocabulary_section_tokens above 0) and, in a list of every
     # accepted entry, within vocabulary_entries_max.
     delivered: bool = False
+    # entity_type: the entity kind's identity spec; null for a type that is no entity
+    # kind.
+    entity: EntitySpec | None = None
 
 
 class NamespaceRegisterOntologyOutput(BaseModel):

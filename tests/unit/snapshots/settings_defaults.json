@@ -701,6 +701,7 @@
  "knowledge_crawl_registry_scan_limit": 4096,
  "knowledge_derived_from_max": 50,
  "knowledge_document_purge_behind_interval_seconds": 30,
+ "knowledge_entity_catalog_history_days": 180,
  "knowledge_gaps_enabled": false,
  "knowledge_gaps_interval_seconds": 86400,
  "knowledge_gaps_max_askers_per_group": 10000,

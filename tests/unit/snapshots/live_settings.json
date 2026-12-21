@@ -132,6 +132,7 @@
  "knowledge_connected_sources_max_per_person",
  "knowledge_corrections_scan_cap",
  "knowledge_derived_from_max",
+ "knowledge_entity_catalog_history_days",
  "knowledge_gaps_max_askers_per_group",
  "knowledge_gaps_max_groups",
  "knowledge_gaps_max_in_flight",

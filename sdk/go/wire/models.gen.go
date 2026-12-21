@@ -7333,6 +7333,18 @@ type EntityHistoryOutput struct {
 	NextCursor             Optional[string]             `json:"next_cursor,omitempty"`
 }
 
+// EntitySpec is a model used by Loom operations.
+type EntitySpec struct {
+	KeyPattern         string          `json:"key_pattern"`
+	Names              *[]string       `json:"names,omitempty"`
+	MatchKeys          *[]MatchKeySpec `json:"match_keys,omitempty"`
+	Context            *[]string       `json:"context,omitempty"`
+	IdentityAttributes *[]string       `json:"identity_attributes,omitempty"`
+	TieRule            *TieRule        `json:"tie_rule,omitempty"`
+	SuggestMinScore    *float64        `json:"suggest_min_score,omitempty"`
+	Person             *bool           `json:"person,omitempty"`
+}
+
 // EntityView is a model used by Loom operations.
 type EntityView struct {
 	Name         string                    `json:"name"`
@@ -13140,6 +13152,12 @@ type MarkedWrong struct {
 	At    string `json:"at"`
 }
 
+// MatchKeySpec is a model used by Loom operations.
+type MatchKeySpec struct {
+	Name    string `json:"name"`
+	Contact *bool  `json:"contact,omitempty"`
+}
+
 // MemoriesWrittenLeft is a model used by Loom operations.
 type MemoriesWrittenLeft struct {
 	Namespace string `json:"namespace"`
@@ -17692,6 +17710,7 @@ type NamespaceRegisterOntologyInput struct {
 	ToTypes        Optional[[]string]              `json:"to_types,omitempty"`
 	Attributes     Optional[[]RelationAttributeIn] `json:"attributes,omitempty"`
 	Aliases        Optional[[]string]              `json:"aliases,omitempty"`
+	Entity         Optional[EntitySpec]            `json:"entity,omitempty"`
 }
 
 // NamespaceRegisterOntologyOutput is the response from namespace.register_ontology.
@@ -18200,6 +18219,7 @@ type OntologyEntry struct {
 	StaleHidden      *bool                `json:"stale_hidden,omitempty"`
 	Rejected         *bool                `json:"rejected,omitempty"`
 	Delivered        *bool                `json:"delivered,omitempty"`
+	Entity           Optional[EntitySpec] `json:"entity,omitempty"`
 }
 
 // OntologyRef is a model used by Loom operations.
@@ -23802,6 +23822,12 @@ type TextRange struct {
 	CharEnd   int64           `json:"char_end"`
 	LineStart Optional[int64] `json:"line_start,omitempty"`
 	LineEnd   Optional[int64] `json:"line_end,omitempty"`
+}
+
+// TieRule is a model used by Loom operations.
+type TieRule struct {
+	Context Optional[string] `json:"context,omitempty"`
+	WindowS *int64           `json:"window_s,omitempty"`
 }
 
 // TierFilter is a model used by Loom operations.

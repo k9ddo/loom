@@ -94,6 +94,11 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
         "one row (id 0) drawn by the first write that holds a value, under the key's lease; "
         "a reseal re-inserts it whole at a higher version",
     ),
+    "entity_hash_key": (
+        "insert_once",
+        "one row (id 0) drawn by a boot or the first entity write, under the key's lease; "
+        "a reseal re-inserts it whole at a higher version",
+    ),
     "analysis_secrets": (
         "insert_once",
         "one row written by the first boot under the analysis lease; a reseal re-inserts it "
@@ -186,6 +191,7 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     "entity_canonical_map": ("gap", "memory"),
     "entity_communities": ("gap", "memory"),
     "entity_decisions": ("builder", "test_entity_decisions_erasure.py"),
+    "entity_records": ("builder", "test_repository_column_sets_match_schema.py"),
     "entity_edge_memories": ("gap", "memory"),
     "entity_edge_rows": ("builder", "test_triple_row_links.py"),
     "entity_name_keys": (

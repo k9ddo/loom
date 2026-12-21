@@ -500,6 +500,11 @@ _CENSUS: tuple[Substrate, ...] = (
         "entity_decisions.scrub",
         sequential=True,
     ),
+    # Entity records: the identity rows of a namespace's entity kinds, written by catalogues
+    # and identity streams, their match-key values keyed hashes only. A namespace erasure
+    # deletes them. No user axis: a person kind's records are refused until a user's
+    # erasure reaches them, so no record holds a person's contact.
+    Substrate("loom.entity_records", None, "entity_records.delete", None, sequential=True),
     # The entity boost's table, deleted by `entity_vectors.delete`.
     Substrate(
         "loom.entity_vectors",
@@ -1236,6 +1241,10 @@ NO_MEMORY_CONTENT: dict[str, str] = {
         "One row: the deployment's sealed key that held values are keyed under; no org, "
         "namespace or content."
     ),
+    "loom.entity_hash_key": (
+        "One row: the deployment's sealed key that entity records' match keys and person "
+        "keys are keyed under; no org, namespace or content."
+    ),
     "loom.sql_access": (
         "Which (org, namespace) each SQL user of the SQL surface reads: ClickHouse user "
         "names and scopes, no content."
@@ -1488,7 +1497,7 @@ NO_MEMORY_CONTENT: dict[str, str] = {
     "loom.namespace_policies": "admin-authored access policies (effect, actions, condition).",
     "loom.namespace_ontology": (
         "admin-registered kinds/names for the ontology, with the usage notes and code refs "
-        "an admin declared."
+        "an admin declared, and the entity kinds' specs: patterns and field names, no values."
     ),
     "loom.namespace_snapshots": (
         "counts and the source namespace of each snapshot; the payload is returned "

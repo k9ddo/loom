@@ -16,13 +16,13 @@
 -- Do NOT hand-edit. Edit schemas/migrations/*.sql and re-dump.
 -- CI verifies this file matches what migrations would produce.
 --
--- Counts: 293 tables + 8 views + 29 materialized views.
+-- Counts: 295 tables + 8 views + 29 materialized views.
 
 CREATE DATABASE IF NOT EXISTS `loom`;
 CREATE DATABASE IF NOT EXISTS `loom_telemetry`;
 
 -- ======================================================================
--- Tables (293)
+-- Tables (295)
 -- ======================================================================
 
 -- loom.acl_versions
@@ -3024,6 +3024,18 @@ PARTITION BY toYYYYMM(last_seen)
 ORDER BY (org, namespace, entity_a, entity_b)
 SETTINGS index_granularity = 8192, non_replicated_deduplication_window = 1000;
 
+-- loom.entity_hash_key
+CREATE TABLE IF NOT EXISTS loom.entity_hash_key
+(
+    `id` UInt8 DEFAULT 0,
+    `sealed` String,
+    `version` UInt64,
+    `created_at` DateTime DEFAULT now()
+)
+ENGINE = ReplacingMergeTree(version)
+ORDER BY id
+SETTINGS non_replicated_deduplication_window = 1000, index_granularity = 8192;
+
 -- loom.entity_name_keys
 CREATE TABLE IF NOT EXISTS loom.entity_name_keys
 (
@@ -3036,6 +3048,41 @@ CREATE TABLE IF NOT EXISTS loom.entity_name_keys
 )
 ENGINE = ReplacingMergeTree
 ORDER BY (org, namespace, kind, key, clen, name)
+SETTINGS index_granularity = 1024, non_replicated_deduplication_window = 1000;
+
+-- loom.entity_records
+CREATE TABLE IF NOT EXISTS loom.entity_records
+(
+    `org` LowCardinality(String),
+    `namespace` LowCardinality(String),
+    `agent` LowCardinality(String) DEFAULT '-',
+    `user_id` String DEFAULT '-',
+    `session_id` String DEFAULT '-',
+    `actor` LowCardinality(String) DEFAULT '',
+    `source_class` LowCardinality(String) DEFAULT '',
+    `kind` LowCardinality(String),
+    `key` String,
+    `origin` LowCardinality(String),
+    `partition` String DEFAULT '',
+    `names` Array(String) DEFAULT [],
+    `name_keys` Array(String) DEFAULT [],
+    `aliases` Array(String) DEFAULT [],
+    `match_keys` Array(String) DEFAULT [],
+    `person_keys` Array(String) DEFAULT [],
+    `attributes` Map(LowCardinality(String), String) DEFAULT map(),
+    `state` Enum8('live' = 1, 'retired' = 2) DEFAULT 'live',
+    `retired_at` Nullable(DateTime64(3, 'UTC')) DEFAULT NULL,
+    `first_seen` DateTime64(3, 'UTC') DEFAULT now64(3),
+    `last_seen` DateTime64(3, 'UTC') DEFAULT now64(3),
+    `digest` String DEFAULT '',
+    `version` UInt64 DEFAULT toUInt64(toUnixTimestamp64Nano(now64(9))),
+    INDEX idx_name_keys name_keys TYPE bloom_filter(0.01) GRANULARITY 4,
+    INDEX idx_match_keys match_keys TYPE bloom_filter(0.01) GRANULARITY 4,
+    INDEX idx_person_keys person_keys TYPE bloom_filter(0.01) GRANULARITY 4,
+    INDEX idx_version version TYPE minmax GRANULARITY 1
+)
+ENGINE = ReplacingMergeTree(version)
+ORDER BY (org, namespace, kind, key)
 SETTINGS index_granularity = 1024, non_replicated_deduplication_window = 1000;
 
 -- loom.entity_summaries
@@ -5823,7 +5870,8 @@ CREATE TABLE IF NOT EXISTS loom.namespace_ontology
     `usage_notes` String DEFAULT '',
     `code_refs` Array(String) DEFAULT [],
     `transitive` UInt8 DEFAULT 0,
-    `ever_accepted` UInt8 DEFAULT 1
+    `ever_accepted` UInt8 DEFAULT 1,
+    `entity_spec` String DEFAULT ''
 )
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY org

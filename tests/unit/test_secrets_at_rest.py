@@ -40,8 +40,8 @@ def test_stored_ciphertexts_still_open(
 
 @pytest.fixture(autouse=True)
 def _no_analysis_lease(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The reseal holds the analysis, assistant and hold-key leases over their rows; these
-    fakes model the sealed tables, not the lease store."""
+    """The reseal holds the analysis, assistant, hold-key and entity-key leases over their
+    rows; these fakes model the sealed tables, not the lease store."""
     import contextlib
 
     from server.insights.app import analysis
@@ -54,6 +54,9 @@ def _no_analysis_lease(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setitem(
         secrets._LEASED, "loom.knowledge_hold_key", lambda ch=None: contextlib.nullcontext()
+    )
+    monkeypatch.setitem(
+        secrets._LEASED, "loom.entity_hash_key", lambda ch=None: contextlib.nullcontext()
     )
 
 

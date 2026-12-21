@@ -206,6 +206,29 @@ async def warn_collection_named_namespaces() -> list[str]:
     return names
 
 
+async def boot_reports() -> None:
+    """The boot's steps that log what they find and never stop it, but for a failed read of
+    the schema ledger: the migrations this build does not carry, the namespaces named like
+    collections, and the entity hash key's load."""
+    await warn_newer_schema()
+    await warn_collection_named_namespaces()
+    await load_entity_key()
+
+
+async def load_entity_key() -> bool:
+    """Load the deployment's entity hash key, drawing it when no replica has
+    (`server.memory.app.entity_key`). A failure is logged, not fatal: every write and read
+    that hashes an entity value loads it again first. Returns whether it loaded."""
+    from server.memory.app import entity_key
+
+    try:
+        await entity_key.ensure()
+    except Exception as e:  # noqa: BLE001 — a key that does not load yet must not stop boot
+        logging.getLogger(__name__).warning("the entity hash key did not load: %s", e)
+        return False
+    return True
+
+
 async def warn_newer_schema() -> list[str]:
     """Log one WARNING naming the ledger's migrations this build does not
     carry: an older build booting on a newer schema (a rolling upgrade's N-1,

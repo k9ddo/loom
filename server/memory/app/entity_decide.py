@@ -65,6 +65,7 @@ from server.memory.domain.entity_identity import (
     clusters,
     not_current_across_names,
 )
+from server.memory.domain.entity_kinds import refuse_entity_addresses
 from server.memory.domain.graph_quality import identifier_mismatch, is_single_valued_relation
 from server.memory.domain.provenance import source_class_for
 from server.memory.domain.upstream import claim_text
@@ -213,6 +214,7 @@ async def _strict_identity(
 
 
 async def handle_entity_decide(input: EntityDecideInput) -> EntityDecideOutput:
+    refuse_entity_addresses(entity=input.entity, other=input.other)
     entity, other = stored_name(input.entity, "entity"), stored_name(input.other, "other")
     _refuse_fields(input, entity, other)
     ch = get_client()

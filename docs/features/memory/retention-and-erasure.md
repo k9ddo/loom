@@ -792,6 +792,14 @@ flowchart TD
   namespace; an erasure recorded while a page is in hand can still meet that page's
   writes, which can leave a removed name's blocking keys in `loom.entity_name_keys`
   until a namespace erasure deletes them.
+- **Entity records.** The records of a namespace's entity kinds (`loom.entity_records`)
+  hold a kind's declared identity attributes, display names and aliases, and each
+  match-key value and contact only as a keyed hash
+  ([entity identity](../../architecture/entity-identity.md#entity-kinds-and-records)). A
+  namespace erasure deletes them (`entity_records.delete`), and the namespace's link step
+  deletes the alias rows they own. A user erasure leaves them: they are catalogue rows,
+  with `user_id` `-` on every one, and records of a person kind are refused until a
+  person erasure reaches them.
 
 ### The federated cascade
 

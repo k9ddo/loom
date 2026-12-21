@@ -80,8 +80,15 @@ class ValidationError(LoomServerError):
     `alias_taken` or `name_taken` (with the `other` entry they name); or, for a code ref,
     `ref_syntax`, `ref_repository_required`, `ref_repository_unknown`,
     `ref_repository_ambiguous`, `ref_not_indexed`, `ref_path_missing`, `ref_symbol_missing`
-    or `ref_symbol_ambiguous`, with the ref's 1-based `index` and `text`; and nothing was
-    written. `facts.traverse` with `closure` answers it with `reason`
+    or `ref_symbol_ambiguous`, with the ref's 1-based `index` and `text`; or, for an entity
+    kind's spec (`entity`), `field_not_allowed` for one sent with another kind,
+    `kind_name_invalid` for a name no entity address holds, or the spec's first refusal
+    (`key_pattern_invalid`, `field_name_invalid`, `duplicate_name`, `contact_attribute`,
+    `tie_context_undeclared`, `contact_needs_person_kind` or `person_needs_contact_key`)
+    with its `field` and every refusal in `refusals`; and nothing was written.
+    `entity.decide` and `entity.history` answer it with `reason`
+    `entity_address_unsupported` and `field` for an `entity:` value on a build without
+    entity address decisions. `facts.traverse` with `closure` answers it with `reason`
     `closure_needs_one_relation`, or `relation_not_transitive` with `relation`.
     `namespace.confirm_ontology` answers it with `reason` `ontology_not_accepted` for an
     entry that is not accepted. The assistant answers it with `reason` `question_too_long`
@@ -1486,7 +1493,7 @@ class OverloadedError(LoomServerError):
     `collection.settings_set` that sets an archive field (`archived_on`,
     `preferred_namespaces`, `archived_down_rank_factor`) or changes the attribution
     opt-out list (its dry run too), a
-    `namespace.register_ontology` that sends a relation field,
+    `namespace.register_ontology` that sends a relation field or an entity kind's spec,
     an archive import (`knowledge.source.import_archive`), a source's assignment to a
     worker subject, its preview and a pause, a resume or a `discover_org_wide` change of
     an assigned source (`knowledge.source.worker_assign`, `.worker_assign_preview`,

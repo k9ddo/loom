@@ -1117,6 +1117,64 @@ describe("StructureTab team vocabulary", () => {
     expect(screen.getByRole("button", { name: "Edit fixes" })).toHaveFocus();
   });
 
+  describe("entity kinds", () => {
+    const spec: api.EntitySpec = {
+      key_pattern: "[a-z]+",
+      names: [],
+      match_keys: [{ name: "owner_email", contact: true }],
+      context: ["team"],
+      identity_attributes: [],
+      tie_rule: { context: null, window_s: 0 },
+      suggest_min_score: 0.8,
+      person: true,
+    };
+
+    it("offers an admin Add entity kind on a type without a spec and Edit on one with a spec", async () => {
+      listed(term("entity_type", "host"), term("entity_type", "person", { entity: spec }));
+      signIn("admin");
+      render(<StructureTab />);
+      const host = await rowOf("host");
+      expect(within(host).queryByText("Entity kind")).toBeNull();
+      await userEvent.click(within(host).getByRole("button", { name: "Actions for host" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Add entity kind" }));
+      const empty = await screen.findByRole("dialog", { name: "Add entity kind: host" });
+      expect(within(empty).getByLabelText("Key pattern (RE2, matched in full)")).toHaveValue("");
+      await userEvent.click(within(empty).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      const person = await rowOf("person");
+      expect(within(person).getByText("Entity kind")).toBeInTheDocument();
+      expect(person).toHaveTextContent("Key [a-z]+ · match keys owner_email (contact) · context team");
+      await userEvent.click(within(person).getByRole("button", { name: "Actions for person" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Edit entity kind" }));
+      const filled = await screen.findByRole("dialog", { name: "Edit entity kind: person" });
+      expect(within(filled).getByLabelText("Key pattern (RE2, matched in full)")).toHaveValue("[a-z]+");
+    });
+
+    it("shows a viewer the badge and summary, and the action unavailable with the admin reason", async () => {
+      listed(term("entity_type", "person", { entity: spec }));
+      signIn("viewer");
+      render(<StructureTab />);
+      const person = await rowOf("person");
+      expect(within(person).getByText("Entity kind")).toBeInTheDocument();
+      await userEvent.click(within(person).getByRole("button", { name: "Actions for person" }));
+      const item = await screen.findByRole("menuitem", { name: "Edit entity kind" });
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).toHaveAccessibleDescription("Needs admin on team. An admin of it can grant that.");
+      await userEvent.click(item);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("re-registers a type's status without sending its spec", async () => {
+      listed(term("entity_type", "person", { entity: spec }));
+      signIn("admin");
+      render(<StructureTab />);
+      await userEvent.click(await screen.findByRole("button", { name: "Retire person" }));
+      await waitFor(() => expect(api.registerOntologyTerm).toHaveBeenCalled());
+      const [, , changes] = vi.mocked(api.registerOntologyTerm).mock.calls[0];
+      expect(changes).toEqual({ status: "tombstoned" });
+    });
+  });
+
   describe("possibly stale terms", () => {
     const SHA = "3f2a9c1e0b7d55aa11bb22cc33dd44ee55ff6677";
     /** A ref as the list serves it: current, never confirmed, unless `extra` says otherwise. */

@@ -159,6 +159,7 @@ CACHE_NAMES = frozenset(
         "egress.refusals",
         "embedding.vectors",
         "identity.autoregistered",
+        "identity.entity_kind_namespaces",
         "identity.history_rules",
         "identity.link_suggestions",
         "identity.namespace_rows",

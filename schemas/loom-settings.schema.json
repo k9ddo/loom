@@ -4034,6 +4034,13 @@
           "type": "integer",
           "description": "Seconds knowledge_document_purge waits, instead of its 600, after a pass that left due records: 16 batches done, the page cut, or the deadline share reached (1 to 600)."
         },
+        "knowledge_entity_catalog_history_days": {
+          "default": 180,
+          "maximum": 3650,
+          "minimum": 1,
+          "type": "integer",
+          "description": "Days a retired entity record still resolves its address, 1 to 3,650; a record retired longer ago reads as absent."
+        },
         "knowledge_gaps_enabled": {
           "default": false,
           "type": "boolean",

@@ -156,6 +156,9 @@ BASELINE = {
     "server/memory/app/sensitivity_sweep.py": 1,
     "server/memory/app/session_outcomes.py": 2,
     "server/memory/app/trajectory_notes.py": 5,
+    # compile_caller_regex's refusal of an entity kind's own key pattern, Loom-written
+    # around RE2's fragment of that pattern
+    "server/memory/domain/entity_kinds.py": 1,
     "server/memory/domain/record_constraints.py": 1,
     "server/memory/workers/code_links.py": 1,
     "server/memory/workers/conflict_resolver.py": 3,

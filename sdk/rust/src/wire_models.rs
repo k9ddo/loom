@@ -88493,6 +88493,43 @@ pub enum OntologyEntryOrigin {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub struct MatchKeySpec {
+    pub name: String,
+    #[serde(default = "default_match_key_spec_contact")]
+    pub contact: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct TieRule {
+    #[serde(default = "default_tie_rule_context")]
+    pub context: Option<String>,
+    #[serde(default = "default_tie_rule_window_s")]
+    pub window_s: Integer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct EntitySpec {
+    pub key_pattern: String,
+    #[serde(default = "default_entity_spec_names")]
+    pub names: Vec<String>,
+    #[serde(default = "default_entity_spec_match_keys")]
+    pub match_keys: Vec<MatchKeySpec>,
+    #[serde(default = "default_entity_spec_context")]
+    pub context: Vec<String>,
+    #[serde(default = "default_entity_spec_identity_attributes")]
+    pub identity_attributes: Vec<String>,
+    #[serde(default = "default_entity_spec_tie_rule")]
+    pub tie_rule: TieRule,
+    #[serde(default = "default_entity_spec_suggest_min_score")]
+    pub suggest_min_score: f64,
+    #[serde(default = "default_entity_spec_person")]
+    pub person: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct OntologyEntry {
     pub kind: String,
     pub name: String,
@@ -88538,6 +88575,8 @@ pub struct OntologyEntry {
     pub rejected: bool,
     #[serde(default = "default_ontology_entry_delivered")]
     pub delivered: bool,
+    #[serde(default = "default_ontology_entry_entity")]
+    pub entity: Option<EntitySpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90210,6 +90249,168 @@ impl RelationAttributeIn {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub struct NamespaceRegisterOntologyInputMatchKeySpec {
+    pub name: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub contact: Option<bool>,
+}
+impl NamespaceRegisterOntologyInputMatchKeySpec {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            contact: None,
+        }
+    }
+    pub fn contact(mut self, contact: bool) -> Self {
+        self.contact = Some(contact);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct NamespaceRegisterOntologyInputTieRule {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub context: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub window_s: Option<Integer>,
+}
+impl Default for NamespaceRegisterOntologyInputTieRule {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl NamespaceRegisterOntologyInputTieRule {
+    pub fn new() -> Self {
+        Self {
+            context: None,
+            window_s: None,
+        }
+    }
+    pub fn context(mut self, context: impl Into<String>) -> Self {
+        self.context = Some(Some(context.into()));
+        self
+    }
+    pub fn context_null(mut self) -> Self {
+        self.context = Some(None);
+        self
+    }
+    pub fn window_s(mut self, window_s: impl Into<Integer>) -> Self {
+        self.window_s = Some(window_s.into());
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct NamespaceRegisterOntologyInputEntitySpec {
+    pub key_pattern: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub names: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub match_keys: Option<Vec<NamespaceRegisterOntologyInputMatchKeySpec>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub context: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub identity_attributes: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub tie_rule: Option<NamespaceRegisterOntologyInputTieRule>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub suggest_min_score: Option<f64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub person: Option<bool>,
+}
+impl NamespaceRegisterOntologyInputEntitySpec {
+    pub fn new(key_pattern: impl Into<String>) -> Self {
+        Self {
+            key_pattern: key_pattern.into(),
+            names: None,
+            match_keys: None,
+            context: None,
+            identity_attributes: None,
+            tie_rule: None,
+            suggest_min_score: None,
+            person: None,
+        }
+    }
+    pub fn names(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.names = Some(names.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn match_keys(
+        mut self,
+        match_keys: Vec<NamespaceRegisterOntologyInputMatchKeySpec>,
+    ) -> Self {
+        self.match_keys = Some(match_keys);
+        self
+    }
+    pub fn context(mut self, context: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.context = Some(context.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn identity_attributes(
+        mut self,
+        identity_attributes: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.identity_attributes = Some(identity_attributes.into_iter().map(Into::into).collect());
+        self
+    }
+    pub fn tie_rule(mut self, tie_rule: NamespaceRegisterOntologyInputTieRule) -> Self {
+        self.tie_rule = Some(tie_rule);
+        self
+    }
+    pub fn suggest_min_score(mut self, suggest_min_score: f64) -> Self {
+        self.suggest_min_score = Some(suggest_min_score);
+        self
+    }
+    pub fn person(mut self, person: bool) -> Self {
+        self.person = Some(person);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NamespaceRegisterOntologyInput {
     #[serde(
         default,
@@ -90303,6 +90504,12 @@ pub struct NamespaceRegisterOntologyInput {
         deserialize_with = "present_nullable"
     )]
     pub aliases: Option<Option<Vec<String>>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub entity: Option<Option<NamespaceRegisterOntologyInputEntitySpec>>,
 }
 impl NamespaceRegisterOntologyInput {
     pub fn new(kind: NamespaceRegisterOntologyInputKind, name: impl Into<String>) -> Self {
@@ -90324,6 +90531,7 @@ impl NamespaceRegisterOntologyInput {
             to_types: None,
             attributes: None,
             aliases: None,
+            entity: None,
         }
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
@@ -90427,6 +90635,14 @@ impl NamespaceRegisterOntologyInput {
     }
     pub fn aliases_null(mut self) -> Self {
         self.aliases = Some(None);
+        self
+    }
+    pub fn entity(mut self, entity: NamespaceRegisterOntologyInputEntitySpec) -> Self {
+        self.entity = Some(Some(entity));
+        self
+    }
+    pub fn entity_null(mut self) -> Self {
+        self.entity = Some(None);
         self
     }
     pub async fn send(
@@ -128743,6 +128959,39 @@ fn default_ontology_entry_rejected() -> bool {
 }
 fn default_ontology_entry_delivered() -> bool {
     serde_json::from_str("false").expect("schema default")
+}
+fn default_entity_spec_names() -> Vec<String> {
+    serde_json::from_str("[]").expect("schema default")
+}
+fn default_match_key_spec_contact() -> bool {
+    serde_json::from_str("false").expect("schema default")
+}
+fn default_entity_spec_match_keys() -> Vec<MatchKeySpec> {
+    serde_json::from_str("[]").expect("schema default")
+}
+fn default_entity_spec_context() -> Vec<String> {
+    serde_json::from_str("[]").expect("schema default")
+}
+fn default_entity_spec_identity_attributes() -> Vec<String> {
+    serde_json::from_str("[]").expect("schema default")
+}
+fn default_tie_rule_context() -> Option<String> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_tie_rule_window_s() -> Integer {
+    serde_json::from_str("0").expect("schema default")
+}
+fn default_entity_spec_tie_rule() -> TieRule {
+    serde_json::from_str("{\"context\":null,\"window_s\":0}").expect("schema default")
+}
+fn default_entity_spec_suggest_min_score() -> f64 {
+    serde_json::from_str("0.8").expect("schema default")
+}
+fn default_entity_spec_person() -> bool {
+    serde_json::from_str("false").expect("schema default")
+}
+fn default_ontology_entry_entity() -> Option<EntitySpec> {
+    serde_json::from_str("null").expect("schema default")
 }
 fn default_namespace_list_ontology_output_delivery() -> Option<VocabularyDelivery> {
     serde_json::from_str("null").expect("schema default")

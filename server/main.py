@@ -252,8 +252,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await register_process()
     for task in await boot.start_cell_gate():
         track(task)
-    await boot.warn_newer_schema()
-    await boot.warn_collection_named_namespaces()
+    await boot.boot_reports()
     # Nothing here writes a column a migration just added while another process
     # still carries its version writes by the older column lists.
     from server.core import rmt_carry

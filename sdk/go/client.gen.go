@@ -1676,6 +1676,9 @@ type EntityHistoryInput = wire.EntityHistoryInput
 // EntityHistoryOutput is the response from entity.history.
 type EntityHistoryOutput = wire.EntityHistoryOutput
 
+// EntitySpec is a model used by Loom operations.
+type EntitySpec = wire.EntitySpec
+
 // EntityView is a model used by Loom operations.
 type EntityView = wire.EntityView
 
@@ -3181,6 +3184,9 @@ type MarkTrendDay = wire.MarkTrendDay
 
 // MarkedWrong is a model used by Loom operations.
 type MarkedWrong = wire.MarkedWrong
+
+// MatchKeySpec is a model used by Loom operations.
+type MatchKeySpec = wire.MatchKeySpec
 
 // MemoriesWrittenLeft is a model used by Loom operations.
 type MemoriesWrittenLeft = wire.MemoriesWrittenLeft
@@ -5785,6 +5791,9 @@ type TextOwner = wire.TextOwner
 
 // TextRange is a model used by Loom operations.
 type TextRange = wire.TextRange
+
+// TieRule is a model used by Loom operations.
+type TieRule = wire.TieRule
 
 // TierFilter is a model used by Loom operations.
 type TierFilter = wire.TierFilter

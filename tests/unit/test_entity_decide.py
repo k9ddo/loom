@@ -21,7 +21,7 @@ import pytest
 
 from server.core import namespace_write_marks
 from server.core.ch import sequential_reads_active
-from server.core.errors import BackendUnavailableError, PreconditionFailedError
+from server.core.errors import BackendUnavailableError, PreconditionFailedError, ValidationError
 from server.identity.app import namespace_ontology
 from server.memory.api.models_entity import (
     EntityDecideInput,
@@ -590,3 +590,27 @@ def test_every_decision_read_of_the_history_follows_the_identity_key(
     modes.clear()
     _history(entity="billing-svc")
     assert modes == {"decisions_naming": {in_window}}
+
+
+@pytest.mark.parametrize(
+    ("call", "field"),
+    [
+        (lambda: _decide(other="entity:service/billing"), "other"),
+        (lambda: _decide(entity="Entity:service/billing"), "entity"),
+        (lambda: _history(entity="entity:service/billing"), "entity"),
+    ],
+)
+def test_an_entity_address_is_refused_before_any_read(
+    call: Callable[[], Any], field: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This build decides on stored names only: an `entity:` value is a 422 no fleet wait
+    clears, answered before a statement is sent."""
+
+    def no_client() -> Any:
+        raise AssertionError("a refused call sent a statement")
+
+    monkeypatch.setattr(entity_decide, "get_client", no_client)
+    with pytest.raises(ValidationError) as refused:
+        call()
+    assert refused.value.extra == {"reason": "entity_address_unsupported", "field": field}
+    assert "entity address decisions" in refused.value.message

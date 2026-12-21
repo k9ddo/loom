@@ -14,6 +14,7 @@ registry, the seed vocabulary merged under the namespace's relation verbs
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import shlex
 import time
@@ -63,6 +64,13 @@ from server.identity.domain.vocabulary_fold import key_text
 from server.identity.store import ontology as store
 from server.identity.store import ontology_refs as refs_store
 from server.identity.store.ontology_refs import RefRow
+from server.memory.domain.entity_kinds import (
+    ENTITY_RECORDS_MIGRATION,
+    KIND_NAME,
+    EntitySpec,
+    stored_spec,
+    validate_spec,
+)
 from server.observability import degradations
 from server.operations.base import Role
 from server.settings import settings
@@ -148,8 +156,12 @@ async def handle_namespace_register_ontology(
     org, ns, relation = input.org, input.namespace, input.kind == "relation_verb"
     sent = input.relation_fields()
     _refuse_misplaced(input, sent)
+    _check_entity(input)
     if sent and relation:
         await require_registry_fleet()
+    if input.entity is not None:
+        # Uncached: an older build's register would write the row without the spec.
+        await machines.require_fleet(get_client(), ENTITY_RECORDS_MIGRATION)
     if input.vocabulary_fields():
         # Uncached, as the registry's gate: a build before the columns would drop them.
         await machines.require_fleet(get_client(), VOCABULARY_MIGRATION)
@@ -182,11 +194,14 @@ async def handle_namespace_register_ontology(
         "updated_at": updated_at,
         **_columns(candidate),
         **_vocabulary_columns(input, stored, refs.final, seed),
+        "entity_spec": _entity_spec(input, stored),
     }
     # The registry row is the source of truth for the entry's refs: written first, never
     # waiting on a lease; the rows follow it.
     await store.insert_entry(row)
     _forget(org, ns)
+    if input.kind == "entity_type":
+        _kind_namespaces.pop((org, input.name), None)
     after = live
     if await _write_ref_rows(input, stored, refs, live, actor):
         with sequential_reads():
@@ -217,6 +232,46 @@ def _check_description(
     if n > DESCRIPTION_WIRE_MAX and input.description != (stored or {}).get("description"):
         text = _TEXT["description_too_long"].format(max=DESCRIPTION_WIRE_MAX, n=n)
         raise ValidationError(text, reason="description_too_long", count=n)
+
+
+def _check_entity(input: NamespaceRegisterOntologyInput) -> None:
+    """An entity spec only on an entity type whose name an entity address can hold, and
+    only one the spec checks take: the first refusal answers, every one in `refusals`."""
+    if "entity" not in input.model_fields_set:
+        return
+    if input.kind != "entity_type":
+        raise ValidationError(
+            "entity is accepted only for entity_type", reason="field_not_allowed", field="entity"
+        )
+    if input.entity is None:
+        return
+    if not KIND_NAME.fullmatch(input.name):
+        raise ValidationError(
+            "an entity kind's name is lower-case letters, digits and underscores, starting "
+            "with a letter, at most 64 characters",
+            reason="kind_name_invalid",
+            field="name",
+        )
+    refusals = validate_spec(input.entity)
+    if refusals:
+        first = refusals[0]
+        raise ValidationError(
+            first.message,
+            reason=first.reason,
+            field=first.field,
+            refusals=[
+                {"field": r.field, "reason": r.reason, "message": r.message} for r in refusals
+            ],
+        )
+
+
+def _entity_spec(input: NamespaceRegisterOntologyInput, stored: Mapping[str, Any] | None) -> str:
+    """The spec the row stores: the one sent, '' for an explicit null, else the stored
+    text as it is, so a register that sends no spec (a status or description change, an
+    older client) keeps one, fields a later build added included."""
+    if "entity" not in input.model_fields_set:
+        return str((stored or {}).get("entity_spec") or "")
+    return input.entity.model_dump_json() if input.entity is not None else ""
 
 
 async def preview_entry(
@@ -766,7 +821,10 @@ def _kind_fields(row: Mapping[str, Any]) -> dict[str, Any]:
     if row["kind"] == "relation_verb" and (rel := relations.from_row(row)) is not None:
         return _relation_wire(relations.inherited(rel))
     if row["kind"] == "entity_type":
-        return {"aliases": list(row.get("aliases") or [])}
+        return {
+            "aliases": list(row.get("aliases") or []),
+            "entity": stored_spec(str(row.get("entity_spec") or "")),
+        }
     return {}
 
 
@@ -913,7 +971,15 @@ def _audited(entry: Mapping[str, Any] | None) -> dict[str, Any] | None:
         "code_refs_count": len(declared) + hidden,
         "code_refs_sha256": sha256("\n".join([*declared, f"hidden={hidden}"]).encode()).hexdigest(),
         "transitive": bool(entry.get("transitive")),
+        "entity_sha256": _spec_digest(entry.get("entity")),
     }
+
+
+def _spec_digest(spec: Mapping[str, Any] | None) -> str:
+    """The sha256 of an entity spec's canonical JSON; '' for none."""
+    if spec is None:
+        return ""
+    return sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 class OntologyEntry(NamedTuple):
@@ -929,6 +995,8 @@ class OntologySnapshot:
     entries: tuple[OntologyEntry, ...]
     # the seed merged under the namespace's relation verbs, pending and retired ones kept
     relations: RelationIndex
+    # the accepted entity types whose spec this build reads: the namespace's entity kinds
+    entity_kinds: Mapping[str, EntitySpec] = field(default_factory=dict)
 
 
 # (org, namespace) -> (loaded_at_monotonic, snapshot), kept the TTL read at the put; the
@@ -980,10 +1048,41 @@ async def _snapshot(org: str, namespace: str) -> OntologySnapshot:
             if r["status"] == "accepted"
         ),
         relations=relations.index(defs, unreadable=unreadable),
+        entity_kinds=_entity_kinds(org, namespace, rows),
     )
     if _registrations == registrations:
         _ontology_cache.put(key, (now, snapshot), started=now)
     return snapshot
+
+
+def _entity_kinds(
+    org: str, namespace: str, rows: Iterable[Mapping[str, Any]]
+) -> dict[str, EntitySpec]:
+    """The accepted entity types' specs by kind. A spec this build cannot read leaves its
+    kind out, as one with no spec: no record of it is written, and resolution reads only
+    the alias rows it has. One warning per snapshot build names them, so the line repeats
+    at most once per cache lifetime."""
+    out: dict[str, EntitySpec] = {}
+    unread: list[str] = []
+    for r in rows:
+        raw = str(r.get("entity_spec") or "")
+        if r["kind"] != "entity_type" or r["status"] != "accepted" or not raw:
+            continue
+        name = str(r["name"])
+        spec = stored_spec(raw)
+        if spec is not None:
+            out[name] = spec
+        else:
+            unread.append(name)
+    if unread:
+        log.warning(
+            "the entity specs of kinds %s in %s/%s cannot be read by this build; the kinds "
+            "are left out",
+            ", ".join(sorted(unread)),
+            org,
+            namespace,
+        )
+    return out
 
 
 async def load_ontology(org: str, namespace: str) -> tuple[OntologyEntry, ...]:
@@ -997,6 +1096,45 @@ async def load_relations(org: str, namespace: str) -> RelationIndex:
     """The namespace's relation registry: the seed merged under its relation verbs, every
     status kept, so a retired relation still renders stored links."""
     return (await _snapshot(org, namespace)).relations
+
+
+async def load_entity_kinds(org: str, namespace: str) -> Mapping[str, EntitySpec]:
+    """The namespace's entity kinds: its accepted entity types with a spec, by name,
+    cached as the ontology is. A failed read raises."""
+    return (await _snapshot(org, namespace)).entity_kinds
+
+
+async def entity_kind(org: str, namespace: str, kind: str) -> EntitySpec | None:
+    """The spec of entity kind `kind` in the namespace; None when it is none."""
+    return (await load_entity_kinds(org, namespace)).get(kind)
+
+
+# not a setting: the namespaces of one entity kind a resolution reads
+KIND_NAMESPACES_MAX = 100
+# (org, kind) -> (namespaces, capped); a register of the kind drops its entry.
+_kind_namespaces: TtlCache[tuple[str, str], tuple[tuple[str, ...], bool]] = TtlCache(
+    lambda: settings.namespace_ontology_cardinality_ttl_s,
+    name="identity.entity_kind_namespaces",
+    maxsize=10_000,
+)
+
+
+async def kind_namespaces(org: str, kind: str) -> tuple[str, ...]:
+    """The namespaces of the org with an accepted spec for entity kind `kind`, by name:
+    every alias row an address of the kind can hit lives in one of them. Cached per
+    process for `namespace_ontology_cardinality_ttl_s`; past KIND_NAMESPACES_MAX the first
+    ones, noted `entity_namespaces_capped`. A failed read raises and is not cached."""
+    key = (org, kind)
+    hit = _kind_namespaces.get(key)
+    if hit is None:
+        started, generation = time.monotonic(), _kind_namespaces.generation
+        with sequential_reads():
+            names = await store.entity_kind_namespaces(org, kind, limit=KIND_NAMESPACES_MAX + 1)
+        hit = (tuple(names[:KIND_NAMESPACES_MAX]), len(names) > KIND_NAMESPACES_MAX)
+        _kind_namespaces.put(key, hit, started=started, generation=generation)
+    if hit[1]:
+        degradations.partial("identity", "entity_namespaces_capped")
+    return hit[0]
 
 
 async def load_transitive(org: str, namespace: str) -> frozenset[str]:

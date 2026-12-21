@@ -235,6 +235,7 @@ async def test_a_registration_stores_every_relation_field(
         "code_refs": [],
         "transitive": 0,
         "ever_accepted": 1,
+        "entity_spec": "",
     }
     assert out.previous is not None and out.previous.origin == "seed"
     assert (out.previous.inverse, out.previous.created_by) == ("fixed_by", "")

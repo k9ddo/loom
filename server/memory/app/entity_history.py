@@ -61,6 +61,7 @@ from server.memory.domain.entity_identity import (
     star,
     strategy_label,
 )
+from server.memory.domain.entity_kinds import refuse_entity_addresses
 from server.memory.domain.graph_quality import fold_case
 from server.memory.store import entity_identity as store
 from server.observability import degradations
@@ -127,6 +128,7 @@ def _lists(input: EntityHistoryInput, decided_by: str, prefix: str | None) -> se
 
 
 async def handle_entity_history(input: EntityHistoryInput) -> EntityHistoryOutput:
+    refuse_entity_addresses(entity=input.entity)
     entity = stored_name(input.entity or "", "entity")
     prefix = fold_case(input.prefix) if input.prefix is not None else None
     decided_by = _decided_by(input, entity)

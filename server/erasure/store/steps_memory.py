@@ -679,6 +679,19 @@ async def delete_entity_decisions_by_namespace(
     )
 
 
+async def delete_entity_records_by_namespace(
+    org: str,
+    namespace: str | Sequence[str],
+    *,
+    ch: _CHClient | None = None,
+) -> int:
+    """Every entity record of the namespace, every version. The aliases a record owns are
+    `item_links.delete`'s."""
+    return await delete_scoped(
+        "loom.entity_records", org=org, scope_where=NS_EQ, params={"ns": namespace}, ch=ch
+    )
+
+
 async def delete_entity_name_keys_by_namespace(
     org: str,
     namespace: str | Sequence[str],

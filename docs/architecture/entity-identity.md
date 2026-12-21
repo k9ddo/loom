@@ -2,8 +2,9 @@
 
 Which stored entity names a read treats as one entity, and how a person corrects it. This page
 explains the two layers identity is made of, how a read combines them, how `entity.decide` records
-a decision and `entity.history` lists them, and how the dashboard drives both. Caller behaviour is
-in [a name's cluster](../features/entity-graph.md#a-names-cluster) and
+a decision and `entity.history` lists them, and how the dashboard drives both. It then describes
+entity kinds, the identity records a namespace keeps for each, and how an entity address resolves
+to them. Caller behaviour is in [a name's cluster](../features/entity-graph.md#a-names-cluster) and
 [correcting identity](../features/entity-graph.md#correcting-identity).
 
 | Term         | Meaning                                                                                                                            |
@@ -136,15 +137,122 @@ name of the changed cluster: the joined node after a `same`, the node the Inspec
 of it is hidden. In path mode the path is read again and selects the same node when the path holds
 it.
 
+## Entity kinds and records
+
+An entity kind is namespace data: an accepted `entity_type` entry of the namespace's ontology whose
+`entity` field holds a spec. `namespace.register_ontology` takes it on an entity type only
+(`field_not_allowed` on a relation), and only for a name an entity address can hold: lower-case
+letters, digits and underscores, starting with a letter, at most 64 characters
+(`kind_name_invalid`). The spec is stored as JSON in `loom.namespace_ontology.entity_spec`; a
+register that omits `entity` keeps the stored spec, and `null` clears it. The spec
+(`EntitySpec` in `server/memory/domain/entity_kinds.py`) holds patterns and field names, never a
+value:
+
+| Field                 | Meaning                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `key_pattern`         | The RE2 pattern every key of the kind matches in full.                                                             |
+| `names`               | The record fields that hold display names.                                                                         |
+| `match_keys`          | The verified keys records are joined by, each `name` and `contact`; a contact key is an email-like identifier.     |
+| `context`             | The attributes a tie between records is broken by.                                                                 |
+| `identity_attributes` | The other attributes that identify a record. A record stores these and `context`, nothing else.                    |
+| `tie_rule`            | `context`, one of the context attributes, and `window_s`, the lead in seconds the newest tied record needs to win. |
+| `suggest_min_score`   | The lowest name score a suggestion is made at, 0.5 to 1.                                                           |
+| `person`              | The kind's records are people.                                                                                     |
+
+A register checks the whole spec and answers 422 with the first refusal's `reason` and `field`
+and every refusal in `refusals`: `key_pattern_invalid`, `field_name_invalid`, `duplicate_name` (a
+field declared twice), `contact_attribute` (a contact key stored as an attribute too),
+`contact_needs_person_kind`, `tie_context_undeclared` and `person_needs_contact_key`. A build that
+cannot read a stored spec leaves its kind out, as one with no spec, and logs a warning on each
+snapshot it builds.
+
+`loom.entity_records` holds the records, a `ReplacingMergeTree(version)` keyed
+`(org, namespace, kind, key)`. A record's address is `entity:<kind>/<key>`
+(`server/knowledge/domain/addresses.py`). One origin owns each key: a catalogue's operation
+(`catalog:<source>/<operation>`) or an identity stream (`stream:<source>`).
+`server/memory/app/entity_records.py` writes a batch of one origin's records of one kind:
+
+1. It waits until every live replica runs migration 321 and writes links (503
+   `rollout_incomplete`), and loads the entity hash key.
+2. It refuses a mirror's or code store's namespace (`namespace_kind`), a kind with no spec
+   (`kind_unknown`), a person kind until a person erasure reaches its records
+   (`kind_needs_person_erasure`), an origin of another form (`origin_invalid`) and more than
+   50,000 records (`limit`).
+3. Each record is built by `record_input`: the key, trimmed, matches `key_pattern` and holds no
+   contact (`contact_in_clear`); attributes are the declared ones only (`attribute_undeclared`).
+   A contact match value is kept only as its person key and match key. Any other match value is
+   kept as its match key, and its address `entity:<kind>/<value>` becomes the record's lookup
+   alias. A name, alias or non-contact match value that holds a contact is dropped and counted.
+4. The newest row of each key is read with decision settings. A key another origin owns live is
+   refused and named; a live row of the same origin with the same digest (a hash of the
+   identity content) is left as it is; every other record is written. A record that takes over a
+   retired key keeps its first sighting.
+5. Each chunk of 5,000 records asserts its alias rows first, through the link writer, owned by the
+   record's address: each declared alias as `external_key` and each lookup alias as
+   `lookup_form`. The record rows follow.
+
+A key given twice in one batch is counted as `duplicate_key`. The answer counts what was written,
+what was unchanged, what was refused by reason (`foreign_origin` included) and what was dropped.
+
+## The entity hash key
+
+No entity table holds a contact identifier or a match value in clear. Each is stored as an
+HMAC-SHA256 under the deployment's entity hash key (`server/core/keyed_hash.py`), under a separate
+label for person keys and match keys, so a value never hashes alike under the two:
+
+- a match key is `<name>:<hmac of org, name and the value trimmed and case-folded>`;
+- a contact's person key is the HMAC of its person hash, the one erasure computes for the address,
+  so a person erasure can find the person's records by key; its match key is `<name>:<person key>`.
+
+The key is 32 random bytes. The first boot, or the first write that needs it, draws it under the
+`entity.hash_key` cluster lease and stores it sealed under the root secret in
+`loom.entity_hash_key`, one row (`server/memory/app/entity_key.py`). Every process loads it at boot,
+and every caller that hashes loads it first, so a boot that could not load it is retried by the
+next write. A replica that finds the lease held answers 503 with a retry hint. A stored key that opens
+under neither `LOOM_JWT_SECRET` nor `LOOM_JWT_SECRET_PREVIOUS` is refused, never replaced: a new
+key would orphan every stored hash. `loom secrets reseal` reseals the row under a new root secret,
+under the same lease, and never changes the key.
+
+## Resolving an entity address
+
+`server/memory/app/entity_read.py` is the read API other planes call. `resolve` takes at most 500
+addresses and answers each with its targets, the record addresses it names:
+
+1. The namespaces of each address's kind are those whose accepted entity type of that name has a
+   spec (`kind_namespaces`, cached per process, at most 100 per kind, past which the answer
+   carries `entity_namespaces_capped`). Of those, a read keeps the ones the caller may read
+   (`authz.row_reach`, viewer). One whose grant cannot be checked is left out and noted
+   `entity_reach_unverified`; a record or alias outside the readable namespaces is never read.
+2. One read of `loom.address_aliases` by the addresses' keys finds the entity alias rows in
+   those namespaces.
+3. One point read of the records by `(namespace, kind, key)` serves the targets: the address's own
+   key, and each alias row's canonical address. A record retired more than
+   `LOOM_KNOWLEDGE_ENTITY_CATALOG_HISTORY_DAYS` days ago (default 180) reads as absent.
+
+One target reached by its own key or a declared alias is `exact`; one reached only by a lookup
+alias is `verified`; both are `strong`. Several targets are `tied`, each a `lead`; none is
+`unresolved`. `describe` serves one record and the records joined to it, the others of its
+namespace and kind that hold one of its match keys (at most 8, one hop). `joined` answers the
+same for a list of addresses.
+
+`entity.decide` and `entity.history` decide on and list stored names. An `entity:` value in
+`entity` or `other` is refused with 422 `entity_address_unsupported` and its `field`, since no
+build decides on entity addresses yet.
+
 ## Erasure and upgrades
 
 Decisions are namespace policy, like the ontology. A user erasure keeps every decision the user made
 or revoked in force: it sets `actor` and `revoked_by` to `<erased>` and empties the reasons
 (`entity_decisions.scrub`), and the dashboard shows that actor as "a removed account". A namespace
-erasure deletes the namespace's decisions (`entity_decisions.delete`).
+erasure deletes the namespace's decisions (`entity_decisions.delete`) and the records of its entity
+kinds (`entity_records.delete`). Record-owned alias rows are link rows, which the namespace's link
+step deletes. A user erasure leaves records: they are catalogue rows, `user_id` is `-` on every
+one, and no person kind's record is written yet.
 
 A build that predates identity decisions ignores `loom.entity_decisions` and answers both ops with
-`UNKNOWN_OP`, which the dashboard reads as the rollout. What it does with decisions, and what an
+`UNKNOWN_OP`, which the dashboard reads as the rollout. A build that predates entity kinds ignores
+`entity_spec` and the two entity tables; no spec or record is written until every live replica
+runs migration 321 ([rule 596](rolling-upgrades.md#the-rules)). What it does with decisions, and what an
 erasure it runs leaves, while it serves beside this one is in
 [rolling upgrades](rolling-upgrades.md).
 
