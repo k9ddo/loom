@@ -225,9 +225,10 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
     if isinstance(reason, KeysMissing) and saved.saved_empty:
         # A save takes an empty key only behind a keyless inference gateway
         # (`provider_validation`), and with that gateway a server starts without the key.
-        # A save there checks the key through the gateway; a reset to the environment's
-        # settings sends nothing and needs the key only in the environment
-        # (`provider_reset.environment_embedder_refusal`).
+        # A save's check there calls the gateway with the gateway's token, not the key. A
+        # reset sends nothing; the processes started afterwards without the gateway read
+        # the key from their environment (`provider_reset.environment_embedder_refusal`
+        # passes the reset there behind the keyless gateway).
         return (
             "embedder_key_missing",
             f"{serves}, which needs {reason.keys[0]}, and that configuration saves an empty "
@@ -236,10 +237,15 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
             "Where none runs, start one with the keyless inference gateway that "
             "configuration was saved under (LOOM_INFERENCE_TOKEN_URL, or "
             "LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer), which needs no key, and save it "
-            "there. That save checks the key through the gateway, so where the gateway no "
-            "longer answers, choose Use environment configuration on that server instead, "
-            f"with {reason.keys[0]} and the saved embedding model and width in the "
-            "environment, then start every process without the gateway settings.",
+            "there. That save's check calls the gateway with the gateway's token, not the "
+            "key, so where the gateway no longer answers it fails with "
+            "MODEL_VALIDATION_FAILED: choose Use environment configuration on that server "
+            f"instead, with {reason.keys[0]} and the saved embedding model and width in the "
+            "environment. In a deployment (LOOM_DEPLOYMENT=1) whose environment held "
+            "another embedding model or width, publish the new environment before the reset "
+            "(loom deployment publish --yes, or a new mustMatchChange.publish token in the "
+            "Helm upgrade that sets them): until then the server answers the reset with 503 "
+            "CONFIG_DRIFT. Then start every process without the gateway settings.",
         )
     if isinstance(reason, KeysMissing):
         return (

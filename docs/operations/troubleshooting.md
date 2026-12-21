@@ -248,10 +248,15 @@ lists the checks that prove a call reached the intended provider.
   gateway that configuration was saved under (`LOOM_INFERENCE_TOKEN_URL`, or
   `LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer`;
   [through an inference gateway](../getting-started/models-and-keys.md#through-an-inference-gateway)),
-  which needs no key, and save it there. That save checks the key through the gateway, so
-  where the gateway no longer answers it fails with `MODEL_VALIDATION_FAILED`: choose
-  **Use environment configuration** on that server instead, with the key and the saved
-  configuration's embedding model and width in the environment, then start every process
+  which needs no key, and save it there. That save's check calls the gateway with the
+  gateway's token, not the key, so where the gateway no longer answers it fails with
+  `MODEL_VALIDATION_FAILED`: choose **Use environment configuration** on that server
+  instead, with the key and the saved configuration's embedding model and width in the
+  environment. Where the environment held another embedding model or width, publish that
+  environment before the reset (`loom deployment publish --yes` under Compose, or a new
+  `mustMatchChange.publish` token in the Helm upgrade that sets them): until then the
+  server answers the reset with 503 `CONFIG_DRIFT`
+  ([embedding key at boot](./upgrades.md#embedding-key-at-boot)). Then start every process
   without the gateway settings. The reset drops the saved configuration's LLM and keys
   too. Or choose an embedder that needs no key (`LOOM_EMBEDDING_MODEL=local`, or
   `compatible` at your own endpoint); that is a new vector space, so rebuild stored

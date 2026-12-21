@@ -435,10 +435,15 @@ def test_the_doctor_opens_the_saved_configuration_for_the_key_its_embedder_needs
                 "runs. Where none runs, start one with the keyless inference gateway that "
                 "configuration was saved under (LOOM_INFERENCE_TOKEN_URL, or "
                 "LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer), which needs no key, and save it "
-                "there. That save checks the key through the gateway, so where the gateway "
-                "no longer answers, choose Use environment configuration on that server "
+                "there. That save's check calls the gateway with the gateway's token, not the "
+                "key, so where the gateway no longer answers it fails with "
+                "MODEL_VALIDATION_FAILED: choose Use environment configuration on that server "
                 "instead, with OPENAI_API_KEY and the saved embedding model and width in the "
-                "environment, then start every process without the gateway settings."
+                "environment. In a deployment (LOOM_DEPLOYMENT=1) whose environment held "
+                "another embedding model or width, publish the new environment before the "
+                "reset (loom deployment publish --yes, or a new mustMatchChange.publish token "
+                "in the Helm upgrade that sets them): until then the server answers the reset "
+                "with 503 CONFIG_DRIFT. Then start every process without the gateway settings."
             )
         else:
             assert "neither that configuration nor the environment holds one" in detail
