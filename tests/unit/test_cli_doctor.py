@@ -427,24 +427,15 @@ def test_the_doctor_opens_the_saved_configuration_for_the_key_its_embedder_needs
             )
             assert "environment of every server" not in detail
             # A process that loads it refuses to start: with none running, a server with
-            # the keyless gateway the empty key was saved under starts and saves it, or,
-            # where that gateway no longer answers the save's check, resets to the
-            # environment's settings, published first where they change the embedding space.
+            # the keyless gateway the empty key was saved under starts and saves it; the
+            # upgrade guide gives the reset for a gateway that no longer answers.
             assert detail.split(" Fix: ", 1)[1] == (
                 "Save OPENAI_API_KEY in Settings → Models & keys on a server that still "
                 "runs. Where none runs, start one with the keyless inference gateway that "
                 "configuration was saved under (LOOM_INFERENCE_TOKEN_URL, or "
                 "LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer), which needs no key, and save it "
-                "there. That save's check calls the gateway with the gateway's token, not the "
-                "key, so where the gateway no longer answers it fails with "
-                "MODEL_VALIDATION_FAILED: choose Use environment configuration on that server "
-                "instead, with OPENAI_API_KEY and the saved embedding model and width in the "
-                "environment. In a deployment (LOOM_DEPLOYMENT=1) whose environment held "
-                "another embedding model or width, publish the new environment before the "
-                "reset (loom deployment publish --yes, or a new mustMatchChange.publish token "
-                "in the Helm upgrade that sets them): until then the server answers the reset "
-                "and the Models page's reads with 503 CONFIG_DRIFT. Then start every process "
-                "without the gateway settings."
+                "there. Where that gateway no longer answers, 'Embedding key at boot' in "
+                "docs/operations/upgrades.md gives the reset to the environment's configuration."
             )
         else:
             assert "neither that configuration nor the environment holds one" in detail

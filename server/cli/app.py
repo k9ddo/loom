@@ -71,14 +71,12 @@ def _cmd_version(_args: argparse.Namespace) -> int:
 
 
 def _load_dotenv_like_the_container() -> None:
-    """Put every `.env` key in os.environ, as compose's env_file does for the
-    container. Pydantic reads only LOOM_* keys; the provider keys read
-    straight from os.environ (OPENAI_API_KEY, COHERE_API_KEY, ...) would
-    otherwise be unset on the host, and an embedding command would refuse for
-    its missing key. The shell's own exports
-    win. The file is the one `Settings` reads: LOOM_ENV_FILE, else `.env` in
-    the working directory (not python-dotenv's upward search from this
-    module); empty for none."""
+    """Put every `.env` key in os.environ, as compose's env_file does for the container.
+    Pydantic reads only LOOM_* keys; the provider keys read straight from os.environ
+    (OPENAI_API_KEY, COHERE_API_KEY, ...) would otherwise be unset on the host, and an
+    embedding command would refuse for its missing key. The shell's own exports win. The
+    file is the one `Settings` reads: LOOM_ENV_FILE, else `.env` in the working directory
+    (not python-dotenv's upward search from this module); empty for none."""
     env_file = env_file_path()
     if env_file is None:
         return

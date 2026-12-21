@@ -237,16 +237,8 @@ def saved_embedder_gap(saved: SavedEmbedder) -> tuple[str, str, str] | None:
             "Where none runs, start one with the keyless inference gateway that "
             "configuration was saved under (LOOM_INFERENCE_TOKEN_URL, or "
             "LOOM_INFERENCE_WORKLOAD_TOKEN_MODE=bearer), which needs no key, and save it "
-            "there. That save's check calls the gateway with the gateway's token, not the "
-            "key, so where the gateway no longer answers it fails with "
-            "MODEL_VALIDATION_FAILED: choose Use environment configuration on that server "
-            f"instead, with {reason.keys[0]} and the saved embedding model and width in the "
-            "environment. In a deployment (LOOM_DEPLOYMENT=1) whose environment held "
-            "another embedding model or width, publish the new environment before the reset "
-            "(loom deployment publish --yes, or a new mustMatchChange.publish token in the "
-            "Helm upgrade that sets them): until then the server answers the reset and the "
-            "Models page's reads with 503 CONFIG_DRIFT. Then start every process without the "
-            "gateway settings.",
+            "there. Where that gateway no longer answers, 'Embedding key at boot' in "
+            "docs/operations/upgrades.md gives the reset to the environment's configuration.",
         )
     if isinstance(reason, KeysMissing):
         return (
@@ -286,10 +278,7 @@ def key_missing_message(model: str, keys: tuple[str, ...], saved: SavedEmbedder 
     replace one it saves empty; otherwise the environment's variable and the embedders that
     need no key. Each raise site passes the saved embedder it grades."""
     return saved_embedder_refusal(saved) or (
-        f"{missing_key_reason(model, keys)}, which is not set. Set it in the server's "
-        "environment or in Settings → Models & keys, or choose an embedder that needs no "
-        "key: LOOM_EMBEDDING_MODEL=local (bge-small on CPU, 384 dimensions, the "
-        "local-embedder extra), or fake-ngram-<dim> for tests."
+        f"{missing_key_reason(model, keys)}, which is not set. {missing_key_fix(keys)}"
     )
 
 
