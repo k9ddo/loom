@@ -2014,6 +2014,15 @@ class KnowledgeOps:
             await self._agent.call("knowledge.ingest_cancel", body, **options),
         )
 
+    async def ingest_retry(
+        self, body: _ops.KnowledgeIngestRetryBody | None = None, /, **options: Any
+    ) -> _ops.KnowledgeIngestRetryOutput:
+        """`knowledge.ingest_retry`."""
+        return cast(
+            "_ops.KnowledgeIngestRetryOutput",
+            await self._agent.call("knowledge.ingest_retry", body, **options),
+        )
+
     async def ingest_status(
         self, body: _ops.KnowledgeIngestStatusBody | None = None, /, **options: Any
     ) -> _ops.KnowledgeIngestStatusOutput:

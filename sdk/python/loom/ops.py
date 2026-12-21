@@ -257,6 +257,7 @@ OpName = Literal[
     "knowledge.grep",
     "knowledge.ingest",
     "knowledge.ingest_cancel",
+    "knowledge.ingest_retry",
     "knowledge.ingest_status",
     "knowledge.inspect",
     "knowledge.legal_hold.get",
@@ -834,6 +835,7 @@ OP_NAMES: tuple[str, ...] = (
     "knowledge.grep",
     "knowledge.ingest",
     "knowledge.ingest_cancel",
+    "knowledge.ingest_retry",
     "knowledge.ingest_status",
     "knowledge.inspect",
     "knowledge.legal_hold.get",
@@ -3684,6 +3686,18 @@ OPS: dict[str, OpSpec] = {
         "experimental",
         60,
         False,
+        False,
+    ),
+    "knowledge.ingest_retry": OpSpec(
+        "knowledge.ingest_retry",
+        "KnowledgeIngestRetryInput",
+        "KnowledgeIngestRetryBody",
+        "KnowledgeIngestRetryOutput",
+        True,
+        "admin",
+        "experimental",
+        120,
+        True,
         False,
     ),
     "knowledge.ingest_status": OpSpec(
@@ -20105,6 +20119,29 @@ class KnowledgeIngestCancelOutput(TypedDict, total=False):
     cancelled: NotRequired[bool]
 
 
+class KnowledgeIngestRetryInput(TypedDict, total=False):
+    "Run a failed knowledge.ingest job again from its stored upload, so no content is"
+
+    org: Required[str]
+    namespace: Required[str]
+    ingestion_id: Required[str]
+
+
+class KnowledgeIngestRetryBody(TypedDict, total=False):
+    "Run a failed knowledge.ingest job again from its stored upload, so no content is"
+
+    org: NotRequired[str]
+    namespace: NotRequired[str]
+    ingestion_id: Required[str]
+
+
+class KnowledgeIngestRetryOutput(TypedDict, total=False):
+    found: Required[bool]
+    state: NotRequired[str]
+    retried: NotRequired[bool]
+    next_attempt_at: NotRequired[Optional[str]]
+
+
 class KnowledgeIngestStatusInput(TypedDict, total=False):
     "A knowledge.ingest job's state, stage, coverage, failure and published"
 
@@ -22828,6 +22865,8 @@ class KnowledgeSourceSync(TypedDict, total=False):
     checks_held: NotRequired[list["DocumentChecksHeld"]]
     checks_held_total: NotRequired[int]
     held_now: NotRequired[Optional[int]]
+    dependency_hold: NotRequired[Optional["DependencyHoldOut"]]
+    failed_counts: NotRequired[Optional["FailedCountsOut"]]
     cut_reason: NotRequired[str]
     pending_extract: NotRequired[int]
     last_extracted_at: NotRequired[str]
@@ -22843,6 +22882,23 @@ class KnowledgeSourceSyncFields(TypedDict, total=False):
     dropped: NotRequired[int]
     redactions: NotRequired[dict[str, int]]
     refused: NotRequired[int]
+
+
+class DependencyHoldOut(TypedDict, total=False):
+    "The dependency a source's sync waits for while it does not answer. Every field has"
+
+    dependency: NotRequired[str]
+    since: NotRequired[str]
+    until: NotRequired[str]
+    backoff_s: NotRequired[float]
+
+
+class FailedCountsOut(TypedDict, total=False):
+    "A source's failed items by class, derived from the waits its last turn read."
+
+    item: NotRequired[int]
+    dependency: NotRequired[int]
+    queued: NotRequired[int]
 
 
 class KnowledgeSourceDocument(TypedDict, total=False):
@@ -23136,6 +23192,7 @@ class OrgSourceRow(TypedDict, total=False):
     detail: NotRequired[str]
     rate: NotRequired[Optional["KnowledgeSourceRate"]]
     can_retry: NotRequired[bool]
+    failed_counts: NotRequired[Optional["FailedCountsOut"]]
 
 
 class OrgLiveRow(TypedDict, total=False):
@@ -23502,6 +23559,7 @@ class KnowledgeSourceSyncNowInput(TypedDict, total=False):
     name: Required[str]
     full: NotRequired[bool]
     accept_absent: NotRequired[bool]
+    retry: NotRequired[Optional[list[Literal["item", "dependency"]]]]
 
 
 class KnowledgeSourceSyncNowBody(TypedDict, total=False):
@@ -23512,6 +23570,7 @@ class KnowledgeSourceSyncNowBody(TypedDict, total=False):
     name: Required[str]
     full: NotRequired[bool]
     accept_absent: NotRequired[bool]
+    retry: NotRequired[Optional[list[Literal["item", "dependency"]]]]
 
 
 class KnowledgeSourceSyncNowOutput(TypedDict, total=False):
@@ -23519,6 +23578,7 @@ class KnowledgeSourceSyncNowOutput(TypedDict, total=False):
     enabled: NotRequired[bool]
     starts_after: NotRequired[str]
     copies: NotRequired[str]
+    requeued: NotRequired[Optional[dict[str, int]]]
 
 
 class KnowledgeSourceUpdateInput(TypedDict, total=False):

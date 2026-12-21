@@ -30,6 +30,7 @@ from server.core.errors import (
     NotFoundError,
     OverloadedError,
     PreconditionFailedError,
+    ProviderUnavailableError,
 )
 from server.core.pg import PostgresUnavailableError
 from server.erasure.domain.scopes import ERASED
@@ -39,7 +40,7 @@ from server.knowledge.api.models_knowledge import (
     KnowledgeIngestOptions,
     KnowledgeIngestStatusInput,
 )
-from server.knowledge.app import ingest, ingest_run
+from server.knowledge.app import dependency_holds, ingest, ingest_run
 from server.knowledge.store import ingestions, pg_jobs, pg_uploads
 from server.knowledge.store.documents import DocumentRow
 from tests.unit.source_claims_fake import heads_from_reads
@@ -712,11 +713,12 @@ def test_an_ingest_reads_stored_vectors_at_its_own_address_once_it_holds_a_docum
     assert seen == [("o", "ns", [], [uri], "ingest"), ("o", "ns", [uri], [uri], "ingest")]
 
 
-def test_an_extractor_that_cannot_be_reached_leaves_the_job_to_retry(
+def test_an_extractor_that_cannot_be_reached_holds_the_job(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An outage, not the source: the job goes back with a delay, nothing is
-    published, and the earlier revision keeps serving."""
+    """An outage, not the source: confirmed by a capabilities read that goes unanswered
+    too, the job goes back held until the hold ends, its attempt refunded, and nothing
+    is published."""
     import httpx
 
     from server.knowledge.app import extractors
@@ -728,7 +730,8 @@ def test_an_extractor_that_cannot_be_reached_leaves_the_job_to_retry(
     job_id = _ingest(world, _upload(world))
     assert _run(world, job_id) == "pending"
     job = world.job(job_id)
-    assert job is not None and job["attempts"] == 1 and job["error_code"] == "retrying"
+    assert job is not None and job["attempts"] == 0 and job["error_code"] == "dependency_hold"
+    assert job["failure_class"] == "dependency" and job["next_attempt_at"] > _now()
     assert world.documents == [] and world.chunks == []
 
 
@@ -985,7 +988,7 @@ def test_a_job_whose_holds_cannot_be_read_waits_to_retry(
     job_id = _ingest(world, _upload(world), tags=["team"])
     _hold(monkeypatch, readable=False)
     assert _run(world, job_id) == "pending"
-    assert world.job(job_id)["error_code"] == "retrying"  # type: ignore[index]
+    assert world.job(job_id)["error_code"] == "dependency_hold"  # type: ignore[index]
     assert len(world.documents) == 1
 
 
@@ -1039,11 +1042,23 @@ def test_a_missing_original_fails_original_gone(world: World) -> None:
     assert _run(world, job_id) == "failed" and world.job(job_id)["error_code"] == "original_gone"  # type: ignore[index]
 
 
+def _answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every dependency answers its check: a dependency failure is charged to the job."""
+
+    async def up(dep: str, **_: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(dependency_holds, "down", up)
+
+
 def test_a_transient_failure_retries_with_a_growing_delay_then_fails(
-    world: World, settings_override: Any
+    world: World, settings_override: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A dependency failure whose dependency answers its check is the job's own: each
+    attempt is spent, and the last fails the job."""
     settings_override(knowledge_ingest_max_attempts=2)
-    world.fail_embed = BackendUnavailableError("provider down")
+    _answers(monkeypatch)
+    world.fail_embed = ProviderUnavailableError("no answer", provider="openai", model="m")
     job_id = _ingest(world, _upload(world))
     assert _run(world, job_id) == "pending"
     job = world.job(job_id)
@@ -1836,10 +1851,13 @@ def test_a_rerun_of_a_published_job_after_a_text_write_publishes_nothing_more(
     assert [d["revision"] for d in world.documents][-1] == 2
 
 
-def test_the_retry_delay_stops_doubling_at_an_hour(world: World, settings_override: Any) -> None:
+def test_the_retry_delay_stops_doubling_at_an_hour(
+    world: World, settings_override: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Many attempts never push a retry toward the job row's 30-day TTL."""
     settings_override(knowledge_ingest_max_attempts=30)
-    world.fail_embed = BackendUnavailableError("provider down")
+    _answers(monkeypatch)
+    world.fail_embed = ProviderUnavailableError("no answer", provider="openai", model="m")
     job_id = _ingest(world, _upload(world))
     job = world.job(job_id)
     assert job is not None
@@ -1935,7 +1953,7 @@ def test_a_postgres_refusal_that_committed_nothing_retries_the_job(world: World)
     world.fail_document = PostgresUnavailableError("lock timeout")
     job_id = _ingest(world, _upload(world))
     assert _run(world, job_id) == "pending" and world.left_to_expire == 0
-    assert world.job(job_id)["error_code"] == "retrying"  # type: ignore[index]
+    assert world.job(job_id)["error_code"] == "dependency_hold"  # type: ignore[index]
 
 
 def test_a_cancel_after_an_uncertain_insert_waits_for_the_job_to_settle(world: World) -> None:
@@ -1994,7 +2012,8 @@ def test_a_store_out_of_slots_puts_the_job_back(world: World) -> None:
     world.fail_embed = OverloadedError("no slot")
     job_id = _ingest(world, _upload(world))
     assert _run(world, job_id) == "pending"
-    assert world.job(job_id)["error_code"] == "retrying"  # type: ignore[index]
+    job = world.job(job_id)
+    assert job is not None and (job["error_code"], job["attempts"]) == ("dependency_hold", 0)
 
 
 def test_a_rerun_comes_only_after_an_uncertain_insert_has_settled(world: World) -> None:
@@ -2201,7 +2220,7 @@ def test_a_publish_that_fails_midway_through_a_tables_rows_deletes_them(
     world.fail_dataset_rows = 2  # the first batch lands, the second fails
     job_id = _csv_job(world)
     assert _run(world, job_id) == "pending"
-    assert world.job(job_id)["error_code"] == "retrying"  # type: ignore[index]
+    assert world.job(job_id)["error_code"] == "dependency_hold"  # type: ignore[index]
     # The empty catalog row written first names the dataset, so its rows are found.
     assert world.dataset_rows == [] and world.catalog == []
 
@@ -2525,8 +2544,10 @@ def _fault(name: str, w: World, monkeypatch: pytest.MonkeyPatch, settings_overri
         raise AssertionError(name)
 
 
+# A fault whose dependency does not answer its check holds the job (`dependency_hold`,
+# still pending, its attempt refunded) instead of failing it.
 FAULTS = [
-    ("extractor down", "retries_exhausted"),
+    ("extractor down", "dependency_hold"),
     ("extractor past the timeout", "retries_exhausted"),
     ("service timed the source out", "timeout"),
     ("service has no parser for the format", "format_unavailable"),
@@ -2538,11 +2559,11 @@ FAULTS = [
     ("block marked with a screen reason", "invalid_artifact"),
     ("compressed answer", "retries_exhausted"),
     ("no extractor configured", "format_unavailable"),
-    ("bucket fails the original's read", "retries_exhausted"),
-    ("bucket refuses the artifact's write", "retries_exhausted"),
-    ("embedder down", "retries_exhausted"),
+    ("bucket fails the original's read", "dependency_hold"),
+    ("bucket refuses the artifact's write", "dependency_hold"),
+    ("embedder down", "dependency_hold"),
     ("embedder past its deadline", "retries_exhausted"),
-    ("embedder down after its client's retries", "retries_exhausted"),
+    ("embedder down after its client's retries", "dependency_hold"),
     ("embedder defect", "internal"),
     ("document row refused after the chunks", "internal"),
 ]
@@ -2563,9 +2584,10 @@ def test_a_fault_on_the_next_revision_fails_typed_and_the_earlier_one_keeps_serv
     settings_override(knowledge_ingest_max_attempts=1)
     _fault(fault, world, monkeypatch, settings_override)
     job_id = _ingest(world, _upload(world, SQL + b"SELECT 2;\n"))
-    assert _run(world, job_id) == "failed"
+    state = "pending" if code == "dependency_hold" else "failed"
+    assert _run(world, job_id) == state
     job = world.job(job_id)
-    assert job is not None and (job["state"], job["error_code"]) == ("failed", code)
+    assert job is not None and (job["state"], job["error_code"]) == (state, code)
     assert job["error_message"], "a failed job says why"
     # Revision 1 is the live row, and only its chunks are served.
     assert world.documents == [first]

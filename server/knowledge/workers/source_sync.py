@@ -58,8 +58,10 @@ def _follow_times(detail: dict[str, Any]) -> tuple[str, str, str]:
 
 
 def outcome(result: PassResult) -> dict[str, int | bool | str]:
-    """The pass's counts as `loom.worker_status` reads them, and beside `cut` which of
-    the pass's bounds stopped it first."""
+    """The pass's counts as `loom.worker_status` reads them, beside `cut` which of the
+    pass's bounds stopped it first, and the dependency whose outage held the pass with
+    when the hold ends ('' for a pass none held)."""
+    held = result.held or {}
     return {
         "items_planned": result.sources,
         "items_done": result.synced,
@@ -76,4 +78,6 @@ def outcome(result: PassResult) -> dict[str, int | bool | str]:
         "extract_deferred": result.extract_deferred,
         "cut": result.cut,
         "cut_reason": result.cut_reason,
+        "held": held.get("dependency", ""),
+        "held_until": held.get("until", ""),
     }

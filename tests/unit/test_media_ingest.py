@@ -826,8 +826,9 @@ def test_a_booking_that_cannot_be_written_hands_nothing_on(
     job_id = _queued(world)
     assert _transcribe(world, job_id) == "pending"
     job = _job(world, job_id)
-    assert (job["error_code"], job["transcript_sha256"]) == ("retrying", "")
-    assert app_media.LEDGER_UNWRITTEN in job["error_message"]
+    # The ledger is a store: its outage holds the job, its attempt not spent.
+    assert (job["error_code"], job["transcript_sha256"]) == ("dependency_hold", "")
+    assert job["failure_class"] == "dependency"
     # Tried again, the booking lands on its second try.
     stt.ledger_fails = 1
     assert _transcribe(world, job_id) == "pending"
@@ -985,7 +986,8 @@ def test_reads_that_fail_in_a_row_cut_a_running_call(
     if cut:
         assert _held(world, stt, job_id, watched) == "pending"
         job = _job(world, job_id)
-        assert (job["error_code"], job["transcript_sha256"]) == ("retrying", "")
+        # The reads' store did not answer: the job is held, not charged.
+        assert (job["error_code"], job["transcript_sha256"]) == ("dependency_hold", "")
         assert stt.cut == 1 and stt.book == []
     else:
         assert _held(world, stt, job_id, watched) == "pending"

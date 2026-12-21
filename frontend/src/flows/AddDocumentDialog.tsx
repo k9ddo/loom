@@ -13,8 +13,10 @@ import {
   type CollectionEntry,
   type Identity,
   type IngestCancelResult,
+  type KnowledgeIngestStatus,
   type LiveRevision,
   type RevisionGuard,
+  retryIngestion,
   type Scope,
 } from "../api";
 import { authorLabel, type OpenDraft } from "../api/documentDrafts";
@@ -58,6 +60,7 @@ import {
   FollowLost,
   fileKinds,
   fileVerdict,
+  followIngestion,
   type IngestPhase,
   ingestFile,
   ingestStep,
@@ -83,6 +86,7 @@ import {
 } from "../lib/folderUpload";
 import { TranscriptionOptions } from "./addDocument/TranscriptionOptions";
 import { BatchUpload } from "./BatchUpload";
+import { FailedJob } from "./FailedJob";
 import { AllowPartial, IngestProgress, PickedFile, readableFormats, useKnowledgeFormatsRead } from "./FileIngest";
 
 interface Props {
@@ -292,6 +296,10 @@ export function AddDocumentDialog({
   const following = useRef<AbortController | null>(null);
   // The job being followed, for Stop.
   const [jobId, setJobId] = useState<string | null>(null);
+  // The job that failed, by its id: Copy for everyone, Retry for a namespace admin.
+  const [failedJob, setFailedJob] = useState<{ id: string; uri: string; adds: boolean; guard: RevisionGuard } | null>(
+    null,
+  );
   const [stopping, setStopping] = useState(false);
   const { formats, settled: formatsRead } = useKnowledgeFormatsRead(identity, open);
   const verdict = file ? fileVerdict(file, formats) : null;
@@ -400,6 +408,7 @@ export function AddDocumentDialog({
     setBusy(null);
     setStep("");
     setJobId(null);
+    setFailedJob(null);
   };
 
   // A picked or dropped folder: its files, with their paths, go as a batch.
@@ -656,36 +665,95 @@ export function AddDocumentDialog({
           },
         },
       );
-      if (status.state === "ready" || status.state === "partial") {
-        const what = `${adds ? "Added" : "Replaced"} ${uri}: revision ${status.revision}`;
-        if (isMediaJob(status)) finish(`${what}, ${transcribedLine(status)}.`);
-        else if (status.state === "ready") finish(what);
-        else {
-          const lost = status.coverage?.lost?.length ? ` (lost: ${status.coverage.lost.join(", ")})` : "";
-          finish(`${what}, partial: part of the file could not be read${lost}`, "info");
-        }
-        return;
-      }
-      if (status.error_code === "revision_conflict") {
-        const late = await liveConflict(identity, uri, guard, ctrl.signal, status.error_message);
-        if (late) return showConflict(late, ctrl.signal);
-      }
-      // The reason once, in the alert: the status line would repeat it.
-      setStep("");
-      setError(status.found ? `${file.name}: ${ingestStep(status)}` : "The ingest job was not found.");
+      if (await settled(status, uri, adds, guard, ctrl.signal, file.name)) return;
     } catch (e) {
       // Queued without its options: cancelled even when the page has gone meanwhile, or the
       // recording would be transcribed without them and nobody told.
       if (e instanceof NotAppliedError) return cancelUnapplied(queued, uri);
-      if (ctrl.signal.aborted) return; // closed while following: the job goes on
-      if (e instanceof FollowLost) {
-        // Queued, but no longer heard of: say it goes on rather than offer to send it again.
-        say(goesOn(uri, !adds), "info");
-        reset();
-        onOpenChange(false);
+      if (followFailed(e, ctrl.signal, uri, adds)) return;
+      setFailure(failureOf(e, identity.namespace));
+    }
+    setBusy(null);
+  };
+
+  // A followed job that ended: true once the dialog closed or drew a conflict in its place.
+  // A failure is said once, in the alert (the status line would repeat it), and keeps the
+  // job's id for Copy and Retry.
+  const settled = async (
+    status: KnowledgeIngestStatus,
+    uri: string,
+    adds: boolean,
+    guard: RevisionGuard,
+    signal: AbortSignal,
+    name: string,
+  ): Promise<boolean> => {
+    if (status.state === "ready" || status.state === "partial") {
+      const what = `${adds ? "Added" : "Replaced"} ${uri}: revision ${status.revision}`;
+      if (isMediaJob(status)) finish(`${what}, ${transcribedLine(status)}.`);
+      else if (status.state === "ready") finish(what);
+      else {
+        const lost = status.coverage?.lost?.length ? ` (lost: ${status.coverage.lost.join(", ")})` : "";
+        finish(`${what}, partial: part of the file could not be read${lost}`, "info");
+      }
+      return true;
+    }
+    if (status.error_code === "revision_conflict") {
+      const late = await liveConflict(identity, uri, guard, signal, status.error_message);
+      if (late) {
+        await showConflict(late, signal);
+        return true;
+      }
+    }
+    setStep("");
+    setError(status.found ? `${name}: ${ingestStep(status)}` : "The ingest job was not found.");
+    if (status.found && status.state === "failed") setFailedJob({ id: status.ingestion_id, uri, adds, guard });
+    return false;
+  };
+
+  // A follow that threw: true when the dialog has nothing more to say (closed while
+  // following, or queued and no longer heard of, which goes on on the server).
+  const followFailed = (e: unknown, signal: AbortSignal, uri: string, adds: boolean): boolean => {
+    if (signal.aborted) return true; // closed while following: the job goes on
+    if (!(e instanceof FollowLost)) return false;
+    // Queued, but no longer heard of: say it goes on rather than offer to send it again.
+    say(goesOn(uri, !adds), "info");
+    reset();
+    onOpenChange(false);
+    return true;
+  };
+
+  // A namespace admin's Retry of the failed job (`knowledge.ingest_retry`): run again from
+  // its stored upload and followed as the first run was. A refusal is said in the alert.
+  const retryJob = async () => {
+    if (!failedJob || !file) return;
+    const { id, uri, adds, guard } = failedJob;
+    const ctrl = new AbortController();
+    following.current = ctrl;
+    setError(null);
+    setBusy("queue");
+    try {
+      const out = await retryIngestion(identity, id);
+      if (!out.found) {
+        setFailedJob(null);
+        setError("The ingest job was not found.");
+        setBusy(null);
         return;
       }
-      setFailure(failureOf(e, identity.namespace));
+      setFailedJob(null);
+      setJobId(id);
+      const status = await followIngestion(
+        identity,
+        id,
+        (line, phase) => {
+          setStep(line);
+          setBusy(phase);
+        },
+        { signal: ctrl.signal },
+      );
+      if (await settled(status, uri, adds, guard, ctrl.signal, file.name)) return;
+    } catch (e) {
+      if (followFailed(e, ctrl.signal, uri, adds)) return;
+      setError(humanizeError(e));
     }
     setBusy(null);
   };
@@ -738,6 +806,7 @@ export function AddDocumentDialog({
     setConflict(null);
     setError(null);
     setUnapplied("");
+    setFailedJob(null);
     dateIgnored.current = false;
     return mode === "file" ? submitFile(uri, guard) : submitText(uri, guard);
   };
@@ -1112,6 +1181,16 @@ export function AddDocumentDialog({
                       >
                         {openHold.label}
                       </Button>
+                    </div>
+                  ) : failedJob && error ? (
+                    <div className="flex flex-col items-start gap-1.5">
+                      <p className="m-0">{errorLine}</p>
+                      <FailedJob
+                        ingestionId={failedJob.id}
+                        namespace={identity.namespace}
+                        onRetry={file ? () => void retryJob() : undefined}
+                        retrying={busy !== null}
+                      />
                     </div>
                   ) : (
                     errorLine

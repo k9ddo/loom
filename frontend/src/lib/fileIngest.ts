@@ -310,24 +310,36 @@ export async function ingestFile(
 ): Promise<KnowledgeIngestStatus> {
   const { signal } = opts;
   const retry = opts.retry ?? ((step) => step());
-  const poll = opts.poll ?? ((step) => step());
   onStep("Uploading…", "upload");
   const up = await retry(() => uploadKnowledgeFile(id, file, signal));
   signal?.throwIfAborted(); // cancelled while the bytes went: nothing is queued
   onStep("Queuing…", "queue");
   const job = await retry(() => ingestKnowledge(id, { ...fields, upload_id: up.upload_id }));
   opts.onQueued?.(job.ingestion_id, job.ignored_args ?? []);
+  return followIngestion(id, job.ingestion_id, onStep, { signal, poll: opts.poll });
+}
+
+/** Follow a queued job until it ends, as `ingestFile` does once its job is queued: a job
+ *  queued again (`knowledge.ingest_retry`) is followed the same way. */
+export async function followIngestion(
+  id: Pick<Identity, "org" | "namespace">,
+  ingestionId: string,
+  onStep: (line: string, phase: IngestPhase) => void,
+  opts: { signal?: AbortSignal; poll?: <T>(step: () => Promise<T>) => Promise<T> } = {},
+): Promise<KnowledgeIngestStatus> {
+  const { signal } = opts;
+  const poll = opts.poll ?? ((step) => step());
   let missed = 0;
   for (;;) {
     signal?.throwIfAborted();
     let status: KnowledgeIngestStatus;
     try {
-      status = await poll(() => knowledgeIngestStatus(id, job.ingestion_id));
+      status = await poll(() => knowledgeIngestStatus(id, ingestionId));
       missed = 0;
     } catch (e) {
       // A poll that fails (a replica restarting, a rate limit, a dropped connection) is
       // tried again; the job is queued and goes on whatever the page hears of it.
-      if (++missed >= POLL_MISSES) throw new FollowLost(job.ingestion_id, e);
+      if (++missed >= POLL_MISSES) throw new FollowLost(ingestionId, e);
       await ingestClock.sleep(POLL_MS, signal);
       continue;
     }

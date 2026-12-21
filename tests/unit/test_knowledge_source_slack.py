@@ -1266,7 +1266,7 @@ def _ran(
     world: _World, src: KnowledgeSource, monkeypatch: pytest.MonkeyPatch, *, left: int = 40
 ) -> Any:
     """A turn of `src` from its stored state, its result not yet written."""
-    monkeypatch.setattr(source_sync_slack.source_ops, "credential_of", lambda s: TOKEN)
+    monkeypatch.setattr(source_sync_slack.source_ops, "credential_of", lambda s, **_: TOKEN)
     state = world.store.states.get(src.name) or {}
     world.slack.requests.clear()
     run = _pass(left)
@@ -1277,6 +1277,9 @@ def _ran(
         source_draw.sync_scope(src, deadline=source_sync._pass_end(run)) as d,
     ):
         result = asyncio.run(source_sync_slack.turn(src, state, run))
+        asyncio.run(
+            source_sync.resolve_uncharged(src, json.loads(state.get("detail") or "{}"), result)
+        )
     source_sync._budget_ending(src, result, d)
     return result
 
@@ -1346,7 +1349,7 @@ def test_a_turn_whose_budget_store_is_down_sends_nothing(
     """The store-down case of each kind's turn lives beside its fixture, as its quiet turn
     does: the token check's draw raises, and the turn ends with that reason."""
     src = _added(world)
-    monkeypatch.setattr(source_sync_slack.source_ops, "credential_of", lambda s: TOKEN)
+    monkeypatch.setattr(source_sync_slack.source_ops, "credential_of", lambda s, **_: TOKEN)
 
     async def opened(src: KnowledgeSource, state: dict[str, str]) -> source_gate.Gate:
         return _gate(world, src)

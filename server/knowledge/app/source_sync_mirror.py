@@ -164,6 +164,8 @@ async def _in_mirror(
                 break
     except _Refused:
         pass  # every stored list is written: the listing row may still land
+    # A dependency failure is charged or held before the state's words are made below.
+    await sync.resolve_uncharged(src, detail, result)
     # As in a folder turn, only a turn at the full interval looks up what the listing no
     # longer has: such a copy already reads `unread`, so the wait costs nothing.
     if result.full and result.complete:

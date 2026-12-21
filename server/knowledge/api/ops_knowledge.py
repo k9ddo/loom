@@ -29,6 +29,8 @@ from server.knowledge.api.models_knowledge import (
     KnowledgeIngestCancelOutput,
     KnowledgeIngestInput,
     KnowledgeIngestOutput,
+    KnowledgeIngestRetryInput,
+    KnowledgeIngestRetryOutput,
     KnowledgeIngestStatusInput,
     KnowledgeIngestStatusOutput,
     KnowledgeListInput,
@@ -61,6 +63,7 @@ from server.knowledge.app.ingest import (
     handle_knowledge_formats,
     handle_knowledge_ingest,
     handle_knowledge_ingest_cancel,
+    handle_knowledge_ingest_retry,
     handle_knowledge_ingest_status,
 )
 from server.knowledge.app.inspect import handle_knowledge_inspect
@@ -319,6 +322,17 @@ knowledge_ingest_cancel = Operation(
     maturity="experimental",
 )
 
+knowledge_ingest_retry = Operation(
+    name="knowledge.ingest_retry",
+    input_model=KnowledgeIngestRetryInput,
+    output_model=KnowledgeIngestRetryOutput,
+    handler=handle_knowledge_ingest_retry,
+    idempotent=True,  # a second call finds the job pending and queues nothing
+    required_role=Role.ADMIN,
+    audit=True,
+    maturity="experimental",
+)
+
 knowledge_formats = Operation(
     name="knowledge.formats",
     input_model=KnowledgeFormatsInput,
@@ -395,6 +409,7 @@ OPERATIONS: list[Operation] = [
     knowledge_ingest,
     knowledge_ingest_status,
     knowledge_ingest_cancel,
+    knowledge_ingest_retry,
     knowledge_formats,
     knowledge_dataset_get,
     knowledge_dataset_approve,

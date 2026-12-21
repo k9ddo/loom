@@ -202,6 +202,7 @@ NO_DOCUMENT_CHANGE: Mapping[str, str] = {
             "knowledge.source.import_archive",
             "knowledge.vector_search_set",
             "knowledge.ingest_cancel",
+            "knowledge.ingest_retry",
         ),
         _CONFIGURES,
     ),

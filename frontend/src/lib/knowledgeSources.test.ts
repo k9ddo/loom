@@ -73,7 +73,9 @@ import {
   retentionSummary,
   retireRetentionLines,
   waitingLine,
+  DEPENDENCY_WORDS,
 } from "./knowledgeSources";
+import { listTimeTitle } from "./format";
 
 function sync(over: Partial<KnowledgeSourceSync> = {}): KnowledgeSourceSync {
   return {
@@ -206,6 +208,27 @@ describe("syncBadge", () => {
       tone: "warn",
       tip: "Loom could not check the upstream's rate limit, so it sent nothing; the next pass tries again.",
     });
+  });
+
+  // Fails when a held turn reads as failed, or the badge names the code instead of the
+  // dependency and the next try.
+  it("reads a turn a dependency outage held as waiting for that dependency, with its next try", () => {
+    const until = "2026-01-01T00:05:00Z";
+    const held = sync({
+      status: "dependency_hold",
+      dependency_hold: { dependency: "embedder", since: "2026-01-01T00:00:00Z", until, backoff_s: 300 },
+    });
+    expect(syncBadge(held)).toEqual({
+      text: "Waiting for the embedding model",
+      tone: "warn",
+      tip: `Nothing is charged to the items; the next try is at ${listTimeTitle(until)}.`,
+    });
+    expect(syncBadge(sync({ status: "dependency_hold" }))).toEqual({
+      text: "Waiting for a dependency",
+      tone: "warn",
+      tip: "Nothing is charged to the items; the next try is at the next pass.",
+    });
+    expect(Object.keys(DEPENDENCY_WORDS)).toEqual(["embedder", "extractor", "store", "upstream"]);
   });
 
   it("no text of the error decides the badge", () => {

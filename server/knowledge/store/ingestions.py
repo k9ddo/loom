@@ -86,6 +86,11 @@ INGESTION_COLUMNS = (
     "next_attempt_at",
     "error_code",
     "error_message",
+    # Whose fault a failed or held job's last failure was: `item` (its own) or
+    # `dependency` (an embedder, extractor or store that did not answer); '' on a job
+    # that did not fail, and on a row a build before the column wrote, read as `item`.
+    # Not the report class knowledge.inspect derives from `error_code`.
+    "failure_class",
     "format",
     "coverage",
     "warnings",
@@ -123,6 +128,7 @@ _DEFAULTS: dict[str, Any] = {
     "attempts": 0,
     "error_code": "",
     "error_message": "",
+    "failure_class": "",
     "format": "",
     "coverage": "",
     "warnings": [],
@@ -328,6 +334,7 @@ _SELECT = (
     " toString(content_type) AS content_type, title, description, tags, metadata, options,"
     " expected_revision, allow_partial, state, toString(stage) AS stage,"
     " attempts, next_attempt_at, toString(error_code) AS error_code, error_message,"
+    " toString(failure_class) AS failure_class,"
     " toString(format) AS format, coverage, warnings, artifact_sha256, transcript_sha256, media,"
     " chunks, revision,"
     " doc_version, agent, user_id, session_id, actor,"

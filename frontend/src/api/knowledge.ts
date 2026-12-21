@@ -1731,6 +1731,26 @@ export async function cancelIngestion(
   return post("/v1/knowledge.ingest_cancel", { org: id.org, namespace: id.namespace, ingestion_id: ingestionId });
 }
 
+export interface IngestRetryResult {
+  /** False when no job of this id is in the namespace. */
+  found: boolean;
+  /** `pending` when this call queued it again, else the state it is in. */
+  state: string;
+  /** True when this call queued the job again. */
+  retried: boolean;
+  next_attempt_at?: string | null;
+}
+
+/** POST /v1/knowledge.ingest_retry: a namespace admin runs a failed job again from its stored
+ *  upload. A job in any other state answers as it stands; a cancelled job, an upload no
+ *  longer stored and a later write of the document are refused (409 with a `reason`). */
+export async function retryIngestion(
+  id: Pick<Identity, "org" | "namespace">,
+  ingestionId: string,
+): Promise<IngestRetryResult> {
+  return post("/v1/knowledge.ingest_retry", { org: id.org, namespace: id.namespace, ingestion_id: ingestionId });
+}
+
 /** How the Library shows an original file. An uploaded file is
  *  attacker-chosen bytes under an attacker-chosen type, and a `blob:` URL
  *  ignores the server's Content-Disposition, so only passive types are

@@ -45,6 +45,12 @@ class VendorError(RuntimeError):
         """The vendor refused this request (a 4xx), as opposed to failing to answer."""
         return 400 <= self.status < 500
 
+    @property
+    def failure_dependency(self) -> str | None:
+        """`upstream` when the vendor did not answer (no status, or a 5xx), so a background
+        pass holds rather than charge the item; None for an answer about the request."""
+        return "upstream" if self.status == 0 or self.status >= 500 else None
+
 
 class RateLimited(VendorError):
     pass
@@ -63,7 +69,7 @@ class NotFound(VendorError):
 
 
 class TooLarge(VendorError):
-    pass
+    failure_dependency = None  # the item's own size, with or without a status
 
 
 class Redirected(VendorError):

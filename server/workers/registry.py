@@ -856,6 +856,8 @@ _WORKERS: tuple[_Worker, ...] = (
         "knowledge_source_sync_enabled",
         "knowledge_source_sync_interval_seconds",
         idle_interval="knowledge_source_sync_idle_interval_seconds",
+        # a pass a dependency outage held marks itself behind
+        behind_interval="knowledge_source_sync_held_interval_seconds",
         # the pass stops starting sources at three quarters of it
         max_pass_setting="knowledge_source_sync_max_pass_seconds",
     ),

@@ -758,6 +758,39 @@ class KnowledgeSourceSyncFields(BaseModel):
     )
 
 
+class FailedCountsOut(BaseModel):
+    """A source's failed items by class, derived from the waits its last turn read."""
+
+    item: int = Field(0, ge=0, description="Items given up for their own failure.")
+    dependency: int = Field(
+        0,
+        ge=0,
+        description="Items given up while a dependency (the embedder, an extractor, the "
+        "store, the upstream) did not answer.",
+    )
+    queued: int = Field(
+        0,
+        ge=0,
+        description="Items waiting for another try, those a retry or a recovery re-queued "
+        "included.",
+    )
+
+
+class DependencyHoldOut(BaseModel):
+    """The dependency a source's sync waits for while it does not answer. Every field has
+    a default, so a record a later build adds to still reads."""
+
+    dependency: str = Field(
+        "",
+        description="The dependency that did not answer: embedder, extractor, store or upstream.",
+    )
+    since: str = Field("", description="When the outage was first confirmed, ISO UTC.")
+    until: str = Field("", description="When the hold ends and the next try starts, ISO UTC.")
+    backoff_s: float = Field(
+        0.0, ge=0, description="The hold's length in seconds, doubling on each renewal."
+    )
+
+
 class KnowledgeSourceSync(BaseModel):
     """A source's sync state: the request waiting for the worker, and what its last
     pass over the source did."""
@@ -772,7 +805,9 @@ class KnowledgeSourceSync(BaseModel):
     # How that sync pass ended: ok, failed, rate_limited, credential_invalid,
     # credential_revoked (a Slack token refused as revoked for a day: see
     # `revoked_purge_at`), upstream_budget_unavailable (the budget store did not answer,
-    # so nothing was sent; the next pass retries), or blocked while Loom cannot read what
+    # so nothing was sent; the next pass retries), dependency_hold (a dependency did not
+    # answer, so the pass stopped and charged no item: see `dependency_hold`), or blocked
+    # while Loom cannot read what
     # governs the source's documents (nothing is fetched, written or deleted until it
     # can); for a source assigned to a worker subject ok, importing (the listing goes on
     # in the next sync pass), failed (retried by itself), needs_reconnect or blocked (a
@@ -1006,6 +1041,16 @@ class KnowledgeSourceSync(BaseModel):
         "`knowledge.source.list` fills it; null there for a source whose copies are in a "
         "mirror, whose list leaves out the documents a reader may not read, and when the "
         "count could not be read (noted in `degraded`); null on every other read.",
+    )
+    dependency_hold: DependencyHoldOut | None = Field(
+        default=None,
+        description="The dependency the source's sync waits for while it does not answer; "
+        "null when none is held.",
+    )
+    failed_counts: FailedCountsOut | None = Field(
+        default=None,
+        description="The source's failed items by class; null before a turn that read its "
+        "waits, and for a source whose copies are in a mirror.",
     )
     cut_reason: str = Field(
         default="",
@@ -2564,6 +2609,26 @@ class KnowledgeSourceSyncNowInput(BaseModel):
         "that starts with this request. Default false. A source that is not assigned to a "
         "worker subject holds no retirement and takes it as `full`.",
     )
+    retry: list[Literal["item", "dependency"]] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=2,
+        description="Give the source's items given up with these failure classes one more "
+        "try in the next full listing, keeping every other failure. `dependency`: items "
+        "that failed because a dependency (the embedder, an extractor, the store, the "
+        "upstream) did not answer; `item`: the items' own failures. A class sent before the "
+        "listing starts joins a class already asked for. A full listing reads every item "
+        "of the source, so on a large source it can take several turns before every item "
+        "is tried. A namespace administrator's option; refused for a source a worker syncs, "
+        "and with `full` or `accept_absent`.",
+    )
+
+    @field_validator("retry")
+    @classmethod
+    def _retry_once(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and len(set(v)) != len(v):
+            raise ValueError("retry names each class once")
+        return v
 
 
 class KnowledgeSourceSyncNowOutput(BaseModel):
@@ -2581,6 +2646,13 @@ class KnowledgeSourceSyncNowOutput(BaseModel):
         "end ok).",
     )
     copies: str = Field(default="", description=_COPIES)
+    requeued: dict[str, int] | None = Field(
+        default=None,
+        description="With `retry`: the items of each class asked for that get one more "
+        "try, counted when the request was recorded. A class asked for while a retry "
+        "request for another waits joins that request, and a full request already waiting "
+        "tries them too. Null without `retry`.",
+    )
 
 
 class KnowledgeSourceAssignedItem(BaseModel):

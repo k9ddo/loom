@@ -88,6 +88,8 @@ export interface BatchRow {
   kept?: KeptFields;
   /** Its job, while open, so Stop can cancel it. */
   ingestionId?: string;
+  /** Its job that failed, by its id: shown with Copy, and what retries it by that id. */
+  failedJob?: string;
 }
 
 /** What a replaced document keeps, as the one-file Replace does. */
@@ -374,7 +376,7 @@ async function sendRow(start: BatchRow, opts: BatchOptions): Promise<void> {
   };
   const fresh = !!row.fresh;
   // A row sent again (Retry failed) may carry the job of its last run: that one is over.
-  set({ state: "sending", line: "Uploading…", ingestionId: undefined });
+  set({ state: "sending", line: "Uploading…", ingestionId: undefined, failedJob: undefined });
   try {
     const status: KnowledgeIngestStatus = await ingestFile(
       row.target,
@@ -480,5 +482,9 @@ function ended(status: KnowledgeIngestStatus, row: BatchRow): Partial<BatchRow> 
   if (heldBySuite(status)) return { state: "suite_held", line: ingestStep(status) };
   if (status.error_code === "revision_conflict" && !row.replaces)
     return { state: "skipped", line: "A document with this source is already here" };
-  return { state: "failed", line: status.error_message || "The file could not be read" };
+  return {
+    state: "failed",
+    line: status.error_message || "The file could not be read",
+    failedJob: status.state === "failed" ? status.ingestion_id : undefined,
+  };
 }

@@ -111,6 +111,7 @@ class PostgresUnavailableError(LoomServerError):
 
     code = "POSTGRES_UNAVAILABLE"
     status_code = 503
+    failure_dependency = "store"  # a background pass holds on it, charging no item
 
     def __init__(self, message: str = "", *, outcome_unknown: bool = False) -> None:
         super().__init__(message, outcome_unknown=outcome_unknown, retry_after_s=1)

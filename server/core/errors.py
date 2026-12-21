@@ -1360,6 +1360,7 @@ class HoldsUnreadableError(LoomServerError):
 
     code = "HOLDS_UNREADABLE"
     status_code = 503
+    failure_dependency = "store"  # a background pass holds on it, charging no item
 
     def __init__(self, message: str = "", *, retry_after_s: int = 5, **extra: Any) -> None:
         super().__init__(message, retry_after_s=retry_after_s, **extra)
@@ -1520,6 +1521,14 @@ class OverloadedError(LoomServerError):
 
     def __init__(self, message: str = "", *, retry_after_s: int = 1, **extra: Any) -> None:
         super().__init__(message, retry_after_s=retry_after_s, **extra)
+
+    @property
+    def failure_dependency(self) -> str | None:
+        """`store` for a busy pool, stream or memory, which a background pass holds on,
+        charging no item; None for a refusal with a `reason` (a contended claim, a rollout
+        not finished), which is the item's to retry: holding every job on it would stall
+        the pass for one item's contention."""
+        return None if self.extra.get("reason") else "store"
 
 
 class OverrideBusyError(OverloadedError):
@@ -1699,6 +1708,7 @@ class BackendUnavailableError(LoomServerError):
 
     code = "BACKEND_UNAVAILABLE"
     status_code = 503
+    failure_dependency = "store"  # a background pass holds on it, charging no item
 
     def __init__(
         self,
@@ -1743,6 +1753,7 @@ class BackendTimeoutError(LoomServerError):
 
     code = "BACKEND_TIMEOUT"
     status_code = 504
+    failure_dependency = "store"  # a background pass holds on it, charging no item
 
     def __init__(
         self, message: str = "", *, statement_class: str = "", timeout_s: float = 0.0
@@ -1776,6 +1787,7 @@ class EmbedTimeoutError(LoomServerError):
 
     code = "EMBED_TIMEOUT"
     status_code = 503
+    failure_dependency = "embedder"  # a background pass holds on it, charging no item
 
 
 class ProviderUnavailableError(LoomServerError):
@@ -1792,6 +1804,7 @@ class ProviderUnavailableError(LoomServerError):
 
     code = "PROVIDER_UNAVAILABLE"
     status_code = 503
+    failure_dependency = "embedder"  # a background pass holds on it, charging no item
 
 
 class ProviderRefusedError(LoomServerError):
@@ -1804,6 +1817,7 @@ class ProviderRefusedError(LoomServerError):
 
     code = "PROVIDER_REFUSED"
     status_code = 503
+    failure_dependency = "embedder"  # a background pass holds on it, charging no item
 
 
 class RetryBudgetExhaustedError(ProviderUnavailableError):

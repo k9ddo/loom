@@ -73,6 +73,8 @@ class ExtractorUnavailable(Exception):
     refuses the server's token, answers out of contract or fails. Retrying
     later may succeed."""
 
+    failure_dependency: str | None = "extractor"  # a background pass holds on it
+
 
 class ExtractorBusy(ExtractorUnavailable):
     """The service answered 429: every slot it has is taken (a transcriber runs one long
@@ -98,6 +100,8 @@ class FormatUnavailable(ExtractorUnavailable):
     A deployment's configuration, not an outage: a caller that retries only
     outages (an ingestion job) fails the source with `format_unavailable` instead.
     Still an ExtractorUnavailable, as adding an extractor makes it extractable."""
+
+    failure_dependency = None  # the deployment's configuration: no outage to wait out
 
 
 class ExtractionFailed(Exception):
@@ -367,6 +371,20 @@ async def configured_services(*, timeout_s: float) -> list[Service]:
         return Service(setting, url, await _formats_within(url, timeout_s))
 
     return list(await asyncio.gather(*(read(u, s) for u, s in _setting_names().items())))
+
+
+async def reachable() -> bool:
+    """Whether every configured service answers its capabilities now, each read past the
+    minute's cache: the check that confirms an extractor outage before a background pass
+    holds on it."""
+    urls = list(_setting_names())
+    for url in urls:
+        _declared.pop(url, None)
+    try:
+        await asyncio.gather(*(capabilities(url) for url in urls))
+    except ExtractorUnavailable:
+        return False
+    return True
 
 
 @dataclass(frozen=True)

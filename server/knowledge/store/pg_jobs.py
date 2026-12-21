@@ -60,6 +60,13 @@ _TAKE = (
     " WHERE (j.org, j.namespace, j.ingestion_id) = (t.org, t.namespace, t.ingestion_id)"
     " RETURNING j.lease_token, j.row"
 )
+# A failed job queued again (`knowledge.ingest_retry`): only while it reads failed, and
+# with a new token, so a run that still holds an old one saves nothing over it.
+_REOPEN = (
+    "UPDATE loom.knowledge_jobs SET state = $4, next_attempt_at = $5, updated_at = $6,"
+    f" version = $7, lease_token = lease_token + 1, row = $8::jsonb WHERE {_KEY}"
+    " AND state = 'failed' RETURNING lease_token"
+)
 _RENEW = (
     "UPDATE loom.knowledge_jobs SET lease_until = now() + make_interval(secs => $5)"
     f" WHERE {_KEY} AND lease_token = $4 RETURNING 1"
@@ -337,6 +344,25 @@ async def save(row: dict[str, Any], token: int) -> Literal["saved", "taken", "go
         return "gone" if await pg.fetchval(_TOKEN_OF, *key) is None else "taken"
     await project(row)
     return "saved"
+
+
+async def reopen(row: dict[str, Any]) -> bool:
+    """The failed job as `row` (pending, its attempts and error cleared), then its
+    projection; False, writing nothing, when the job no longer reads failed."""
+    key = (row["org"], row["namespace"], row["ingestion_id"])
+    reopened = await _write(
+        _REOPEN,
+        *key,
+        row["state"],
+        _at(row, "next_attempt_at"),
+        _at(row, "updated_at"),
+        int(row["version"]),
+        _encode(row),
+    )
+    if reopened is None:
+        return False
+    await project(row)
+    return True
 
 
 async def earlier_open(row: dict[str, Any]) -> bool:

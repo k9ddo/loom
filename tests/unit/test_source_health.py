@@ -27,6 +27,7 @@ from server.knowledge.api.models_source_health import (
     SourceListOrgInput,
     SourceListOrgOutput,
 )
+from server.knowledge.api.models_sources import FailedCountsOut
 from server.knowledge.app import source_health, sync_health
 from server.knowledge.app.sync_health import RateState
 from server.knowledge.domain.sources import MIRRORED_ACCESS, KnowledgeSource
@@ -258,6 +259,27 @@ async def test_row_health_is_health_rows_and_its_rate_is_rate_view(world: World)
     assert rows["worker"].kind == "mcp"
     assert [r.can_retry for r in out.sources] == [True] * 5 + [False]
     assert world.calls == {"states": 1, "rates": 1}
+
+
+async def test_a_row_carries_its_failed_items_by_class_as_its_readers_see_them(
+    world: World,
+) -> None:
+    counts = {"item": 1, "dependency": 2, "queued": 3}
+    recent = NOW - timedelta(minutes=10)
+    world.sources = [
+        _source("a", "counted"),
+        _source("a", "unread"),
+        _source("b", "mirrored", access=MIRRORED_ACCESS),
+    ]
+    for name in ("counted", "mirrored"):
+        state = _state("ok", recent)
+        state["detail"] = json.dumps({**json.loads(state["detail"]), "failed_counts": counts})
+        world.states[("b" if name == "mirrored" else "a", name)] = state
+    world.states[("a", "unread")] = _state("ok", recent)
+    rows = {r.name: r for r in (await _list()).sources}
+    assert rows["counted"].failed_counts == FailedCountsOut(**counts)
+    assert rows["unread"].failed_counts is None, "before a turn that read its waits"
+    assert rows["mirrored"].failed_counts is None
 
 
 async def test_a_connected_source_shows_no_rate_and_its_budget_is_not_read(

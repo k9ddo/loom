@@ -7,10 +7,12 @@ import {
   listLiveSources,
   listOrgSources,
   LIVE_SOURCES_MAX,
+  syncKnowledgeSourceNow,
   type OrgLiveRow,
   type OrgSourcePage,
   type OrgSourceRow,
 } from "../../api/knowledgeSources";
+import { toast, toastError } from "../../components/Toast";
 import { ListTime } from "../../components/ui/ListTime";
 import { ApiError } from "../../lib/errors";
 import type { KnowledgeSource, KnowledgeSourceRate } from "../../lib/knowledgeSources";
@@ -25,6 +27,12 @@ vi.mock("../../api/knowledgeSources", async (importOriginal) => ({
   listOrgSources: vi.fn(),
   listKnowledgeSources: vi.fn(),
   listLiveSources: vi.fn(),
+  syncKnowledgeSourceNow: vi.fn(),
+}));
+vi.mock("../../components/Toast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../components/Toast")>()),
+  toast: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 const NOW = Date.now();
@@ -617,5 +625,136 @@ describe("HealthSources for a namespace admin", () => {
     await rowOf("Synced sources", "handbook");
     expect(screen.queryByText(/couldn't read the sources/i)).toBeNull();
     expect(screen.getByText("faq")).toBeInTheDocument();
+  });
+});
+
+describe("Retry failed on a source row", () => {
+  const counts = { item: 3, dependency: 12, queued: 0 };
+  const menu = (name: string) => screen.findByRole("button", { name: `Retry failed items of ${name}` });
+
+  // Fails when the menu offers a class with no failed items, or when it shows on a row
+  // whose namespace the caller does not administer.
+  it("offers one entry per class with failures, on the org path, to an admin of the row's namespace", async () => {
+    asOrgAdmin();
+    answer(() =>
+      page({
+        sources: [
+          synced({ name: "handbook", failed_counts: counts }),
+          synced({ name: "wiki", failed_counts: { item: 0, dependency: 4, queued: 0 } }),
+          synced({ name: "other", failed_counts: counts, can_retry: false }),
+          synced({ name: "clean", failed_counts: { item: 0, dependency: 0, queued: 5 } }),
+          // An answer from a server a release behind carries no counts.
+          synced({ name: "older" }),
+        ],
+      }),
+    );
+    render(<HealthSources />);
+    await userEvent.click(await menu("handbook"));
+    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual([
+      "Dependency failures (12)",
+      "Item failures (3)",
+    ]);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(await menu("wiki"));
+    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["Dependency failures (4)"]);
+    expect(screen.queryByRole("button", { name: "Retry failed items of other" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry failed items of clean" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry failed items of older" })).toBeNull();
+  });
+
+  // Fails when the request sends `full`, names another class, or the toast miscounts.
+  it("re-queues the chosen class with sync_now retry and says how many items", async () => {
+    asOrgAdmin();
+    answer(() => page({ sources: [synced({ name: "handbook", failed_counts: counts })] }));
+    vi.mocked(syncKnowledgeSourceNow).mockResolvedValue({
+      name: "handbook",
+      enabled: true,
+      requeued: { dependency: 12 },
+    });
+    render(<HealthSources />);
+    await userEvent.click(await menu("handbook"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Dependency failures (12)" }));
+    await waitFor(() =>
+      expect(syncKnowledgeSourceNow).toHaveBeenCalledWith(
+        { org: "acme", namespace: "team-a" },
+        "handbook",
+        false,
+        false,
+        ["dependency"],
+      ),
+    );
+    expect(toast).toHaveBeenCalledWith("12 items will be tried again in the next full sync of handbook");
+  });
+
+  it("says 1 item for one, and names a server that did not read retry", async () => {
+    asOrgAdmin();
+    answer(() =>
+      page({ sources: [synced({ name: "handbook", failed_counts: { item: 1, dependency: 0, queued: 0 } })] }),
+    );
+    vi.mocked(syncKnowledgeSourceNow).mockResolvedValueOnce({ name: "handbook", enabled: true, requeued: { item: 1 } });
+    render(<HealthSources />);
+    await userEvent.click(await menu("handbook"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Item failures (1)" }));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith("1 item will be tried again in the next full sync of handbook"),
+    );
+    vi.mocked(syncKnowledgeSourceNow).mockResolvedValueOnce({
+      name: "handbook",
+      enabled: true,
+      ignored_args: ["retry"],
+    });
+    await userEvent.click(await menu("handbook"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Item failures (1)" }));
+    await waitFor(() =>
+      expect(toast).toHaveBeenLastCalledWith(
+        "This server does not retry by failure class yet; a plain sync of handbook was requested.",
+        "info",
+      ),
+    );
+  });
+
+  // Fails when a second click can send while the first call runs, or a refusal is silent.
+  it("disables the menu while the call runs and toasts a refusal", async () => {
+    asOrgAdmin();
+    answer(() => page({ sources: [synced({ name: "handbook", failed_counts: counts })] }));
+    let refuse: (e: unknown) => void = () => {};
+    vi.mocked(syncKnowledgeSourceNow).mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    );
+    render(<HealthSources />);
+    await userEvent.click(await menu("handbook"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Item failures (3)" }));
+    expect(await menu("handbook")).toBeDisabled();
+    expect((await menu("handbook")).textContent).toBe("Retrying…");
+    const err = new ApiError({ status: 403, code: "FORBIDDEN", message: "no" });
+    await act(async () => refuse(err));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Couldn't retry the failed items of handbook", err));
+    expect(await menu("handbook")).toBeEnabled();
+  });
+
+  // Fails when the namespace path drops `sync.failed_counts` or reads another namespace.
+  it("reads the counts from sync.failed_counts on the namespace path", async () => {
+    asNamespaceAdmin(["team-b"]);
+    vi.mocked(listKnowledgeSources).mockResolvedValue({
+      sources: [entry("handbook", { failed_counts: counts })],
+      enabled: true,
+    });
+    vi.mocked(listLiveSources).mockResolvedValue({ sources: [] });
+    vi.mocked(syncKnowledgeSourceNow).mockResolvedValue({ name: "handbook", enabled: true, requeued: { item: 3 } });
+    render(<HealthSources />);
+    await userEvent.click(await menu("handbook"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Item failures (3)" }));
+    await waitFor(() =>
+      expect(syncKnowledgeSourceNow).toHaveBeenCalledWith(
+        { org: "acme", namespace: "team-b" },
+        "handbook",
+        false,
+        false,
+        ["item"],
+      ),
+    );
   });
 });

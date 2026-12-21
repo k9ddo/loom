@@ -284,6 +284,21 @@ describe("runBatch", () => {
     expect(row).toMatchObject({ state: "skipped", line: "A document with this source is already here" });
   });
 
+  // Fails when a failed job's row drops its id, which Copy and a later retry by id need, or
+  // a row sent again keeps the id of the run before.
+  it("keeps the id of a job that failed on its row, and drops it when the row is sent again", async () => {
+    vi.mocked(ingestKnowledge).mockResolvedValue({ ingestion_id: "j", state: "pending", source_uri: "a.md" });
+    vi.mocked(knowledgeIngestStatus).mockResolvedValue(
+      status("failed", { error_code: "retries_exhausted", error_message: "the extractor failed" }),
+    );
+    const [row] = await run(plan(["a.md"]));
+    expect(row).toMatchObject({ state: "failed", line: "the extractor failed", failedJob: "j" });
+    vi.mocked(knowledgeIngestStatus).mockResolvedValue(status("ready", { revision: 2 }));
+    const [again] = await run([{ ...row, state: "waiting" }]);
+    expect(again.state).toBe("done");
+    expect(again.failedJob).toBeUndefined();
+  });
+
   it("replaces a document already there unconditionally", async () => {
     vi.mocked(ingestKnowledge).mockResolvedValue({ ingestion_id: "j", state: "pending", source_uri: "a.md" });
     vi.mocked(knowledgeIngestStatus).mockResolvedValue(status("ready", { revision: 2 }));

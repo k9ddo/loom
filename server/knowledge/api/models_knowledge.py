@@ -2444,6 +2444,33 @@ class KnowledgeIngestCancelOutput(BaseModel):
     cancelled: bool = False
 
 
+class KnowledgeIngestRetryInput(BaseModel):
+    """Run a failed knowledge.ingest job again from its stored upload, so no content is
+    sent again. The job keeps its identity and its first writer's authorship; its
+    attempts start over. Refused with 409 PRECONDITION_FAILED and a `reason`:
+    `cancel_requested` for a cancelled job, `original_gone` once its upload is no longer
+    stored, `superseded` when a later write of the document landed after the job was
+    submitted. A namespace administrator's call."""
+
+    org: str
+    namespace: str
+    # The `ingestion_id` knowledge.ingest returned.
+    ingestion_id: str = Field(..., max_length=64)
+
+
+class KnowledgeIngestRetryOutput(BaseModel):
+    # False when no job of this id is in the namespace.
+    found: bool
+    # The job's state after the call: `pending` when this call queued it again, else the
+    # state it is in (a pending or processing job runs already; ready, partial and
+    # cancelled jobs are not run again).
+    state: str = ""
+    # True when this call queued the job again.
+    retried: bool = False
+    # When a pending job runs next; for a job held on a dependency, the hold's end.
+    next_attempt_at: datetime | None = None
+
+
 class KnowledgeFormatsInput(ReplyChars):
     """The document formats this deployment reads, as `knowledge.ingest` sends
     them to its extractors, and the upload's limits."""

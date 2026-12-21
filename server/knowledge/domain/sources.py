@@ -1140,8 +1140,9 @@ BUDGET_UNAVAILABLE = "upstream_budget_unavailable"
 # The statuses of a last turn that did not fail, in both modes: `provider_removed` ends
 # only a meet recording source's turn, which the sync does not count as failed, and
 # `upstream_budget_unavailable` a turn that sent nothing while the budget store did not
-# answer, which the next pass tries again.
-PASSED_STATUSES = ("", "ok", "provider_removed", BUDGET_UNAVAILABLE)
+# answer, which the next pass tries again; `dependency_hold` a turn a dependency outage
+# stopped, which charged no item and tries again once the hold ends.
+PASSED_STATUSES = ("", "ok", "provider_removed", BUDGET_UNAVAILABLE, "dependency_hold")
 
 # The files of one source whose write a required regression suite holds are recorded
 # in its sync state up to this many; past it a held file is counted and not recorded.
@@ -1151,7 +1152,8 @@ CHECKS_HELD_SHOWN = 20  # not a setting: a wire bound the status's readers rely 
 
 # The parts of a stored sync state a reader sees, with their types. The rest
 # (`full`, `full_listed_at`, `file_waits`, `waits_reset_for`, `retry_granted_for`,
-# `request_idle_at`, `push_delivered_at`, `cut_at`, and a page store's `child_pages`) is
+# `retry_classes`, `retry_for`, `request_idle_at`, `push_delivered_at`, `cut_at`, and a page store's
+# `child_pages`) is
 # the worker's own bookkeeping, and an assigned source's `rate_budget` its admin's
 # declared rate, which inspect answers to an admin. `checks_held` and
 # `checks_held_total` are derived from the stored record of held files (`sync_of`).
@@ -1192,6 +1194,10 @@ SYNC_FIELDS: dict[str, type] = {
     "secrets_masked": int,
     "secrets_held": int,
     "documents_refused": int,
+    # The failed items by class (`failures.failed_counts`), and the dependency a held
+    # turn waits for.
+    "failed_counts": dict,
+    "dependency_hold": dict,
 }
 
 

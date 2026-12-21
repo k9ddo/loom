@@ -705,6 +705,13 @@ pub(crate) const OP_POLICIES: &[OperationPolicy] = &[
         &["namespace", "org"],
         &[],
     ),
+    (
+        "knowledge.ingest_retry",
+        true,
+        false,
+        &["namespace", "org"],
+        &[],
+    ),
     ("knowledge.formats", true, true, &["namespace", "org"], &[]),
     (
         "knowledge.dataset_get",
@@ -46197,6 +46204,60 @@ impl KnowledgeIngestCancelInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub struct KnowledgeIngestRetryOutput {
+    pub found: bool,
+    #[serde(default = "default_knowledge_ingest_retry_output_state")]
+    pub state: String,
+    #[serde(default = "default_knowledge_ingest_retry_output_retried")]
+    pub retried: bool,
+    #[serde(default = "default_knowledge_ingest_retry_output_next_attempt_at")]
+    pub next_attempt_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct KnowledgeIngestRetryInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub org: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    pub namespace: Option<String>,
+    pub ingestion_id: String,
+}
+impl KnowledgeIngestRetryInput {
+    pub fn new(ingestion_id: impl Into<String>) -> Self {
+        Self {
+            org: None,
+            namespace: None,
+            ingestion_id: ingestion_id.into(),
+        }
+    }
+    pub fn org(mut self, org: impl Into<String>) -> Self {
+        self.org = Some(org.into());
+        self
+    }
+    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
+        self.namespace = Some(namespace.into());
+        self
+    }
+    pub async fn send(
+        self,
+        client: &crate::Client,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<KnowledgeIngestRetryOutput>, crate::CallFailure> {
+        client.call("knowledge.ingest_retry", &self, options).await
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct KnowledgeIngestMediaStatus {
     #[serde(default = "default_knowledge_ingest_media_status_seconds")]
     pub seconds: Option<f64>,
@@ -53788,6 +53849,30 @@ pub struct KnowledgeSourceSyncFields {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
+pub struct DependencyHoldOut {
+    #[serde(default = "default_dependency_hold_out_dependency")]
+    pub dependency: String,
+    #[serde(default = "default_dependency_hold_out_since")]
+    pub since: String,
+    #[serde(default = "default_dependency_hold_out_until")]
+    pub until: String,
+    #[serde(default = "default_dependency_hold_out_backoff_s")]
+    pub backoff_s: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct FailedCountsOut {
+    #[serde(default = "default_failed_counts_out_item")]
+    pub item: Integer,
+    #[serde(default = "default_failed_counts_out_dependency")]
+    pub dependency: Integer,
+    #[serde(default = "default_failed_counts_out_queued")]
+    pub queued: Integer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct KnowledgeSourceSync {
     #[serde(default = "default_knowledge_source_sync_requested_at")]
     pub requested_at: String,
@@ -53871,6 +53956,10 @@ pub struct KnowledgeSourceSync {
     pub checks_held_total: Integer,
     #[serde(default = "default_knowledge_source_sync_held_now")]
     pub held_now: Option<Integer>,
+    #[serde(default = "default_knowledge_source_sync_dependency_hold")]
+    pub dependency_hold: Option<DependencyHoldOut>,
+    #[serde(default = "default_knowledge_source_sync_failed_counts")]
+    pub failed_counts: Option<FailedCountsOut>,
     #[serde(default = "default_knowledge_source_sync_cut_reason")]
     pub cut_reason: String,
     #[serde(default = "default_knowledge_source_sync_pending_extract")]
@@ -54634,6 +54723,8 @@ pub struct OrgSourceRow {
     pub rate: Option<KnowledgeSourceRate>,
     #[serde(default = "default_org_source_row_can_retry")]
     pub can_retry: bool,
+    #[serde(default = "default_org_source_row_failed_counts")]
+    pub failed_counts: Option<FailedCountsOut>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55833,6 +55924,17 @@ pub struct KnowledgeSourceSyncNowOutput {
     pub starts_after: String,
     #[serde(default = "default_knowledge_source_sync_now_output_copies")]
     pub copies: String,
+    #[serde(default = "default_knowledge_source_sync_now_output_requeued")]
+    pub requeued: Option<std::collections::HashMap<String, Integer>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum KnowledgeSourceSyncNowInputRetryItem {
+    #[serde(rename = "item")]
+    Item,
+    #[serde(rename = "dependency")]
+    Dependency,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55863,6 +55965,12 @@ pub struct KnowledgeSourceSyncNowInput {
         deserialize_with = "present_value"
     )]
     pub accept_absent: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nullable"
+    )]
+    pub retry: Option<Option<Vec<KnowledgeSourceSyncNowInputRetryItem>>>,
 }
 impl KnowledgeSourceSyncNowInput {
     pub fn new(name: impl Into<String>) -> Self {
@@ -55872,6 +55980,7 @@ impl KnowledgeSourceSyncNowInput {
             name: name.into(),
             full: None,
             accept_absent: None,
+            retry: None,
         }
     }
     pub fn org(mut self, org: impl Into<String>) -> Self {
@@ -55888,6 +55997,14 @@ impl KnowledgeSourceSyncNowInput {
     }
     pub fn accept_absent(mut self, accept_absent: bool) -> Self {
         self.accept_absent = Some(accept_absent);
+        self
+    }
+    pub fn retry(mut self, retry: Vec<KnowledgeSourceSyncNowInputRetryItem>) -> Self {
+        self.retry = Some(Some(retry));
+        self
+    }
+    pub fn retry_null(mut self) -> Self {
+        self.retry = Some(None);
         self
     }
     pub async fn send(
@@ -122146,6 +122263,15 @@ fn default_knowledge_ingest_cancel_output_state() -> String {
 fn default_knowledge_ingest_cancel_output_cancelled() -> bool {
     serde_json::from_str("false").expect("schema default")
 }
+fn default_knowledge_ingest_retry_output_state() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_knowledge_ingest_retry_output_retried() -> bool {
+    serde_json::from_str("false").expect("schema default")
+}
+fn default_knowledge_ingest_retry_output_next_attempt_at() -> Option<String> {
+    serde_json::from_str("null").expect("schema default")
+}
 fn default_knowledge_ingest_status_output_source_uri() -> String {
     serde_json::from_str("\"\"").expect("schema default")
 }
@@ -123594,6 +123720,33 @@ fn default_knowledge_source_sync_checks_held_total() -> Integer {
 fn default_knowledge_source_sync_held_now() -> Option<Integer> {
     serde_json::from_str("null").expect("schema default")
 }
+fn default_dependency_hold_out_dependency() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_dependency_hold_out_since() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_dependency_hold_out_until() -> String {
+    serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_dependency_hold_out_backoff_s() -> f64 {
+    serde_json::from_str("0.0").expect("schema default")
+}
+fn default_knowledge_source_sync_dependency_hold() -> Option<DependencyHoldOut> {
+    serde_json::from_str("null").expect("schema default")
+}
+fn default_failed_counts_out_item() -> Integer {
+    serde_json::from_str("0").expect("schema default")
+}
+fn default_failed_counts_out_dependency() -> Integer {
+    serde_json::from_str("0").expect("schema default")
+}
+fn default_failed_counts_out_queued() -> Integer {
+    serde_json::from_str("0").expect("schema default")
+}
+fn default_knowledge_source_sync_failed_counts() -> Option<FailedCountsOut> {
+    serde_json::from_str("null").expect("schema default")
+}
 fn default_knowledge_source_sync_cut_reason() -> String {
     serde_json::from_str("\"\"").expect("schema default")
 }
@@ -123616,7 +123769,7 @@ fn default_knowledge_source_sync_extract_error() -> String {
     serde_json::from_str("\"\"").expect("schema default")
 }
 fn default_knowledge_source_inspect_output_sync() -> KnowledgeSourceSync {
-    serde_json::from_str("{\"requested_at\":\"\",\"last_synced_at\":\"\",\"status\":\"\",\"reason\":\"\",\"verified_at\":\"\",\"copies_expired_at\":\"\",\"last_full_at\":\"\",\"absent_held\":0,\"copies\":0,\"silent\":false,\"copies_withheld_at\":\"\",\"copies_delete_at\":\"\",\"copies_withheld\":null,\"verified_gap_seconds\":0,\"outside_bound\":\"\",\"next_due_at\":\"\",\"paused_until\":\"\",\"reader_stats\":{},\"profile_changed\":false,\"fields\":null,\"slack_changes_reflected_at\":\"\",\"slack_reply_edits_reflected_at\":\"\",\"slack_old_reply_edits_reflected_at\":\"\",\"revoked_since\":\"\",\"revoked_purge_at\":\"\",\"documents_seen\":0,\"changed\":0,\"removed\":0,\"unconverted\":0,\"unconverted_reasons\":{},\"too_large\":0,\"comments_cut\":0,\"comments_unread\":0,\"secrets_masked\":0,\"secrets_held\":0,\"documents_refused\":0,\"skipped\":0,\"error\":\"\",\"checks_held\":[],\"checks_held_total\":0,\"held_now\":null,\"cut_reason\":\"\",\"pending_extract\":0,\"last_extracted_at\":\"\",\"extracted\":0,\"flagged_pinned\":0,\"unextracted\":0,\"extract_error\":\"\"}").expect("schema default")
+    serde_json::from_str("{\"requested_at\":\"\",\"last_synced_at\":\"\",\"status\":\"\",\"reason\":\"\",\"verified_at\":\"\",\"copies_expired_at\":\"\",\"last_full_at\":\"\",\"absent_held\":0,\"copies\":0,\"silent\":false,\"copies_withheld_at\":\"\",\"copies_delete_at\":\"\",\"copies_withheld\":null,\"verified_gap_seconds\":0,\"outside_bound\":\"\",\"next_due_at\":\"\",\"paused_until\":\"\",\"reader_stats\":{},\"profile_changed\":false,\"fields\":null,\"slack_changes_reflected_at\":\"\",\"slack_reply_edits_reflected_at\":\"\",\"slack_old_reply_edits_reflected_at\":\"\",\"revoked_since\":\"\",\"revoked_purge_at\":\"\",\"documents_seen\":0,\"changed\":0,\"removed\":0,\"unconverted\":0,\"unconverted_reasons\":{},\"too_large\":0,\"comments_cut\":0,\"comments_unread\":0,\"secrets_masked\":0,\"secrets_held\":0,\"documents_refused\":0,\"skipped\":0,\"error\":\"\",\"checks_held\":[],\"checks_held_total\":0,\"held_now\":null,\"dependency_hold\":null,\"failed_counts\":null,\"cut_reason\":\"\",\"pending_extract\":0,\"last_extracted_at\":\"\",\"extracted\":0,\"flagged_pinned\":0,\"unextracted\":0,\"extract_error\":\"\"}").expect("schema default")
 }
 fn default_knowledge_source_document_title() -> String {
     serde_json::from_str("\"\"").expect("schema default")
@@ -124009,7 +124162,7 @@ fn default_knowledge_source_entry_created_at() -> String {
     serde_json::from_str("\"\"").expect("schema default")
 }
 fn default_knowledge_source_entry_sync() -> KnowledgeSourceSync {
-    serde_json::from_str("{\"requested_at\":\"\",\"last_synced_at\":\"\",\"status\":\"\",\"reason\":\"\",\"verified_at\":\"\",\"copies_expired_at\":\"\",\"last_full_at\":\"\",\"absent_held\":0,\"copies\":0,\"silent\":false,\"copies_withheld_at\":\"\",\"copies_delete_at\":\"\",\"copies_withheld\":null,\"verified_gap_seconds\":0,\"outside_bound\":\"\",\"next_due_at\":\"\",\"paused_until\":\"\",\"reader_stats\":{},\"profile_changed\":false,\"fields\":null,\"slack_changes_reflected_at\":\"\",\"slack_reply_edits_reflected_at\":\"\",\"slack_old_reply_edits_reflected_at\":\"\",\"revoked_since\":\"\",\"revoked_purge_at\":\"\",\"documents_seen\":0,\"changed\":0,\"removed\":0,\"unconverted\":0,\"unconverted_reasons\":{},\"too_large\":0,\"comments_cut\":0,\"comments_unread\":0,\"secrets_masked\":0,\"secrets_held\":0,\"documents_refused\":0,\"skipped\":0,\"error\":\"\",\"checks_held\":[],\"checks_held_total\":0,\"held_now\":null,\"cut_reason\":\"\",\"pending_extract\":0,\"last_extracted_at\":\"\",\"extracted\":0,\"flagged_pinned\":0,\"unextracted\":0,\"extract_error\":\"\"}").expect("schema default")
+    serde_json::from_str("{\"requested_at\":\"\",\"last_synced_at\":\"\",\"status\":\"\",\"reason\":\"\",\"verified_at\":\"\",\"copies_expired_at\":\"\",\"last_full_at\":\"\",\"absent_held\":0,\"copies\":0,\"silent\":false,\"copies_withheld_at\":\"\",\"copies_delete_at\":\"\",\"copies_withheld\":null,\"verified_gap_seconds\":0,\"outside_bound\":\"\",\"next_due_at\":\"\",\"paused_until\":\"\",\"reader_stats\":{},\"profile_changed\":false,\"fields\":null,\"slack_changes_reflected_at\":\"\",\"slack_reply_edits_reflected_at\":\"\",\"slack_old_reply_edits_reflected_at\":\"\",\"revoked_since\":\"\",\"revoked_purge_at\":\"\",\"documents_seen\":0,\"changed\":0,\"removed\":0,\"unconverted\":0,\"unconverted_reasons\":{},\"too_large\":0,\"comments_cut\":0,\"comments_unread\":0,\"secrets_masked\":0,\"secrets_held\":0,\"documents_refused\":0,\"skipped\":0,\"error\":\"\",\"checks_held\":[],\"checks_held_total\":0,\"held_now\":null,\"dependency_hold\":null,\"failed_counts\":null,\"cut_reason\":\"\",\"pending_extract\":0,\"last_extracted_at\":\"\",\"extracted\":0,\"flagged_pinned\":0,\"unextracted\":0,\"extract_error\":\"\"}").expect("schema default")
 }
 fn default_knowledge_source_entry_access_rule() -> Option<KnowledgeSourceAccessRule> {
     serde_json::from_str("null").expect("schema default")
@@ -124218,6 +124371,9 @@ fn default_org_source_row_rate() -> Option<KnowledgeSourceRate> {
 fn default_org_source_row_can_retry() -> bool {
     serde_json::from_str("false").expect("schema default")
 }
+fn default_org_source_row_failed_counts() -> Option<FailedCountsOut> {
+    serde_json::from_str("null").expect("schema default")
+}
 fn default_source_list_org_output_sources() -> Vec<OrgSourceRow> {
     serde_json::from_str("[]").expect("schema default")
 }
@@ -124422,6 +124578,10 @@ fn default_knowledge_source_sync_now_output_starts_after() -> String {
 }
 fn default_knowledge_source_sync_now_output_copies() -> String {
     serde_json::from_str("\"\"").expect("schema default")
+}
+fn default_knowledge_source_sync_now_output_requeued(
+) -> Option<std::collections::HashMap<String, Integer>> {
+    serde_json::from_str("null").expect("schema default")
 }
 fn default_knowledge_source_update_output_crawl_proof() -> Option<KnowledgeSourceCrawlProof> {
     serde_json::from_str("null").expect("schema default")

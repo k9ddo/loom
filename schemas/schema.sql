@@ -3746,6 +3746,7 @@ CREATE TABLE IF NOT EXISTS loom.knowledge_ingestions
     `next_attempt_at` DateTime64(3) DEFAULT now64(3),
     `error_code` LowCardinality(String) DEFAULT '',
     `error_message` String DEFAULT '',
+    `failure_class` LowCardinality(String) DEFAULT '',
     `format` LowCardinality(String) DEFAULT '',
     `coverage` String DEFAULT '',
     `warnings` Array(String) DEFAULT [],

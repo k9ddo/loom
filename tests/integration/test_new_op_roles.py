@@ -62,6 +62,8 @@ _PAYLOADS: dict[str, dict[str, Any]] = {
     "code.repo.remove_all": {"namespaces": ["canary"]},
     "cost.summary": {"from_date": "2026-01-01", "to_date": "2026-01-02"},
     "knowledge.bulk_add": {"entries": [{"content": "canary", "source_uri": "doc://canary"}]},
+    # A fresh id: the role gate refuses a writer before any job is read.
+    "knowledge.ingest_retry": {"ingestion_id": str(uuid.uuid4())},
     "knowledge.query": {"datasets": [{"source_uri": "doc://canary.csv", "dataset_id": "canary"}]},
     "knowledge.query_history.add": {"databases": ["canary"]},
     "knowledge.reports.request_removal": {

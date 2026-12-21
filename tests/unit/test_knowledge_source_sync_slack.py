@@ -36,6 +36,7 @@ from server.knowledge.app import (
 from server.knowledge.app import sources as app
 from server.knowledge.app.discussion_writes import write_item as real_write_item
 from server.knowledge.app.document_removals import RemoveResult
+from server.knowledge.domain import failures
 from server.knowledge.domain import slack as slack_domain
 from server.knowledge.domain.discussion import DiscussionItem, TurnMap
 from server.knowledge.domain.legal_holds import HeldSet, held_set_of
@@ -1229,7 +1230,7 @@ def test_the_served_reply_time_is_the_mark_at_or_before_the_cursor() -> None:
 
 def test_a_walk_s_start_retries_its_channel_s_given_up_items_once() -> None:
     result = source_sync.TurnResult()
-    spent = source_sync._WAIT_PASSES
+    spent = failures.GIVE_UP_PASSES
     result.waits = {
         f"{DESIGN}/1.000001": ["r", spent, "http_503"],
         f"{DESIGN}/2.000002": ["r", spent, "too_large"],
@@ -1252,7 +1253,7 @@ def test_a_given_up_thread_is_fetched_once_more_after_its_channel_s_next_walk_st
     alone, and the walk's grant lets the next listing fetch and write it."""
     src = _added(world)
     ts = _thread(world, DESIGN, DAY, [DAY + timedelta(minutes=5)])
-    fid, passes = f"{DESIGN}/{ts}", source_sync._WAIT_PASSES
+    fid, passes = f"{DESIGN}/{ts}", failures.GIVE_UP_PASSES
     for _ in range(passes):
         world.slack.queue("conversations.replies", httpx.Response(503))
     statuses = []

@@ -1923,6 +1923,23 @@ impl crate::blocking::Client {
     ) -> Result<crate::CallResult<crate::KnowledgeIngestCancelOutput>, crate::CallFailure> {
         self.call("knowledge.ingest_cancel", &request, options)
     }
+    /// Call `knowledge.ingest_retry`.
+    pub fn knowledge_ingest_retry(
+        &self,
+        request: crate::KnowledgeIngestRetryInput,
+    ) -> Result<crate::KnowledgeIngestRetryOutput, crate::Error> {
+        self.knowledge_ingest_retry_with_options(request, crate::CallOptions::default())
+            .map(|result| result.data)
+            .map_err(|failure| failure.error)
+    }
+    /// Call `knowledge.ingest_retry` with per-request options and metadata.
+    pub fn knowledge_ingest_retry_with_options(
+        &self,
+        request: crate::KnowledgeIngestRetryInput,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<crate::KnowledgeIngestRetryOutput>, crate::CallFailure> {
+        self.call("knowledge.ingest_retry", &request, options)
+    }
     /// Call `knowledge.formats`.
     pub fn knowledge_formats(
         &self,

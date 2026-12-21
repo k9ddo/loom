@@ -44,7 +44,7 @@ from server.knowledge.app import (
     writes,
 )
 from server.knowledge.app import sources as source_ops
-from server.knowledge.domain import access_list, convert, section_split
+from server.knowledge.domain import access_list, convert, failures, section_split
 from server.knowledge.domain.extract.artifact import Artifact, Block, Coverage
 from server.knowledge.domain.legal_holds import HeldSet, HoldsUnreadable, held_set_of
 from server.knowledge.domain.removals import listing_digest
@@ -2809,7 +2809,7 @@ def test_a_failing_extraction_is_given_up_after_its_tries_until_rewritten(
     assert (detail["extract_error"], detail["pending_extract"]) == ("not_run", 1)
     asyncio.run(source_sync.run_sync())
     result = asyncio.run(source_sync.run_sync())
-    assert len(world.mined) == source_sync._WAIT_PASSES and result.unextracted == 1
+    assert len(world.mined) == failures.GIVE_UP_PASSES and result.unextracted == 1
     detail = _detail(world)
     assert (detail["mined"], detail["extract_waits"], detail["pending_extract"]) == (
         {DOC1: _at(world, DOC1)},
@@ -2818,12 +2818,12 @@ def test_a_failing_extraction_is_given_up_after_its_tries_until_rewritten(
     )
     # Given up on that revision: a later pass does not try it again.
     asyncio.run(source_sync.run_sync())
-    assert len(world.mined) == source_sync._WAIT_PASSES
+    assert len(world.mined) == failures.GIVE_UP_PASSES
     # Written again, it is tried afresh, and mined.
     world.mine_answer = None
     world.files = [_file("doc1", DOCS, "2026-02-01T00:00:00.000Z")]
     asyncio.run(source_sync.run_sync())
-    assert len(world.mined) == source_sync._WAIT_PASSES + 1
+    assert len(world.mined) == failures.GIVE_UP_PASSES + 1
     assert (_detail(world)["pending_extract"], _detail(world)["extracted"]) == (0, 1)
 
 
@@ -4948,7 +4948,7 @@ def test_a_later_turn_s_write_at_a_noted_address_takes_the_note_away(
 
 def test_grant_retries_moves_only_spent_entries_it_accepts() -> None:
     turn = source_sync.TurnResult()
-    spent = source_sync._WAIT_PASSES
+    spent = failures.GIVE_UP_PASSES
     turn.waits = {"a": ["r", spent, "http_503"], "b": ["r", 1, "http_503"], "c": ["r", spent, "x"]}
     granted = source_sync.grant_retries(turn, lambda file_id, reason: reason == "http_503")
     assert granted == 1

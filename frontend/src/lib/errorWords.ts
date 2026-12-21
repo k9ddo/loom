@@ -239,6 +239,14 @@ export const CONDITIONAL_SENTENCES = {
   unverified: "Loom couldn't check your access just now:",
 };
 
+/** A refused `knowledge.ingest_retry` (409 `PRECONDITION_FAILED`), by its `reason`; the
+ *  server's words after it say what to do instead. */
+export const INGEST_RETRY_SENTENCES: Readonly<Record<string, string>> = {
+  superseded: "A newer version of this document is live:",
+  original_gone: "The uploaded file has expired:",
+  cancel_requested: "This upload was stopped:",
+};
+
 /** Refusals about the token itself, not the caller's role (the assistant's, in
  *  `server/assistant/app/runtime.py`, and a coding-agent token asked for from a session that
  *  is no password or SSO sign-in; docs/reference/errors.md). */
@@ -251,6 +259,8 @@ function codeSentence(err: ApiError): string | undefined {
   if (err.code === "AUTH_INSUFFICIENT" && typeof reason === "string" && TOKEN_REASONS.has(reason))
     return CONDITIONAL_SENTENCES.token;
   if (UNVERIFIED_CODES.has(err.code) && category === "dependency") return CONDITIONAL_SENTENCES.unverified;
+  if (err.code === "PRECONDITION_FAILED" && typeof reason === "string" && Object.hasOwn(INGEST_RETRY_SENTENCES, reason))
+    return INGEST_RETRY_SENTENCES[reason];
   return ERROR_CODE_PREFIXES[err.code];
 }
 

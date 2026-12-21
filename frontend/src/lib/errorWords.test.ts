@@ -4,6 +4,7 @@ import {
   CONDITIONAL_SENTENCES,
   ERROR_CODE_PREFIXES,
   errorLine,
+  INGEST_RETRY_SENTENCES,
   humanizeError,
   isRolloutIncomplete,
   refusalLine,
@@ -571,8 +572,31 @@ describe("humanizeError", () => {
       ).toBe("A service Loom relies on failed: the columns of t cannot be read yet; retry.");
     });
 
+    // Fails when a refused ingest retry reads as a generic conflict, or a reason another op
+    // sends under the same code borrows an ingest sentence.
+    it("words a refused ingest retry by its reason, the server's words after it", () => {
+      const refused = (reason: string, message: string) =>
+        api({ status: 409, code: "PRECONDITION_FAILED", message, detail: { reason } });
+      expect(refused("original_gone", "the uploaded original is no longer stored")).toBe(
+        "The uploaded file has expired: the uploaded original is no longer stored.",
+      );
+      expect(refused("superseded", "a later write of this document landed")).toBe(
+        "A newer version of this document is live: a later write of this document landed.",
+      );
+      expect(refused("cancel_requested", "the job was cancelled")).toBe(
+        "This upload was stopped: the job was cancelled.",
+      );
+      expect(refused("preview_changed", "the preview no longer holds")).not.toMatch(
+        /^(The uploaded|A newer|This upload)/,
+      );
+    });
+
     it("leaves retry advice to the tail: no code sentence says to try again", () => {
-      for (const [code, sentence] of Object.entries({ ...ERROR_CODE_PREFIXES, ...CONDITIONAL_SENTENCES })) {
+      for (const [code, sentence] of Object.entries({
+        ...ERROR_CODE_PREFIXES,
+        ...CONDITIONAL_SENTENCES,
+        ...INGEST_RETRY_SENTENCES,
+      })) {
         expect(sentence, code).not.toMatch(/retry|again|resend/i);
       }
     });

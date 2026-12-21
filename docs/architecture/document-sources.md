@@ -93,6 +93,18 @@ A sources lease busy past its wait ends the turn before it starts: nothing is wr
 the pass counts the source as failed, and the next pass tries again. A mirrored source's
 own state row is read where its turn reads it, under the mirror.
 
+**A pass a dependency outage holds.** While the process holds the embedder, an extractor
+or a store ([a dependency that is down](failure-and-recovery.md#document-ingest-and-source-sync-while-a-dependency-is-down)),
+a sync pass starts no turn, and one that the hold met midway starts no further turn and
+mines nothing. The pass marks itself behind, so the next one runs after
+`LOOM_KNOWLEDGE_SOURCE_SYNC_HELD_INTERVAL_SECONDS` (60 s; 10 to 300), not the sync
+interval or the idle interval: the first turn after the dependency recovers starts at most
+the hold's longest backoff (300 s) plus that wait after it. A source whose upstream did
+not answer holds itself (`sync.dependency_hold`) and is skipped until its hold ends or a
+sync is asked for after it began, while the pass goes on with the other sources. A held
+turn ends `dependency_hold`, which reads as passed, not failing, and records no item's
+try.
+
 A sync request's `requested_at` is stamped to the microsecond, with the fraction always
 written. A turn that completes clears the request it read at its start, compared by
 equality, so a request recorded during the turn has another stamp and waits for the

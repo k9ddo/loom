@@ -2056,6 +2056,24 @@ impl crate::Client {
         self.call("knowledge.ingest_cancel", &request, options)
             .await
     }
+    /// Call `knowledge.ingest_retry`.
+    pub async fn knowledge_ingest_retry(
+        &self,
+        request: crate::KnowledgeIngestRetryInput,
+    ) -> Result<crate::KnowledgeIngestRetryOutput, crate::Error> {
+        self.knowledge_ingest_retry_with_options(request, crate::CallOptions::default())
+            .await
+            .map(|result| result.data)
+            .map_err(|failure| failure.error)
+    }
+    /// Call `knowledge.ingest_retry` with per-request options and metadata.
+    pub async fn knowledge_ingest_retry_with_options(
+        &self,
+        request: crate::KnowledgeIngestRetryInput,
+        options: crate::CallOptions,
+    ) -> Result<crate::CallResult<crate::KnowledgeIngestRetryOutput>, crate::CallFailure> {
+        self.call("knowledge.ingest_retry", &request, options).await
+    }
     /// Call `knowledge.formats`.
     pub async fn knowledge_formats(
         &self,

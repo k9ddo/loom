@@ -43,6 +43,7 @@ import {
   MAX_FOLDERS,
   placeFolders,
 } from "../lib/folderUpload";
+import { FailedJob } from "./FailedJob";
 import { AllowPartial } from "./FileIngest";
 import { useFolderPlan } from "./useFolderPlan";
 
@@ -137,6 +138,12 @@ const FileRow = memo(function FileRow({ row, place, choice }: { row: BatchRow; p
           ? `Already in ${place}: ${choice === "skip" ? "skipped" : "replaced"}`
           : row.line}
       </span>
+      {/* Retry failed sends the file again; the id retries its job later, from its stored upload. */}
+      {row.state === "failed" && row.failedJob && (
+        <div className="w-full">
+          <FailedJob ingestionId={row.failedJob} namespace={row.target.namespace} />
+        </div>
+      )}
     </li>
   );
 });

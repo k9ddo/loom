@@ -4569,6 +4569,13 @@
           "type": "integer",
           "description": "Seconds after which a source's next pass lists every file, not only those changed since the last one: what finds a file trashed or moved out of a folder."
         },
+        "knowledge_source_sync_held_interval_seconds": {
+          "default": 60,
+          "maximum": 300,
+          "minimum": 10,
+          "type": "integer",
+          "description": "Seconds between passes while an embedder, extractor or store outage holds the sync: the next pass asks again soon after the hold's backoff (at most 300 s) ends."
+        },
         "knowledge_source_sync_idle_interval_seconds": {
           "default": 1800,
           "minimum": 60,

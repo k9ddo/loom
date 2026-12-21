@@ -7000,6 +7000,14 @@ type DemonstrationRow struct {
 	Similarity float64 `json:"similarity"`
 }
 
+// DependencyHoldOut is a model used by Loom operations.
+type DependencyHoldOut struct {
+	Dependency *string  `json:"dependency,omitempty"`
+	Since      *string  `json:"since,omitempty"`
+	Until      *string  `json:"until,omitempty"`
+	BackoffS   *float64 `json:"backoff_s,omitempty"`
+}
+
 // DerivedFromIn is a model used by Loom operations.
 type DerivedFromIn struct {
 	Namespace Optional[string] `json:"namespace,omitempty"`
@@ -8047,6 +8055,13 @@ type FactsTraverseOutput struct {
 	Hubs            *[]string                 `json:"hubs,omitempty"`
 	Identity        Optional[[]IdentityEntry] `json:"identity,omitempty"`
 	Coverage        Optional[Coverage]        `json:"coverage,omitempty"`
+}
+
+// FailedCountsOut is a model used by Loom operations.
+type FailedCountsOut struct {
+	Item       *int64 `json:"item,omitempty"`
+	Dependency *int64 `json:"dependency,omitempty"`
+	Queued     *int64 `json:"queued,omitempty"`
 }
 
 // FindingEvidence is a model used by Loom operations.
@@ -10113,6 +10128,25 @@ type KnowledgeIngestOutput struct {
 	Namespace   *string            `json:"namespace,omitempty"`
 }
 
+// KnowledgeIngestRetryInput is the request to knowledge.ingest_retry.
+type KnowledgeIngestRetryInput struct {
+	Org         string `json:"org"`
+	Namespace   string `json:"namespace"`
+	IngestionID string `json:"ingestion_id"`
+}
+
+// KnowledgeIngestRetryOutput is the response from knowledge.ingest_retry.
+type KnowledgeIngestRetryOutput struct {
+	IgnoredArgs   *[]string          `json:"ignored_args,omitempty"`
+	DidYouMean    *map[string]string `json:"did_you_mean,omitempty"`
+	Mirrored      *bool              `json:"mirrored,omitempty"`
+	Degraded      *[]string          `json:"degraded,omitempty"`
+	Found         bool               `json:"found"`
+	State         *string            `json:"state,omitempty"`
+	Retried       *bool              `json:"retried,omitempty"`
+	NextAttemptAt Optional[string]   `json:"next_attempt_at,omitempty"`
+}
+
 // KnowledgeIngestStatusInput is the request to knowledge.ingest_status.
 type KnowledgeIngestStatusInput struct {
 	ReplyChars  Optional[int64] `json:"reply_chars,omitempty"`
@@ -11649,6 +11683,8 @@ type KnowledgeSourceSync struct {
 	ChecksHeld                    *[]DocumentChecksHeld               `json:"checks_held,omitempty"`
 	ChecksHeldTotal               *int64                              `json:"checks_held_total,omitempty"`
 	HeldNow                       Optional[int64]                     `json:"held_now,omitempty"`
+	DependencyHold                Optional[DependencyHoldOut]         `json:"dependency_hold,omitempty"`
+	FailedCounts                  Optional[FailedCountsOut]           `json:"failed_counts,omitempty"`
 	CutReason                     *string                             `json:"cut_reason,omitempty"`
 	PendingExtract                *int64                              `json:"pending_extract,omitempty"`
 	LastExtractedAt               *string                             `json:"last_extracted_at,omitempty"`
@@ -11667,23 +11703,25 @@ type KnowledgeSourceSyncFields struct {
 
 // KnowledgeSourceSyncNowInput is the request to knowledge.source.sync_now.
 type KnowledgeSourceSyncNowInput struct {
-	Org          string `json:"org"`
-	Namespace    string `json:"namespace"`
-	Name         string `json:"name"`
-	Full         *bool  `json:"full,omitempty"`
-	AcceptAbsent *bool  `json:"accept_absent,omitempty"`
+	Org          string             `json:"org"`
+	Namespace    string             `json:"namespace"`
+	Name         string             `json:"name"`
+	Full         *bool              `json:"full,omitempty"`
+	AcceptAbsent *bool              `json:"accept_absent,omitempty"`
+	Retry        Optional[[]string] `json:"retry,omitempty"`
 }
 
 // KnowledgeSourceSyncNowOutput is the response from knowledge.source.sync_now.
 type KnowledgeSourceSyncNowOutput struct {
-	IgnoredArgs *[]string          `json:"ignored_args,omitempty"`
-	DidYouMean  *map[string]string `json:"did_you_mean,omitempty"`
-	Mirrored    *bool              `json:"mirrored,omitempty"`
-	Degraded    *[]string          `json:"degraded,omitempty"`
-	Name        string             `json:"name"`
-	Enabled     *bool              `json:"enabled,omitempty"`
-	StartsAfter *string            `json:"starts_after,omitempty"`
-	Copies      *string            `json:"copies,omitempty"`
+	IgnoredArgs *[]string                  `json:"ignored_args,omitempty"`
+	DidYouMean  *map[string]string         `json:"did_you_mean,omitempty"`
+	Mirrored    *bool                      `json:"mirrored,omitempty"`
+	Degraded    *[]string                  `json:"degraded,omitempty"`
+	Name        string                     `json:"name"`
+	Enabled     *bool                      `json:"enabled,omitempty"`
+	StartsAfter *string                    `json:"starts_after,omitempty"`
+	Copies      *string                    `json:"copies,omitempty"`
+	Requeued    Optional[map[string]int64] `json:"requeued,omitempty"`
 }
 
 // KnowledgeSourceUpdateInput is the request to knowledge.source.update.
@@ -18832,6 +18870,7 @@ type OrgSourceRow struct {
 	Detail       *string                       `json:"detail,omitempty"`
 	Rate         Optional[KnowledgeSourceRate] `json:"rate,omitempty"`
 	CanRetry     *bool                         `json:"can_retry,omitempty"`
+	FailedCounts Optional[FailedCountsOut]     `json:"failed_counts,omitempty"`
 }
 
 // OrgSsoConnection is a model used by Loom operations.

@@ -43,9 +43,12 @@ its id), and re-read under it, so a cancel (recorded apart from the job's versio
 `ingest_jobs.request_cancel`) or a finished run is seen. Under Postgres a run takes
 only a job Postgres holds: once an erasure deletes a running job's row, the run's next
 renewal or save finds it gone and stops it, and no worker runs the copy ClickHouse
-still holds. A transient failure (an extractor, store or provider outage) puts the job
-back with a growing delay until `knowledge_ingest_max_attempts`; anything else, a
-source the extractor refuses included, fails the job with a typed code.
+still holds. A transient failure (an extractor, store or provider outage) whose
+dependency is confirmed down holds the job, back to pending until the hold ends with no
+attempt spent (`dependency_holds`); one whose dependency answers puts the job back with
+a growing delay until `knowledge_ingest_max_attempts`, and a job that ends there records
+the failure's class. Anything else, a source the extractor refuses included, fails the
+job with a typed code.
 """
 
 from __future__ import annotations
@@ -75,6 +78,7 @@ from server.core.errors import (
     EmbedTimeoutError,
     HoldsUnreadableError,
     LegalHoldError,
+    OverloadedError,
     ProviderUnavailableError,
     QuotaExceededError,
     SecretRefusedError,
@@ -89,6 +93,7 @@ from server.knowledge.app import (
     attribution_optout,
     chunk_writes,
     datasets,
+    dependency_holds,
     discussion_writes,
     document_effects,
     document_gate,
@@ -115,7 +120,7 @@ from server.knowledge.app.extractors import (
     SourceSizeMismatch,
     extract,
 )
-from server.knowledge.domain import hidden_text, media, source_fields, transcript_upload
+from server.knowledge.domain import failures, hidden_text, media, source_fields, transcript_upload
 from server.knowledge.domain.attribution_optout import OptOut, relabel
 from server.knowledge.domain.chunking import (
     Chunk,
@@ -380,10 +385,19 @@ async def _retire_unpublished(job: dict[str, Any]) -> None:
         await datasets_repo.forget(job["org"], job["namespace"], [job["source_uri"]], only=version)
 
 
-async def _end(job: dict[str, Any], state: str, code: str, message: str) -> str:
-    """End a job that publishes nothing: failed or cancelled."""
+async def _end(
+    job: dict[str, Any], state: str, code: str, message: str, *, failure_class: str = "item"
+) -> str:
+    """End a job that publishes nothing: failed (an item failure unless the caller says
+    otherwise) or cancelled."""
     await _retire_unpublished(job)
-    await _save(job, state=state, error_code=code, error_message=message[:2000])
+    await _save(
+        job,
+        state=state,
+        error_code=code,
+        error_message=message[:2000],
+        failure_class=failure_class if state == "failed" else "",
+    )
     return state
 
 
@@ -436,6 +450,7 @@ async def _finish_published(job: dict[str, Any], revision: int, *, counted: bool
         chunks=await chunks_repo.count_version(org, ns, uri, int(job["doc_version"])),
         error_code="",
         error_message="",
+        failure_class="",
     )
     return state
 
@@ -1253,9 +1268,8 @@ async def _publish(
     try:
         async with source_claims.claim_source(org, ns, uri) as held:
             if not held:
-                raise BackendUnavailableError(
-                    "another write of this source holds it", operation="knowledge.ingest"
-                )
+                # Contention, retried as the job's own failure: no store is down.
+                raise OverloadedError("another write of this source holds it", reason="source_busy")
             prior = await _still_to_publish(job, prior, datasets_read, lease, parsed.suppressed)
             row = _document_row(
                 job, parsed, prior=prior, version=version, revision=revision, now=now
@@ -1534,11 +1548,12 @@ def _due_after(attempts: int) -> datetime:
 
 
 async def _retry_or_fail(job: dict[str, Any], e: Exception) -> str:
-    """After a transient failure: back to pending with a doubling delay, or
-    failed once the attempts are spent."""
+    """After a transient failure charged to the job: back to pending with a doubling
+    delay, or failed once the attempts are spent, with the failure's class."""
     attempts = int(job["attempts"])
+    failure_class = failures.failure_class(e)
     if attempts >= settings.knowledge_ingest_max_attempts:
-        return await _end(job, "failed", "retries_exhausted", str(e))
+        return await _end(job, "failed", "retries_exhausted", str(e), failure_class=failure_class)
     # Retired before it waits, so search does not serve them meanwhile.
     await _retire_unpublished(job)
     await _save(
@@ -1546,7 +1561,33 @@ async def _retry_or_fail(job: dict[str, Any], e: Exception) -> str:
         state="pending",
         error_code="retrying",
         error_message=str(e)[:2000],
+        failure_class=failure_class,
         next_attempt_at=_due_after(attempts),
+    )
+    return "pending"
+
+
+async def _hold(job: dict[str, Any], hold: dependency_holds.Hold, *, refund: bool) -> str:
+    """Back to pending until the hold ends, the attempt not counted (`refund`): the
+    dependency failed, not the job, so a hold never fails a job and the row's TTL bounds
+    it. A transcription run that already sent its paid call keeps its attempt: each call
+    is booked under its attempt's token."""
+    await _retire_unpublished(job)
+    until = hold.until.astimezone(UTC).replace(tzinfo=None)
+    await _save(
+        job,
+        state="pending",
+        attempts=int(job["attempts"]) - (1 if refund else 0),
+        error_code="dependency_hold",
+        error_message=f"{hold.dependency} unavailable",
+        failure_class="dependency",
+        next_attempt_at=until,
+    )
+    log.info(
+        "knowledge_ingest: job %s held: %s unavailable until %s",
+        job["ingestion_id"],
+        hold.dependency,
+        until.isoformat(),
     )
     return "pending"
 
@@ -1564,9 +1605,10 @@ async def _run_again(job: dict[str, Any]) -> str:
     return "pending"
 
 
-async def _after_failure(job: dict[str, Any], e: Exception) -> str:
+async def _after_failure(job: dict[str, Any], e: Exception, *, refund: bool = True) -> str:
     """The state a run that raised `e` leaves its job in; JobGone and LeaseLost propagate
-    (`take_and_run`: nothing more is written for the run). Called while `e` is handled."""
+    (`take_and_run`: nothing more is written for the run). Called while `e` is handled.
+    `refund`: a dependency hold gives the run's attempt back (`_hold`)."""
     if isinstance(e, JobFailed):
         return await _end(job, "cancelled" if e.code == "cancelled" else "failed", e.code, str(e))
     if isinstance(e, _AfterRow):  # the row was written: the retire of older chunks runs again
@@ -1588,6 +1630,13 @@ async def _after_failure(job: dict[str, Any], e: Exception) -> str:
     if isinstance(e, datasets.ApprovalLanded):
         return await _run_again(job)
     if isinstance(e, _TRANSIENT):
+        # A dependency confirmed down holds the job uncharged; one that answers (this
+        # job's own input draws the failure) charges it.
+        dep = failures.dependency_of(e)
+        if dep is not None and await dependency_holds.down(dep):
+            return await _hold(job, dependency_holds.hold(dep), refund=refund)
+        if dep is not None:
+            dependency_holds.answered(dep)
         return await _retry_or_fail(job, e)
     if isinstance(e, JobGone | LeaseLost):
         raise e
@@ -1643,7 +1692,7 @@ async def run(job: dict[str, Any], lease: Any) -> str:
     except Exception as e:  # noqa: BLE001 — every failure ends in a job state (`_after_failure`)
         return await _after_failure(job, e)
     state = "ready" if parsed.artifact.coverage.complete else "partial"
-
+    dependency_holds.answered("embedder")  # its vectors came back
     await _save(
         job,
         state=state,
@@ -1652,6 +1701,7 @@ async def run(job: dict[str, Any], lease: Any) -> str:
         chunks=len(parsed.chunks),
         error_code="",
         error_message="",
+        failure_class="",
     )
     log.info(
         "knowledge_ingest: %s/%s %s published revision %d (%d chunks, %d vectors reused)",
@@ -1811,6 +1861,7 @@ async def _hand_on(
         next_attempt_at=_now(),
         error_code="",
         error_message="",
+        failure_class="",
     )
     log.info("knowledge_transcribe: job %s handed on (%.0f s)", job["ingestion_id"], seconds)
     return "pending"
@@ -1873,6 +1924,7 @@ async def _transcribe_once(job: dict[str, Any]) -> tuple[str, str, str]:
     an erasure deleted (`JobGone`, from the run or from the save that ends it) is counted
     cut here, under that backend."""
     backend = "none"
+    called = False  # whether the run sent its paid call
     try:
         if int(job["attempts"]) >= settings.knowledge_ingest_max_attempts:
             ended = await _end(
@@ -1910,6 +1962,7 @@ async def _transcribe_once(job: dict[str, Any]) -> tuple[str, str, str]:
             if w is not None:
                 return await _wait(job, w), "waiting", backend
             max_s = media.effective_max_seconds(setting_s, route)
+            called = True
             upload, by, seconds, job = await _media_call(job, route, max_s, stored, started)
             return await _hand_on(job, upload, by, seconds), "transcribed", backend
         except ExtractorBusy as e:  # the transcriber's slots are taken: no failure of the call
@@ -1934,7 +1987,9 @@ async def _transcribe_once(job: dict[str, Any]) -> tuple[str, str, str]:
         except (SourceReadFailed, SourceSizeMismatch) as e:  # the store's read, not the media
             return (*_failure_end(await _retry_or_fail(job, e)), backend)
         except Exception as e:  # noqa: BLE001 — every failure ends in a job state (`_after_failure`)
-            return (*_failure_end(await _after_failure(job, e)), backend)
+            # One paid call an attempt: a hold after the call keeps its attempt counted, so
+            # the next run's call is booked under its own token.
+            return (*_failure_end(await _after_failure(job, e, refund=not called)), backend)
     except JobGone:
         metrics.record_stt_job(state="cut", backend=backend)
         raise
@@ -2075,6 +2130,7 @@ async def _run_recheck(job: dict[str, Any], lease: Any) -> str:
         chunks=chunks,
         error_code="",
         error_message="",
+        failure_class="",
     )
     log.info(
         "knowledge_ingest: %s/%s %s rechecked for hidden text at revision %d (%d passages)",
@@ -2370,7 +2426,7 @@ async def _take(job: dict[str, Any]) -> tuple[leases.Lease, dict[str, Any] | Non
     `lease_until`, no Keeper statement), and its saves carry the take's token; a job
     Postgres does not hold is not run, whatever ClickHouse holds of it."""
     if not pg.enabled():
-        lease = await leases.take(f"knowledge-ingest:{job['ingestion_id']}", ttl_s=JOB_LEASE_S)
+        lease = await leases.take(ingest_jobs.lease_name(job["ingestion_id"]), ttl_s=JOB_LEASE_S)
         return None if lease is None else (lease, None)
     key = (job["org"], job["namespace"], job["ingestion_id"])
     held = await pg_jobs.get(*key)

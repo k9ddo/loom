@@ -207,3 +207,19 @@ async def test_health_of_reads_an_unanswered_budget_store_as_no_pause(
     [health] = (await sync_health.health_of(ORG, [_src()])).values()
     assert (health.state, health.paused_until) == ("current", None)
     assert degradations.current() == ["knowledge.source.health: rate_unread (Unavailable)"]
+
+
+def test_a_source_a_dependency_outage_held_reads_by_age(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A held turn charged nothing and did not fail: the source is current within its
+    bound and behind past it, never not syncing."""
+    monkeypatch.setattr(settings, "knowledge_source_sync_interval_seconds", INTERVAL)
+
+    def held(seconds_ago: float) -> dict[str, str]:
+        at = (NOW - timedelta(seconds=seconds_ago)).isoformat()
+        detail = {"status": "dependency_hold", "last_synced_at": at}
+        return {"state_value": "", "detail": json.dumps(detail)}
+
+    recent, old = _src("recent"), _src("old")
+    states = {(NS, "recent"): held(60), (NS, "old"): held(100 * INTERVAL)}
+    rows = sync_health.health_rows([recent, old], states, {}, NOW)
+    assert (rows["s-recent"].state, rows["s-old"].state) == ("current", "behind")

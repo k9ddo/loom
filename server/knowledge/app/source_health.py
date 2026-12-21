@@ -135,7 +135,7 @@ async def _synced_page(
     out = SourceListOrgOutput()
     for s in rows:
         h = health[s.source_id]
-        detail = states.get((s.namespace, s.name), {}).get("detail", "")
+        sync = domain.sync_shown(s, states.get((s.namespace, s.name), {}).get("detail", ""))
         out.sources.append(
             OrgSourceRow(
                 namespace=s.namespace,
@@ -146,11 +146,12 @@ async def _synced_page(
                 lag_bound_s=h.lag_bound_s,
                 # What the namespace's readers are shown: no error of a source they are
                 # not shown the details of (a mirrored, connected or worker one).
-                detail=str(domain.sync_shown(s, detail).get("error", "")),
+                detail=str(sync.get("error", "")),
                 rate=sync_health.rate_view(budgets.get(s.source_id), now=now)
                 if s.source_id in shown
                 else None,
                 can_retry=admin[s.namespace],
+                failed_counts=sync.get("failed_counts"),
             )
         )
     more = len(found) > size

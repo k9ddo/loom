@@ -18,7 +18,9 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from server.core import org_registry, pg
+from server.core import leases, org_registry, pg
+from server.core.ch import sequential_reads
+from server.core.datetimes import to_naive_utc, utc_now
 from server.knowledge.domain.ingest_states import OPEN_STATES
 from server.knowledge.store import ingestions, pg_documents, pg_jobs
 from server.knowledge.store.ingestions import Lane
@@ -81,6 +83,50 @@ async def submit(row: dict[str, Any]) -> None:
         await pg_jobs.insert(row)
     else:
         await ingestions.insert_ingestion(row)
+
+
+def lease_name(ingestion_id: str) -> str:
+    """The deployment-wide lease a job is run, or queued again, under when ClickHouse
+    alone holds the jobs."""
+    return f"knowledge-ingest:{ingestion_id}"
+
+
+# How long a reopen holds the job's lease: a read and one insert.
+_REOPEN_LEASE_S = 30.0  # not a setting: released at once; it bounds a dead holder
+
+
+async def reopen(job: dict[str, Any]) -> bool:
+    """Queue a failed job again from its stored upload: pending now, with no attempt
+    spent and its error and failure class cleared, under the identity, `actor` and
+    `source_class` it was submitted with. False, writing nothing, when it no longer reads
+    failed (another call queued it again) or, under ClickHouse alone, another holder has
+    its lease (a run of it)."""
+    fields: dict[str, Any] = {
+        "state": "pending",
+        "stage": "",
+        "attempts": 0,
+        "next_attempt_at": to_naive_utc(utc_now()),
+        "error_code": "",
+        "error_message": "",
+        "failure_class": "",
+    }
+    if pg.enabled():
+        return await pg_jobs.reopen(ingestions.ingestion_row(job, **fields))
+    lease = await leases.take(lease_name(job["ingestion_id"]), ttl_s=_REOPEN_LEASE_S)
+    if lease is None:
+        return False
+    try:
+        # Read again under the lease: a call that queued it again may have just written.
+        with sequential_reads():
+            current = await ingestions.get_ingestion(
+                job["org"], job["namespace"], job["ingestion_id"]
+            )
+        if current is None or current["state"] != "failed":
+            return False
+        await ingestions.insert_ingestion(ingestions.ingestion_row(current, **fields))
+        return True
+    finally:
+        await lease.release()
 
 
 async def request_cancel(

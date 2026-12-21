@@ -9,7 +9,9 @@ another process holds is skipped for the next due one. A job a crashed or
 cancelled pass left `processing` is due again once no worker has updated it for
 its lease's TTL, and runs from its first stage (the artifact is
 content-addressed, vectors are reused, and a publish its own earlier run made is
-found and not repeated); each such run counts toward its attempts.
+found and not repeated); each such run counts toward its attempts. While an embedder,
+extractor or store outage holds this process's passes (`dependency_holds`), a pass takes
+no job.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ import logging
 from dataclasses import dataclass
 
 from server.core import org_registry
-from server.knowledge.app import ingest_jobs, ingest_run
+from server.knowledge.app import dependency_holds, ingest_jobs, ingest_run
 from server.workers import pass_context
 from server.workers.status import record_pass
 
@@ -36,6 +38,10 @@ class IngestResult:
 async def run_pass() -> IngestResult:
     state = None
     with record_pass("knowledge_ingest") as rec:
+        if (hold := dependency_holds.held_shared()) is not None:
+            rec.outcome = {"held": hold.dependency, "until": hold.until.isoformat()}
+            pass_context.mark_idle()
+            return IngestResult(state=None)
         refused = await org_registry.work_refused()
         jobs = []
         if refused is not None:

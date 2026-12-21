@@ -44,8 +44,9 @@ FAILING: Final = frozenset(
 )
 # Every status read by age: the failing ones, a turn that did not fail
 # (`PASSED_STATUSES`: none yet, ok, a recording its provider removed, a budget store that
-# did not answer), one that ended without an error or is still importing, and one that
-# waits out a rate limit. A slice that adds a turn status adds it here or to FAILING.
+# did not answer, a dependency outage that held the turn), one that ended without an
+# error or is still importing, and one that waits out a rate limit. A slice that adds a
+# turn status adds it here or to FAILING.
 KNOWN: Final = FAILING | frozenset({*PASSED_STATUSES, *turns.HEALTHY, "rate_limited"})
 # What a worker's source reads, by `turns.source_freshness`.
 _WORKER_STATES: Final[dict[str, SourceState]] = {

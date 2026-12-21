@@ -25,7 +25,7 @@ from server.knowledge.app import (
     source_sync_mirror,
 )
 from server.knowledge.app import source_gdrive_items as gdrive_items
-from server.knowledge.domain import access_list
+from server.knowledge.domain import access_list, failures
 from server.knowledge.domain.sources import MIRRORED_ACCESS, home, mirror_uri
 from server.knowledge.store import documents
 from server.knowledge.store import mirrors as mirror_store
@@ -283,12 +283,12 @@ def test_a_given_up_file_is_tried_again_once_per_full_interval(
         _turn(world, _mirrored())
     fetches = [r for r in world.requests if r.url.path.endswith("/bad1/export")]
     # One fetch a pass until it is given up, then none until the full interval.
-    assert len(fetches) == source_sync._WAIT_PASSES
+    assert len(fetches) == failures.GIVE_UP_PASSES
     assert list(_own(world)["file_waits"]) == ["bad1"]
     monkeypatch.setattr(settings, "knowledge_source_sync_full_interval_seconds", 0)
     _turn(world, _mirrored())
     fetches = [r for r in world.requests if r.url.path.endswith("/bad1/export")]
-    assert len(fetches) == source_sync._WAIT_PASSES + 1  # one more try at the interval
+    assert len(fetches) == failures.GIVE_UP_PASSES + 1  # one more try at the interval
     world.files = []
     _turn(world, _mirrored())
     assert "bad1" not in _own(world)["file_waits"]

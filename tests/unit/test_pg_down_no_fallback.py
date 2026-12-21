@@ -204,6 +204,7 @@ BODIES: dict[str, tuple[str, dict[str, Any]]] = {
     "knowledge.ingest": ("knowledge.ingest", {**_DOC, "upload_id": _ID}),
     "knowledge.ingest_status": ("knowledge.ingest_status", _JOB),
     "knowledge.ingest_cancel": ("knowledge.ingest_cancel", _JOB),
+    "knowledge.ingest_retry": ("knowledge.ingest_retry", _JOB),
     # The registry its cards are read from is Postgres's under its authority.
     "knowledge.catalog": ("knowledge.catalog", {"org": "o", "namespace": "n"}),
     # The registry its pages are read from is Postgres's under its authority.

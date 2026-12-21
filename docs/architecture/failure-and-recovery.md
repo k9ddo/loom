@@ -274,6 +274,45 @@ too, since its call has already applied
 leg until embedded, so a caller told "stored" would not find its own write. Failing lets it
 retry with its idempotency key.
 
+### Document ingest and source sync while a dependency is down
+
+A failure in an ingest job or a sync item is one of two classes: `item`, the item's own
+fault, and `dependency`, when the embedder, an extractor, a store or the source's upstream
+did not answer. The class comes from the failure itself (`server/knowledge/domain/failures.py`):
+a provider, store or extractor outage, or an upstream answer of `5xx` or none, is a
+dependency's. A dependency failure is confirmed before it is charged: the process asks
+the dependency once (the embedder with a probe, the extractors for their capabilities,
+the upstream with the source's own probe and credential; a store failure needs no
+check). A dependency that answers makes the failure the item's after all, and it is
+charged as before; one that does not starts a hold, and no item is charged for it.
+
+- **The hold.** It lasts 30 seconds, doubles while the dependency stays down, and stops
+  at 5 minutes. The embedder, extractor and store holds belong to the process
+  (`server/knowledge/app/dependency_holds.py`), like the embedding worker's provider
+  hold: each process learns of an outage itself, so nothing replica-wide is kept. An
+  upstream hold belongs to the source and is stored in its sync state
+  (`sync.dependency_hold`).
+- **An ingest job** that a hold stops goes back to `pending` with its attempt refunded,
+  `error_code` `dependency_hold` and its next try at the hold's end, and the ingest worker
+  takes no job while a hold lasts. A hold never fails a job.
+- **A sync turn** sets a dependency failure aside uncharged. A later item that writes
+  shows that the embedder, the store and the upstream answered, so the failures set
+  aside for those are charged; three dependency failures in a row stop the turn. At the
+  turn's end each dependency still unanswered is asked once: down, the turn ends
+  `dependency_hold` and its items keep their tries; up, the items are charged. Only item
+  failures, and dependency failures while the dependency served other items, count toward
+  the three passes after which an item is given up.
+- **The sync pass** a shared hold stops starts no other source and marks itself behind,
+  so the next pass runs after `knowledge_source_sync_held_interval_seconds` (60 s), not
+  the sync interval or its idle interval; a source with an upstream hold is skipped until
+  the hold ends or a person asks for a sync.
+- **Recovery.** A clean turn after a dependency recovered, on a source with items given
+  up for a dependency, records the request `knowledge.source.sync_now` with
+  `retry: ["dependency"]` records, so the next turns list the source in full and give
+  exactly those items one more try. A namespace admin re-queues either class the same way,
+  and a failed ingest job with `knowledge.ingest_retry`
+  ([document ingest](../features/knowledge.md#retrying-a-failed-job)).
+
 ## Blue/green rollback
 
 `./redeploy.sh` starts the idle colour and switches only after its `/v1/health` reports

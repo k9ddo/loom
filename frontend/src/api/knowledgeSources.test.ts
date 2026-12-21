@@ -37,6 +37,17 @@ describe("the sync request client", () => {
       ["knowledge.source.sync_now", { ...SCOPE, name: "notes", full: true, accept_absent: true }],
     ]);
   });
+
+  // Fails when a retry request carries `full`, which the server refuses beside `retry`.
+  it("a retry request sends its classes and no full", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await syncKnowledgeSourceNow(SCOPE, "notes", false, false, ["dependency"]);
+    await syncKnowledgeSourceNow(SCOPE, "notes", false, false, []);
+    const { consumer: _every, ...body } = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body).toEqual({ ...SCOPE, name: "notes", retry: ["dependency"] });
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toMatchObject({ full: false });
+  });
 });
 
 describe("the exclusion client", () => {
