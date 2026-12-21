@@ -774,8 +774,10 @@ Upgrading to the first release after 1.4 does not roll: it is
    embedder, a local LLM or an embedding-only configuration in Settings › Models & keys
    if the previous build cannot read that choice. A process of that
    build refuses to start on one, and one already running stops applying model changes
-   (rule 177). The same holds for `local:arctic-m-v2` and `local:qwen3-0.6b`, saved or
-   set with `LOOM_EMBEDDING_MODEL`, which a build before them does not list (rule 579).
+   (rule 177). Wait as well before choosing `local:arctic-m-v2` or `local:qwen3-0.6b`,
+   which a build before them does not list: that build refuses to start on a saved one,
+   and with `LOOM_EMBEDDING_MODEL` naming one it starts and refuses every embed
+   (rule 579).
    Under native Bedrock, the code summary cards, code descriptions and namespace
    categories that a build before these aliases embedded through `embed` (the summary
    worker, `loom code describe`, category registration) keep Cohere's `search_query`

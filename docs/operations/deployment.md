@@ -1058,7 +1058,7 @@ CPU and at most one per GiB of memory, which is too many for these models).
 
 | Alias               | Download | Memory per server process, loaded and at its peak | Input limit | One text, 4 threads (Arm CPU)                         |
 | ------------------- | -------- | ------------------------------------------------- | ----------- | ----------------------------------------------------- |
-| `local:arctic-m-v2` | 1.23 GB  | about 2.2 GB, up to 3.8 GB                        | 512 tokens  | under 0.4 s for 64 tokens, about 1 s for 510          |
+| `local:arctic-m-v2` | 1.23 GB  | about 2.2 GB, up to 3.8 GB                        | 512 tokens  | under 0.4 s for 64 tokens, under 1.4 s for 510        |
 | `local:qwen3-0.6b`  | 1.12 GB  | about 2 GB, up to 3.2 GB                          | 2048 tokens | about 0.5 s for 63 tokens, 3 s for 511, 27 s for 2048 |
 
 The memory was measured on a 32-CPU Arm (aarch64) machine at 4 threads, in a server
