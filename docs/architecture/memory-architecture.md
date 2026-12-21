@@ -376,15 +376,16 @@ The statement that picks the window keeps only the keys that hold a due stub row
 set, and skips every row below the oldest due stub row's version, its floor. A key counts
 in the key set even once the worker filled it, until a merge drops that row. A stub row in
 another month's partition than the key's newest row never merges with it: a stub queued
-from its memory row, as the orphan scan and `namespace.restore` queue one, takes the
-memory's month, and a write before the fill moves the key to the current month. Every
-pass, an idle one too, reads the granules of each such key, and its version can set the
-floor. Past 10,000 keys with a due stub row, the key set no longer prunes the statement
-through the primary index. It then reads the key and flag columns, never the vectors, of
-the namespaces that hold a due stub row, from the oldest one's version on. A due stub as
-old as their rows (the orphan scan queues one at its memory's version) makes it read those
-namespaces whole. Past 10,000 such namespaces, the namespace set stops pruning too, and the
-read takes those columns of every namespace from that version on.
+from its memory row (the orphan scan, `namespace.restore`, `loom instance import`,
+`loom reconcile`) takes the memory's month, and a write before the fill moves the key to
+the current month. Every pass, an idle one too, reads the granules of each such key, and
+its version can set the floor. Past 10,000 keys with a due stub row, the key set no longer
+prunes the statement through the primary index. It then reads the key and flag columns,
+never the vectors, of the namespaces that hold a due stub row, from the oldest one's
+version on. A due stub as old as their rows (the orphan scan and `loom reconcile` queue
+one at its memory's version) makes it read those namespaces whole. Past 10,000 such
+namespaces, the namespace set stops pruning too, and the read takes those columns of every
+namespace from that version on.
 
 ### Repair walks
 
