@@ -570,13 +570,12 @@ class LocalEmbedder:
         # embedder, and its session, alive until a collection of cycles.
         flights, guard = self._lane_flights, self._lane_guard
 
-        def turn() -> list[float]:
-            # The key holds this flight until it ends: it is stored with the submit, under
-            # the guard this takes first.
-            with guard:
-                mine = flights[key]
+        def turn(own: list[_LaneFlight]) -> list[float]:
+            with guard:  # taken once the submit below has put this flight in `own`
+                (mine,) = own
                 if not mine.waiters and _monotonic() - mine.left > rejoin:
-                    del flights[key]
+                    if flights.get(key) is mine:
+                        del flights[key]
                     raise _Unwanted
             return infer()
 
@@ -596,7 +595,9 @@ class LocalEmbedder:
                 flight = None  # done before its `landed` removes it: a failure is not joined
             started = flight is None
             if flight is None:
-                flight = flights[key] = _LaneFlight(lane.submit(turn))
+                own: list[_LaneFlight] = []
+                flight = flights[key] = _LaneFlight(lane.submit(turn, own))
+                own.append(flight)
             kept = flight.future.done()
             flight.waiters += 1
         if started:  # outside the guard: a finished flight runs `landed` here and now
