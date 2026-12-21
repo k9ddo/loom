@@ -154,16 +154,18 @@ line says its checks cover from was checked by hand to be on both tables
 (`system.query_log` lists them while its TTL keeps them, each under the name
 its table had when it ran, which the exchange swapped, and each node its own:
 on a cluster read `clusterAllReplicas('<cluster>', system.query_log)`), and a
-resume its `next:` line names keeps it. The rollback's first check refuses
-(exit 3) and a later one stops it (exit 6), its `next:` line naming the
-statements to run (once it has exchanged, a delete on the old table again too,
-for the rows a copy back wrote after it), the wait on the new layout, and the
-same command again, with `--since` once it has exchanged. A lightweight update
-shows only as a patch part the live table gains after the run starts, so a
-resume does not see one from before it started. A rollback whose
-`SYSTEM START MERGES` failed copies back and exits 7: a delete the old table
-took while its merges were stopped runs only once they start, so a later
-stop's `next:` line names that start first.
+resume its `next:` line names keeps it. Past it, a delete one table took
+before the oldest finished mutation the other's cut listing still names is
+left to that check, since the listing may have dropped its match. The
+rollback's first check refuses (exit 3) and a later one stops it (exit 6), its
+`next:` line naming the statements to run (once it has exchanged, a delete on
+the old table again too, for the rows a copy back wrote after it), the wait on
+the new layout, and the same command again, with `--since` once it has
+exchanged. A lightweight update shows only as a patch part the live table
+gains after the run starts, so a resume does not see one from before it
+started. A rollback whose `SYSTEM START MERGES` failed copies back and exits
+7: a delete the old table took while its merges were stopped runs only once
+they start, so a later stop's `next:` line names that start first.
 
 `--drop-pre-rebuild` drops the rollback copy once the new layout has served
 long enough. With the old layout live, after a rollback's exchange, it first
@@ -293,18 +295,21 @@ def counts_agree(live: int, twin: int, written_since: int) -> bool:
     return 0 <= live - twin <= written_since
 
 
-def newer_sql(live: str, copy: str, key: list[str], version: str) -> str:
+def newer_sql(live: str, copy: str, key: list[str], version: str, count: bool = False) -> str:
     """The keys (`key`, the live table's sort key) whose rows `loom.<copy>` holds at a newer
-    `version` than `loom.<live>` holds for that key, or that `loom.<live>` lacks. One
-    aggregation over both tables, which spills to disk past 1 GiB. Pure."""
+    `version` than `loom.<live>` holds for that key, or that `loom.<live>` lacks; with
+    `count`, how many. One aggregation over both tables, which spills to disk past 1 GiB.
+    Pure."""
     ident = ", ".join(key)
-    return (
+    keys = (
         f"SELECT {ident} FROM (SELECT {ident}, {version} AS v, 1 AS in_copy FROM loom.{copy} "
         f"UNION ALL SELECT {ident}, {version} AS v, 0 AS in_copy FROM loom.{live}) "
         f"GROUP BY {ident} HAVING countIf(in_copy = 0) = 0 "
-        "OR maxIf(v, in_copy = 1) > maxIf(v, in_copy = 0) "
-        "SETTINGS max_bytes_before_external_group_by = 1073741824"
+        "OR maxIf(v, in_copy = 1) > maxIf(v, in_copy = 0)"
     )
+    return (
+        f"SELECT count() FROM ({keys})" if count else keys
+    ) + " SETTINGS max_bytes_before_external_group_by = 1073741824"
 
 
 _LIGHTWEIGHT_DELETE = "UPDATE _row_exists = 0 WHERE "
@@ -593,6 +598,16 @@ class Rebuild:
             (b, mutation_key(b), bool(done)) for c, done in rows if (b := mutation_body(str(c)))
         ]
 
+    def oldest_kept(self, name: str) -> Any:
+        """When the oldest finished mutation `system.mutations` still lists of `loom.<name>`
+        was created, or None when it lists none: a cut listing dropped only older ones."""
+        first, done = self.q(
+            "SELECT min(create_time), count() FROM system.mutations "
+            "WHERE database = currentDatabase() AND table = {t:String} AND is_done",
+            t=name,
+        )[0]
+        return first if int(done) else None
+
     def new_layout_cut(self, name: str) -> str:
         """Why `system.mutations` may no longer list a mutation of the new layout
         `loom.<name>`, which this tool created from the target statement, or '': its
@@ -694,9 +709,12 @@ class Rebuild:
         readable until it is done. Once `exchanged`, a copy back may have written rows back
         after a delete on the old table, so that delete runs there again too. With
         `patches`, the old table's patch parts at the exchange, a new one is a lightweight
-        update since, which `system.mutations` does not list. The drop after a rollback
-        runs it too, as one that copies nothing back (`rolled_back_change`): its next step
-        names the drop again."""
+        update since, which `system.mutations` does not list. A listing that may be cut
+        refuses; past `--history-checked`, a delete one table took before the oldest finished
+        one the other's cut listing still names is left to that check by hand, since the
+        listing may have dropped its match. The drop after a rollback runs it too, as one
+        that copies nothing back (`rolled_back_change`): its next step names the drop
+        again."""
         row = self.table_row(new)
         assert row is not None  # the caller found it
         bound = row[2]
@@ -704,9 +722,8 @@ class Rebuild:
         on_old = self.data_mutations(old, bound)
         drop = self.a.drop_pre_rebuild
         # Checked after the reads: below the count then, each listing read was whole.
-        if not self.a.history_checked and (
-            why := self.new_layout_cut(new) or self.old_table_cut(old, bound)
-        ):
+        new_cut, old_cut = self.new_layout_cut(new), self.old_table_cut(old, bound)
+        if not self.a.history_checked and (why := new_cut or old_cut):
             kept = (
                 f"loom.{new} alone holds the rows written since the swap: keep it. "
                 if exchanged
@@ -720,8 +737,13 @@ class Rebuild:
             )
             return why
         new_k, old_k = {k for _, k, _ in on_new}, {k for _, k, _ in on_old}
-        to_old = list(dict.fromkeys(b for b, k, _ in on_new if k not in old_k))
-        to_new = list(dict.fromkeys(b for b, k, _ in on_old if k not in new_k))
+        # The deletes each table took that the other's listing still covers.
+        from_new = self.data_mutations(new, self.oldest_kept(old)) if old_cut else on_new
+        from_old = on_old
+        if new_cut and (kept_from := self.oldest_kept(new)) is not None:
+            from_old = self.data_mutations(old, max(bound, kept_from))
+        to_old = list(dict.fromkeys(b for b, k, _ in from_new if k not in old_k))
+        to_new = list(dict.fromkeys(b for b, k, _ in from_old if k not in new_k))
         running = list(dict.fromkeys(b for b, _, done in on_new if not done))
         updated = patches is not None and bool(self.patch_parts(old) - patches)
         db = tr.statement_db()
@@ -743,7 +765,7 @@ class Rebuild:
         if updated:
             why.append(
                 f"a lightweight update reached loom.{old} since the exchange: run its UPDATE "
-                f"on loom.{new} too"
+                f"on {db}.{new} too"
             )
         if not why:
             return ""
@@ -763,6 +785,14 @@ class Rebuild:
             f"`KILL MUTATION` it and run it again), then {self.resume(since, exchanged)}"
             + ("" if drop else " before an erasure runs")
         )
+        if drop and run:
+            return (
+                "; ".join(why) + ": the copy's listing is the record of a delete one table "
+                "lacks, which the drop would lose, and a rollback that did not finish would "
+                "copy back the rows it removed"
+            )
+        if drop:  # one not done yet leaves its rows in the copy for the check of its keys
+            return "; ".join(why) + ": the copy holds the rows they remove until they are done"
         return (
             "; ".join(why) + ": a copy back would bring back the rows a delete removed, or "
             "the values an update replaced"
@@ -1137,12 +1167,12 @@ class Rebuild:
         if updated:
             why.append(
                 f"a lightweight update reached loom.{self.pre} since the run's last check: run "
-                f"its UPDATE on loom.{self.t} too"
+                f"its UPDATE on {tr.statement_db()}.{self.t} too"
             )
         if updated_live:
             why.append(
                 f"a lightweight update reached loom.{self.t} before the post-swap copies: run "
-                "its UPDATE there again"
+                f"its UPDATE on {tr.statement_db()}.{self.t} again"
             )
         if late:
             why.append(
@@ -1497,31 +1527,39 @@ class Rebuild:
         new-layout copy would lose what the live table lacks, or ''; sets the next step. The
         rollback's own checks: a delete or update one of the two took alone (`copy_refusal`),
         whose record would go with the copy, and an old key the copy holds at a newer version
-        than the live table, or the live table lacks (`newer_sql`), as a rollback stopped
-        before `ROLLED BACK:` leaves. A delete on the live table alone is named for the copy
-        alone: after `ROLLED BACK:` no copy back wrote rows after it, and before it the
-        rollback's resume, named first, runs it on the live table again too."""
+        than the live table, or the live table lacks (`newer_sql`). Only the rollback's log
+        tells the two cases apart, so the next step names both. Before `ROLLED BACK:` the
+        rollback's resume finishes it, and its own check runs a delete the live table took
+        alone on the live table again too. After it, no copy back wrote rows after such a
+        delete, so it is named for the copy alone, and a key the copy holds newer is one the
+        live table lost since in a way the listings do not show, which the resume would bring
+        back."""
         checked = " --history-checked" if self.a.history_checked else ""
-        finish = (
-            f"`{self.run_line} --rollback --since <v>{checked} --yes`, <v> from its "
-            "`rollback:` line"
+        drop = f"`{self.run_line} --drop-pre-rebuild{checked} --yes`"
+        unfinished = (
+            "if the rollback did not log `ROLLED BACK:`, finish it before an erasure runs with "
+            f"`{self.run_line} --rollback --since <v>{checked} --yes` (<v> from its "
+            f"`rollback:` line), run the statements its `next:` line names if it stops, then "
+            f"{drop}; if it did"
         )
         if why := self.copy_refusal(self.pre, self.t, None, False):
-            self.next_step = (
-                f"if the rollback did not log `ROLLED BACK:`, finish it instead with {finish}, "
-                f"which names the statements it needs; if it did: {self.next_step}"
-            )
+            self.next_step = f"{unfinished}: {self.next_step}"
             return why
         key = tr.key_columns(old_layout.sorting_key)
-        if not (left := self.q(newer_sql(self.t, self.pre, key, self.version_int))):
+        newer = self.q(newer_sql(self.t, self.pre, key, self.version_int, count=True))
+        if not (n := int(newer[0][0])):
             return ""
         self.next_step = (
-            f"finish the rollback with {finish}, before an erasure runs; then "
-            f"`{self.run_line} --drop-pre-rebuild{checked} --yes`"
+            f"{unfinished}, the live table lost those keys since through a removal the two "
+            "mutation listings do not show (a TTL, a partition drop, or a delete a cut listing "
+            "no longer names), and finishing the rollback would bring them back: check by hand "
+            f"that they are meant to be gone ({_QUERY_LOG}), then drop the copy by hand with "
+            f"`DROP TABLE {tr.statement_db()}.{self.pre} SYNC`"
         )
         return (
-            f"loom.{self.pre} holds {len(left)} key(s) at a newer version than loom.{self.t}, "
-            "or that it lacks: a rollback stopped before `ROLLED BACK:` has not copied them back"
+            f"loom.{self.pre} holds {n} key(s) at a newer version than loom.{self.t}, or that "
+            "it lacks: a rollback that did not log `ROLLED BACK:` has not copied them back, and "
+            "after one that did the live table lost them since"
         )
 
 

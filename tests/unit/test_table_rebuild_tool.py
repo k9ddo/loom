@@ -61,6 +61,8 @@ def test_the_rollback_reads_the_keys_its_copy_holds_newer() -> None:
     ]
     sql = tool.newer_sql("e", "e_pre_rebuild", ["k"], "toUInt64(`created_at`)")
     assert sorted(r["k"] for r in run(setup, sql)) == ["b", "m", "z"]
+    count = tool.newer_sql("e", "e_pre_rebuild", ["k"], "toUInt64(`created_at`)", count=True)
+    assert [int(v) for r in run(setup, count) for v in r.values()] == [3]
 
 
 @pytest.mark.skipif(CLICKHOUSE is None, reason="clickhouse binary not installed")
@@ -440,6 +442,17 @@ class _Result:
         self.result_rows = rows
 
 
+# A mutation row's third item: 1 for one created before every time a read counts from (the
+# new layout's creation, the oldest one a listing names), or the time it was created. A
+# row without one was created after every such time.
+_BEFORE, _LATEST = "1999-12-31 23:59:59", "9999-12-31 23:59:59"
+
+
+def _created(mutation: tuple[Any, ...]) -> str:
+    when = mutation[2] if len(mutation) > 2 else _LATEST
+    return _BEFORE if when == 1 else str(when)
+
+
 class _CH:
     """The system-table reads and the statements the tool issues, over a dict
     of tables: name -> {layout, rows, engine, uuid}."""
@@ -480,8 +493,9 @@ class _CH:
         name = str(p.get("t", ""))
         if "SELECT DISTINCT toString(" in sql:
             return _Result([(f"p{i}",) for i in range(self.partitions)])
-        if "in_copy" in sql:  # the keys the copy holds newer
-            return _Result(list(self.newer))
+        if "in_copy" in sql:  # the keys the copy holds newer, or how many
+            counted = sql.startswith("SELECT count()")
+            return _Result([(len(self.newer),)] if counted else list(self.newer))
         if sql.startswith("SELECT count()") and " IN {keys:" in sql:  # two rows a key
             return _Result([(2 * len(p["keys"]),)])
         if "name = '_migrations'" in sql:
@@ -493,12 +507,16 @@ class _CH:
             t = self.t[name]
             full = t.get("engine_full", t["engine"])
             return _Result([(t["engine"], full, self.keep, self.replicated_keep)])
+        if "min(create_time)" in sql:  # the oldest finished one listed, if any
+            done = [_created(m) for m in self.t[name].get("mutations", []) if m[1]]
+            return _Result([(min(done, default=_LATEST), len(done))])
         if "min(mutation_id)" in sql:  # a Replicated table's ids count from 0000000000
             t = self.t[name]
             return _Result([(t.get("first_mutation", "0000000000"), len(t.get("mutations", [])))])
         if "countIf(is_done)" in sql:  # the finished ones kept, and those from before a time
-            done = [before for _, ok, *before in self.t[name].get("mutations", []) if ok]
-            return _Result([(len(done), sum(1 for b in done if b) if "<" in sql else 0)])
+            done = [m for m in self.t[name].get("mutations", []) if m[1]]
+            older = sum(1 for m in done if _created(m) < p["s"]) if "<" in sql else 0
+            return _Result([(len(done), older)])
         if "FROM system.tables" in sql:
             row = self.t.get(name)
             if row is None:
@@ -517,11 +535,11 @@ class _CH:
         if "system.replicas" in sql:
             return _Result([])
         if sql.startswith("SELECT command, is_done FROM system.mutations"):
-            # A table's (command, done, created before the new layout) rows; a read from a
-            # time leaves out the last.
+            # A table's (command, done[, created]) rows (`_created`), oldest first; a read
+            # from a time leaves out those created before it.
             rows = self.t.get(name, {}).get("mutations", [])
-            recent = "create_time >=" in sql
-            return _Result([(c, done) for c, done, *before in rows if not (recent and before)])
+            since = p["s"] if "create_time >=" in sql else _BEFORE
+            return _Result([m[:2] for m in rows if _created(m) >= since])
         if "system.parts" in sql:
             return _Result([(1024,)])
         if "system.mutations" in sql:
@@ -2126,14 +2144,22 @@ def test_the_statements_a_next_step_names_name_the_configured_database(
     assert _next(capsys.readouterr().out).startswith(
         "run `SYSTEM START MERGES loom_b.code_test_facets`; then "
     )
-    # An instruction to run a statement on a table names the database the statement does.
+    # An instruction to run a statement on a table names the database the statement does,
+    # in the next step and in the reason before it.
     ch = _CH(**_rolled_back_tables())
     ch.mutate_at, ch.by_update = 1, True
     assert _run(ch, "--rollback", "--yes") == tool.TOUCHED
-    assert _next(capsys.readouterr().out).startswith(
+    out = capsys.readouterr().out
+    assert "run its UPDATE on loom_b.code_test_facets_pre_rebuild too" in out
+    assert _next(out).startswith(
         "run on loom_b.code_test_facets_pre_rebuild the lightweight UPDATE "
         "loom_b.code_test_facets took"
     )
+    ch = _ErasedAtExchange([], [], patch=True, code_test_facets=_table(OLD, 5))
+    assert _run(ch, "--yes") == tool.TOUCHED
+    out = capsys.readouterr().out
+    assert "run its UPDATE on loom_b.code_test_facets too" in out
+    assert "run its UPDATE on loom_b.code_test_facets again" in out
     # A swap that missed a delete the old table took names it for the live table.
     ch = _ErasedAtExchange([(_ERASED, 1)], [], code_test_facets=_table(OLD, 5))
     with monkeypatch.context() as m:
@@ -2290,7 +2316,16 @@ def test_a_delete_on_the_old_table_alone_runs_on_the_new_layout_and_after_an_exc
 
 
 _DROP = "`python -P -m scripts.ops.table_rebuild --table code_test_facets --drop-pre-rebuild"
-_FINISH = f"{_ROLLBACK} --since <v> --yes`, <v> from its `rollback:` line"
+
+
+def _unfinished(flags: str = "") -> str:
+    """How a drop's next step starts after a rollback's exchange: the rollback's resume, for
+    a rollback that did not log `ROLLED BACK:`."""
+    return (
+        "if the rollback did not log `ROLLED BACK:`, finish it before an erasure runs with "
+        f"{_ROLLBACK} --since <v>{flags} --yes` (<v> from its `rollback:` line), run the "
+        f"statements its `next:` line names if it stops, then {_DROP}{flags} --yes`; if it did"
+    )
 
 
 def _dropped(ch: _CH) -> bool:
@@ -2301,9 +2336,12 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_it_holds_a_key_the_live_ta
     capsys: Any,
 ) -> None:
     """A rollback stopped between its exchange and `ROLLED BACK:` leaves the rows written
-    since the swap in the new-layout copy alone: the drop runs the rollback's last read and
-    keeps the copy while it finds an old key the copy holds newer, or the live table lacks,
-    naming the rollback's resume first. Once none is left, it drops the copy."""
+    since the swap in the new-layout copy alone: the drop counts the old keys the copy
+    holds newer, or the live table lacks, and keeps the copy while there is one. Its next
+    step names the rollback's resume for a rollback that did not log `ROLLED BACK:`; after
+    one that did, the live table lost those keys since, which the resume would bring back,
+    so it names the check by hand and the drop by hand instead. Once none is left, the drop
+    goes ahead."""
     ch = _CH(**_exchanged(_rolled_back_tables()))
     ch.newer = [("o", "n", "x")]
     assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED
@@ -2311,12 +2349,13 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_it_holds_a_key_the_live_ta
     assert not _dropped(ch) and "code_test_facets_pre_rebuild" in ch.t
     assert (
         "REFUSED: loom.code_test_facets_pre_rebuild holds 1 key(s) at a newer version than "
-        "loom.code_test_facets, or that it lacks"
+        "loom.code_test_facets, or that it lacks: a rollback that did not log `ROLLED BACK:` "
+        "has not copied them back, and after one that did the live table lost them since"
     ) in out
-    assert (
-        _next(out)
-        == f"finish the rollback with {_FINISH}, before an erasure runs; then {_DROP} --yes`"
-    )
+    step = _next(out)
+    assert step.startswith(f"{_unfinished()}, the live table lost those keys since")
+    assert "finishing the rollback would bring them back: check by hand" in step
+    assert step.endswith("`DROP TABLE loom.code_test_facets_pre_rebuild SYNC`")
     ch.newer = []
     assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.OK
     assert _dropped(ch) and "code_test_facets_pre_rebuild" not in ch.t
@@ -2327,10 +2366,10 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_del
 ) -> None:
     """An erasure after the rollback's exchange reaches the live table, the old layout,
     alone, and the copy's listing would be the only record that it lacks that delete: the
-    drop keeps the copy and names the statement for it. After `ROLLED BACK:` no copy back
-    wrote rows after that delete, so the live table is not named to take it again; a
-    rollback that did not log it is finished first. Once the copy took it, the drop goes
-    ahead. A listing that may be cut keeps the copy until `--history-checked`."""
+    drop keeps the copy, says so, and names the statement for it. After `ROLLED BACK:` no
+    copy back wrote rows after that delete, so the live table is not named to take it
+    again; a rollback that did not log it is finished first. Once the copy took it, the
+    drop goes ahead. A listing that may be cut keeps the copy until `--history-checked`."""
     ch = _CH(**_exchanged(_rolled_back_tables()))
     ch.t["code_test_facets"]["mutations"] = [(_ERASED, 1)]
     assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED
@@ -2338,13 +2377,13 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_del
     assert not _dropped(ch)
     assert (
         "1 delete(s) or update(s) ran on loom.code_test_facets and not on "
-        "loom.code_test_facets_pre_rebuild"
+        "loom.code_test_facets_pre_rebuild: the copy's listing is the record of a delete one "
+        "table lacks, which the drop would lose"
     ) in out
+    assert "a copy back would bring back" not in out
     step = _next(out)
     assert step.startswith(
-        f"if the rollback did not log `ROLLED BACK:`, finish it instead with {_FINISH}, which "
-        "names the statements it needs; if it did: run `ALTER TABLE "
-        f"loom.code_test_facets_pre_rebuild {_RAN}`{_AGAIN}"
+        f"{_unfinished()}: run `ALTER TABLE loom.code_test_facets_pre_rebuild {_RAN}`{_AGAIN}"
     )
     assert f"ALTER TABLE loom.code_test_facets {_RAN}" not in step
     assert step.endswith(f"and run it again), then {_DROP} --yes`")
@@ -2357,10 +2396,66 @@ def test_a_drop_after_a_rollback_keeps_the_copy_while_one_table_alone_took_a_del
     ch.keep = 1
     assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED and not _dropped(ch)
     step = _next(capsys.readouterr().out)
-    assert f"if it did: {_CHECK}" in step
+    assert step.startswith(f"{_unfinished()}: {_CHECK}")
     assert step.endswith(f"then {_DROP} --history-checked --yes`")
     assert _run(ch, "--drop-pre-rebuild", "--history-checked", "--yes") == tool.OK
     assert _dropped(ch)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [["--drop-pre-rebuild"], ["--rollback", "--since", "3"]],
+    ids=["drop", "rollback"],
+)
+def test_a_cut_listing_past_the_check_by_hand_names_no_delete_it_may_have_dropped(
+    flags: list[str], capsys: Any
+) -> None:
+    """One saga's purge reached both tables before the rollback, then the live table, the
+    old layout, took more finished mutations than the server keeps, so its listing dropped
+    the purge. Past `--history-checked`, the copy's purge, older than the oldest finished
+    mutation the live listing still names, is that check's: run again on the live table it
+    would remove the rows written since. A delete the copy took since that time is still
+    compared, and named. Likewise a delete the live table took before the oldest finished
+    mutation the copy's cut listing names."""
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    # The purge on the copy, created before the oldest finished mutation the live table lists.
+    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [(_ERASED_THERE, 1, 1)]
+    ch.t["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
+    ch.keep = 1
+    assert _run(ch, *flags, "--yes") == tool.REFUSED  # the cut, without the check by hand
+    capsys.readouterr()
+    assert _run(ch, *flags, "--history-checked", "--yes") == tool.OK
+    done = "ROLLED BACK:" in capsys.readouterr().out
+    assert _dropped(ch) if flags[0] == "--drop-pre-rebuild" else done
+    # A later delete on the copy that the live table lacks.
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [
+        (_ERASED_THERE, 1, 1),
+        (_ERASED_AGAIN, 1),
+    ]
+    ch.t["code_test_facets"]["mutations"] = [("(MATERIALIZE INDEX i)", 1)]
+    ch.keep = 1
+    assert _run(ch, *flags, "--history-checked", "--yes") == tool.REFUSED
+    step = _next(capsys.readouterr().out)
+    named = re.findall(r"run `([^`]+)`", step)
+    assert named and all("erasure:s2:" in n for n in named)
+    assert f"ALTER TABLE loom.code_test_facets {tool.mutation_body(_ERASED_AGAIN)}" in named
+    # The other way round: the copy's listing is cut, and the live table took a delete
+    # after the new layout's creation, before the oldest finished mutation the copy names.
+    ch = _CH(**_exchanged(_rolled_back_tables()))
+    later = "2000-01-01 00:00:09"
+    ch.t["code_test_facets_pre_rebuild"]["mutations"] = [("(MATERIALIZE INDEX i)", 1, later)]
+    ch.t["code_test_facets"]["mutations"] = [(_ERASED, 1, "2000-01-01 00:00:05")]
+    ch.keep = 1
+    assert _run(ch, *flags, "--history-checked", "--yes") == tool.OK
+
+
+def test_a_drop_without_the_live_table_keeps_the_copy(capsys: Any) -> None:
+    """With no live table, the rollback copy may be the only copy left: the drop refuses."""
+    ch = _CH(code_test_facets_pre_rebuild=_table(NEW, 3))
+    assert _run(ch, "--drop-pre-rebuild", "--yes") == tool.REFUSED
+    assert not _dropped(ch) and "code_test_facets_pre_rebuild" in ch.t
+    assert "may be the only copy" in capsys.readouterr().out
 
 
 _CHECK = (

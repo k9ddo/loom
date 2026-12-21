@@ -644,7 +644,11 @@ Upgrading to the first release after 1.4 does not roll: it is
      version its `rollback:` line printed: run it before the drop and before an erasure.
      After a rollback's exchange the drop runs the rollback's checks first: it keeps the
      copy, and names what to run, while the copy holds a key the live table lacks or holds
-     at an older version, or a delete or update reached one of the two tables alone.
+     at an older version, or a delete or update reached one of the two tables alone. Each
+     erasure after the rollback reaches the live table alone, so each one blocks the drop
+     until the statement its `next:` line names runs on the copy too. While a mutation
+     listing may be cut, the drop refuses as the rollback does, until the check by hand
+     below and `--drop-pre-rebuild --history-checked --yes`.
    - Some refusals wait for an earlier pending file. A `--yes` that stops on
      `does not restate its columns (differs on [...])` can need a column that file adds,
      as migration 272's rebuild of `operator_edges` needs migration 257's. A precheck can
@@ -764,13 +768,15 @@ Upgrading to the first release after 1.4 does not roll: it is
    which the exchange swapped, and each node its own: on a cluster read
    `clusterAllReplicas('<cluster>', system.query_log)`), then run the command its `next:`
    line names with `--history-checked`, which a resume it names later keeps, or restore a
-   backup taken before the upgrade; after its exchange keep the rollback copy, which alone
-   holds the rows written since the swap. Otherwise its first check refuses (exit 3), on a
-   `--since` resume too, and a later one stops it (exit 6). Its `next:` line names the
-   `ALTER TABLE` statements to run (once it has exchanged, a delete on the live table
-   again too, for the rows a copy back wrote after it), the wait for the new layout's
-   mutations, and the command to run then. A statement on the old layout's copy is
-   accepted while its merges are stopped and runs once the rollback starts them; a
+   backup taken before the upgrade. Past that flag, a delete one table took before the
+   oldest finished mutation the other's cut listing still names is left to the check by
+   hand, since the listing may have dropped its match. After its exchange keep the rollback
+   copy, which alone holds the rows written since the swap. Otherwise its first check
+   refuses (exit 3), on a `--since` resume too, and a later one stops it (exit 6). Its
+   `next:` line names the `ALTER TABLE` statements to run (once it has exchanged, a delete
+   on the live table again too, for the rows a copy back wrote after it), the wait for the
+   new layout's mutations, and the command to run then. A statement on the old layout's
+   copy is accepted while its merges are stopped and runs once the rollback starts them; a
    rollback that could not start them exits 7 and names the `SYSTEM START MERGES` to run
    before its `--since`, as a later stop's `next:` line does first. A delete run again
    removes every row its condition matches then, so run it before the application writes
