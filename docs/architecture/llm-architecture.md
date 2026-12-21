@@ -948,9 +948,9 @@ it built before then still sends. An item already started finishes with that cli
 and `code_summary` the cards in flight. The pass leaves the item whose model step
 was refused as it was: `observe_extract` marks none of a session's observations done when
 `none` kept its replay from extracting, so the session is taken again; one whose replay
-returns after asking its model, or that the defer list queued, is marked done, and a note
-`none` keeps from its model counts as a failed extra, since a second extraction would
-write the facts again in new words;
+returns after asking its model, that the defer list queued or that had no turns to send is
+marked done, and a note `none` keeps from its model counts as a failed extra, since a
+second extraction would write the facts again in new words;
 `link_suggestions` gives the claimed job its attempt back;
 `structured_profile` puts the user back with no wait; `conflict_resolver` leaves the row
 owed; `profile_consolidation`, `query_history` and `code_summary` record no failure, and

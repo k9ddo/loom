@@ -379,9 +379,8 @@ class WorkerSupervisor:
                         deadline = _arm_deadline(spec, ctx)
                         await _bounded_pass(spec, ctx, deadline)
                 if llm_held:
-                    # Nothing ran, so nothing is recorded; the wait starts once both
-                    # gates are left, so it holds no admission.
-                    await self._sleep_or_drain(_llm_recheck_seconds(spec))
+                    # Nothing ran, so nothing is recorded; the loop top waits the held
+                    # wait with both gates left, so it holds no admission.
                     continue
                 in_pass = False
                 failures.ordinary = _after_pass(
