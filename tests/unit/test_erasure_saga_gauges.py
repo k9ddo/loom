@@ -5,6 +5,7 @@ saga's age, a zero for each scope type and state with none."""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, get_args
 
 import pytest
@@ -13,7 +14,7 @@ from server.erasure.api.erasure import ScopeType
 from server.erasure.store import ledger
 from server.erasure.workers import recovery
 from server.observability import metrics_gauges
-from server.workers import pass_context
+from server.workers import leader, pass_context
 
 NOW = 1_000_000.0
 
@@ -41,6 +42,7 @@ async def test_one_statement_reads_the_live_sagas_by_scope_type_and_state() -> N
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     now = [NOW]
+    monkeypatch.setattr(leader, "current", lambda: None)  # no lease: workers run anyway
     monkeypatch.setattr(metrics_gauges.time, "time", lambda: now[0])
     monkeypatch.setattr(metrics_gauges, "_erasure_sagas", {})
     monkeypatch.setattr(metrics_gauges, "_erasure_sagas_at", 0.0)
@@ -82,6 +84,20 @@ def test_a_failed_and_an_overdue_saga_each_set_their_gauge(clock: list[float]) -
     # A reading no pass refreshed for an hour is not reported.
     clock[0] += metrics_gauges._PURGE_LAG_FRESH_S + 1
     assert _counts() == {} and _oldest() == {}
+
+
+def test_a_process_that_lost_the_workers_lease_reports_no_reading(
+    monkeypatch: pytest.MonkeyPatch, clock: list[float]
+) -> None:
+    """The new holder's pass reads the sagas: a failed or in-flight saga in the former
+    holder's last reading must not hold the alert after the new holder resumed it."""
+    metrics_gauges.set_erasure_sagas(
+        [("namespace", "failed", 1, 0.0), ("user_id", "in_progress", 1, 85_000.0)]
+    )
+    monkeypatch.setattr(leader, "current", lambda: SimpleNamespace(held=False))
+    assert _counts() == {} and _oldest() == {}
+    monkeypatch.setattr(leader, "current", lambda: SimpleNamespace(held=True))
+    assert _counts()[("namespace", "failed")] == 1 and _oldest()["user_id"] == 85_000.0
 
 
 def test_the_gauges_report_every_scope_type_an_erasure_takes() -> None:

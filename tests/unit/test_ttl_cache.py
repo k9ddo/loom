@@ -401,29 +401,22 @@ def test_the_entry_life_bound_is_the_longest_ttl_of_a_cache_in_server() -> None:
 
 
 # Every cache in server/ that never expires, and why an erasure receipt's process-cache
-# bound (`ENTRY_LIFE_MAX_S`) need not wait for it: it holds no memory content (`none:`),
-# serves an entry only once a store read confirms it (`checked:`), holds a repository's
-# text or facts keyed by commit, path or mirror (`repository:`), or the dashboard's
-# files (`assets:`); or the entry derives from a caller's query text and is served only
-# for the same text again (`query:`).
+# bound (`ENTRY_LIFE_MAX_S`) need not wait for it: it holds no content, only ids, counts,
+# flags, times or locks (`none:`), or the dashboard's own files (`assets:`). A cache that
+# holds content takes a finite TTL, at most the bound.
 UNTIMED_CACHES: dict[str, str] = {
     "auth.attempts_over": "none: a time per attempt kind and key digest",
     "auth.personal_namespace": "none: the (org, subject) pairs resolved",
     "auth.tenancy_elsewhere": "none: the cell an org is placed in",
-    "code.blame_wide": "repository: a commit graph per mirror and base",
     "code.blame_wide_locks": "none: a lock per mirror and base",
-    "code.commits_since": "repository: a count between two commits",
-    "code.covered": "repository: whether a commit is an ancestor",
-    "code.foreign_commits": "repository: a fetch backoff per missing commit",
-    "code.header_texts": "repository: a header's text, forgotten at a write to its path",
-    "code.lag_between": "repository: a count between two commits",
+    "code.commits_since": "none: a count between two commits",
+    "code.covered": "none: whether a commit is an ancestor",
+    "code.foreign_commits": "none: a fetch backoff per missing commit",
+    "code.lag_between": "none: a count between two commits",
     "code.maintainers_synced": "none: the branches whose maintainer sync ran",
-    "code.mirror_heads": "repository: the heads a mirror holds",
-    "code.mirror_pr_facts": "repository: a merge's facts from a mirror's log",
-    "code.paths_since": "repository: the paths changed between two commits",
+    "code.mirror_heads": "none: whether a mirror holds a commit",
     "code.refresh_locks": "none: a lock per namespace",
     "code.registered": "none: the branches registered",
-    "code.repo_status": "repository: an index status, refreshed while served",
     "code.unsandboxed_logged": "none: a skip logged once",
     "identity.autoregistered": "none: the namespaces registered",
     "identity.vocabulary_generations": "none: a generation count per namespace",
@@ -431,14 +424,9 @@ UNTIMED_CACHES: dict[str, str] = {
     "knowledge.query_history_breakers": "none: a circuit per source",
     "live.breakers": "none: a circuit per source",
     "llm.identity": "none: a trust's claims and a namespace's owner, read again past a minute",
-    "memory.admission_vectors": "checked: a vector read for the key and version a write's check read",
-    "memory.code_link_anchors": "repository: the commits that removed a definition",
-    "memory.definition_names": "checked: each read compares its marks with the store's",
     "memory.key_axis_shares": "none: a share and a probe's error",
     "memory.list_counts": "none: counts keyed by the namespace version they were read at",
-    "memory.query_entities": "query: the entities of a query text, keyed by its digest",
     "memory.scan_counts": "none: a vector row count per namespace",
-    "memory.verb_synonyms": "query: a query verb's synonyms",
     "memory.webhook_health": "none: a webhook's failure count and cooldown",
     "slack.config_lost": "none: a source whose lost config was logged",
     "storage.frontend_assets": "assets: the dashboard's content-addressed files",
@@ -449,7 +437,7 @@ UNTIMED_CACHES: dict[str, str] = {
     "transport.mcp_begin_failed": "none: when a run's first begin failed",
     "transport.mcp_runs": "none: a session's run ids",
 }
-_UNTIMED_TAGS = ("none: ", "checked: ", "repository: ", "assets: ", "query: ")
+_UNTIMED_TAGS = ("none: ", "assets: ")
 
 
 def _untimed_cache_names() -> set[str]:

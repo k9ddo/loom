@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import posixpath
 import re
 import time
@@ -26,7 +25,7 @@ from server.code.domain.extract.bounded_parse import ParseTimeout
 from server.code.domain.extract.edges_treesitter import HeaderDecls, remainder_ctor_sites
 from server.code.domain.extract.lane_units import ancestor_dirs
 from server.code.domain.extract.treesitter import _INCLUDE_RE, ParsedFile
-from server.core.ttl_cache import MISS, TtlCache
+from server.core.ttl_cache import ENTRY_LIFE_MAX_S, MISS, TtlCache
 from server.settings import settings
 
 logger = logging.getLogger("loom.code_index.ingest")
@@ -36,9 +35,10 @@ HEADER_EXTS = (".h", ".hpp", ".hh", ".hxx")
 _SOURCE_EXTS = (".cpp", ".cc", ".cxx")
 _HEADER_CAP = 12  # headers read per source file, sibling included
 # (org, ns, path) -> the header's text, None when the index holds none (or parsing it ran
-# out of time); kept until a write to the path forgets it.
+# out of time); kept until a write to the path forgets it, or the server caches' erasure
+# bound passes.
 _header_cache: TtlCache[tuple[str, str, str], str | None] = TtlCache(
-    math.inf, name="code.header_texts", maxsize=4096
+    ENTRY_LIFE_MAX_S, name="code.header_texts", maxsize=4096
 )
 
 

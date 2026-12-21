@@ -54,7 +54,7 @@ from server.code.domain.index import blame_range as br
 from server.code.domain.index import symbol_history as sh
 from server.code.domain.index.compiler_tiers import state_value
 from server.code.store.index import CodeRepo
-from server.core.ttl_cache import TtlCache
+from server.core.ttl_cache import ENTRY_LIFE_MAX_S, TtlCache
 from server.observability import degradations
 from server.settings import settings
 from server.tracker.domain import bisect as bi
@@ -74,9 +74,10 @@ _CACHE: TtlCache[tuple[Any, ...], Any] = TtlCache(
 # far for that base. History does not change, so a narrower window is derived from
 # it in memory (`br.subgraph`) and a newer tip adds only its own commits.
 # Four bases are held at once (each a graph of up to `code_blame_max_graph_commits` commits);
-# a caller's good_version picks the base, so the least recently used one is dropped.
+# a caller's good_version picks the base, so the least recently used one is dropped. A
+# graph holds commit subjects, so its TTL is the server caches' erasure bound.
 _WIDE: TtlCache[tuple[str, str], tuple[str, br.WindowGraph]] = TtlCache(
-    math.inf, name="code.blame_wide", maxsize=4
+    ENTRY_LIFE_MAX_S, name="code.blame_wide", maxsize=4
 )
 # One build per (git_dir, base) at a time: concurrent ranges of one bisect (same
 # base, same parent) wait for the first instead of each walking history. A lock dropped

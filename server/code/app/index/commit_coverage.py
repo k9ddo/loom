@@ -24,7 +24,7 @@ import math
 import re
 from typing import Any
 
-from server.core.ttl_cache import TtlCache
+from server.core.ttl_cache import ENTRY_LIFE_MAX_S, TtlCache
 from server.observability import degradations
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -36,12 +36,13 @@ _MEMO: TtlCache[tuple[str, str, str], bool] = TtlCache(math.inf, name="code.cove
 
 # How far the index has moved past the commit. Immutable history, so memoized per pair:
 # (git_dir, since, until) -> count / paths. A range's paths may run to the diff's 100,000,
-# so the paths memo is also bounded by the paths it holds.
+# so the paths memo is also bounded by the paths it holds. Its entries are a repository's
+# text, so they live no longer than the server caches' erasure bound.
 _COUNT_MEMO: TtlCache[tuple[str, str, str], int] = TtlCache(
     math.inf, name="code.commits_since", maxsize=4096
 )
 _PATHS_MEMO: TtlCache[tuple[str, str, str], list[str]] = TtlCache(
-    math.inf,
+    ENTRY_LIFE_MAX_S,
     name="code.paths_since",
     maxsize=512,
     weigh=len,

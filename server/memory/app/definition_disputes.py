@@ -25,7 +25,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 from collections.abc import Set
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -36,7 +35,7 @@ from server.core import pg
 from server.core.ch import own_write_reads, statement_timeout
 from server.core.datetimes import naive_utc_now, to_naive_utc
 from server.core.errors import ValidationError
-from server.core.ttl_cache import TtlCache
+from server.core.ttl_cache import ENTRY_LIFE_MAX_S, TtlCache
 from server.identity.app.request_scope import request_scope
 from server.identity.domain.read_scope import ReadFilters
 from server.knowledge.app.reports import open_requests_on_claims
@@ -359,9 +358,9 @@ class _Kept:
 #   judged against the mark's own time (`_Walked.at`).
 # At most 256 namespaces (by org and read scope) are kept, the least recently read leaving
 # first. An entry holds at most `DEFINITION_WORK_CHARS` of names and as much stored text of
-# claims.
+# claims, so it lives no longer than the server caches' erasure bound.
 _kept: TtlCache[tuple[str, str, ReadFilters], _Kept] = TtlCache(
-    math.inf, name="memory.definition_names", maxsize=256
+    ENTRY_LIFE_MAX_S, name="memory.definition_names", maxsize=256
 )
 
 

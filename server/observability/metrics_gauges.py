@@ -1266,7 +1266,7 @@ def _register_worker_gauges(meter: Any) -> None:
         callbacks=[_erasure_saga_counts],
         description="Erasure sagas of the last 89 days recorded failed or in progress, by "
         "scope type and state, as the erasure_recovery pass last read them. Reported for "
-        "an hour after that pass, by its process.",
+        "an hour after that pass, by its process while it holds the workers' lease.",
         unit="1",
     )
     meter.create_observable_gauge(
@@ -1274,7 +1274,8 @@ def _register_worker_gauges(meter: Any) -> None:
         callbacks=[_erasure_oldest_in_flight],
         description="Seconds since the request of the oldest erasure saga still in "
         "progress, by scope type, as the erasure_recovery pass last read it, aged since; "
-        "0 with none. Reported for an hour after that pass, by its process.",
+        "0 with none. Reported for an hour after that pass, by its process while it "
+        "holds the workers' lease.",
         unit="s",
     )
 
@@ -1969,7 +1970,14 @@ def _erasure_saga_readings() -> (
     tuple[dict[tuple[str, str], tuple[int, float]], list[str], float] | None
 ):
     """The last pass's readings, the scope types to report (the known ones, then any other
-    the pass read) and how long ago it read them; None once stale."""
+    the pass read) and how long ago it read them; None once stale, or once this process
+    lost the workers' lease: the holder's pass reads the sagas now, and a former holder's
+    last reading (a saga failed then, or one in flight aging on) would hold the alert."""
+    from server.workers import leader
+
+    lease = leader.current()
+    if lease is not None and not lease.held:
+        return None
     with _worker_failure_lock:
         readings, at = dict(_erasure_sagas), _erasure_sagas_at
     since = time.time() - at

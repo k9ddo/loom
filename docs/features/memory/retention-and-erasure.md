@@ -892,9 +892,7 @@ document store's credential needs `s3:GetBucketVersioning`,
 namespace erasure, which the recovery pass retries. The caches' `gone_by` is
 `completed_at` plus 30 days, the longest an entry of a server cache that expires lives in
 any server process, which is a refresh token's life. A cache that never expires holds no
-memory content, serves an entry only once a store read confirms it, holds a repository's
-text or facts keyed by commit, path or mirror, holds the dashboard's files, or derives its
-entry from a caller's own query text and serves it only for that text again.
+content, only ids, counts, flags, times or locks, or the dashboard's own files.
 
 The receipt is Loom's count. Keep the answer: `erasure.status` serves the ledger row for 89
 days after the request, and the `erasure.completed` audit row, which carries the census too,

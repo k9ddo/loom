@@ -38,7 +38,7 @@ from server.code.domain.successor import (
     retaken,
     successor,
 )
-from server.core.ttl_cache import TtlCache
+from server.core.ttl_cache import ENTRY_LIFE_MAX_S, TtlCache
 
 
 class FollowResult(Protocol):
@@ -208,9 +208,10 @@ _MAX_EDITS = 32
 
 
 # (org, repository, start, path, name) -> (the commit that removed its code from its
-# file, the last one it was in), the last 4,096 used
+# file, the last one it was in), the last 4,096 used. A key names a definition, so it
+# lives no longer than the server caches' erasure bound.
 _anchors: TtlCache[tuple[str, ...], tuple[str, str]] = TtlCache(
-    math.inf, name="memory.code_link_anchors", maxsize=4096
+    ENTRY_LIFE_MAX_S, name="memory.code_link_anchors", maxsize=4096
 )
 
 

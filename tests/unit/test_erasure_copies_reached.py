@@ -6,7 +6,9 @@ a speaker saga's counts."""
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -111,6 +113,38 @@ def test_the_caches_take_the_ttl_and_mirrors_appear_only_when_reached() -> None:
     assert got == (CopyReached(PROCESS_CACHES, 0, gone_by=AT + timedelta(seconds=300), note="ttl"),)
     last = _reach({}, mirrors=2)[-1]
     assert last == CopyReached(MIRRORS, 0, rows=2, note="codes_only")
+
+
+def test_every_note_a_record_takes_is_one_of_the_reach_notes() -> None:
+    buckets = [
+        None,
+        COVERED,
+        BucketReach(True, None, True),
+        BucketReach(False, None, True),
+        BucketReach(False, None, False),
+    ]
+    notes = {
+        r.note.partition(":")[0]
+        for bucket in buckets
+        for census_ in ({"loom.memory": 0}, {NONCURRENT_RESIDUE: 2})
+        for r in _reach(census_, bucket=bucket, mirrors=1)
+    }
+    assert notes == set(receipts.REACH_NOTES)
+
+
+def test_the_cli_and_the_dashboard_put_every_note_in_words() -> None:
+    """Each note but '' and `noncurrent_days:<n>`, which both spell out with its days, is
+    in their maps, so a note the server writes never shows without words."""
+    from loom import cli_erasure_saga
+
+    worded = set(receipts.REACH_NOTES) - {"", "noncurrent_days"}
+    assert set(cli_erasure_saga._REACH_NOTES) == worded
+    view = Path(__file__).resolve().parents[2] / "frontend/src/views/admin/Erasures.tsx"
+    words = re.search(
+        r"const REACH_NOTES: Record<string, string> = \{(.*?)\};", view.read_text(), re.S
+    )
+    assert words, "REACH_NOTES not found in Erasures.tsx"
+    assert set(re.findall(r"^\s*(\w+):", words[1], re.M)) == worded
 
 
 @pytest.mark.parametrize(

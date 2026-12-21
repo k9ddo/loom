@@ -27,18 +27,30 @@ COPIES_REACHED: Final = "copies_reached"
 REACHED_AT: Final = "copies_reached_at"
 # not a setting: a store applies an expired lifecycle rule within a day of the expiry
 ASYNC_LIFECYCLE_S: Final = 86_400
+# Why a store is counted as it is (`CopyReached.note`): '' for a plain count;
+# `noncurrent_days`, written `noncurrent_days:<n>`, for noncurrent versions a rule of n
+# days expires; `no_noncurrent_expiry` when no rule expires them; `not_versioned` for a
+# bucket where a delete is final; `lifecycle_unreadable` when the bucket refused its rules;
+# `keys_not_listed` when they were not counted (a user scope, whose deleted keys cannot be
+# listed again, or a run that stopped before its census); `ttl` for copies that expire by
+# time; `codes_only` for mirrors, whose receipts are codes only. The CLI and the dashboard
+# put each but '' in words.
+REACH_NOTES: Final = (
+    "",
+    "noncurrent_days",
+    "no_noncurrent_expiry",
+    "not_versioned",
+    "lifecycle_unreadable",
+    "keys_not_listed",
+    "ttl",
+    "codes_only",
+)
 
 
 @dataclass(frozen=True, slots=True)
 class CopyReached:
-    """One store an erasure's saga reached, with what it left there. `note` says why the
-    store is counted as it is: '' for a plain count; `noncurrent_days:<n>` for noncurrent
-    versions a rule of n days expires; `no_noncurrent_expiry` when no rule expires them;
-    `not_versioned` for a bucket where a delete is final; `lifecycle_unreadable` when the
-    bucket refused its rules; `keys_not_listed` when they were not counted (a user scope,
-    whose deleted keys cannot be listed again, or a run that stopped before its census);
-    `ttl` for copies that expire by time; `codes_only` for mirrors, whose receipts are
-    codes only."""
+    """One store an erasure's saga reached, with what it left there, and why it is
+    counted as it is (`note`, one of `REACH_NOTES`)."""
 
     store: str  # a census key, or NONCURRENT_RESIDUE, PROCESS_CACHES or MIRRORS
     residue: int | None  # rows or objects left; None when not counted (`note` says why)
