@@ -779,6 +779,25 @@ def test_a_preset_lites_settings_refuse_is_not_written(
     assert code == 0 and len(started) == 2
 
 
+def test_a_terminal_start_is_not_asked_about_a_preset_lites_settings_refuse(
+    monkeypatch: pytest.MonkeyPatch, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fails when the question is asked under settings that refuse the preset: the yes
+    ends the start at the refusal, and each later start asks again."""
+    shell = {
+        "LOOM_INFERENCE_GATEWAY_REQUIRED": "true",
+        "LOOM_INFERENCE_GATEWAY_HOSTS": "gateway.example",
+        "LOOM_OPENAI_BASE_URL": "https://gateway.example/v1",
+        "LOOM_ANTHROPIC_BASE_URL": "https://gateway.example",
+    }
+    asked = _on_terminal(monkeypatch, "y")
+    started, _, code = _lite(monkeypatch, data, health=[None, _UP], env=shell, ollama=True)
+    assert code == 0 and len(started) == 2
+    assert asked == []
+    assert not (data / lite.SETTINGS_FILE).exists()
+    assert "✗" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     "shell",
     [

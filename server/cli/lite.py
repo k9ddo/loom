@@ -781,15 +781,19 @@ def _writes_only(named: str | None, target: Path, ephemeral: bool) -> str:
     return f"{where}, and Lite writes the local-LLM preset only into {own}"
 
 
-def _offered_local_llm(args: argparse.Namespace) -> bool:
+def _offered_local_llm(args: argparse.Namespace, data: Path, target: Path) -> bool:
     """Whether the person takes the local-LLM preset, asked only on a terminal while
     Ollama answers. Enter or an answer starting with y takes it, the blanks around it
     dropped as install.sh's `read` drops them; end of input declines. Never asked of an
     ephemeral start, whose answer would go with its directory and be asked again at the
-    next, or of one that stops on stdin close, whose standard input is its caller's."""
+    next, or of one that stops on stdin close, whose standard input is its caller's, nor
+    where Lite's settings would refuse the preset (`_preset_refused`): a yes would end the
+    start, and the next would ask again."""
     if getattr(args, "ephemeral", False) or getattr(args, "stop_on_stdin_close", False):
         return False
     if not _on_terminal() or not local_llm_preset.ollama_answers():
+        return False
+    if _preset_refused(data, target):
         return False
     try:
         answer = input(local_llm_preset.OFFER.format(model=local_llm_preset.model()))
@@ -797,6 +801,21 @@ def _offered_local_llm(args: argparse.Namespace) -> bool:
         print()
         return False
     return answer.strip()[:1] in ("", "y", "Y")
+
+
+def _preset_refused(data: Path, target: Path) -> bool:
+    """Whether Lite's settings would refuse `target` with the preset's lines set, as
+    `_write_local_llm` would write it (`_refused_with`). A file that cannot be read is left
+    to that write to report."""
+    try:
+        with target.resolve().open(encoding="utf-8", newline="") as f:
+            old = f.read()
+    except FileNotFoundError:
+        old = ""
+    except (OSError, ValueError):
+        return False
+    text, _ = local_llm_preset.updated(old, local_llm_preset.lite_preset())
+    return _refused_with(text, data) is not None
 
 
 def _refused_with(text: str, data: Path) -> str | None:
@@ -839,8 +858,8 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
         return None
     text, changed = local_llm_preset.updated(old, values)
     for key in values:
-        if (found := _environ(key)) and not _reads_as_preset(key, found[1]):
-            print(f"! {found[0]} in Lite's environment wins over {SETTINGS_FILE}")
+        if (binding := _environ(key)) and not _reads_as_preset(key, binding[1]):
+            print(f"! {binding[0]} in Lite's environment wins over {SETTINGS_FILE}")
     if text == old:
         return False
     # Checked before the write: a file Lite's settings refuse would stop every later
@@ -855,8 +874,10 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
         return None
     # The model the server runs: the environment's, which wins over loom.env and which
     # the preset's local provider runs (`_llm_shadowing`), else the preset's.
-    found = _environ("LOOM_LLM_MODEL")
-    model = resolve_llm_provider("local", found[1]).model if found else values["LOOM_LLM_MODEL"]
+    env_model = _environ("LOOM_LLM_MODEL")
+    model = (
+        resolve_llm_provider("local", env_model[1]).model if env_model else values["LOOM_LLM_MODEL"]
+    )
     print(local_llm_preset.CHOSEN.format(model=model))
     # Key names alone: an old base URL can carry a credential.
     print(f"  Written to {path}" + (f", replacing {', '.join(changed)}" if changed else ""))
@@ -865,8 +886,8 @@ def _write_local_llm(data: Path, target: Path) -> bool | None:
         print(local_llm_preset.SAVED_WINS.format(file=SETTINGS_FILE))
     # The model server the server calls unless an override or a saved setup holds another
     # (`SAVED_WINS`): the environment's, which wins over loom.env, else the preset's.
-    found = _environ("LOOM_LOCAL_LLM_BASE_URL")
-    base_url = found[1] if found else values["LOOM_LOCAL_LLM_BASE_URL"]
+    env_base_url = _environ("LOOM_LOCAL_LLM_BASE_URL")
+    base_url = env_base_url[1] if env_base_url else values["LOOM_LOCAL_LLM_BASE_URL"]
     if model not in (local_llm_preset.served_models(base_url) or ()):
         print(local_llm_preset.PULL.format(model=model))
     print(local_llm_preset.CONTEXT)
@@ -919,7 +940,7 @@ def _local_llm(args: argparse.Namespace, settings: Any, data: Path) -> bool | No
             file=sys.stderr,
         )
         return None
-    if not choice and not _offered_local_llm(args):
+    if not choice and not _offered_local_llm(args, data, target):
         return False
     return _write_local_llm(data, target)
 

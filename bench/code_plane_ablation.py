@@ -1590,7 +1590,8 @@ def _ch_query_factory() -> Callable[[str, dict[str, Any]], list[dict[str, Any]]]
     isolated-server pattern."""
     import asyncio
 
-    env_file = os.environ.get("LOOM_ENV_FILE", "")  # no host default
+    # No host default; a `~` expanded as the settings expand it.
+    env_file = os.path.expanduser(os.environ.get("LOOM_ENV_FILE", ""))
     if env_file and Path(env_file).exists():
         for line in Path(env_file).read_text().splitlines():
             line = line.rstrip("\n")
