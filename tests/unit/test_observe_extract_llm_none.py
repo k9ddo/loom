@@ -244,7 +244,8 @@ async def test_a_replay_that_wrote_facts_is_done_when_none_stops_its_notes(
         # the turns were not extracted, so the session stays ready.
         ("replay", "wrote", False, {"a": _READY, "b": _READY}, 0),
         # The defer list queued the replay and none took effect before it returned: the
-        # queued job extracts the turns, so the session is done and its notes fail.
+        # queued window is the extraction queue's (extracted if an LLM is in force when
+        # the queue replays it), so the session is done and its notes fail.
         ("wrote", None, True, {"a": _DONE, "b": _READY}, 1),
     ],
 )
