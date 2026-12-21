@@ -264,6 +264,54 @@ async def test_linked_trackers_are_searched_judged_by_the_first_trackers_item(
     assert _texts(sent) == ["crash in qa-first\nthe trace"]
 
 
+async def test_the_shared_item_vector_is_judged_by_its_tracker(embedder, sent, monkeypatch) -> None:
+    """The item's vector the linked trackers share is judged by the first tracker whichever
+    leg embeds it: the first tracker's own, whose table holds no row of the item, or the
+    next one's, when the first leg's own read of the item found none. That leg searches by
+    the caller's text."""
+    from server.tracker.api.models import TrackerSimilarInput, TrackerSimilarOutput
+    from server.tracker.app import common, similar
+    from server.tracker.app import source as tsource
+
+    trackers: list[str] = []
+    found: list[bool] = []  # whether the first leg's own read of the item finds it
+
+    def item_of(ns: str) -> dict[str, Any]:
+        return {"kind": "issue", "title": f"crash in {ns}", "body": "the trace"}
+
+    async def linked(org: str, namespace: str) -> list[str]:
+        return trackers
+
+    class _First:
+        async def similar_item(self, org: str, ns: str, number: int) -> dict[str, Any]:
+            return item_of(ns)
+
+    async def one(input: Any, item_vector: Any = None) -> TrackerSimilarOutput:  # its vector leg
+        number = int(input.issue_number)
+        own = item_of(input.namespace) if number > 0 and found[0] else None
+        q = SimpleNamespace(number=number, title=own["title"] if own else "")
+        await similar._vector_query(_Index(), input, q, own, item_vector=item_vector)
+        return TrackerSimilarOutput()
+
+    monkeypatch.setattr(common, "linked_trackers", linked)
+    monkeypatch.setattr(tsource, "tracker_source", lambda org, ns: _First())
+    monkeypatch.setattr(similar, "_similar_one", one)
+    asked = TrackerSimilarInput(org=ORG, namespace="code-open", issue_number=7)
+    with customer.for_org(ORG, namespace="code-open"):
+        trackers[:] = ["secret", "qa-open"]
+        for hit in (True, False):
+            found[:] = [hit]
+            with pytest.raises(ModelEndpointInsecure):
+                await similar.handle_tracker_similar(asked)
+            assert sent == []
+        trackers[:], found[:] = ["qa-first", "qa-open"], [True]
+        await similar.handle_tracker_similar(asked)
+        found[:] = [False]  # the first leg searches by the caller's text
+        await similar.handle_tracker_similar(asked.model_copy(update={"text": "my report"}))
+    item = "crash in qa-first\nthe trace"
+    assert _texts(sent) == [item, "\nmy report", item]  # the item once for both trackers
+
+
 async def test_a_bisect_embeds_the_trackers_issue_text_judged_by_the_tracker(
     embedder, sent, monkeypatch
 ) -> None:

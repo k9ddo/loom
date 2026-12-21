@@ -50,7 +50,7 @@ async def handle_tracker_similar(input: TrackerSimilarInput) -> TrackerSimilarOu
             text = head + (f"\n{text}" if text.strip() else "")
     # Every tracker's vector leg compares the item as its row is stored, a document embedded
     # at most once, without the caller's text, which the others' other legs read.
-    shared = _ItemVector.of(item) if item is not None else None
+    shared = _ItemVector.of(item, org=input.org, namespace=linked[0]) if item is not None else None
     first = await _similar_one(
         input.model_copy(update={"namespace": linked[0]}), item_vector=shared
     )
@@ -578,10 +578,9 @@ async def _vector_query(
         )
         if stored is not None:
             return stored["embedding"], int(stored["embedding_dim"])
-    if item_vector is not None:
-        # Judged by the item's tracker: here or, for the others, by `handle_tracker_similar`.
-        with endpoint_posture.carrying([(input.org, input.namespace)] if item is not None else []):
-            vector = await item_vector.get()
+    # A leg given a number whose own read found no item searches by the caller's text.
+    if item_vector is not None and not (q.number > 0 and item is None):
+        vector = await item_vector.get()
         return vector, len(vector)
     body = str(item.get("body") or "") if item is not None else str(input.text or "")
     title = q.title if item is not None else ""
@@ -602,17 +601,20 @@ class _ItemVector:
     """The first tracker's item as the pass stores its row (`embed_text`), embedded once as
     a document for the vector legs of that tracker, where it has no stored row, and of the
     trackers linked beside it (`handle_tracker_similar`). The first leg to need it embeds
-    it; a failure, the embedder's own retries spent, is raised in every leg, and a leg
-    cancelled while it embeds leaves the next one to embed it."""
+    it, judged by the item's tracker (`org`, `namespace`) whichever leg that is; a failure,
+    the embedder's own retries spent or a hold, is raised in every leg, and a leg cancelled
+    while it embeds leaves the next one to embed it."""
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, *, org: str, namespace: str) -> None:
         self.text = text
+        self.org = org
+        self.namespace = namespace
         self._lock = asyncio.Lock()
         self._vector: list[float] | None = None
         self._failed: Exception | None = None
 
     @classmethod
-    def of(cls, item: dict[str, Any]) -> _ItemVector | None:
+    def of(cls, item: dict[str, Any], *, org: str, namespace: str) -> _ItemVector | None:
         """None for an item with no text to embed."""
         from server.tracker.app.embed_index import embed_text
 
@@ -620,7 +622,7 @@ class _ItemVector:
         text = embed_text(
             str(item.get("title") or ""), str(item.get("body") or ""), body_chars=body_chars
         )
-        return cls(text) if text.strip() else None
+        return cls(text, org=org, namespace=namespace) if text.strip() else None
 
     async def get(self) -> list[float]:
         from server.embedding.documents import document_vector
@@ -631,7 +633,10 @@ class _ItemVector:
                 raise self._failed
             if self._vector is None:
                 try:
-                    self._vector = await document_vector(get_embedder(), self.text, path="tracker")
+                    with endpoint_posture.carrying([(self.org, self.namespace)]):
+                        self._vector = await document_vector(
+                            get_embedder(), self.text, path="tracker"
+                        )
                 except Exception as e:
                     self._failed = e
                     raise
