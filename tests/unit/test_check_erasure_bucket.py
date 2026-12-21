@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from dev import check_erasure_bucket as check  # noqa: E402
+from server.erasure.domain.held_scope import HeldScope  # noqa: E402
+from server.knowledge.domain.legal_holds import HoldsUnreadable  # noqa: E402
 
 DONE = datetime(2026, 3, 4, 10, 0, tzinfo=UTC)
 BEFORE, AFTER = datetime(2026, 3, 4, 9, 0, tzinfo=UTC), datetime(2026, 3, 4, 11, 0, tzinfo=UTC)
@@ -53,7 +55,7 @@ def _run(
     now: datetime,
     gone_by: str | None = "2026-03-06T00:00:00Z",
     replica: str = "",
-    waiting: list[dict[str, Any]] | None = None,
+    held: HeldScope | Exception | None = None,
 ) -> int:
     settings_override(document_s3_bucket="originals", document_s3_prefix="loom/originals")
     monkeypatch.setenv("LOOM_API_KEY", "t")
@@ -67,9 +69,16 @@ def _run(
         "requested_at": "2026-03-04T09:59:00Z",
         "completed_at": DONE.isoformat(),
         "copies_reached": reached,
-        "waiting_on_holds": waiting,
     }
     monkeypatch.setattr(check, "_status", lambda *_: receipt)
+
+    def holds(org: str, namespaces: list[str]) -> HeldScope:
+        assert (org, namespaces) == ("acme", ["docs", "legal"])
+        if isinstance(held, Exception):
+            raise held
+        return held or HeldScope(namespaces=())
+
+    monkeypatch.setattr(check, "_held", holds)
     monkeypatch.setitem(
         sys.modules, "boto3", types.SimpleNamespace(client=lambda *a, **k: _Client(versions))
     )
@@ -107,25 +116,48 @@ def test_a_copy_left_past_the_bound_fails(
     assert out["held_left"] == 0 and out["bound"] == "2026-03-06T00:00:00+00:00"
 
 
+# A hold in `legal` that keeps every original there but the one only an erased
+# document named (`erasable_blobs`).
+_HOLD = HeldScope(namespaces=("legal",), erasable_blobs=(("legal", "1" * 64),))
+
+
 def test_an_original_a_hold_keeps_is_held_not_left(
     monkeypatch: pytest.MonkeyPatch, settings_override: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
     kept = _version(_original("legal", 5), True)
     versions = {"originals": [kept], "replica": [kept]}
-    waiting = [{"hold_id": "H-7", "namespace": "legal", "documents": 1}]
     late = datetime(2026, 3, 7, tzinfo=UTC)
-    args = {"now": late, "replica": "replica", "waiting": waiting}
+    args = {"now": late, "replica": "replica", "held": _HOLD}
     assert _run(monkeypatch, settings_override, versions, **args) == 0
     out = json.loads(capsys.readouterr().out)
     assert (out["current_left"], out["held_left"], out["replica_noncurrent_left"]) == (0, 1, 0)
-    # Without the hold, the same current version is a copy left; so is one past the
-    # documents the hold keeps.
+    # Without the hold, the same current version is a copy left.
     assert _run(monkeypatch, settings_override, versions, now=late) == 1
     assert json.loads(capsys.readouterr().out)["current_left"] == 1
-    versions["originals"].append(_version(_original("legal", 6), True))
-    assert _run(monkeypatch, settings_override, versions, now=late, waiting=waiting) == 1
+
+
+def test_an_erased_original_beside_a_held_one_is_left(
+    monkeypatch: pytest.MonkeyPatch, settings_override: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whichever key sorts first: the erased original's versions are left, the held one's
+    are not."""
+    erased, kept = _original("legal", 1), _original("legal", 5)
+    versions = {
+        "originals": [_version(erased, True), _version(erased, False), _version(kept, True)]
+    }
+    late = datetime(2026, 3, 7, tzinfo=UTC)
+    assert _run(monkeypatch, settings_override, versions, now=late, held=_HOLD) == 1
     out = json.loads(capsys.readouterr().out)
-    assert (out["current_left"], out["held_left"]) == (1, 1)
+    assert (out["current_left"], out["held_left"], out["noncurrent_left"]) == (1, 1, 1)
+
+
+def test_unreadable_holds_measure_nothing(
+    monkeypatch: pytest.MonkeyPatch, settings_override: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    late = datetime(2026, 3, 7, tzinfo=UTC)
+    held = HoldsUnreadable("OSError")
+    assert _run(monkeypatch, settings_override, {}, now=late, held=held) == 2
+    assert capsys.readouterr().out == ""
 
 
 def test_no_version_of_a_held_original_is_left(
@@ -136,18 +168,17 @@ def test_no_version_of_a_held_original_is_left(
     held = _original("legal", 5)
     versions = {"originals": [_version(held, True), _version(held, False)]}
     versions["replica"] = list(versions["originals"])
-    waiting = [{"hold_id": "H-7", "namespace": "legal", "documents": 1}]
     late = datetime(2026, 3, 7, tzinfo=UTC)
 
     def run() -> int:
         return _run(
-            monkeypatch, settings_override, versions, now=late, replica="replica", waiting=waiting
+            monkeypatch, settings_override, versions, now=late, replica="replica", held=_HOLD
         )
 
     assert run() == 0
     out = json.loads(capsys.readouterr().out)
     assert (out["held_left"], out["noncurrent_left"], out["replica_noncurrent_left"]) == (1, 0, 0)
-    versions["originals"].append(_version(_original("legal", 6), False))
+    versions["originals"].append(_version(_original("legal", 1), False))
     assert run() == 1
     out = json.loads(capsys.readouterr().out)
     assert (out["current_left"], out["held_left"], out["noncurrent_left"]) == (0, 1, 1)

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from server.erasure.store import census
 from server.erasure.store.speaker_code_rows import CODE_ROWS, count_code_rows
 
 
@@ -22,7 +21,6 @@ async def test_one_count_per_code_table_by_the_logins() -> None:
     ch = _Counts()
     got = await count_code_rows("acme", ["code"], ["p-login"], ch=ch)  # type: ignore[arg-type]
     assert got == {table: i for i, table in enumerate(CODE_ROWS, 1)}
-    assert set(CODE_ROWS) == set(census.CODE_AUTHOR_TABLES)
     for sql, params in ch.sent:
         assert sql.startswith("SELECT count() AS n FROM loom.code_")
         assert "lowerUTF8(author) IN {logins:Array(String)}" in sql

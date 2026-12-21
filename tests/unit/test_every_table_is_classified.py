@@ -107,13 +107,14 @@ def test_the_review_moved_the_named_tables_into_the_census() -> None:
     assert erasure_census.STEP_ONLY_TABLES["idempotency.delete"] == ("loom.embedding_cache",)
 
 
-# A column that holds a person's identifier: an email address, a member, participant or
-# assignee list, an upstream author, login or speaker, a person key, a requester. An
-# `address` alone is a person's: a prefixed one (`end_address`, `op_address`) is an item's
-# or an op's.
+# A column that holds a person's identifier: an email address, sealed or not, an upstream
+# account id, a member, participant or assignee list, an upstream author, login or
+# speaker, a person key, a requester, an addressee. An `address` alone is a person's: a
+# prefixed one (`end_address`, `op_address`) is an item's or an op's.
 _PERSON_ID = re.compile(
-    r"(^|_)(email|emails|members|member_ids|participants|assignees|author|author_id"
-    r"|author_login|login|platform_user_id|speaker|speaker_keys|person|requester)$"
+    r"(^|_)(emails?(_enc)?|account_id|members|member_ids|participants|assignees|author"
+    r"|author_id|author_login|login|platform_user_id|speaker|speaker_keys|person"
+    r"|requester|addressed_to)$"
     r"|^addresses?$"
 )
 
@@ -162,16 +163,21 @@ def test_a_new_table_with_a_person_identifier_fails_until_classified() -> None:
     fixture = {"loom.acme_contacts": ["id", "contact_email"], "loom.acme_counts": ["n"]}
     [failure] = _person_id_failures(fixture, {}, {})
     assert "loom.acme_contacts" in failure and "['contact_email']" in failure
-    # A requester, a speaker or a bare address names a person; an item's address does not.
+    # A requester, a speaker, an upstream account, an addressee or a bare address names a
+    # person; an item's address does not.
     named = {
         "loom.acme_asks": ["requester"],
         "loom.acme_quotes": ["speaker", "speaker_keys"],
         "loom.acme_aliases": ["person", "address"],
         "loom.acme_links": ["from_address", "op_address"],
+        "loom.acme_accounts": ["account_id", "account_email_enc"],
+        "loom.acme_questions": ["q_addressed_to"],
     }
     assert [f.split(" ", 1)[0] for f in _person_id_failures(named, {}, {})] == [
+        "loom.acme_accounts",
         "loom.acme_aliases",
         "loom.acme_asks",
+        "loom.acme_questions",
         "loom.acme_quotes",
     ]
     assert "speaker step of its census row" in failure and "'none: " in failure

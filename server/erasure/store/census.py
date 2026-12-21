@@ -89,6 +89,7 @@ from server.erasure.store.predicates import (
     session_pred,
 )
 from server.erasure.store.provider_copies import copy_residue
+from server.erasure.store.speaker_code_rows import CODE_ROWS
 from server.erasure.store.steps_item_links import (
     ALIAS_USER,
     END_USER,
@@ -244,12 +245,7 @@ CODE_INDEX_TABLES: tuple[str, ...] = (
 # (`code_pr_decision_reads`, by the change's number). A person's census counts their rows
 # by the code-host logins matched to the person (`speaker_code_rows`), so a person erasure
 # with such a row left fails; no step of it erases them.
-CODE_AUTHOR_TABLES: tuple[str, ...] = (
-    "loom.code_gh_items",
-    "loom.code_pr_decision_reads",
-    "loom.code_pr_history",
-    "loom.code_pr_reviews",
-)
+CODE_AUTHOR_TABLES: tuple[str, ...] = tuple(CODE_ROWS)
 
 _CENSUS: tuple[Substrate, ...] = (
     # Sealed provider setup is namespace configuration; retirement fences writers
@@ -1517,9 +1513,10 @@ _REQUESTER = (
     "none: who asked for a removal or a change, an address or a Loom principal: the "
     "record of the request, which a user erasure blanks (`source_rules.blank_requester`)"
 )
-# A table that can hold a person's identifiers (an address, a member list, an upstream
-# author, login or speaker, a requester) names the person erasure's step that erases them,
-# which is its census row's `speaker_step`, or "none: <why no person erasure step does>".
+# A table that can hold a person's identifiers (an address, an upstream account id, a member
+# list, an upstream author, login or speaker, a requester, an addressee) names the person
+# erasure's step that erases them, which is its census row's `speaker_step`, or
+# "none: <why no person erasure step does>".
 # tests/unit/test_every_table_is_classified.py finds each such table by its columns.
 PERSON_ID_TABLES: Mapping[str, str] = {
     "loom.assistant_service": "none: the assistant's own service account address",
@@ -1530,6 +1527,8 @@ PERSON_ID_TABLES: Mapping[str, str] = {
         "is left",
     ),
     "loom.code_repo_groups": "none: its members are repository namespaces, not people",
+    # A Loom user's connected upstream account: its id and sealed address.
+    "loom.connected_accounts": _PRINCIPALS,
     "loom.decision_sources": "speaker.decisions",
     "loom.discussion_turns": "speaker.rewrite",
     **dict.fromkeys(
@@ -1563,6 +1562,8 @@ PERSON_ID_TABLES: Mapping[str, str] = {
     "loom.session_briefs": _PRINCIPALS,
     "loom.speaker_suppressions": "none: keyed person hashes only, the keep-out guard",
     "loom.sso_links": _PRINCIPALS,
+    # A question's addressee, a Loom principal, whose question a user erasure deletes.
+    "loom.tasks": _PRINCIPALS,
 }
 
 

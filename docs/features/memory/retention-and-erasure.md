@@ -891,8 +891,10 @@ document store's credential needs `s3:GetBucketVersioning`,
 `s3:GetLifecycleConfiguration` and `s3:ListBucketVersions`; a refused read fails the
 namespace erasure, which the recovery pass retries. The caches' `gone_by` is
 `completed_at` plus 30 days, the longest an entry of a server cache that expires lives in
-any server process, which is a refresh token's life; a cache that never expires holds no
-memory content, or serves an entry only once its store confirms it.
+any server process, which is a refresh token's life. A cache that never expires holds no
+memory content, serves an entry only once a store read confirms it, holds a repository's
+text or facts keyed by commit, path or mirror, holds the dashboard's files, or derives its
+entry from a caller's own query text and serves it only for that text again.
 
 The receipt is Loom's count. Keep the answer: `erasure.status` serves the ledger row for 89
 days after the request, and the `erasure.completed` audit row, which carries the census too,
@@ -1000,10 +1002,11 @@ server's document bucket settings in the environment, it reads the receipt throu
 `erasure.status`, lists every object version under each namespace prefix of the scope
 (and in a replica bucket with `--replica-bucket <name>`), and prints the requested,
 completed and measured times, the bound and the counts of current and earlier versions
-left. An original a legal hold keeps stays current: in a namespace whose documents the
-receipt lists under `waiting_on_holds`, up to that many current versions are counted as
-`held_left` and fail nothing. It exits 0 when none is left at or after the bound, 1 when
-one is, and 2 when it runs before the bound:
+left. An original a legal hold keeps stays: the script reads the scope's holds as the
+census does, with the server's ClickHouse settings (and `LOOM_PG_DSN` under the Postgres
+authority), counts each held original as `held_left` and fails none of its versions. It
+exits 0 when none is left at or after the bound, 1 when one is, and 2 when it runs before
+the bound:
 
 ```bash
 LOOM_API_KEY=<admin token> python dev/check_erasure_bucket.py --org <org> --erasure-id <id>

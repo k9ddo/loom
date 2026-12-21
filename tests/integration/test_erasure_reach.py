@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -32,7 +32,8 @@ from tests.integration._resources import unique_org
 
 pytestmark = [pytest.mark.slow, pytest.mark.asyncio]
 # Stores a namespace's census counts whatever the namespace held: the private read
-# receipts, the chunks a legal hold keeps, and the live query handles.
+# receipts, the values the secret screen held out of its documents, and the live result
+# pages.
 _ALWAYS_COUNTED = {"loom.read_receipts_private", "loom.knowledge_held_items", "loom.live_handles"}
 
 
@@ -63,11 +64,65 @@ def _check_reach(answer: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return by_store
 
 
-async def test_a_namespace_erasure_names_every_store_it_reached(admin: Any) -> None:
-    ns = admin.namespace
+def _seed_always_counted(ch: Any, org: str, ns: str) -> None:
+    """One row of the namespace in each store of `_ALWAYS_COUNTED`: a private read
+    receipt, a value the secret screen held out of a document, and a live result page."""
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    ch.insert(
+        "loom.read_receipts_private",
+        [[org, ns, "memory", "k1", now, "memory.get", "ops"]],
+        column_names=["org", "namespace", "kind", "item_key", "ts", "operation", "actor"],
+    )
+    held = {
+        "org": org,
+        "namespace": ns,
+        "source_uri": f"src://{ns}",
+        "match_hmac": "a" * 64,
+        "item_id": "held-1",
+        "placeholder_ref": "ph-1",
+        "kind": "credential",
+    }
+    ch.insert("loom.knowledge_held_items", [list(held.values())], column_names=list(held))
+    page = {
+        "org": org,
+        "namespace": ns,
+        "handle_id": f"lh_{uuid.uuid4().hex}",
+        "page": 0,
+        "actor": "ops",
+        "principal": "ops",
+        "source_id": "s1",
+        "source_name": "analytics",
+        "op_address": "analytics/events/wide",
+        "digest": "d",
+        "params_digest": "p",
+        "columns": "[]",
+        "rows": "[]",
+        "first_row": 0,
+        "row_count": 0,
+        "rows_total": 0,
+        "total_exact": 1,
+        "bytes": 0,
+        "expires_at": now + timedelta(days=1),
+    }
+    ch.insert("loom.live_handles", [list(page.values())], column_names=list(page))
+
+
+def _rows_of(ch: Any, table: str, org: str, ns: str) -> int:
+    return int(
+        ch.query(
+            f"SELECT count() FROM {table} WHERE org = {{org:String}} AND namespace = {{ns:String}}",
+            parameters={"org": org, "ns": ns},
+        ).result_rows[0][0]
+    )
+
+
+async def test_a_namespace_erasure_names_every_store_it_reached(admin: Any, ch_client: Any) -> None:
+    org, ns = admin.org, admin.namespace
     await admin.memory.set("k1", {"data": "acme"}, memory_type="semantic")
     await admin.memory.get("k1")  # a receipted read
     await admin.knowledge.add("Some content for the namespace", source_uri=f"src://{ns}")
+    _seed_always_counted(ch_client, org, ns)
+    assert all(_rows_of(ch_client, t, org, ns) >= 1 for t in _ALWAYS_COUNTED)
 
     result = await admin.erasure.request_namespace(ns, requester="ops@example.com")
     assert result["status"] == "completed"
@@ -75,6 +130,11 @@ async def test_a_namespace_erasure_names_every_store_it_reached(admin: Any) -> N
     assert {"loom.memory", "loom.chunks", "loom.documents", *_ALWAYS_COUNTED} <= set(by_store)
     assert set(erasure_census.census_tables("namespace")) <= set(by_store)
     assert by_store["loom.memory"]["step"]
+    # Each seeded store is reached by the step that owns it, and holds nothing after.
+    for table in _ALWAYS_COUNTED:
+        assert by_store[table]["step"] and by_store[table]["residue"] == 0, by_store[table]
+        assert _rows_of(ch_client, table, org, ns) == 0, table
+    assert by_store["loom.live_handles"]["rows"] == 1  # its step owns it alone
 
     status = await admin.erasure.status(result["erasure_id"])
     assert status["copies_reached"] == result["copies_reached"]

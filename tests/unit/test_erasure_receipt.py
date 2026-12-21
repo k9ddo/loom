@@ -240,8 +240,6 @@ async def test_the_status_names_every_store_the_saga_reached(
         {"detail": ""},  # an older build's receipt, or a replayed one
         {"detail": '{"counts": {"turns_removed": 1}}'},  # a speaker saga's counts alone
         {"detail": "not json"},
-        {"detail": '{"copies_reached": [{"residue": 0}]}'},  # an entry without its store
-        {"detail": '{"copies_reached": 3}'},
     ],
 )
 async def test_a_receipt_without_a_readable_record_names_no_store(
@@ -250,6 +248,26 @@ async def test_a_receipt_without_a_readable_record_names_no_store(
     row = _status_row(detail=_reached())
     row.update(over)
     assert (await _status(monkeypatch, row)).copies_reached is None
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [[{"residue": 0}], 3, [3]],  # an entry without its store, no list, an entry not a record
+)
+async def test_a_malformed_record_names_no_store_and_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, entries: Any
+) -> None:
+    """Stamped with the row's `completed_at`, so the entries themselves are read."""
+    from server.erasure.app import handlers
+    from server.erasure.domain.receipts import COPIES_REACHED, REACHED_AT, reached_stamp
+
+    detail = json.dumps({COPIES_REACHED: entries, REACHED_AT: reached_stamp(_AT)})
+    with caplog.at_level("WARNING", logger=handlers.log.name):
+        out = await _status(monkeypatch, _status_row(detail=detail))
+    assert out.copies_reached is None
+    assert [r.getMessage() for r in caplog.records if r.name == handlers.log.name] == [
+        f"erasure.status: unreadable copies_reached on {out.erasure_id}"
+    ]
 
 
 async def test_a_mirror_receipt_names_no_store(monkeypatch: pytest.MonkeyPatch) -> None:

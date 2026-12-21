@@ -391,7 +391,12 @@ def test_the_entry_life_bound_is_the_longest_ttl_of_a_cache_in_server() -> None:
         if "TtlCache(" in path.read_text():
             module = path.relative_to(root).with_suffix("")
             importlib.import_module(".".join(module.parts).removesuffix(".__init__"))
-    finite = [c.ttl_s for c in ttl_cache._CACHES if math.isfinite(c.ttl_s)]
+    # Only the server's caches: the registry also keeps every cache a test built.
+    finite = [
+        c.ttl_s
+        for c in ttl_cache._CACHES
+        if c.name in ttl_cache.CACHE_NAMES and math.isfinite(c.ttl_s)
+    ]
     assert max(finite) == ttl_cache.ENTRY_LIFE_MAX_S
 
 

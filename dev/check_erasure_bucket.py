@@ -18,19 +18,20 @@ prefix change). It prints:
      "replica_noncurrent_left": 0}
 
 `bound` is the receipt's `gone_by` for the bucket's earlier versions, or `completed_at`
-when the bucket keeps none (not versioned). An original a legal hold keeps stays current:
-in a namespace whose documents the receipt lists as waiting on a hold (`waiting_on_holds`,
-which needs a token that may read those holds), up to that many originals with a current
-version are held, counted in `held_left`, and none of their versions fails anything, as
-the census leaves every version of a held original out; any more are `current_left`.
+when the bucket keeps none (not versioned). An original a legal hold keeps stays: the
+scope's holds are read as the erasure's census reads them (`steps_held.held_scope`, on the
+server's `LOOM_CH_*` settings and, under the Postgres authority, `LOOM_PG_DSN`), each held
+original with a current version is counted in `held_left`, and none of its versions fails
+anything, as the census leaves every version of a held original out. A hold released since
+the erasure keeps nothing: the release leg erases its documents on its next pass.
 `replica_noncurrent_left` counts every version left in the replica, current or not, but
 those of held originals (null without `--replica-bucket`).
 
 Exit codes:
     0   nothing left, at or after the bound
     1   a copy left at or after the bound
-    2   run before the bound, or bad arguments, or an erasure that is not a completed
-        namespace erasure
+    2   run before the bound, bad arguments, an erasure that is not a completed
+        namespace erasure, or legal holds that could not be read
 """
 
 from __future__ import annotations
@@ -48,8 +49,10 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from server.core import object_store
+from server.erasure.domain.held_scope import HeldScope
 from server.erasure.domain.receipts import NONCURRENT_RESIDUE
 from server.erasure.domain.scopes import scope_namespaces
+from server.knowledge.domain.legal_holds import HoldsUnreadable
 from server.settings import settings
 
 
@@ -61,7 +64,8 @@ def _status(base_url: str, token: str, erasure_id: str) -> dict[str, Any]:
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.loads(resp.read())
+        answer: dict[str, Any] = json.loads(resp.read())
+    return answer
 
 
 def _now() -> datetime:
@@ -75,39 +79,43 @@ def _when(value: str) -> datetime:
 
 def _versions(
     client: Any, bucket: str, org: str, namespaces: list[str], before: datetime
-) -> dict[str, dict[str, list[int]]]:
-    """Each namespace's originals written by `before`: key -> [current, noncurrent]
+) -> dict[str, list[int]]:
+    """The namespaces' originals written by `before`: key -> [current, noncurrent]
     versions; a delete marker holds no bytes and is not counted."""
-    out: dict[str, dict[str, list[int]]] = {}
+    keys: dict[str, list[int]] = {}
     pages = client.get_paginator("list_object_versions")
     for ns in namespaces:
-        keys: dict[str, list[int]] = {}
         prefix = object_store.namespace_prefix(org, ns)
         for page in pages.paginate(Bucket=bucket, Prefix=prefix):
             for v in page.get("Versions", []):
-                if v["LastModified"] > before or not object_store.in_namespaces(
-                    v["Key"], org, {ns}
-                ):
-                    continue
-                keys.setdefault(v["Key"], [0, 0])[0 if v.get("IsLatest") else 1] += 1
-        out[ns] = keys
-    return out
+                if v["LastModified"] <= before and object_store.in_namespaces(v["Key"], org, {ns}):
+                    keys.setdefault(v["Key"], [0, 0])[0 if v.get("IsLatest") else 1] += 1
+    return keys
 
 
-def _left(found: dict[str, dict[str, list[int]]], held: dict[str, int]) -> tuple[int, int, int]:
-    """(current, held, noncurrent) versions left. Up to the documents a hold keeps in a
-    namespace, its originals with a current version are held, and none of their versions
-    is left."""
+def _left(found: dict[str, list[int]], held: HeldScope) -> tuple[int, int, int]:
+    """(current, held, noncurrent) versions left. An original a legal hold keeps
+    (`HeldScope.keeps_object`) is held, and none of its versions is left."""
     current = kept = noncurrent = 0
-    for ns, keys in found.items():
-        live = sorted(k for k, (c, _) in keys.items() if c)
-        holds = set(live[: held.get(ns, 0)])
-        kept += len(holds)
-        for key, (c, n) in keys.items():
-            if key not in holds:
-                current += c
-                noncurrent += n
+    for key, (c, n) in found.items():
+        scope = object_store.scope_of(key)
+        if scope is not None and held.keeps_object(scope[1], scope[2]):
+            kept += c
+        else:
+            current += c
+            noncurrent += n
     return current, kept, noncurrent
+
+
+def _held(org: str, namespaces: list[str]) -> HeldScope:
+    """The scope's legal holds, read as the erasure's census reads them."""
+    from server.cli._ch import reads, run_connected
+    from server.erasure.store import steps_held
+
+    return run_connected(
+        lambda ch: steps_held.held_scope(org, "namespace", namespaces, ch=ch),
+        org_free=reads("reads the legal holds of an erasure's scope"),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -143,9 +151,11 @@ def main(argv: list[str] | None = None) -> int:
     gone_by = (reached.get(NONCURRENT_RESIDUE) or {}).get("gone_by")
     bound = _when(gone_by) if gone_by else completed
     namespaces = scope_namespaces(receipt["scope_type"], receipt["scope_value"])
-    held: dict[str, int] = {}
-    for wait in receipt.get("waiting_on_holds") or []:
-        held[wait["namespace"]] = held.get(wait["namespace"], 0) + int(wait["documents"])
+    try:
+        held = _held(args.org, namespaces)
+    except HoldsUnreadable as e:
+        print(f"legal holds unreadable: {e}", file=sys.stderr)
+        return 2
 
     import boto3
 
